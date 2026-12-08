@@ -1,0 +1,1224 @@
+using System;
+using CombatSandbox.Demo;
+using DummyWarMod.Autopilot;
+using DummyWarMod.CameraFx;
+using DummyWarMod.Civilians;
+using DummyWarMod.Maps;
+using DummyWarMod.Optimization;
+using DummyWarMod.Simulation;
+using DummyWarMod.Tactics;
+using DummyWarMod.TestLab;
+using DummyWarMod.Weapons;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace DummyWarMod.UI
+{
+    /// <summary>
+    /// Native DummyWar UIKit-based ScreenSpaceOverlay Canvas UI (100% razor-sharp at native resolution
+    /// even when 3D Render Scale is lowered to 480p or 360p!):
+    ///   - Compact Live FPS / FrameTime / 3D vs UI resolution HUD (top-right)
+    ///   - Smart Autopilot tactical status banner (top-center when L is active)
+    ///   - F8: Quick Optimization, 3D Render Scale & Autopilot Control Panel
+    ///   - U : Live Weapon Customization Workbench (modifies the gun right in your hands!)
+    /// </summary>
+    public sealed class ModUI : MonoBehaviour
+    {
+        public static ModUI Instance { get; private set; }
+        public static bool IsAnyWindowOpen => Instance != null && (Instance.showMenu || Instance.showWorkbench);
+        public static int LastEscConsumedFrame { get; private set; } = -1;
+
+        private Canvas canvas;
+        private RectTransform root;
+
+        // Always-on HUDs
+        private GameObject perfHudObj;
+        private Text perfHudText;
+        private GameObject botBannerObj;
+        private Text botBannerText;
+        private GameObject powHudObj;
+        private Text powHudTitle;
+        private Text powHudBody;
+        private GameObject pickupHudObj;
+        private Text pickupHudText;
+        private GameObject gunCamHudObj;
+        private Text gunCamHudText;
+        private GameObject labHudObj;
+        private Text labHudText;
+
+        // Windows
+        private GameObject menuPanelObj;
+        private GameObject workbenchPanelObj;
+        private bool showMenu;
+        private bool showWorkbench;
+        private int menuTab;      // 0 = Optimization, 1 = Combat/TestLab, 2 = Autopilot, 3 = Keys
+        private int arsenalTab;   // 0 = Weapons/Grenades, 1 = Attachments/Mods, 2 = Player/Cheats/Spawn
+
+        private bool cursorOverridden;
+        private float nextHudRefresh;
+        private CarriedRifle lastWorkbenchRifle;
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this) { Destroy(this); return; }
+            Instance = this;
+            BuildBaseCanvas();
+        }
+
+        private void OnDestroy()
+        {
+            RestoreCursor();
+            if (canvas != null) Destroy(canvas.gameObject);
+            if (Instance == this) Instance = null;
+        }
+
+        private void BuildBaseCanvas()
+        {
+            canvas = UIKit.Canvas(transform, "DummyWarMod_OverlayCanvas", 95);
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            root = (RectTransform)canvas.transform;
+
+            // 1. Live FPS / Resolution HUD (Top-Right, cleanly below the vanilla Pause/Editor bar — fixed crisp font, NO BestFit shrinking!)
+            Image hudBox = UIKit.Box(root, "PerfHud", new Color(0.03f, 0.04f, 0.055f, 0.84f));
+            hudBox.raycastTarget = false;
+            Place(hudBox.rectTransform, new Vector2(1f, 1f), new Vector2(-14f, -74f), new Vector2(680f, 32f));
+            perfHudText = UIKit.Label(hudBox.transform, "FPS: -- | 3D: --  UI: --", 15, UIKit.Good, TextAnchor.MiddleRight, true);
+            perfHudText.raycastTarget = false;
+            perfHudText.resizeTextForBestFit = false;
+            perfHudText.horizontalOverflow = HorizontalWrapMode.Overflow;
+            Place(perfHudText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-12f, 0f), new Vector2(656f, 28f));
+            perfHudObj = hudBox.gameObject;
+
+            // 1b. Dedicated AI_TEST_LAB status pill (only visible while test runs, never crowds PerfHud!)
+            Image labBox = UIKit.Box(root, "TestLabHud", new Color(0.04f, 0.07f, 0.12f, 0.86f));
+            labBox.raycastTarget = false;
+            Place(labBox.rectTransform, new Vector2(1f, 1f), new Vector2(-14f, -110f), new Vector2(560f, 28f));
+            labHudText = UIKit.Label(labBox.transform, "", 14, UIKit.Accent, TextAnchor.MiddleRight, true);
+            labHudText.raycastTarget = false;
+            labHudText.resizeTextForBestFit = false;
+            Place(labHudText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-10f, 0f), new Vector2(540f, 24f));
+            labHudObj = labBox.gameObject;
+            labHudObj.SetActive(false);
+
+            // 2. Autopilot Tactical Status Banner (Top-Center)
+            Image banBox = UIKit.Box(root, "BotBanner", new Color(0.04f, 0.15f, 0.09f, 0.90f));
+            Place(banBox.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -50f), new Vector2(780f, 38f));
+            botBannerText = UIKit.Label(banBox.transform, "АВТОПИЛОТ-БОТ АКТИВЕН (L — ВЫКЛ)", 16, UIKit.Good, TextAnchor.MiddleCenter, true);
+            Place(botBannerText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(760f, 34f));
+            botBannerObj = banBox.gameObject;
+            botBannerObj.SetActive(false);
+
+            // 3. Interactive Prisoner Command HUD (Key Y -> 1..6 quick commands without pausing battle!)
+            Image powBox = UIKit.Box(root, "PowCommandHud", new Color(0.05f, 0.06f, 0.08f, 0.90f));
+            powBox.raycastTarget = false;
+            Place(powBox.rectTransform, new Vector2(1f, 0.5f), new Vector2(-22f, -40f), new Vector2(360f, 246f));
+            powHudTitle = UIKit.Label(powBox.transform, "ПЛЕННЫЙ — ПРИКАЗЫ [Y]", 16, UIKit.Accent, TextAnchor.MiddleLeft, true);
+            powHudTitle.raycastTarget = false;
+            Place(powHudTitle.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -12f), new Vector2(332f, 26f));
+            powHudBody = UIKit.Label(powBox.transform, "", 14, UIKit.Text, TextAnchor.UpperLeft);
+            powHudBody.raycastTarget = false;
+            powHudBody.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(powHudBody.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -44f), new Vector2(332f, 194f));
+            powHudObj = powBox.gameObject;
+            powHudObj.SetActive(false);
+
+            // 4. Dropped Weapon Pickup Prompt (Bottom-Center)
+            Image pickBox = UIKit.Box(root, "WeaponPickupHud", new Color(0.04f, 0.06f, 0.08f, 0.88f));
+            pickBox.raycastTarget = false;
+            Place(pickBox.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 112f), new Vector2(540f, 34f));
+            pickupHudText = UIKit.Label(pickBox.transform, "", 15, UIKit.Accent, TextAnchor.MiddleCenter, true);
+            pickupHudText.raycastTarget = false;
+            Place(pickupHudText.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(520f, 30f));
+            pickupHudObj = pickBox.gameObject;
+            pickupHudObj.SetActive(false);
+
+            // 5. Weapon-Mounted Gun Cam REC Badge (Top-Left)
+            Image gcBox = UIKit.Box(root, "GunCamHud", new Color(0.14f, 0.03f, 0.03f, 0.82f));
+            gcBox.raycastTarget = false;
+            Place(gcBox.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -74f), new Vector2(520f, 30f));
+            gunCamHudText = UIKit.Label(gcBox.transform, "", 14, new Color(1f, 0.42f, 0.36f), TextAnchor.MiddleLeft, true);
+            gunCamHudText.raycastTarget = false;
+            Place(gunCamHudText.rectTransform, new Vector2(0f, 0.5f), new Vector2(10f, 0f), new Vector2(500f, 26f));
+            gunCamHudObj = gcBox.gameObject;
+            gunCamHudObj.SetActive(false);
+
+            UIKit.ApplyFont(root);
+        }
+
+        private void Update()
+        {
+            if (canvas == null) BuildBaseCanvas();
+            if (SandboxEditor.Typing) return;
+
+            if (Input.GetKeyDown(ModConfig.MenuKey.Value))
+            {
+                SetWindows(!showMenu, false);
+            }
+
+            bool openArsenal = Input.GetKeyDown(ModConfig.WorkbenchKey.Value)
+                || (ModConfig.WorkbenchKey.Value == KeyCode.K && Input.GetKeyDown(KeyCode.U));
+            if (openArsenal)
+            {
+                if (!GameMenu.Blocking && !AutopilotManager.IsActive)
+                {
+                    SetWindows(false, !showWorkbench);
+                }
+            }
+
+            if ((showMenu || showWorkbench) && Input.GetKeyDown(KeyCode.Escape))
+            {
+                LastEscConsumedFrame = Time.frameCount;
+                SetWindows(false, false);
+            }
+
+            // Refresh Workbench if player's rifle changed while open
+            if (showWorkbench)
+            {
+                CarriedRifle cur = GetPlayerRifle();
+                if (cur != lastWorkbenchRifle)
+                {
+                    lastWorkbenchRifle = cur;
+                    RebuildWorkbench();
+                }
+            }
+
+            // Update HUDs cleanly (4x/sec for text to save zero GC!)
+            if (Time.unscaledTime >= nextHudRefresh)
+            {
+                nextHudRefresh = Time.unscaledTime + 0.20f;
+                RefreshHuds();
+            }
+        }
+
+        private void RefreshHuds()
+        {
+            if (perfHudObj != null)
+            {
+                bool showPerf = ModConfig.ShowPerfHud.Value;
+                if (perfHudObj.activeSelf != showPerf) perfHudObj.SetActive(showPerf);
+                if (showPerf && OptimizationManager.Instance != null)
+                {
+                    float fps = OptimizationManager.Instance.CurrentFps;
+                    float ms = OptimizationManager.Instance.FrameMs;
+                    int w3d = RenderScaleSystem.Instance != null ? RenderScaleSystem.Instance.Current3DWidth : Screen.width;
+                    int h3d = RenderScaleSystem.Instance != null ? RenderScaleSystem.Instance.Current3DHeight : Screen.height;
+                    float ramMb = OptimizationManager.Instance.CurrentRamMb;
+                    string god = PlayerSandboxController.GodModeEnabled ? " | GOD" : "";
+                    string inf = PlayerSandboxController.InfiniteAmmoEnabled ? " | ∞" : "";
+                    perfHudText.text = $"FPS: {Mathf.RoundToInt(fps)} ({ms:0.0}ms) | RAM:{ramMb:0}MB | 3D:{w3d}×{h3d} UI:{Screen.width}×{Screen.height}{god}{inf} | F8 Л L V M E";
+                }
+            }
+
+            if (labHudObj != null)
+            {
+                bool showLab = TestLabRunner.Instance != null && TestLabRunner.Instance.IsRunning && !string.IsNullOrEmpty(TestLabRunner.Instance.LiveStatusLine);
+                if (labHudObj.activeSelf != showLab) labHudObj.SetActive(showLab);
+                if (showLab) labHudText.text = TestLabRunner.Instance.LiveStatusLine;
+            }
+
+            if (powHudObj != null)
+            {
+                TacticalCombatManager tac = TacticalCombatManager.Instance;
+                bool showPow = tac != null && tac.IsPowMenuOpen && !IsAnyWindowOpen;
+                if (powHudObj.activeSelf != showPow) powHudObj.SetActive(showPow);
+                if (showPow)
+                {
+                    CombatBrain tgt = tac.ActivePowMenuTarget;
+                    SoldierTacticalState st = tac.GetState(tgt);
+                    string cmdStr = PrisonerModel.CommandLabelRu(st.PowCommand);
+                    string arch = BotPersonalityModel.ArchetypeNameRu(st.LastDecision.EffectiveArchetype);
+                    string emo = BotPersonalityModel.EmotionNameRu(st.CurrentEmotion);
+                    string armHint = st.CompletelyDisarmed ? "Безоружен" : "НЕ обыскан! ([4] обыскать)";
+                    powHudTitle.text = $"ПЛЕННЫЙ: {tgt.name}";
+                    powHudBody.text =
+                        $"Статус: {cmdStr}  |  {arch} ({emo})\n" +
+                        $"Оружие: {armHint}\n\n" +
+                        "[1]  Идти за мной (Конвой)\n" +
+                        "[2]  Встать на колени!\n" +
+                        "[3]  Лечь на землю!\n" +
+                        "[4]  Обыскать и сбросить ВСЁ оружие/гранаты\n" +
+                        "[5]  Отправить в тыл (пункт пленных)\n" +
+                        "[6]  Отпустить (повышает сдачу врагов)\n" +
+                        "[Y / Esc]  Закрыть";
+                }
+            }
+
+            if (botBannerObj != null)
+            {
+                bool showBot = AutopilotManager.IsActive && ModConfig.BotShowStatusHud.Value && AutopilotManager.Instance != null;
+                if (botBannerObj.activeSelf != showBot) botBannerObj.SetActive(showBot);
+                if (showBot)
+                {
+                    string tgt = string.IsNullOrEmpty(AutopilotManager.Instance.TargetInfo) ? "" : ("  •  " + AutopilotManager.Instance.TargetInfo);
+                    botBannerText.text = $"[АВТОПИЛОТ-БОТ • {ModConfig.AutopilotKey.Value} — ВЫКЛ]   {AutopilotManager.Instance.StatusText}{tgt}";
+                }
+            }
+
+            if (pickupHudObj != null)
+            {
+                string prompt = WeaponDropPickupSystem.Instance != null ? WeaponDropPickupSystem.Instance.PickupPromptText : null;
+                bool showPick = !string.IsNullOrEmpty(prompt) && !IsAnyWindowOpen;
+                if (pickupHudObj.activeSelf != showPick) pickupHudObj.SetActive(showPick);
+                if (showPick) pickupHudText.text = prompt;
+            }
+
+            if (gunCamHudObj != null)
+            {
+                string gcLabel = WeaponCameraController.ActiveHudLabel();
+                bool showGc = !string.IsNullOrEmpty(gcLabel) && !IsAnyWindowOpen;
+                if (gunCamHudObj.activeSelf != showGc) gunCamHudObj.SetActive(showGc);
+                if (showGc) gunCamHudText.text = gcLabel;
+            }
+        }
+
+        private void SetWindows(bool menu, bool workbench)
+        {
+            showMenu = menu;
+            showWorkbench = workbench;
+
+            if (showMenu) RebuildMenu();
+            else if (menuPanelObj != null) { Destroy(menuPanelObj); menuPanelObj = null; }
+
+            if (showWorkbench) { lastWorkbenchRifle = GetPlayerRifle(); RebuildWorkbench(); }
+            else if (workbenchPanelObj != null) { Destroy(workbenchPanelObj); workbenchPanelObj = null; }
+
+            SyncCursor();
+            UISound.Click();
+        }
+
+        private void SyncCursor()
+        {
+            bool any = showMenu || showWorkbench;
+            if (any && !cursorOverridden)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                cursorOverridden = true;
+            }
+            else if (!any && cursorOverridden)
+            {
+                RestoreCursor();
+            }
+        }
+
+        private void RestoreCursor()
+        {
+            if (!cursorOverridden) return;
+            cursorOverridden = false;
+            if (!GameMenu.Blocking && BattleDirector.Instance != null && BattleDirector.Instance.Mode == BattleDirector.ViewMode.Possessed)
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+            else
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
+        }
+
+        private static CarriedRifle GetPlayerRifle()
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            return (dir != null && dir.Possessed != null && dir.Possessed.Body != null) ? dir.Possessed.Body.Rifle : null;
+        }
+
+        // =========================================================================
+        //  F8 QUICK MOD & OPTIMIZATION MENU (Native UIKit!)
+        // =========================================================================
+        private void RebuildMenu()
+        {
+            if (menuPanelObj != null) Destroy(menuPanelObj);
+
+            Image panel = UIKit.Box(root, "ModMenuPanel", new Color(0.05f, 0.058f, 0.07f, 0.96f));
+            panel.raycastTarget = true;
+            Place(panel.rectTransform, new Vector2(0f, 0.5f), new Vector2(36f, 0f), new Vector2(760f, 820f));
+            menuPanelObj = panel.gameObject;
+
+            Place(UIKit.Label(panel.transform, "DUMMYWAR ULTIMATE MOD", 26, UIKit.Accent, TextAnchor.MiddleLeft, true).rectTransform,
+                new Vector2(0f, 1f), new Vector2(22f, -16f), new Vector2(520f, 34f));
+
+            var closeBtn = UIKit.MakeButton(panel.transform, "Закрыть", "close", UIKit.Bad, () => SetWindows(false, false), 15);
+            Place((RectTransform)closeBtn.Button.transform, new Vector2(1f, 1f), new Vector2(-16f, -14f), new Vector2(130f, 36f));
+
+            // Tab buttons (4 tabs!)
+            string[] tabNames = { "Оптимизация+LOD", "Бой / AI Test Lab", "Автопилот (L)", "Оружие / Клавиши" };
+            for (int t = 0; t < 4; t++)
+            {
+                int idx = t;
+                var tb = UIKit.MakeButton(panel.transform, tabNames[t], "", menuTab == t ? UIKit.Good : UIKit.Muted, () =>
+                {
+                    menuTab = idx;
+                    RebuildMenu();
+                }, 14);
+                Place((RectTransform)tb.Button.transform, new Vector2(0f, 1f), new Vector2(18f + t * 182f, -62f), new Vector2(176f, 40f));
+            }
+
+            // Scroll viewport
+            RectTransform content = CreateScrollArea(panel.transform, new Vector2(18f, -114f), new Vector2(724f, 688f));
+            float y = -8f;
+
+            if (menuTab == 0)
+            {
+                y = BuildOptimizationMenuContent(content, y);
+            }
+            else if (menuTab == 1)
+            {
+                y = BuildTacticsAndTestLabMenuContent(content, y);
+            }
+            else if (menuTab == 2)
+            {
+                y = BuildAutopilotMenuContent(content, y);
+            }
+            else
+            {
+                y = BuildKeysMenuContent(content, y);
+            }
+
+            content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 24f);
+            UIKit.ApplyFont(panel.transform);
+        }
+
+        private float BuildOptimizationMenuContent(RectTransform content, float y)
+        {
+            y = AddSection(content, y, "БЫСТРЫЕ ПРЕСЕТЫ (1 КЛИК)");
+            string[] pNames = { "Ваниль", "Баланс (Красиво+FPS)", "480p Чёткий UI", "Ультра FPS" };
+            Color[] pCols = { UIKit.Muted, UIKit.Accent, UIKit.Good, new Color(0.35f, 0.85f, 1f) };
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                var pb = UIKit.MakeButton(content, pNames[i], "", pCols[i], () =>
+                {
+                    ModConfig.ApplyPreset(idx);
+                    RebuildMenu();
+                }, 14);
+                Place((RectTransform)pb.Button.transform, new Vector2(0f, 1f), new Vector2(6f + i * 176f, y), new Vector2(170f, 38f));
+            }
+            y -= 48f;
+
+            y = AddSection(content, y, "3D РАЗРЕШЕНИЕ — ТЕКСТ И ИНТЕРФЕЙС НЕ МУТНЕЮТ!");
+            int curH = ModConfig.RenderTargetHeight.Value;
+            int[] heights = { 360, 480, 540, 720, 900, 0 };
+            string[] hLbls = { "360p", "480p", "540p", "720p", "900p", "По %" };
+            for (int i = 0; i < heights.Length; i++)
+            {
+                int hv = heights[i];
+                var hb = UIKit.MakeButton(content, hLbls[i], "", curH == hv ? UIKit.Good : UIKit.Muted, () =>
+                {
+                    ModConfig.RenderTargetHeight.Value = hv;
+                    if (hv == 0) ModConfig.RenderScale.Value = 1.0f;
+                    ModConfig.NotifyOptimizationChanged();
+                    RebuildMenu();
+                }, 15);
+                Place((RectTransform)hb.Button.transform, new Vector2(0f, 1f), new Vector2(6f + i * 117f, y), new Vector2(111f, 36f));
+            }
+            y -= 46f;
+
+            y = AddSliderRow(content, y, "Масштаб 3D рендера (%)", 0.25f, 1.0f, ModConfig.RenderScale.Value,
+                f => $"{Mathf.RoundToInt(f * 100f)}% ({Mathf.RoundToInt(Screen.height * f)}p)",
+                f => { ModConfig.RenderTargetHeight.Value = 0; ModConfig.RenderScale.Value = Mathf.Round(f * 20f) / 20f; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSelectRow(content, y, "Фильтр апскейла 3D", new[] { "Bilinear (Мягкий)", "Point (Чёткие пиксели)" }, ModConfig.UpscaleFilter.Value,
+                i => { ModConfig.UpscaleFilter.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "Держать UI/текст в родном разрешении экрана (1080p)", ModConfig.KeepNativeUiResolution.Value,
+                b => { ModConfig.KeepNativeUiResolution.Value = b; RenderScaleSystem.Instance?.EnforceNativeResolutionForCrispUi(false); });
+
+            y = AddSection(content, y, "CPU: ФИЗИКА РЭГДОЛЛОВ И ДАЛЬНИЙ ИИ");
+            y = AddSelectRow(content, y, "Физика рэгдоллов (48 -> LOD)", new[] { "Ваниль (48/12)", "Баланс (28->10)", "Быстро (18->7)", "Ультра (12->5)" }, ModConfig.RagdollSolverPreset.Value,
+                i => { ModConfig.RagdollSolverPreset.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSelectRow(content, y, "Троттлинг дальнего ИИ", new[] { "Ваниль", "Баланс (>65м)", "Агрессив (>42м)" }, ModConfig.DistantAiThrottle.Value,
+                i => { ModConfig.DistantAiThrottle.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            int[] hzList = { 33, 40, 50 };
+            y = AddSelectRow(content, y, "Частота физики (Hz)", new[] { "33 Hz", "40 Hz", "50 Hz (Ваниль)" }, Mathf.Max(0, Array.IndexOf(hzList, ModConfig.PhysicsTickHz.Value)),
+                i => { ModConfig.PhysicsTickHz.Value = hzList[i]; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "Быстрая заморозка и очистка трупов", ModConfig.FastCorpseCleanup.Value,
+                b => { ModConfig.FastCorpseCleanup.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "PhysX/AI LOD и контроль лимита физ. объектов (50v50/100v100)", ModConfig.EnablePhysicsAiLod.Value,
+                b => { ModConfig.EnablePhysicsAiLod.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSection(content, y, "ТЕНИ, ОПТИКА И ПОСТОБРАБОТКА");
+            y = AddSelectRow(content, y, "Режим теней", new[] { "Выкл", "Hard (Быстрые)", "Soft", "Ваниль" }, ModConfig.ShadowMode.Value,
+                i => { ModConfig.ShadowMode.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSliderRow(content, y, "Дальность теней", 0f, 180f, ModConfig.ShadowDistance.Value < 0f ? 90f : ModConfig.ShadowDistance.Value,
+                f => Mathf.RoundToInt(f) + " м",
+                f => { ModConfig.ShadowDistance.Value = Mathf.Round(f); ModConfig.NotifyOptimizationChanged(); });
+
+            int[] scopeRes = { 256, 384, 512, 768, 1024 };
+            y = AddSelectRow(content, y, "Разрешение оптики PiP", new[] { "256×256", "384×384", "512×512", "768×768", "1024×1024" }, Mathf.Max(0, Array.IndexOf(scopeRes, ModConfig.ScopeResolution.Value)),
+                i => { ModConfig.ScopeResolution.Value = scopeRes[i]; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSelectRow(content, y, "UltraLook (Bloom/SSAO)", new[] { "Ваниль", "Быстро (Без Bloom/AO)", "Выкл" }, ModConfig.UltraLookMode.Value,
+                i => { ModConfig.UltraLookMode.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "Откл. вспышки/точечный свет", ModConfig.DisableDynamicLights.Value,
+                b => { ModConfig.DisableDynamicLights.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "Откл. Reflection Probe (убирает фризы)", ModConfig.DisableReflectionProbe.Value,
+                b => { ModConfig.DisableReflectionProbe.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSection(content, y, "КРОВЬ, ДЕКОР И ДЕТАЛИЗАЦИЯ");
+            int[] atlasList = { 0, 1024, 2048, 4096 };
+            y = AddSelectRow(content, y, "Атлас луж крови (след. карта)", new[] { "Выкл", "1024×1024", "2048×2048", "4096 (Ваниль)" }, Mathf.Max(0, Array.IndexOf(atlasList, ModConfig.BloodFieldAtlas.Value)),
+                i => { ModConfig.BloodFieldAtlas.Value = atlasList[i]; ModConfig.NotifyOptimizationChanged(); });
+
+            int[] divList = { 0, 4, 2, 1 };
+            y = AddSelectRow(content, y, "GPU-симуляция растекания крови", new[] { "Выкл", "1/4 (Эконом)", "1/2 (Баланс)", "Полная" }, Mathf.Max(0, Array.IndexOf(divList, ModConfig.BloodSimDivisor.Value)),
+                i => { ModConfig.BloodSimDivisor.Value = divList[i]; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSliderRow(content, y, "Дальность мелких деталей (LOD)", 0.25f, 1.25f, ModConfig.DetailDistanceScale.Value,
+                f => Mathf.RoundToInt(f * 100f) + "%",
+                f => { ModConfig.DetailDistanceScale.Value = Mathf.Round(f * 20f) / 20f; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSliderRow(content, y, "Капли крови", 0f, 1f, ModConfig.BloodDropletScale.Value,
+                f => Mathf.RoundToInt(f * 100f) + "%",
+                f => { ModConfig.BloodDropletScale.Value = f; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSliderRow(content, y, "Количество гильз", 0f, 1f, ModConfig.ShellCasingRate.Value,
+                f => Mathf.RoundToInt(f * 100f) + "%",
+                f => { ModConfig.ShellCasingRate.Value = f; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "Скрыть мелкую траву и сорняки", ModConfig.HideGrassAndWeeds.Value,
+                b => { ModConfig.HideGrassAndWeeds.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "Откл. декор (птицы, пыль, далёкий дым)", ModConfig.DisableDecorVfx.Value,
+                b => { ModConfig.DisableDecorVfx.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSelectRow(content, y, "Оптимизация карт (дым/дальний декор)", new[] { "Выкл (Ваниль)", "Баланс (Без дыма/птиц)", "Макс FPS (Без декора/травы)" }, ModConfig.MapOptimizationLevel.Value,
+                i => { ModConfig.MapOptimizationLevel.Value = i; ModConfig.NotifyOptimizationChanged(); RebuildMenu(); });
+
+            if (MapOptimizer.Instance != null)
+            {
+                var mo = MapOptimizer.Instance;
+                Text mapOptInfo = UIKit.Label(content,
+                    $"Оптимизатор карты: убрано дальнего дыма: {mo.CulledSmokeCount} | дальн. декора: {mo.CulledSceneryCount} | мелочи: {mo.CulledClutterCount} | теней мелких объектов: {mo.StrippedShadowCount}",
+                    12, UIKit.Good, TextAnchor.MiddleLeft);
+                Place(mapOptInfo.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(690f, 24f));
+                y -= 28f;
+            }
+
+            y = AddSwitchRow(content, y, "Монитор FPS и 3D/UI разрешения в углу", ModConfig.ShowPerfHud.Value,
+                b => ModConfig.ShowPerfHud.Value = b);
+
+            return y;
+        }
+
+        private float BuildTacticsAndTestLabMenuContent(RectTransform content, float y)
+        {
+            y = AddSection(content, y, "РЕАЛИСТИЧНЫЕ БОЕВЫЕ СИСТЕМЫ И ИСПРАВЛЕНИЯ ИИ");
+            y = AddSwitchRow(content, y, "Система подавления (страх огня, прижимание к земле / лёжа)", ModConfig.EnableSuppressionOverhaul.Value, b => ModConfig.EnableSuppressionOverhaul.Value = b);
+            y = AddSwitchRow(content, y, "Мораль подразделений (паника, отступление, потеря боеспособности)", ModConfig.EnableMoraleSystem.Value, b => ModConfig.EnableMoraleSystem.Value = b);
+            y = AddSwitchRow(content, y, "Медицинская система (ранения, кровотечение, сортировка, эвакуация)", ModConfig.EnableMedicalOverhaul.Value, b => ModConfig.EnableMedicalOverhaul.Value = b);
+            y = AddSwitchRow(content, y, "Захват пленных (сдача при сломе морали + конвой на клавише Y)", ModConfig.EnablePrisonerOverhaul.Value, b => ModConfig.EnablePrisonerOverhaul.Value = b);
+            y = AddSwitchRow(content, y, "Гуманный конвой пленных (отводить в тыл вместо расстрела)", ModConfig.HumanePrisonerEscort.Value, b => ModConfig.HumanePrisonerEscort.Value = b);
+            y = AddSwitchRow(content, y, "Тактический ИИ (фланги, подавление + обход, захват точек)", ModConfig.EnableTacticalCoordination.Value, b => ModConfig.EnableTacticalCoordination.Value = b);
+            y = AddSwitchRow(content, y, "Детальная баллистика (дистанция, пробитие преград, рикошет)", ModConfig.EnableBallisticsOverhaul.Value, b => ModConfig.EnableBallisticsOverhaul.Value = b);
+            y = AddSwitchRow(content, y, "Anti-Stuck, SpatialGrid O(1) и улучшенная навигация по рельефу", ModConfig.EnableAntiStuckAndNavFixes.Value, b => ModConfig.EnableAntiStuckAndNavFixes.Value = b);
+            y = AddSwitchRow(content, y, "Реалистичная летальность (СВД убивает за 1-2 попадания в тело, не 4-5!)", ModConfig.EnableRealisticLethality.Value, b => ModConfig.EnableRealisticLethality.Value = b);
+            y = AddSwitchRow(content, y, "Глубокая анатомия (20 органов: спинной мозг, трахея, сердце, лёгкие, глаза, почки)", ModConfig.EnableDeepAnatomy.Value, b => ModConfig.EnableDeepAnatomy.Value = b);
+            y = AddSwitchRow(content, y, "Локальная деформация тела в месте попадания (кратеры, выходы, переломы)", ModConfig.EnableBodyDeformation.Value, b => ModConfig.EnableBodyDeformation.Value = b);
+            y = AddSwitchRow(content, y, "Озвучка боя и хрипы раненых (русские голоса, командир, мольбы, анти-спам)", ModConfig.EnableVoiceOverhaul.Value, b => ModConfig.EnableVoiceOverhaul.Value = b);
+            y = AddSliderRow(content, y, "Громкость голосов и хрипов мода", 0f, 1.5f, ModConfig.VoiceVolume.Value,
+                v => $"{Mathf.RoundToInt(v * 100f)}%", v => ModConfig.VoiceVolume.Value = v);
+            y = AddSwitchRow(content, y, "Характеры, реакции на попадания и запрет перевязки посреди поля", ModConfig.EnableHitReactionsAndSmartBandage.Value, b => ModConfig.EnableHitReactionsAndSmartBandage.Value = b);
+            y = AddSwitchRow(content, y, "Детальные анимации ранений (паралич спины, артерии, шея, глаза, живот, грудь, каска)", ModConfig.EnableDetailedWoundAnimations.Value, b => ModConfig.EnableDetailedWoundAnimations.Value = b);
+            y = AddSwitchRow(content, y, "Обман и ложная сдача пленных (прячут оружие, обыск на Y -> [4]!)", ModConfig.EnableFakeSurrenderPerfidy.Value, b => ModConfig.EnableFakeSurrenderPerfidy.Value = b);
+            y = AddSwitchRow(content, y, "Камера от автомата в цикле клавиши V (Gun Cam, Alt+V — крепление)", ModConfig.EnableGunCamera.Value, b => ModConfig.EnableGunCamera.Value = b);
+            y = AddSwitchRow(content, y, "Выбросить оружие (M) и подобрать ЛЮБОЕ оружие с земли (E)", ModConfig.EnableWeaponDropPickup.Value, b => ModConfig.EnableWeaponDropPickup.Value = b);
+
+            if (TacticalCombatManager.Instance != null)
+            {
+                var tm = TacticalCombatManager.Instance;
+                Text liveStats = UIKit.Label(content,
+                    $"Мораль Alpha: {tm.TeamAverageMorale[0]:0}% (Паника:{tm.TeamPanickedCount[0]}, Плен:{tm.TeamSurrenderedCount[0]})  |  " +
+                    $"Bravo: {tm.TeamAverageMorale[1]:0}% (Паника:{tm.TeamPanickedCount[1]}, Плен:{tm.TeamSurrenderedCount[1]})\n" +
+                    $"Органы:{TacticalTelemetry.OrganHitsRecorded} (Спина:{TacticalTelemetry.SpinalParalysisEvents}) | Деформ:{TacticalTelemetry.BodyDeformationsApplied} | Голоса:{TacticalTelemetry.VoiceLinesPlayed} (отсев:{TacticalTelemetry.VoiceLinesThrottled}) | Гран.стоп:{TacticalTelemetry.EarlyGrenadesBlocked}",
+                    13, UIKit.Accent, TextAnchor.UpperLeft);
+                liveStats.horizontalOverflow = HorizontalWrapMode.Wrap;
+                Place(liveStats.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 44f));
+                y -= 50f;
+            }
+
+            y = AddSection(content, y, "РЕЖИМ AI_TEST_LAB — АВТОСЦЕНАРИИ (1 КЛИК)");
+            (string id, string label)[] scenarios =
+            {
+                ("10v10", "10 vs 10 (Бой)"),
+                ("50v50", "50 vs 50 (Масштаб)"),
+                ("100v100", "100 vs 100 (Стресс)"),
+                ("trenches", "Солдаты в окопах"),
+                ("hills", "Солдаты на холмах"),
+                ("buildings", "Бой в зданиях"),
+                ("wounded", "Раненые / Эвакуация"),
+                ("cover", "Поиск укрытий / Плен"),
+                ("stability", "Длительный бой (Точки)"),
+                ("civilians", "Гражданские (Эвакуация)"),
+                ("perfidy", "Ложная сдача (Обман)"),
+                ("realism_audit", "Аудит: СВД/Бинт/Дым")
+            };
+            for (int i = 0; i < scenarios.Length; i++)
+            {
+                string scId = scenarios[i].id;
+                int col = i % 3;
+                int row = i / 3;
+                var sb = UIKit.MakeButton(content, scenarios[i].label, "", UIKit.Good, () =>
+                {
+                    SetWindows(false, false);
+                    TestLabRunner.Instance?.LaunchInteractiveScenario(scId);
+                }, 13);
+                Place((RectTransform)sb.Button.transform, new Vector2(0f, 1f), new Vector2(8f + col * 234f, y - row * 44f), new Vector2(226f, 36f));
+            }
+            y -= 184f;
+
+            var roomBtn = UIKit.MakeButton(content, "Открыть тестовую карту «Комната CQB (Тест)»", "", UIKit.Accent, () =>
+            {
+                SetWindows(false, false);
+                TestRoomBuilder.LaunchTestRoom();
+            }, 15, true);
+            Place((RectTransform)roomBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(450f, 40f));
+
+            var cqbTestBtn = UIKit.MakeButton(content, "Тест cqb_room", "", UIKit.Good, () =>
+            {
+                SetWindows(false, false);
+                TestLabRunner.Instance?.LaunchInteractiveScenario("cqb_room");
+            }, 14);
+            Place((RectTransform)cqbTestBtn.Button.transform, new Vector2(0f, 1f), new Vector2(468f, y), new Vector2(230f, 40f));
+            y -= 50f;
+
+            Text cliInfo = UIKit.Label(content,
+                "Headless CLI-тестирование из терминала: run_tests.ps1 (в корне игры) или DummyWar.exe -batchmode -nographics --test-lab --headless --scenario=all --seed=1337 --timescale=2.5",
+                12, UIKit.Muted, TextAnchor.UpperLeft);
+            cliInfo.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(cliInfo.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 38f));
+            y -= 44f;
+
+            return y;
+        }
+
+        private float BuildAutopilotMenuContent(RectTransform content, float y)
+        {
+            y = AddSection(content, y, "УМНЫЙ АВТОПИЛОТ-БОТ (КЛАВИША L)");
+            Text info = UIKit.Label(content,
+                "Нажмите L во время игры за солдата: умный бот полностью заберёт управление (ваша мышь и клавиатура блокируются до повторного нажатия L) и будет сам двигаться по укрытиям, фланговать, сбивать дроны, лечиться, кидать гранаты и вести точный огонь с упреждением.",
+                14, UIKit.Muted, TextAnchor.UpperLeft);
+            info.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(info.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 64f));
+            y -= 72f;
+
+            bool on = AutopilotManager.IsActive;
+            var toggleBtn = UIKit.MakeButton(content, on ? "● АВТОПИЛОТ АКТИВЕН — ВЫКЛЮЧИТЬ (L)" : "○ ВКЛЮЧИТЬ АВТОПИЛОТ-БОТА (L)", "", on ? UIKit.Bad : UIKit.Good, () =>
+            {
+                AutopilotManager.Instance?.Toggle();
+                RebuildMenu();
+            }, 17, true);
+            Place((RectTransform)toggleBtn.Button.transform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 48f));
+            y -= 62f;
+
+            y = AddSelectRow(content, y, "Уровень интеллекта и стрельбы", new[] { "Тактик", "Профи (Реком.)", "Ас (Максимум)" }, ModConfig.BotSkillPreset.Value,
+                i => ModConfig.BotSkillPreset.Value = i);
+            y = AddSwitchRow(content, y, "Авто-лечение (бинты, жгуты, обезбол в укрытии)", ModConfig.BotAutoHeal.Value, b => ModConfig.BotAutoHeal.Value = b);
+            y = AddSwitchRow(content, y, "Умные гранаты по врагам за укрытием", ModConfig.BotAutoGrenades.Value, b => ModConfig.BotAutoGrenades.Value = b);
+            y = AddSwitchRow(content, y, "ПВО: приоритетно сбивать FPV и бомбер-дроны", ModConfig.BotAntiDrone.Value, b => ModConfig.BotAntiDrone.Value = b);
+            y = AddSwitchRow(content, y, "Играть на цели (захват и оборона точек)", ModConfig.BotPlayObjectives.Value, b => ModConfig.BotPlayObjectives.Value = b);
+            y = AddSwitchRow(content, y, "Показывать статус-баннер бота сверху", ModConfig.BotShowStatusHud.Value, b => ModConfig.BotShowStatusHud.Value = b);
+            return y;
+        }
+
+        private float BuildKeysMenuContent(RectTransform content, float y)
+        {
+            y = AddSection(content, y, "ГОРЯЧИЕ КЛАВИШИ МОДА");
+            string[] lines =
+            {
+                $"F8     —  Меню оптимизации, физики, ИИ и AI Test Lab (+ вкладка «Оптимизация+» в Настройках)",
+                $"Л (K)  —  Арсенал, выбор любого оружия, модернизация (обвесы/тепловизор), лечение, гранаты, God Mode и спавн (также U)",
+                $"L      —  Включить / Выключить Умного Автопилот-Бота (полная блокировка ввода игрока)",
+                $"V      —  Переключить вид камеры: 3-е лицо → 1-е лицо → Шлем → КАМЕРА ОТ АВТОМАТА (Alt+V меняет крепление!)",
+                $"M / E  —  Выбросить текущее оружие на землю (M) / Подобрать ЛЮБОЕ оружие с земли (E)",
+                $"Y      —  Сдаться врагу (<24м) / Меню приказов пленному ([1-6], [4] обыск/разоружение от ложной сдачи!)",
+                $"J      —  Включить / Выключить тактический фонарик на оружии",
+                $"O      —  Включить / Выключить лазерный целеуказатель (ЛЦУ)",
+                $"I      —  Переключить палитру тепловизора (Белый горячий / Чёрный горячий / Янтарный)"
+            };
+            foreach (string l in lines)
+            {
+                Text t = UIKit.Label(content, "•  " + l, 15, UIKit.Text, TextAnchor.MiddleLeft);
+                t.horizontalOverflow = HorizontalWrapMode.Wrap;
+                Place(t.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(685f, 38f));
+                y -= 42f;
+            }
+
+            y -= 10f;
+            var wbBtn = UIKit.MakeButton(content, "Открыть Меню Арсенала, Оружия и Читов прямо сейчас (Л / K)", "", UIKit.Accent, () =>
+            {
+                SetWindows(false, true);
+            }, 16, true);
+            Place((RectTransform)wbBtn.Button.transform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 48f));
+            y -= 66f;
+
+            y = AddSection(content, y, "ПОДДЕРЖКА СВОИХ 3D-МОДЕЛЕЙ (.OBJ)");
+            Text objInfo = UIKit.Label(content,
+                $"Можно добавлять любые .obj 3D-модели прицелов/глушителей в папку:\n{ObjMeshLoader.ModelsDir}\nСмотрите список имён в файле README.txt внутри этой папки.",
+                14, UIKit.Muted, TextAnchor.UpperLeft);
+            objInfo.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(objInfo.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(685f, 80f));
+            y -= 86f;
+
+            return y;
+        }
+
+        // =========================================================================
+        //  Л (K) ARSENAL, WEAPON CUSTOMIZATION & PLAYER SANDBOX MENU (Native UIKit!)
+        // =========================================================================
+        private void RebuildWorkbench()
+        {
+            if (workbenchPanelObj != null) Destroy(workbenchPanelObj);
+
+            Image panel = UIKit.Box(root, "ModWorkbenchPanel", new Color(0.05f, 0.058f, 0.07f, 0.95f));
+            panel.raycastTarget = true;
+            Place(panel.rectTransform, new Vector2(1f, 0.5f), new Vector2(-24f, 0f), new Vector2(640f, 900f));
+            workbenchPanelObj = panel.gameObject;
+
+            Place(UIKit.Label(panel.transform, "АРСЕНАЛ / МОДЕРНИЗАЦИЯ / ИГРОК (Л)", 22, UIKit.Accent, TextAnchor.MiddleLeft, true).rectTransform,
+                new Vector2(0f, 1f), new Vector2(20f, -14f), new Vector2(460f, 32f));
+
+            var closeBtn = UIKit.MakeButton(panel.transform, "Закрыть (Л)", "close", UIKit.Good, () => SetWindows(false, false), 14);
+            Place((RectTransform)closeBtn.Button.transform, new Vector2(1f, 1f), new Vector2(-14f, -12f), new Vector2(142f, 34f));
+
+            // 3 top tabs!
+            string[] tabLabels = { "Оружие и Гранаты", "Модернизация", "Игрок и Тесты" };
+            for (int t = 0; t < 3; t++)
+            {
+                int idx = t;
+                var tb = UIKit.MakeButton(panel.transform, tabLabels[t], "", arsenalTab == t ? UIKit.Good : UIKit.Muted, () =>
+                {
+                    arsenalTab = idx;
+                    RebuildWorkbench();
+                }, 14, true);
+                Place((RectTransform)tb.Button.transform, new Vector2(0f, 1f), new Vector2(16f + t * 204f, -56f), new Vector2(198f, 38f));
+            }
+
+            RectTransform content = CreateScrollArea(panel.transform, new Vector2(14f, -104f), new Vector2(612f, 720f));
+            float y = -6f;
+
+            if (arsenalTab == 0)
+            {
+                y = BuildArsenalWeaponsTab(content, y);
+            }
+            else if (arsenalTab == 1)
+            {
+                y = BuildWeaponModsTab(content, y);
+            }
+            else
+            {
+                y = BuildPlayerSandboxTab(content, y);
+            }
+
+            content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 24f);
+
+            // Quick bottom bar (always available on all 3 tabs!)
+            var healBtn = UIKit.MakeButton(panel.transform, "Вылечить 100%", "plus", UIKit.Good, () =>
+            {
+                UISound.Click();
+                if (!PlayerSandboxController.FullHealPlayer())
+                    BattleDirector.Instance?.Notice?.Invoke("Сначала вселитесь в солдата (F)!");
+                RebuildWorkbench();
+            }, 14, true);
+            Place((RectTransform)healBtn.Button.transform, new Vector2(0f, 0f), new Vector2(16f, 16f), new Vector2(180f, 42f));
+
+            var godBtn = UIKit.MakeButton(panel.transform, PlayerSandboxController.GodModeEnabled ? "● НЕУБИВАЕМЫЙ: ВКЛ" : "○ Неубиваемый: ВЫКЛ", "",
+                PlayerSandboxController.GodModeEnabled ? UIKit.Accent : UIKit.Muted, () =>
+            {
+                UISound.Click();
+                PlayerSandboxController.GodModeEnabled = !PlayerSandboxController.GodModeEnabled;
+                if (PlayerSandboxController.GodModeEnabled) PlayerSandboxController.FullHealPlayer();
+                RebuildWorkbench();
+            }, 14, true);
+            Place((RectTransform)godBtn.Button.transform, new Vector2(0.5f, 0f), new Vector2(0f, 16f), new Vector2(226f, 42f));
+
+            var doneBtn = UIKit.MakeButton(panel.transform, "Готово (Л)", "check", UIKit.Good, () => SetWindows(false, false), 14, true);
+            Place((RectTransform)doneBtn.Button.transform, new Vector2(1f, 0f), new Vector2(-16f, 16f), new Vector2(170f, 42f));
+
+            UIKit.ApplyFont(panel.transform);
+        }
+
+        private float BuildArsenalWeaponsTab(RectTransform content, float y)
+        {
+            CombatBrain player = PlayerSandboxController.GetPlayer();
+            if (player == null)
+            {
+                var posBtn = UIKit.MakeButton(content, "Вы в режиме Наблюдателя — ВСЕЛИТЬСЯ В СОЛДАТА прямо сейчас", "", UIKit.Accent, () =>
+                {
+                    PlayerSandboxController.PossessNearestAlly();
+                    RebuildWorkbench();
+                }, 14, true);
+                Place((RectTransform)posBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 42f));
+                y -= 52f;
+            }
+
+            // Quick supply actions
+            y = AddSection(content, y, "БЫСТРОЕ СНАБЖЕНИЕ И БОЕПРИПАСЫ");
+            var ammoBtn = UIKit.MakeButton(content, "Полные патроны + Гранаты + Аптечка", "", UIKit.Good, () =>
+            {
+                UISound.Click();
+                PlayerSandboxController.RefillAmmoAndMeds();
+                RebuildWorkbench();
+            }, 14, true);
+            Place((RectTransform)ammoBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(340f, 38f));
+
+            var infBtn = UIKit.MakeButton(content, PlayerSandboxController.InfiniteAmmoEnabled ? "∞ Патроны: ВКЛ" : "∞ Патроны: ВЫКЛ", "",
+                PlayerSandboxController.InfiniteAmmoEnabled ? UIKit.Accent : UIKit.Muted, () =>
+            {
+                UISound.Click();
+                PlayerSandboxController.InfiniteAmmoEnabled = !PlayerSandboxController.InfiniteAmmoEnabled;
+                RebuildWorkbench();
+            }, 14, true);
+            Place((RectTransform)infBtn.Button.transform, new Vector2(0f, 1f), new Vector2(356f, y), new Vector2(232f, 38f));
+            y -= 48f;
+
+            // Grenades selector
+            y = AddSection(content, y, "ГРАНАТЫ (ВЫДАТЬ ×5 В ИНВЕНТАРЬ)");
+            string[] gIds = { "f1", "rgd5", "rgo", "mk2" };
+            string[] gNames = { "Ф-1 (оскол.)", "РГД-5 (наступ.)", "РГО (ударная)", "MK2 (США)" };
+            for (int i = 0; i < gIds.Length; i++)
+            {
+                string gid = gIds[i];
+                bool sel = PlayerSandboxController.SelectedGrenadeId == gid;
+                var gb = UIKit.MakeButton(content, gNames[i], "", sel ? UIKit.Good : UIKit.Muted, () =>
+                {
+                    UISound.Click();
+                    PlayerSandboxController.GiveGrenadesToPlayer(gid, 5);
+                    RebuildWorkbench();
+                }, 13);
+                Place((RectTransform)gb.Button.transform, new Vector2(0f, 1f), new Vector2(8f + i * 146f, y), new Vector2(140f, 36f));
+            }
+            y -= 46f;
+
+            // All 31 weapons from WeaponCatalog.All (16 vanilla + 15 modded)!
+            WeaponDef[] all = WeaponCatalog.All;
+            y = AddSection(content, y, $"ВЫБОР ЛЮБОГО ИЗ {all.Length} ОРУЖИЙ (1 КЛИК — СРАЗУ В РУКИ)");
+            string currentId = (player != null && player.Body != null && player.Body.Rifle != null && player.Body.Rifle.Def != null)
+                ? player.Body.Rifle.Def.Id : "";
+
+            for (int i = 0; i < all.Length; i += 2)
+            {
+                for (int k = 0; k < 2 && i + k < all.Length; k++)
+                {
+                    WeaponDef w = all[i + k];
+                    string wid = w.Id;
+                    bool equipped = currentId == wid;
+                    bool isSmg = wid == "mp5sd" || wid == "vityaz" || wid == "vector";
+                    string tag = w.Class == WeaponClass.Launcher ? " [РПГ]"
+                        : (w.Class == WeaponClass.MachineGun ? " [ПУЛ]"
+                        : (w.Class == WeaponClass.Marksman ? " [СНАЙП]"
+                        : (w.Class == WeaponClass.Shotgun ? " [ДРОБ]"
+                        : (w.Pistol ? " [ПИСТ]"
+                        : (isSmg ? " [ПП]" : "")))));
+                    var wb = UIKit.MakeButton(content, $"{w.Name}{tag}", "", equipped ? UIKit.Good : UIKit.Muted, () =>
+                    {
+                        UISound.Click();
+                        PlayerSandboxController.GiveWeaponToPlayer(wid);
+                        RebuildWorkbench();
+                    }, 13);
+                    Place((RectTransform)wb.Button.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(286f, 36f));
+                }
+                y -= 42f;
+            }
+
+            return y;
+        }
+
+        private float BuildPlayerSandboxTab(RectTransform content, float y)
+        {
+            CombatBrain player = PlayerSandboxController.GetPlayer();
+
+            y = AddSection(content, y, "СОСТОЯНИЕ ИГРОКА И РЕЖИМ БОГА");
+            if (player == null)
+            {
+                var posBtn = UIKit.MakeButton(content, "Вселиться в ближайшего союзника (или заспавнить себя)", "", UIKit.Accent, () =>
+                {
+                    PlayerSandboxController.PossessNearestAlly();
+                    RebuildWorkbench();
+                }, 15, true);
+                Place((RectTransform)posBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 42f));
+                y -= 50f;
+            }
+            else if (player.Body != null && player.Body.Vitals != null)
+            {
+                float hp = player.Body.Health;
+                float blood = Mathf.Max(0f, 5000f - player.Body.Vitals.BloodLost);
+                Text stText = UIKit.Label(content,
+                    $"Боец: {player.name}  |  Здоровье: {hp:0}%  |  Кровь: {blood:0} мл  |  Гранаты: {player.Grenades}  |  Бинты: {player.Bandages}",
+                    14, UIKit.Text, TextAnchor.MiddleLeft);
+                Place(stText.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(580f, 26f));
+                y -= 32f;
+            }
+
+            y = AddSwitchRow(content, y, "НЕУБИВАЕМЫЙ (God Mode — иммунитет к пулям, крови, взрывам)", PlayerSandboxController.GodModeEnabled, b =>
+            {
+                PlayerSandboxController.GodModeEnabled = b;
+                if (b) PlayerSandboxController.FullHealPlayer();
+                RebuildWorkbench();
+            }, 582f);
+
+            y = AddSwitchRow(content, y, "Бесконечные патроны и гранаты (авто-пополнение)", PlayerSandboxController.InfiniteAmmoEnabled, b =>
+            {
+                PlayerSandboxController.InfiniteAmmoEnabled = b;
+            }, 582f);
+
+            var fullHealBtn = UIKit.MakeButton(content, "ПОЛНОСТЬЮ ВЫЛЕЧИТЬ (100% кровь, снять раны, переломы, боль, шок)", "plus", UIKit.Good, () =>
+            {
+                UISound.Click();
+                PlayerSandboxController.FullHealPlayer();
+                RebuildWorkbench();
+            }, 14, true);
+            Place((RectTransform)fullHealBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 42f));
+            y -= 52f;
+
+            var refillBtn = UIKit.MakeButton(content, "Выдать полные патроны, гранаты ×5 и аптечку (×10 бинтов, ×5 жгутов)", "", UIKit.Good, () =>
+            {
+                UISound.Click();
+                PlayerSandboxController.RefillAmmoAndMeds();
+                RebuildWorkbench();
+            }, 14);
+            Place((RectTransform)refillBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 38f));
+            y -= 52f;
+
+            // Quick test spawners right in front of player!
+            y = AddSection(content, y, "БЫСТРЫЙ СПАВН БОЙЦОВ ПЕРЕД ПРИЦЕЛОМ (ДЛЯ ТЕСТОВ)");
+            (string lbl, int mode, Color col)[] spawns =
+            {
+                ("Заспавнить СОЮЗНИКА (6м)", 0, UIKit.Good),
+                ("Заспавнить ВРАГА (6м)", 1, UIKit.Bad),
+                ("Заспавнить ПЛЕННОГО (4м, приказы Y)", 2, UIKit.Accent),
+                ("Враг-СВИДЕТЕЛЬ КАЗНИ (НИКОГДА не сдастся!)", 3, new Color(0.95f, 0.42f, 0.25f)),
+                ("Враг-ОБМАНЩИК (Ложная сдача — прячет пистолет!)", 4, new Color(0.85f, 0.35f, 0.85f))
+            };
+            for (int i = 0; i < spawns.Length; i++)
+            {
+                int m = spawns[i].mode;
+                var sb = UIKit.MakeButton(content, spawns[i].lbl, "", spawns[i].col, () =>
+                {
+                    UISound.Click();
+                    PlayerSandboxController.SpawnTestSoldierInFront(m);
+                }, 14);
+                Place((RectTransform)sb.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 36f));
+                y -= 42f;
+            }
+
+            y -= 6f;
+            y = AddSection(content, y, "ГРАЖДАНСКИЕ (МОДЕЛЬКИ, ХАРАКТЕРЫ, ЭВАКУАЦИЯ)");
+            (string lbl, int kind, Color col)[] civBtns =
+            {
+                ("Мужчина", 0, new Color(0.35f, 0.65f, 0.95f)),
+                ("Женщина", 1, new Color(0.95f, 0.50f, 0.65f)),
+                ("Ребёнок", 2, new Color(0.95f, 0.80f, 0.30f)),
+                ("Старик", 3, new Color(0.75f, 0.75f, 0.80f))
+            };
+            for (int i = 0; i < civBtns.Length; i++)
+            {
+                int k = civBtns[i].kind;
+                var cb = UIKit.MakeButton(content, civBtns[i].lbl, "", civBtns[i].col, () =>
+                {
+                    UISound.Click();
+                    PlayerSandboxController.SpawnCivilianInFront(k);
+                }, 13);
+                Place((RectTransform)cb.Button.transform, new Vector2(0f, 1f), new Vector2(8f + i * 146f, y), new Vector2(140f, 36f));
+            }
+            y -= 44f;
+
+            var famBtn = UIKit.MakeButton(content, "Заспавнить СЕМЬЮ ГРАЖДАНСКИХ (Мужчина + Женщина + Ребёнок + Старик)", "", UIKit.Good, () =>
+            {
+                UISound.Click();
+                PlayerSandboxController.SpawnCivilianInFront(4);
+            }, 14, true);
+            Place((RectTransform)famBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 38f));
+            y -= 46f;
+
+            y -= 8f;
+            y = AddSection(content, y, "ТЕСТОВАЯ КОМНАТА CQB (НОВАЯ КАРТА)");
+            var roomBtn = UIKit.MakeButton(content, "Загрузить карту «Комната CQB (Тест)» (простой дом для тестов)", "", UIKit.Accent, () =>
+            {
+                SetWindows(false, false);
+                TestRoomBuilder.LaunchTestRoom();
+            }, 15, true);
+            Place((RectTransform)roomBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 44f));
+            y -= 54f;
+
+            return y;
+        }
+
+        private float BuildWeaponModsTab(RectTransform content, float y)
+        {
+            CarriedRifle rifle = GetPlayerRifle();
+            if (rifle == null || rifle.Launcher || WeaponModSystem.Instance == null)
+            {
+                Text warn = UIKit.Label(content, "Возьмите в руки стрелковое оружие (автомат, винтовку, дробовик, пулемёт или пистолет) на вкладке «Оружие и Гранаты», чтобы ставить прицелы, тепловизоры и обвесы.", 15, UIKit.Muted, TextAnchor.UpperLeft);
+                warn.horizontalOverflow = HorizontalWrapMode.Wrap;
+                Place(warn.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y - 10f), new Vector2(570f, 70f));
+                return y - 90f;
+            }
+
+            WeaponDef orig = WeaponModSystem.Instance.GetOriginalDef(rifle);
+            WeaponDef cur = rifle.Def;
+            WeaponAttachmentConfig cfg = WeaponModSystem.Instance.GetConfig(rifle);
+
+            Place(UIKit.Label(content, $"{orig.Name}   •   {orig.Caliber}", 18, UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
+                new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(580f, 26f));
+            y -= 28f;
+
+            Place(UIKit.Label(content,
+                $"Отдача: {cur.Recoil:0.00} (сток {orig.Recoil:0.00})   |   Кучность: {cur.Dispersion:0.0} MOA   |   Маг.: {cur.Magazine}   |   Шум: {Mathf.RoundToInt(cur.Loudness * 100f)}%",
+                13, UIKit.Muted, TextAnchor.MiddleLeft).rectTransform,
+                new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(580f, 22f));
+            y -= 30f;
+
+            void ApplyCfg(WeaponAttachmentConfig next)
+            {
+                UISound.Click();
+                WeaponModSystem.Instance.ApplyAttachments(rifle, next, savePreset: true);
+                RebuildWorkbench();
+            }
+
+            // 1. OPTICS (13!)
+            y = AddSection(content, y, "ПРИЦЕЛ / КОЛЛИМАТОР / ОПТИКА / ТЕПЛОВИЗОР / ПНВ");
+            for (int i = 0; i < AttachmentCatalog.Optics.Length; i += 2)
+            {
+                for (int k = 0; k < 2 && i + k < AttachmentCatalog.Optics.Length; k++)
+                {
+                    int idx = i + k;
+                    OpticSpec spec = AttachmentCatalog.Optics[idx];
+                    bool sel = cfg.Optic == idx;
+                    Color col = sel ? UIKit.Good : (spec.IsThermal ? UIKit.Accent : (spec.IsNvg ? new Color(0.35f, 0.9f, 0.55f) : UIKit.Muted));
+                    var b = UIKit.MakeButton(content, spec.NameRu, "", col, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.Optic = idx;
+                        ApplyCfg(c);
+                    }, 13);
+                    Place((RectTransform)b.Button.transform, new Vector2(0f, 1f), new Vector2(6f + k * 292f, y), new Vector2(284f, 36f));
+                }
+                y -= 42f;
+            }
+
+            if (AttachmentCatalog.GetOptic(cfg.OpticEnum).IsThermal)
+            {
+                y = AddSection(content, y, $"ПАЛИТРА ТЕПЛОВИЗОРА (КЛАВИША {ModConfig.ThermalModeKey.Value})");
+                string[] pals = { "Белый горячий", "Чёрный горячий", "Янтарный (Iron)" };
+                for (int i = 0; i < 3; i++)
+                {
+                    int idx = i;
+                    var b = UIKit.MakeButton(content, pals[i], "", cfg.ThermalPalette == i ? UIKit.Accent : UIKit.Muted, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.ThermalPalette = idx;
+                        ApplyCfg(c);
+                    }, 13);
+                    Place((RectTransform)b.Button.transform, new Vector2(0f, 1f), new Vector2(6f + i * 194f, y), new Vector2(188f, 34f));
+                }
+                y -= 42f;
+            }
+
+            // 2. MUZZLE
+            y = AddSection(content, y, "НАДУЛЬНИК / ГЛУШИТЕЛЬ / ДТК");
+            for (int i = 0; i < AttachmentCatalog.MuzzleNamesRu.Length; i += 2)
+            {
+                for (int k = 0; k < 2 && i + k < AttachmentCatalog.MuzzleNamesRu.Length; k++)
+                {
+                    int idx = i + k;
+                    var b = UIKit.MakeButton(content, AttachmentCatalog.MuzzleNamesRu[idx], "", cfg.Muzzle == idx ? UIKit.Good : UIKit.Muted, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.Muzzle = idx;
+                        ApplyCfg(c);
+                    }, 13);
+                    Place((RectTransform)b.Button.transform, new Vector2(0f, 1f), new Vector2(6f + k * 292f, y), new Vector2(284f, 34f));
+                }
+                y -= 40f;
+            }
+
+            // 3. LASER
+            y = AddSection(content, y, $"ЛАЗЕРНЫЙ ЦЕЛЕУКАЗАТЕЛЬ — ЛЦУ (КЛАВИША {ModConfig.LaserKey.Value})");
+            for (int i = 0; i < AttachmentCatalog.LaserNamesRu.Length; i += 2)
+            {
+                for (int k = 0; k < 2 && i + k < AttachmentCatalog.LaserNamesRu.Length; k++)
+                {
+                    int idx = i + k;
+                    var b = UIKit.MakeButton(content, AttachmentCatalog.LaserNamesRu[idx], "", cfg.Laser == idx ? UIKit.Good : UIKit.Muted, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.Laser = idx;
+                        if (idx != 0) c.LaserOn = true;
+                        ApplyCfg(c);
+                    }, 13);
+                    Place((RectTransform)b.Button.transform, new Vector2(0f, 1f), new Vector2(6f + k * 292f, y), new Vector2(284f, 34f));
+                }
+                y -= 40f;
+            }
+            if (cfg.Laser != 0)
+            {
+                y = AddSwitchRow(content, y, "Лазер сейчас включён (ЛЦУ)", cfg.LaserOn, b =>
+                {
+                    var c = cfg.Clone(); c.LaserOn = b; ApplyCfg(c);
+                }, 574f);
+            }
+
+            // 4. FLASHLIGHT
+            y = AddSection(content, y, $"ТАКТИЧЕСКИЙ ФОНАРИК (КЛАВИША {ModConfig.FlashlightKey.Value})");
+            for (int i = 0; i < AttachmentCatalog.FlashlightNamesRu.Length; i++)
+            {
+                int idx = i;
+                var b = UIKit.MakeButton(content, AttachmentCatalog.FlashlightNamesRu[i], "", cfg.Flashlight == i ? UIKit.Good : UIKit.Muted, () =>
+                {
+                    var c = cfg.Clone();
+                    c.Flashlight = idx;
+                    if (idx != 0) c.FlashlightOn = true;
+                    ApplyCfg(c);
+                }, 13);
+                Place((RectTransform)b.Button.transform, new Vector2(0f, 1f), new Vector2(6f + i * 194f, y), new Vector2(188f, 34f));
+            }
+            y -= 42f;
+            if (cfg.Flashlight != 0)
+            {
+                y = AddSwitchRow(content, y, "Фонарик сейчас включён", cfg.FlashlightOn, b =>
+                {
+                    var c = cfg.Clone(); c.FlashlightOn = b; ApplyCfg(c);
+                }, 574f);
+            }
+
+            // 5. GRIP / BIPOD
+            if (!orig.Pistol)
+            {
+                y = AddSection(content, y, "РУКОЯТКА / СОШКИ");
+                for (int i = 0; i < AttachmentCatalog.GripNamesRu.Length; i += 2)
+                {
+                    for (int k = 0; k < 2 && i + k < AttachmentCatalog.GripNamesRu.Length; k++)
+                    {
+                        int idx = i + k;
+                        var b = UIKit.MakeButton(content, AttachmentCatalog.GripNamesRu[idx], "", cfg.Grip == idx ? UIKit.Good : UIKit.Muted, () =>
+                        {
+                            var c = cfg.Clone();
+                            c.Grip = idx;
+                            ApplyCfg(c);
+                        }, 13);
+                        Place((RectTransform)b.Button.transform, new Vector2(0f, 1f), new Vector2(6f + k * 292f, y), new Vector2(284f, 34f));
+                    }
+                    y -= 40f;
+                }
+            }
+
+            // 6. MAG & AMMO
+            y = AddSection(content, y, "МАГАЗИН И БОЕПРИПАСЫ");
+            for (int i = 0; i < AttachmentCatalog.MagAmmoNamesRu.Length; i += 2)
+            {
+                for (int k = 0; k < 2 && i + k < AttachmentCatalog.MagAmmoNamesRu.Length; k++)
+                {
+                    int idx = i + k;
+                    var b = UIKit.MakeButton(content, AttachmentCatalog.MagAmmoNamesRu[idx], "", cfg.MagAmmo == idx ? UIKit.Good : UIKit.Muted, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.MagAmmo = idx;
+                        ApplyCfg(c);
+                    }, 13);
+                    Place((RectTransform)b.Button.transform, new Vector2(0f, 1f), new Vector2(6f + k * 292f, y), new Vector2(284f, 34f));
+                }
+                y -= 40f;
+            }
+
+            y -= 8f;
+            var resetBtn = UIKit.MakeButton(content, "Сбросить обвесы оружия в сток", "restart", UIKit.Bad, () =>
+            {
+                ApplyCfg(new WeaponAttachmentConfig { WeaponId = orig.Id });
+            }, 14);
+            Place((RectTransform)resetBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(280f, 38f));
+            y -= 46f;
+
+            return y;
+        }
+
+        // =========================================================================
+        //  UIKIT ROW HELPERS
+        // =========================================================================
+        private static RectTransform CreateScrollArea(Transform parent, Vector2 pos, Vector2 size)
+        {
+            Image frame = UIKit.Box(parent, "ScrollFrame", new Color(0f, 0f, 0f, 0.22f));
+            Place(frame.rectTransform, new Vector2(0f, 1f), pos, size);
+            frame.raycastTarget = true;
+            frame.gameObject.AddComponent<RectMask2D>();
+
+            RectTransform content = UIKit.Node(frame.transform, "ScrollContent");
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+
+            ScrollRect sr = frame.gameObject.AddComponent<ScrollRect>();
+            sr.content = content;
+            sr.viewport = frame.rectTransform;
+            sr.horizontal = false;
+            sr.movementType = ScrollRect.MovementType.Clamped;
+            sr.scrollSensitivity = 46f;
+            sr.inertia = true;
+
+            Image bg = content.gameObject.AddComponent<Image>();
+            bg.color = new Color(0f, 0f, 0f, 0f);
+            bg.raycastTarget = true;
+            return content;
+        }
+
+        private static float AddSection(RectTransform parent, float y, string title)
+        {
+            Place(UIKit.Label(parent, title, 14, UIKit.Accent, TextAnchor.MiddleLeft, true).rectTransform,
+                new Vector2(0f, 1f), new Vector2(8f, y - 4f), new Vector2(680f, 24f));
+            return y - 32f;
+        }
+
+        private static float AddSliderRow(RectTransform parent, float y, string label, float min, float max, float val, Func<float, string> fmt, Action<float> setter, float rowW = 700f)
+        {
+            Image row = UIKit.Box(parent, "Row_" + label, new Color(1f, 1f, 1f, 0.04f));
+            Place(row.rectTransform, new Vector2(0f, 1f), new Vector2(6f, y), new Vector2(rowW, 44f));
+            Place(UIKit.Label(row.transform, label, 15, UIKit.Text).rectTransform, new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(310f, 28f));
+            Text vt = UIKit.Label(row.transform, fmt(val), 14, UIKit.Good, TextAnchor.MiddleRight, true);
+            Place(vt.rectTransform, new Vector2(1f, 0.5f), new Vector2(-12f, 0f), new Vector2(115f, 26f));
+            Slider s = UIKit.MakeSlider(row.transform, min, max, val, f =>
+            {
+                setter(f);
+                vt.text = fmt(f);
+            }, UIKit.Good);
+            Place((RectTransform)s.transform, new Vector2(1f, 0.5f), new Vector2(-132f, 0f), new Vector2(210f, 24f));
+            return y - 48f;
+        }
+
+        private static float AddSwitchRow(RectTransform parent, float y, string label, bool val, Action<bool> setter, float rowW = 700f)
+        {
+            Image row = UIKit.Box(parent, "Row_" + label, new Color(1f, 1f, 1f, 0.04f));
+            Place(row.rectTransform, new Vector2(0f, 1f), new Vector2(6f, y), new Vector2(rowW, 42f));
+            Place(UIKit.Label(row.transform, label, 15, UIKit.Text).rectTransform, new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(rowW - 90f, 28f));
+            var sw = UIKit.MakeSwitch(row.transform, val, setter, UIKit.Good);
+            Place((RectTransform)sw.transform, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(54f, 26f));
+            return y - 46f;
+        }
+
+        private static float AddSelectRow(RectTransform parent, float y, string label, string[] opts, int idx, Action<int> setter, float rowW = 700f)
+        {
+            Image row = UIKit.Box(parent, "Row_" + label, new Color(1f, 1f, 1f, 0.04f));
+            Place(row.rectTransform, new Vector2(0f, 1f), new Vector2(6f, y), new Vector2(rowW, 44f));
+            Place(UIKit.Label(row.transform, label, 15, UIKit.Text).rectTransform, new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(360f, 28f));
+            var sel = UIKit.MakeSelector(row.transform, opts, Mathf.Clamp(idx, 0, opts.Length - 1), setter);
+            Place((RectTransform)sel.transform.parent, new Vector2(1f, 0.5f), new Vector2(-12f, 0f), new Vector2(280f, 32f));
+            return y - 48f;
+        }
+
+        private static void Place(RectTransform r, Vector2 anchor, Vector2 pos, Vector2 size)
+        {
+            r.anchorMin = anchor;
+            r.anchorMax = anchor;
+            r.pivot = anchor;
+            r.anchoredPosition = pos;
+            r.sizeDelta = size;
+        }
+    }
+}

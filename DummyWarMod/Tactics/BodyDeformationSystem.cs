@@ -1,0 +1,1082 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using CombatSandbox;
+using CombatSandbox.Demo;
+using DummyWarMod.Simulation;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace DummyWarMod.Tactics
+{
+    /// <summary>
+    /// Real-time localized body mesh deformation & cumulative through-and-through perforation ("пробить дыру насквозь"):
+    /// 1. Tracks per-soldier spatial hit clusters via WoundClusterTracker.
+    /// 2. Deforms clothed MeshFilters, armor plates/helmets, and FleshDamage skin at exact impact coordinates.
+    /// 3. On cumulative multi-shot concentration in the same spot (e.g. 3+ rifle hits in chest, 2 sniper rounds,
+    ///    or 1 .50 BMG / 4-gauge blast), subdivides & carves a REAL 3D geometric SEE-THROUGH HOLE through both
+    ///    SkinnedMeshRenderer (UniformSkin) and underlying Surface/Kit MeshFilters, lined with a hollow procedural
+    ///    crimson flesh & broken white rib-bone tunnel — with ZERO changes to physics colliders or ragdoll joints!
+    /// </summary>
+    public sealed class BodyDeformationSystem : MonoBehaviour
+    {
+        public static BodyDeformationSystem Instance { get; private set; }
+
+        private const int MaxDeformedSoldiers = 40;
+
+        private sealed class ClonedMeshRecord
+        {
+            public MeshFilter Filter;
+            public Mesh OriginalMesh;
+            public Mesh ClonedMesh;
+            public Vector3[] BaseVerts;
+            public Vector3[] WorkVerts;
+            public Vector3[] BaseNormals;
+            public int HitCount;
+            public int PerforationCount;
+        }
+
+        private sealed class ClonedSkinnedRecord
+        {
+            public SkinnedMeshRenderer Renderer;
+            public Mesh OriginalMesh;
+            public Mesh ClonedMesh;
+            public int PerforationCount;
+        }
+
+        private sealed class SoldierDeformBucket
+        {
+            public int TargetId;
+            public ArenaTarget Target;
+            public float LastHitTime;
+            public bool HasThroughPerforation;
+            public readonly WoundClusterTracker ClusterTracker = new WoundClusterTracker();
+            public readonly Dictionary<int, ClonedMeshRecord> Meshes = new Dictionary<int, ClonedMeshRecord>(8);
+            public readonly Dictionary<int, ClonedSkinnedRecord> SkinnedMeshes = new Dictionary<int, ClonedSkinnedRecord>(4);
+            public readonly List<GameObject> SpawnedTunnels = new List<GameObject>(4);
+        }
+
+        private readonly Dictionary<int, SoldierDeformBucket> buckets = new Dictionary<int, SoldierDeformBucket>(64);
+        private static readonly HashSet<int> perforatedGameObjectIds = new HashSet<int>();
+        private readonly List<MeshFilter> filterScratch = new List<MeshFilter>(16);
+
+        private static Material matTornFlesh;
+        private static Material matExposedBone;
+        private static Material matCharredRim;
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this) { Destroy(this); return; }
+            Instance = this;
+        }
+
+        private void OnDestroy()
+        {
+            ClearAllClones();
+            if (Instance == this) Instance = null;
+        }
+
+        private static void EnsureGoreMaterials()
+        {
+            if (matTornFlesh != null) return;
+            Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse");
+
+            matTornFlesh = new Material(std)
+            {
+                name = "Mod_TornFleshTunnel",
+                color = new Color(0.28f, 0.025f, 0.028f),
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            if (matTornFlesh.HasProperty("_Glossiness")) matTornFlesh.SetFloat("_Glossiness", 0.68f);
+            if (matTornFlesh.HasProperty("_Metallic")) matTornFlesh.SetFloat("_Metallic", 0.04f);
+
+            matExposedBone = new Material(std)
+            {
+                name = "Mod_BrokenRibBone",
+                color = new Color(0.84f, 0.79f, 0.72f),
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            if (matExposedBone.HasProperty("_Glossiness")) matExposedBone.SetFloat("_Glossiness", 0.32f);
+            if (matExposedBone.HasProperty("_Metallic")) matExposedBone.SetFloat("_Metallic", 0.0f);
+
+            matCharredRim = new Material(std)
+            {
+                name = "Mod_BloodSoakedRim",
+                color = new Color(0.14f, 0.015f, 0.016f),
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            if (matCharredRim.HasProperty("_Glossiness")) matCharredRim.SetFloat("_Glossiness", 0.52f);
+        }
+
+        public static bool HasThroughHoleOnObject(GameObject go)
+        {
+            return go != null && perforatedGameObjectIds.Contains(go.GetInstanceID());
+        }
+
+        public void ClearAllClones()
+        {
+            foreach (var kv in buckets)
+            {
+                ReleaseBucket(kv.Value);
+            }
+            buckets.Clear();
+            perforatedGameObjectIds.Clear();
+        }
+
+        private static void ReleaseBucket(SoldierDeformBucket b)
+        {
+            if (b == null) return;
+            if (b.Target != null)
+            {
+                perforatedGameObjectIds.Remove(b.Target.gameObject.GetInstanceID());
+                if (b.Target.Body != null)
+                    perforatedGameObjectIds.Remove(b.Target.Body.gameObject.GetInstanceID());
+            }
+            foreach (var kv in b.Meshes)
+            {
+                var rec = kv.Value;
+                if (rec.Filter != null && rec.OriginalMesh != null)
+                {
+                    try { rec.Filter.sharedMesh = rec.OriginalMesh; } catch { }
+                }
+                if (rec.ClonedMesh != null) Destroy(rec.ClonedMesh);
+            }
+            b.Meshes.Clear();
+
+            foreach (var kv in b.SkinnedMeshes)
+            {
+                var rec = kv.Value;
+                if (rec.Renderer != null && rec.OriginalMesh != null)
+                {
+                    try { rec.Renderer.sharedMesh = rec.OriginalMesh; } catch { }
+                }
+                if (rec.ClonedMesh != null) Destroy(rec.ClonedMesh);
+            }
+            b.SkinnedMeshes.Clear();
+
+            for (int i = 0; i < b.SpawnedTunnels.Count; i++)
+            {
+                if (b.SpawnedTunnels[i] != null) Destroy(b.SpawnedTunnels[i]);
+            }
+            b.SpawnedTunnels.Clear();
+        }
+
+        private void EnforceMemoryBudget()
+        {
+            if (buckets.Count < MaxDeformedSoldiers) return;
+
+            int oldestId = 0;
+            float oldestTime = float.MaxValue;
+            foreach (var kv in buckets)
+            {
+                var b = kv.Value;
+                if (b.Target == null)
+                {
+                    oldestId = kv.Key;
+                    break;
+                }
+                float score = b.LastHitTime - ((b.Target.Body != null && b.Target.Body.Dead) ? 60f : 0f);
+                if (score < oldestTime)
+                {
+                    oldestTime = score;
+                    oldestId = kv.Key;
+                }
+            }
+            if (oldestId != 0 && buckets.TryGetValue(oldestId, out var old))
+            {
+                ReleaseBucket(old);
+                buckets.Remove(oldestId);
+            }
+        }
+
+        private static int ResolveSideIndex(RagdollBody rag, HitZone zone)
+        {
+            if (rag == null || zone == null) return 0;
+            if ((rag.Thighs != null && rag.Thighs.Length >= 2 && zone == rag.Thighs[0])
+                || (rag.Shins != null && rag.Shins.Length >= 2 && zone == rag.Shins[0])
+                || (rag.UpperArms != null && rag.UpperArms.Length >= 2 && zone == rag.UpperArms[0])
+                || (rag.Forearms != null && rag.Forearms.Length >= 2 && zone == rag.Forearms[0])
+                || (rag.Hands != null && rag.Hands.Length >= 2 && zone == rag.Hands[0]))
+                return 0;
+            if (zone.Region == BodyRegion.Thigh || zone.Region == BodyRegion.Shin
+                || zone.Region == BodyRegion.UpperArm || zone.Region == BodyRegion.Forearm || zone.Region == BodyRegion.Hand)
+                return 1;
+            return 0;
+        }
+
+        /// <summary>
+        /// Applies localized 3D vertex deformation + cumulative through-and-through hole punching!
+        /// </summary>
+        public DeformationSpec DeformAtImpact(
+            ArenaTarget target,
+            HitZone zone,
+            Vector3 worldPoint,
+            Vector3 worldDir,
+            float impactEnergy,
+            bool isBluntArmorDent,
+            bool boneFractured)
+        {
+            if (!ModConfig.EnableBodyDeformation.Value || target == null || zone == null)
+                return default;
+
+            int tid = target.GetInstanceID();
+            if (!buckets.TryGetValue(tid, out SoldierDeformBucket bucket))
+            {
+                EnforceMemoryBudget();
+                bucket = new SoldierDeformBucket { TargetId = tid, Target = target, LastHitTime = Time.time };
+                buckets[tid] = bucket;
+            }
+            bucket.LastHitTime = Time.time;
+
+            AnatomicalRegion region = MapRegion(zone.Region);
+            int sideIndex = ResolveSideIndex(target.Body, zone);
+            Vector3 dir = worldDir.sqrMagnitude > 1e-6f ? worldDir.normalized : Vector3.forward;
+
+            Vector3 localHit = zone.transform.InverseTransformPoint(worldPoint);
+            Vector3 localDir = zone.transform.InverseTransformDirection(dir);
+            if (localDir.sqrMagnitude < 1e-6f) localDir = Vector3.forward;
+            localDir.Normalize();
+
+            ClusterPerforationState cluster = bucket.ClusterTracker.RecordImpact(
+                region,
+                sideIndex,
+                new SimVec3(localHit.x, localHit.y, localHit.z),
+                new SimVec3(localDir.x, localDir.y, localDir.z),
+                impactEnergy,
+                isBluntArmorDent);
+
+            DeformationSpec entrySpec = DeformationModel.ComputeImpactDeformation(
+                region, impactEnergy, isExitWound: false, isBluntArmorDent, boneFractured, in cluster);
+
+            TacticalTelemetry.BodyDeformationsApplied++;
+            if (entrySpec.PunchThroughHole)
+            {
+                TacticalTelemetry.ThroughPerforationsCreated++;
+            }
+
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless)
+            {
+                return entrySpec;
+            }
+
+            // 1. Trigger vanilla FleshDamage crater, bone kink, and tissue/bone shard ejection!
+            FleshDamage fd = target.Body != null ? target.Body.GetComponent<FleshDamage>() : target.GetComponent<FleshDamage>();
+            if (fd != null)
+            {
+                fd.CraterDepth = Mathf.Max(fd.CraterDepth, 1.65f);
+                fd.ImpactPunch = Mathf.Max(fd.ImpactPunch, 1.45f);
+                fd.FragmentAmount = Mathf.Max(fd.FragmentAmount, 1.5f);
+
+                if (entrySpec.ShouldKinkBone)
+                {
+                    Vector3 bendAxis = Vector3.Cross(dir, zone.transform.up);
+                    if (bendAxis.sqrMagnitude < 0.01f) bendAxis = zone.transform.right;
+                    try { fd.Kink(zone, worldPoint, bendAxis.normalized, entrySpec.KinkAngleDeg); } catch { }
+                }
+
+                if (entrySpec.Stage >= PerforationStage.DeepTornCrater && !isBluntArmorDent)
+                {
+                    float sev = entrySpec.PunchThroughHole ? 1.0f : 0.65f;
+                    try
+                    {
+                        fd.Tear(zone, worldPoint, -dir, sev);
+                        if (entrySpec.PunchThroughHole)
+                        {
+                            Vector3 exitGuess = ComputeZoneExitWorld(zone, worldPoint, dir);
+                            fd.Tear(zone, exitGuess, dir, 1.0f);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // 2. Deform visible MeshFilters attached to this HitZone (vests, helmets, clothing, civilian parts)
+            filterScratch.Clear();
+            zone.GetComponentsInChildren(false, filterScratch);
+            float seed = (worldPoint.x * 13.7f + worldPoint.y * 29.3f + worldPoint.z * 7.1f);
+
+            for (int i = 0; i < filterScratch.Count; i++)
+            {
+                MeshFilter mf = filterScratch[i];
+                if (mf == null || mf.sharedMesh == null) continue;
+                string n = mf.name;
+                if (n.Contains("Eye") || n.Contains("Optic") || n.Contains("Laser") || n.StartsWith("ModThroughHole")) continue;
+
+                MeshRenderer mr = mf.GetComponent<MeshRenderer>();
+                if (mr == null) continue;
+
+                // Allow hole-punching on Surface too when PunchThroughHole is active; otherwise let FleshDamage deform Surface
+                if (n.Contains("Surface") && fd != null && !entrySpec.PunchThroughHole) continue;
+
+                if (mr.enabled && (mr.bounds.ClosestPoint(worldPoint) - worldPoint).sqrMagnitude <= 0.11f)
+                {
+                    DeformMeshFilter(bucket, mf, worldPoint, dir, in entrySpec, seed);
+
+                    if (!isBluntArmorDent && (impactEnergy >= 1.30f || entrySpec.PunchThroughHole)
+                        && (region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis || region == AnatomicalRegion.Head || region == AnatomicalRegion.Thigh))
+                    {
+                        DeformationSpec exitSpec = DeformationModel.ComputeImpactDeformation(
+                            region, impactEnergy, isExitWound: true, isBluntArmorDent: false, boneFractured: false, in cluster);
+                        Vector3 exitPt = ComputeZoneExitWorld(zone, worldPoint, dir);
+                        if ((exitPt - worldPoint).sqrMagnitude > 0.004f)
+                        {
+                            DeformMeshFilter(bucket, mf, exitPt, -dir, in exitSpec, seed + 19.3f);
+                        }
+                    }
+                }
+
+                // Punch real geometric hole through MeshFilter if cumulative threshold reached!
+                if (entrySpec.PunchThroughHole)
+                {
+                    PunchHoleInMeshFilter(bucket, mf, zone, worldPoint, dir, entrySpec.ThroughHoleRadiusMeters);
+                }
+            }
+
+            // 3. THROUGH-AND-THROUGH PERFORATION ON UniformSkin SkinnedMeshRenderers + 3D Hollow Flesh & Rib Tunnel!
+            if (entrySpec.PunchThroughHole && target.Body != null)
+            {
+                PunchThroughSoldierBody(bucket, target, zone, worldPoint, dir, entrySpec.ThroughHoleRadiusMeters, region);
+            }
+
+            return entrySpec;
+        }
+
+        private static void ComputeZoneSpanWorld(HitZone zone, Vector3 worldPt, Vector3 worldDir, out Vector3 frontWorld, out Vector3 exitWorld)
+        {
+            frontWorld = worldPt;
+            exitWorld = worldPt + worldDir * 0.22f;
+            if (zone == null) return;
+
+            Transform tf = zone.transform;
+            Vector3 center = Vector3.zero;
+            Vector3 half = new Vector3(0.14f, 0.14f, 0.11f);
+
+            if (zone.Shape is BoxCollider bc)
+            {
+                center = bc.center;
+                half = bc.size * 0.5f;
+            }
+            else if (zone.Shape is CapsuleCollider cc)
+            {
+                center = cc.center;
+                float r = cc.radius;
+                float h = Mathf.Max(r * 2f, cc.height) * 0.5f;
+                half = cc.direction == 0 ? new Vector3(h, r, r)
+                    : (cc.direction == 2 ? new Vector3(r, r, h) : new Vector3(r, h, r));
+            }
+
+            Vector3 lp = tf.InverseTransformPoint(worldPt);
+            Vector3 ld = tf.InverseTransformDirection(worldDir);
+            if (ld.sqrMagnitude < 1e-6f) ld = Vector3.forward;
+            ld.Normalize();
+
+            // Clamp lp slightly inside local box so rays starting on the surface always intersect cleanly
+            Vector3 minB = center - half;
+            Vector3 maxB = center + half;
+            Vector3 pIn = new Vector3(
+                Mathf.Clamp(lp.x, minB.x + 0.002f, maxB.x - 0.002f),
+                Mathf.Clamp(lp.y, minB.y + 0.002f, maxB.y - 0.002f),
+                Mathf.Clamp(lp.z, minB.z + 0.002f, maxB.z - 0.002f));
+
+            float tMin = -10f;
+            float tMax = 10f;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float o = pIn[axis];
+                float d = ld[axis];
+                float mn = minB[axis];
+                float mx = maxB[axis];
+                if (Mathf.Abs(d) < 1e-6f) continue;
+                float t1 = (mn - o) / d;
+                float t2 = (mx - o) / d;
+                if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+                if (t1 > tMin) tMin = t1;
+                if (t2 < tMax) tMax = t2;
+            }
+
+            if (tMax > tMin + 0.02f && tMax < 2f && tMin > -2f)
+            {
+                frontWorld = tf.TransformPoint(pIn + ld * tMin);
+                exitWorld = tf.TransformPoint(pIn + ld * tMax);
+            }
+        }
+
+        private static Vector3 ComputeZoneExitWorld(HitZone zone, Vector3 entryWorld, Vector3 dir)
+        {
+            ComputeZoneSpanWorld(zone, entryWorld, dir, out _, out Vector3 exitWorld);
+            return exitWorld;
+        }
+
+        private void PunchThroughSoldierBody(
+            SoldierDeformBucket bucket,
+            ArenaTarget target,
+            HitZone zone,
+            Vector3 entryWorld,
+            Vector3 dir,
+            float holeRadiusM,
+            AnatomicalRegion region)
+        {
+            EnsureGoreMaterials();
+
+            RagdollBody rag = target.Body;
+            UniformSkin us = target.GetComponent<UniformSkin>() ?? rag.GetComponent<UniformSkin>();
+
+            // Lock UniformSkin near-LOD so SetCoarse(true) never swaps back to an un-perforated far mesh!
+            bucket.HasThroughPerforation = true;
+            perforatedGameObjectIds.Add(target.gameObject.GetInstanceID());
+            perforatedGameObjectIds.Add(rag.gameObject.GetInstanceID());
+
+            if (us != null && us.Skins != null && us.Skins.Length > 0)
+            {
+                // Ensure near LOD is active before cloning/perforating
+                try
+                {
+                    MethodInfo miSetCoarse = AccessTools.Method(typeof(UniformSkin), "SetCoarse");
+                    miSetCoarse?.Invoke(us, new object[] { false });
+                }
+                catch { }
+
+                HitZone[] zones = UniformSkin.Zones(rag);
+                int boneIndex = Array.IndexOf(zones, zone);
+                if (boneIndex >= 0)
+                {
+                    Vector3 boneLocalOrigin = zone.transform.InverseTransformPoint(entryWorld - dir * 0.15f);
+                    Vector3 boneLocalRay = zone.transform.InverseTransformDirection(dir).normalized;
+                    Vector3 zoneScale = zone.transform.lossyScale;
+
+                    for (int s = 0; s < us.Skins.Length; s++)
+                    {
+                        SkinnedMeshRenderer smr = us.Skins[s];
+                        if (smr == null || smr.sharedMesh == null) continue;
+                        PunchHoleInSkinnedMesh(bucket, smr, boneIndex, boneLocalOrigin, boneLocalRay, zoneScale, holeRadiusM);
+                    }
+                }
+            }
+
+            // Spawn / update 3D open-bore hollow flesh & broken rib tunnel inside HitZone!
+            if (bucket.SpawnedTunnels.Count < 4)
+            {
+                ComputeZoneSpanWorld(zone, entryWorld, dir, out Vector3 frontWorld, out Vector3 exitWorld);
+
+                float tunnelLen = Vector3.Distance(frontWorld, exitWorld);
+                if (tunnelLen >= 0.035f && tunnelLen <= 0.55f)
+                {
+                    GameObject tunnelGo = BuildHollowGoreTunnel(zone.transform, frontWorld, exitWorld, holeRadiusM,
+                        addRibShards: region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis);
+                    if (tunnelGo != null)
+                    {
+                        bucket.SpawnedTunnels.Add(tunnelGo);
+                    }
+                }
+            }
+        }
+
+        private void PunchHoleInSkinnedMesh(
+            SoldierDeformBucket bucket,
+            SkinnedMeshRenderer smr,
+            int targetBoneIdx,
+            Vector3 boneLocalRayOrigin,
+            Vector3 boneLocalRayDir,
+            Vector3 boneLossyScale,
+            float holeRadiusM)
+        {
+            int rid = smr.GetInstanceID();
+            if (!bucket.SkinnedMeshes.TryGetValue(rid, out ClonedSkinnedRecord rec))
+            {
+                Mesh src = smr.sharedMesh;
+                if (src == null || !src.isReadable) return;
+                Mesh clone = Instantiate(src);
+                clone.name = src.name + "_Perforated";
+                clone.hideFlags = HideFlags.HideAndDontSave;
+                smr.sharedMesh = clone;
+                rec = new ClonedSkinnedRecord
+                {
+                    Renderer = smr,
+                    OriginalMesh = src,
+                    ClonedMesh = clone
+                };
+                bucket.SkinnedMeshes[rid] = rec;
+            }
+
+            if (rec.PerforationCount >= 5) return;
+
+            Mesh m = rec.ClonedMesh;
+            Matrix4x4[] bindposes = m.bindposes;
+            BoneWeight[] bws = m.boneWeights;
+            if (bindposes == null || targetBoneIdx >= bindposes.Length || bws == null) return;
+
+            List<Vector3> verts = new List<Vector3>(m.vertices);
+            List<Vector3> norms = new List<Vector3>(m.normals);
+            List<BoneWeight> weights = new List<BoneWeight>(bws);
+            List<Vector4> uv0 = new List<Vector4>(); m.GetUVs(0, uv0);
+            List<Vector4> uv2 = new List<Vector4>(); m.GetUVs(2, uv2);
+            List<Vector4> uv3 = new List<Vector4>(); m.GetUVs(3, uv3);
+
+            bool hasNorm = norms.Count == verts.Count;
+            bool hasUv0 = uv0.Count == verts.Count;
+            bool hasUv2 = uv2.Count == verts.Count;
+            bool hasUv3 = uv3.Count == verts.Count;
+
+            Matrix4x4 meshToBone = bindposes[targetBoneIdx];
+            Matrix4x4 boneToMesh = meshToBone.inverse;
+            float sx = Mathf.Max(0.01f, Mathf.Abs(boneLossyScale.x));
+            float sy = Mathf.Max(0.01f, Mathf.Abs(boneLossyScale.y));
+            float sz = Mathf.Max(0.01f, Mathf.Abs(boneLossyScale.z));
+
+            Vector3 MetricBonePos(int vi)
+            {
+                Vector3 bl = meshToBone.MultiplyPoint3x4(verts[vi]);
+                return new Vector3(bl.x * sx, bl.y * sy, bl.z * sz);
+            }
+
+            Vector3 rayOrigM = new Vector3(boneLocalRayOrigin.x * sx, boneLocalRayOrigin.y * sy, boneLocalRayOrigin.z * sz);
+            Vector3 rayDirM = new Vector3(boneLocalRayDir.x * sx, boneLocalRayDir.y * sy, boneLocalRayDir.z * sz).normalized;
+
+            float DistToRayM(Vector3 pM)
+            {
+                Vector3 v = pM - rayOrigM;
+                float t = Vector3.Dot(v, rayDirM);
+                if (t < -0.05f || t > 0.75f) return 999f;
+                return (v - rayDirM * t).magnitude;
+            }
+
+            bool BelongsToBone(int vi)
+            {
+                BoneWeight bw = weights[vi];
+                return (bw.boneIndex0 == targetBoneIdx && bw.weight0 > 0.25f)
+                    || (bw.boneIndex1 == targetBoneIdx && bw.weight1 > 0.25f);
+            }
+
+            var edgeCache = new Dictionary<long, int>(128);
+            int GetMidpoint(int a, int b)
+            {
+                long key = a < b ? (((long)a << 32) | (uint)b) : (((long)b << 32) | (uint)a);
+                if (edgeCache.TryGetValue(key, out int idx)) return idx;
+                idx = verts.Count;
+                verts.Add((verts[a] + verts[b]) * 0.5f);
+                if (hasNorm) norms.Add((norms[a] + norms[b]).normalized);
+                weights.Add(weights[a]); // Preserve crisp skinning weight
+                if (hasUv0) uv0.Add((uv0[a] + uv0[b]) * 0.5f);
+                if (hasUv2) uv2.Add((uv2[a] + uv2[b]) * 0.5f);
+                if (hasUv3) uv3.Add(uv3[a]);
+                edgeCache[key] = idx;
+                return idx;
+            }
+
+            int subCount = m.subMeshCount;
+            var newSubs = new List<int>[subCount];
+            int removedTris = 0;
+            float subdivReach = holeRadiusM * 2.35f;
+
+            // Pass 1: Local 1->4 triangle subdivision ONLY right around the bullet tunnel so low-poly quads carve a clean round hole!
+            for (int sub = 0; sub < subCount; sub++)
+            {
+                int[] tris = m.GetTriangles(sub);
+                var splitTris = new List<int>(tris.Length + 96);
+
+                for (int t = 0; t < tris.Length; t += 3)
+                {
+                    int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
+                    if (!BelongsToBone(i0) && !BelongsToBone(i1) && !BelongsToBone(i2))
+                    {
+                        splitTris.Add(i0); splitTris.Add(i1); splitTris.Add(i2);
+                        continue;
+                    }
+
+                    Vector3 p0 = MetricBonePos(i0);
+                    Vector3 p1 = MetricBonePos(i1);
+                    Vector3 p2 = MetricBonePos(i2);
+                    Vector3 cent = (p0 + p1 + p2) * (1f / 3f);
+                    float edgeMax = Mathf.Max((p1 - p0).magnitude, Mathf.Max((p2 - p1).magnitude, (p0 - p2).magnitude));
+                    float dCent = DistToRayM(cent);
+
+                    if (dCent < subdivReach + edgeMax * 0.5f && edgeMax > holeRadiusM * 0.72f && verts.Count < 45000)
+                    {
+                        int m01 = GetMidpoint(i0, i1);
+                        int m12 = GetMidpoint(i1, i2);
+                        int m20 = GetMidpoint(i2, i0);
+
+                        // Optional 2nd level subdivision for large torso triangles right over the bore!
+                        int[,] sub4 = { { i0, m01, m20 }, { m01, i1, m12 }, { m20, m12, i2 }, { m01, m12, m20 } };
+                        for (int q = 0; q < 4; q++)
+                        {
+                            int a = sub4[q, 0], b = sub4[q, 1], c = sub4[q, 2];
+                            Vector3 qa = MetricBonePos(a), qb = MetricBonePos(b), qc = MetricBonePos(c);
+                            float qEdge = Mathf.Max((qb - qa).magnitude, Mathf.Max((qc - qb).magnitude, (qa - qc).magnitude));
+                            if (DistToRayM((qa + qb + qc) * (1f / 3f)) < holeRadiusM * 1.65f && qEdge > holeRadiusM * 0.62f && verts.Count < 45000)
+                            {
+                                int n01 = GetMidpoint(a, b);
+                                int n12 = GetMidpoint(b, c);
+                                int n20 = GetMidpoint(c, a);
+                                splitTris.Add(a); splitTris.Add(n01); splitTris.Add(n20);
+                                splitTris.Add(n01); splitTris.Add(b); splitTris.Add(n12);
+                                splitTris.Add(n20); splitTris.Add(n12); splitTris.Add(c);
+                                splitTris.Add(n01); splitTris.Add(n12); splitTris.Add(n20);
+                            }
+                            else
+                            {
+                                splitTris.Add(a); splitTris.Add(b); splitTris.Add(c);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        splitTris.Add(i0); splitTris.Add(i1); splitTris.Add(i2);
+                    }
+                }
+
+                // Pass 2: Cull triangles inside the through-hole bore!
+                var kept = new List<int>(splitTris.Count);
+                for (int t = 0; t < splitTris.Count; t += 3)
+                {
+                    int i0 = splitTris[t], i1 = splitTris[t + 1], i2 = splitTris[t + 2];
+                    if (BelongsToBone(i0) || BelongsToBone(i1) || BelongsToBone(i2))
+                    {
+                        Vector3 p0 = MetricBonePos(i0);
+                        Vector3 p1 = MetricBonePos(i1);
+                        Vector3 p2 = MetricBonePos(i2);
+                        Vector3 cent = (p0 + p1 + p2) * (1f / 3f);
+                        float jitter = 0.86f + 0.28f * Mathf.PerlinNoise(cent.x * 42f + 3.1f, cent.y * 42f + cent.z * 31f);
+                        if (DistToRayM(cent) < holeRadiusM * jitter)
+                        {
+                            removedTris++;
+                            continue;
+                        }
+                    }
+                    kept.Add(i0); kept.Add(i1); kept.Add(i2);
+                }
+                newSubs[sub] = kept;
+            }
+
+            if (removedTris <= 0) return;
+
+            // Pinch rim vertices slightly inward toward the bore wall for torn 3D depth
+            for (int vi = 0; vi < verts.Count; vi++)
+            {
+                if (!BelongsToBone(vi)) continue;
+                Vector3 pM = MetricBonePos(vi);
+                Vector3 v = pM - rayOrigM;
+                float t = Vector3.Dot(v, rayDirM);
+                if (t < -0.05f || t > 0.75f) continue;
+                Vector3 radial = v - rayDirM * t;
+                float d = radial.magnitude;
+                if (d > 0.001f && d < holeRadiusM * 1.45f)
+                {
+                    float pull = Mathf.Clamp01(1f - (d - holeRadiusM * 0.7f) / (holeRadiusM * 0.75f));
+                    Vector3 newPM = pM - (radial / d) * (pull * 0.008f);
+                    Vector3 newBL = new Vector3(newPM.x / sx, newPM.y / sy, newPM.z / sz);
+                    verts[vi] = boneToMesh.MultiplyPoint3x4(newBL);
+                }
+            }
+
+            m.SetVertices(verts);
+            if (hasNorm) m.SetNormals(norms);
+            m.boneWeights = weights.ToArray();
+            if (hasUv0) m.SetUVs(0, uv0);
+            if (hasUv2) m.SetUVs(2, uv2);
+            if (hasUv3) m.SetUVs(3, uv3);
+            for (int sub = 0; sub < subCount; sub++)
+            {
+                m.SetTriangles(newSubs[sub], sub, calculateBounds: false);
+            }
+            m.RecalculateBounds();
+            rec.PerforationCount++;
+        }
+
+        private void PunchHoleInMeshFilter(
+            SoldierDeformBucket bucket,
+            MeshFilter mf,
+            HitZone zone,
+            Vector3 entryWorld,
+            Vector3 worldDir,
+            float holeRadiusM)
+        {
+            int fid = mf.GetInstanceID();
+            if (!bucket.Meshes.TryGetValue(fid, out ClonedMeshRecord rec))
+            {
+                Mesh src = mf.sharedMesh;
+                if (src == null || !src.isReadable || src.vertexCount < 8 || src.vertexCount > 12000) return;
+                Mesh clone = Instantiate(src);
+                clone.name = src.name + "_Perforated";
+                clone.hideFlags = HideFlags.HideAndDontSave;
+                mf.sharedMesh = clone;
+                rec = new ClonedMeshRecord
+                {
+                    Filter = mf,
+                    OriginalMesh = src,
+                    ClonedMesh = clone,
+                    BaseVerts = clone.vertices,
+                    WorkVerts = clone.vertices,
+                    BaseNormals = clone.normals
+                };
+                bucket.Meshes[fid] = rec;
+            }
+
+            if (rec.PerforationCount >= 5) return;
+
+            Mesh m = rec.ClonedMesh;
+            Transform tf = mf.transform;
+            Vector3 sc = tf.lossyScale;
+            float sx = Mathf.Max(0.001f, Mathf.Abs(sc.x));
+            float sy = Mathf.Max(0.001f, Mathf.Abs(sc.y));
+            float sz = Mathf.Max(0.001f, Mathf.Abs(sc.z));
+
+            Vector3 localOrig = tf.InverseTransformPoint(entryWorld - worldDir * 0.15f);
+            Vector3 localRay = tf.InverseTransformDirection(worldDir);
+            Vector3 rayOrigM = new Vector3(localOrig.x * sx, localOrig.y * sy, localOrig.z * sz);
+            Vector3 rayDirM = new Vector3(localRay.x * sx, localRay.y * sy, localRay.z * sz).normalized;
+
+            List<Vector3> verts = new List<Vector3>(m.vertices);
+            List<Vector3> norms = new List<Vector3>(m.normals);
+            List<Vector4> uvs = new List<Vector4>(); m.GetUVs(0, uvs);
+            bool hasNorm = norms.Count == verts.Count;
+            bool hasUv = uvs.Count == verts.Count;
+
+            Vector3 MetricPos(int vi) => new Vector3(verts[vi].x * sx, verts[vi].y * sy, verts[vi].z * sz);
+            float DistRay(Vector3 pM)
+            {
+                Vector3 v = pM - rayOrigM;
+                float t = Vector3.Dot(v, rayDirM);
+                if (t < -0.05f || t > 0.75f) return 999f;
+                return (v - rayDirM * t).magnitude;
+            }
+
+            var edgeCache = new Dictionary<long, int>(64);
+            int Mid(int a, int b)
+            {
+                long k = a < b ? (((long)a << 32) | (uint)b) : (((long)b << 32) | (uint)a);
+                if (edgeCache.TryGetValue(k, out int idx)) return idx;
+                idx = verts.Count;
+                verts.Add((verts[a] + verts[b]) * 0.5f);
+                if (hasNorm) norms.Add((norms[a] + norms[b]).normalized);
+                if (hasUv) uvs.Add((uvs[a] + uvs[b]) * 0.5f);
+                edgeCache[k] = idx;
+                return idx;
+            }
+
+            int subCount = m.subMeshCount;
+            var newSubs = new List<int>[subCount];
+            int removed = 0;
+
+            for (int sub = 0; sub < subCount; sub++)
+            {
+                int[] tris = m.GetTriangles(sub);
+                var split = new List<int>(tris.Length + 64);
+                for (int t = 0; t < tris.Length; t += 3)
+                {
+                    int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
+                    Vector3 p0 = MetricPos(i0), p1 = MetricPos(i1), p2 = MetricPos(i2);
+                    float eMax = Mathf.Max((p1 - p0).magnitude, Mathf.Max((p2 - p1).magnitude, (p0 - p2).magnitude));
+                    if (DistRay((p0 + p1 + p2) * (1f / 3f)) < holeRadiusM * 2.2f + eMax * 0.5f && eMax > holeRadiusM * 0.65f && verts.Count < 24000)
+                    {
+                        int m01 = Mid(i0, i1), m12 = Mid(i1, i2), m20 = Mid(i2, i0);
+                        split.Add(i0); split.Add(m01); split.Add(m20);
+                        split.Add(m01); split.Add(i1); split.Add(m12);
+                        split.Add(m20); split.Add(m12); split.Add(i2);
+                        split.Add(m01); split.Add(m12); split.Add(m20);
+                    }
+                    else
+                    {
+                        split.Add(i0); split.Add(i1); split.Add(i2);
+                    }
+                }
+
+                var kept = new List<int>(split.Count);
+                for (int t = 0; t < split.Count; t += 3)
+                {
+                    int i0 = split[t], i1 = split[t + 1], i2 = split[t + 2];
+                    Vector3 cent = (MetricPos(i0) + MetricPos(i1) + MetricPos(i2)) * (1f / 3f);
+                    if (DistRay(cent) < holeRadiusM * 0.96f)
+                    {
+                        removed++;
+                        continue;
+                    }
+                    kept.Add(i0); kept.Add(i1); kept.Add(i2);
+                }
+                newSubs[sub] = kept;
+            }
+
+            if (removed <= 0) return;
+
+            m.SetVertices(verts);
+            if (hasNorm) m.SetNormals(norms);
+            if (hasUv) m.SetUVs(0, uvs);
+            for (int sub = 0; sub < subCount; sub++) m.SetTriangles(newSubs[sub], sub, false);
+            m.RecalculateBounds();
+            rec.BaseVerts = verts.ToArray();
+            rec.WorkVerts = verts.ToArray();
+            rec.BaseNormals = hasNorm ? norms.ToArray() : null;
+            rec.PerforationCount++;
+        }
+
+        /// <summary>
+        /// Builds a lightweight hollow, open-ended 3D anatomical flesh tunnel (NO end caps -> 100% see-through!)
+        /// lined with ragged crimson tissue and broken white rib-bone splinters!
+        /// </summary>
+        private static GameObject BuildHollowGoreTunnel(Transform zoneTf, Vector3 frontWorld, Vector3 exitWorld, float radiusM, bool addRibShards)
+        {
+            Vector3 axis = exitWorld - frontWorld;
+            float len = axis.magnitude;
+            if (len < 0.03f) return null;
+
+            GameObject root = new GameObject("ModThroughHoleTunnel");
+            root.transform.SetParent(zoneTf, worldPositionStays: true);
+            root.transform.position = (frontWorld + exitWorld) * 0.5f;
+            root.transform.rotation = Quaternion.LookRotation(axis / len, zoneTf.up);
+
+            const int segs = 14;
+            const int rings = 4;
+            var verts = new List<Vector3>((segs + 1) * rings * 2);
+            var norms = new List<Vector3>((segs + 1) * rings * 2);
+            var tris = new List<int>(segs * (rings - 1) * 12);
+
+            float seed = frontWorld.x * 19f + frontWorld.y * 37f;
+            for (int r = 0; r < rings; r++)
+            {
+                float v = (float)r / (rings - 1);
+                float z = Mathf.Lerp(-len * 0.50f, len * 0.50f, v);
+                // Slightly flared ragged entry/exit lips, narrower middle cavity, strictly open center bore!
+                float flare = 1.0f + 0.16f * Mathf.Pow(Mathf.Abs(v - 0.5f) * 2f, 2f);
+
+                for (int s = 0; s <= segs; s++)
+                {
+                    float ang = (s % segs) / (float)segs * 6.2831853f;
+                    float jag = 0.84f + 0.30f * Mathf.PerlinNoise(Mathf.Cos(ang) * 2.1f + seed, v * 3.4f + Mathf.Sin(ang) * 2.1f);
+                    float rad = radiusM * flare * jag;
+                    float cx = Mathf.Cos(ang);
+                    float sy = Mathf.Sin(ang);
+                    verts.Add(new Vector3(cx * rad, sy * rad, z));
+                    // Inward-pointing normal so the interior wall of the open tunnel catches light realistically!
+                    norms.Add(new Vector3(-cx, -sy, 0f));
+                }
+            }
+
+            int stride = segs + 1;
+            for (int r = 0; r < rings - 1; r++)
+            {
+                for (int s = 0; s < segs; s++)
+                {
+                    int a = r * stride + s;
+                    int b = a + 1;
+                    int c = a + stride;
+                    int d = c + 1;
+                    // Double-sided winding so inner wall & ragged lip rim are visible from any viewing angle!
+                    tris.Add(a); tris.Add(b); tris.Add(c);
+                    tris.Add(b); tris.Add(d); tris.Add(c);
+                    tris.Add(a); tris.Add(c); tris.Add(b);
+                    tris.Add(b); tris.Add(c); tris.Add(d);
+                }
+            }
+
+            Mesh tunnelMesh = new Mesh { name = "HollowGoreTunnel", hideFlags = HideFlags.HideAndDontSave };
+            tunnelMesh.SetVertices(verts);
+            tunnelMesh.SetNormals(norms);
+            tunnelMesh.SetTriangles(tris, 0);
+            tunnelMesh.RecalculateBounds();
+
+            MeshFilter mf = root.AddComponent<MeshFilter>();
+            mf.sharedMesh = tunnelMesh;
+            MeshRenderer mr = root.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = matTornFlesh;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+
+            // Add 4 small broken white rib-bone tips protruding slightly from the left/right walls of a chest/pelvis hole
+            // (strictly hugging the outer perimeter > 72% radius so the central see-through bore remains wide open!)
+            if (addRibShards)
+            {
+                Mesh shardMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+                float[] ribAngles = { 0.25f, 2.85f, -0.35f, -2.75f };
+                for (int k = 0; k < ribAngles.Length; k++)
+                {
+                    float ang = ribAngles[k];
+                    GameObject rib = new GameObject("ModThroughHoleRib_" + k);
+                    rib.transform.SetParent(root.transform, false);
+                    float rz = (k < 2 ? -0.18f : 0.16f) * len;
+                    rib.transform.localPosition = new Vector3(Mathf.Cos(ang) * (radiusM * 0.92f), Mathf.Sin(ang) * (radiusM * 0.88f), rz);
+                    rib.transform.localRotation = Quaternion.Euler(k * 17f, 0f, ang * 57.29578f);
+                    rib.transform.localScale = new Vector3(radiusM * 0.36f, 0.0065f, 0.011f);
+                    rib.AddComponent<MeshFilter>().sharedMesh = shardMesh;
+                    MeshRenderer rmr = rib.AddComponent<MeshRenderer>();
+                    rmr.sharedMaterial = matExposedBone;
+                    rmr.shadowCastingMode = ShadowCastingMode.Off;
+                }
+            }
+
+            return root;
+        }
+
+        private bool DeformMeshFilter(SoldierDeformBucket bucket, MeshFilter mf, Vector3 worldPoint, Vector3 worldInwardDir, in DeformationSpec spec, float seed)
+        {
+            int fid = mf.GetInstanceID();
+            if (!bucket.Meshes.TryGetValue(fid, out ClonedMeshRecord rec))
+            {
+                Mesh src = mf.sharedMesh;
+                if (src == null || !src.isReadable) return false;
+                int vCount = src.vertexCount;
+                if (vCount < 8 || vCount > 12000) return false;
+
+                Mesh clone = Instantiate(src);
+                clone.name = src.name + "_Deformed";
+                clone.hideFlags = HideFlags.HideAndDontSave;
+                mf.sharedMesh = clone;
+
+                Vector3[] baseVerts = clone.vertices;
+                Vector3[] workVerts = new Vector3[baseVerts.Length];
+                Array.Copy(baseVerts, workVerts, baseVerts.Length);
+
+                rec = new ClonedMeshRecord
+                {
+                    Filter = mf,
+                    OriginalMesh = src,
+                    ClonedMesh = clone,
+                    BaseVerts = baseVerts,
+                    WorkVerts = workVerts,
+                    BaseNormals = clone.normals
+                };
+                bucket.Meshes[fid] = rec;
+            }
+
+            if (rec.HitCount >= 22) return false;
+
+            Transform tf = mf.transform;
+            Vector3 scale = tf.lossyScale;
+            float sx = Mathf.Max(0.001f, Mathf.Abs(scale.x));
+            float sy = Mathf.Max(0.001f, Mathf.Abs(scale.y));
+            float sz = Mathf.Max(0.001f, Mathf.Abs(scale.z));
+
+            Vector3 localCenter = tf.InverseTransformPoint(worldPoint);
+            Vector3 localInward = tf.InverseTransformDirection(worldInwardDir);
+            if (localInward.sqrMagnitude < 1e-6f) localInward = Vector3.forward;
+            localInward.Normalize();
+
+            float outerMetric = spec.CraterRadiusMeters * 1.75f * 1.2f;
+            float outerSqr = outerMetric * outerMetric;
+            int moved = 0;
+
+            Vector3[] baseV = rec.BaseVerts;
+            Vector3[] workV = rec.WorkVerts;
+            Vector3[] baseN = rec.BaseNormals;
+
+            for (int i = 0; i < workV.Length; i++)
+            {
+                Vector3 dv = workV[i] - localCenter;
+                float mx = dv.x * sx;
+                float my = dv.y * sy;
+                float mz = dv.z * sz;
+                float distSqr = mx * mx + my * my + mz * mz;
+                if (distSqr >= outerSqr) continue;
+
+                float dist = Mathf.Sqrt(distSqr);
+                float jitter = Mathf.PerlinNoise(mx * 35f + seed, my * 35f - mz * 25f + seed * 0.7f);
+                float dispMeters = DeformationModel.EvaluateRadialProfile(dist, in spec, jitter);
+                if (Mathf.Abs(dispMeters) < 0.0002f) continue;
+
+                Vector3 pushDir = localInward;
+                if (baseN != null && i < baseN.Length && baseN[i].sqrMagnitude > 0.01f)
+                {
+                    pushDir = (localInward * 0.65f - baseN[i] * 0.35f).normalized;
+                }
+
+                Vector3 deltaLocal = new Vector3(
+                    pushDir.x * dispMeters / sx,
+                    pushDir.y * dispMeters / sy,
+                    pushDir.z * dispMeters / sz);
+
+                Vector3 candidate = workV[i] + deltaLocal;
+                Vector3 totalDv = candidate - baseV[i];
+                float totalMetric = Mathf.Sqrt(totalDv.x * totalDv.x * sx * sx + totalDv.y * totalDv.y * sy * sy + totalDv.z * totalDv.z * sz * sz);
+                float maxCap = spec.CraterDepthMeters * 1.85f;
+                if (totalMetric > maxCap && totalMetric > 1e-5f)
+                {
+                    candidate = baseV[i] + totalDv * (maxCap / totalMetric);
+                }
+                workV[i] = candidate;
+                moved++;
+            }
+
+            if (moved > 0)
+            {
+                rec.HitCount++;
+                rec.ClonedMesh.vertices = workV;
+                rec.ClonedMesh.RecalculateNormals();
+                rec.ClonedMesh.RecalculateBounds();
+                return true;
+            }
+            return false;
+        }
+
+        public static AnatomicalRegion MapRegion(BodyRegion r)
+        {
+            switch (r)
+            {
+                case BodyRegion.Head: return AnatomicalRegion.Head;
+                case BodyRegion.Chest: return AnatomicalRegion.Chest;
+                case BodyRegion.Pelvis: return AnatomicalRegion.Pelvis;
+                case BodyRegion.Thigh: return AnatomicalRegion.Thigh;
+                case BodyRegion.Shin: return AnatomicalRegion.Shin;
+                case BodyRegion.UpperArm: return AnatomicalRegion.UpperArm;
+                case BodyRegion.Forearm: return AnatomicalRegion.Forearm;
+                case BodyRegion.Hand: return AnatomicalRegion.Hand;
+                case BodyRegion.Foot: return AnatomicalRegion.Foot;
+                default: return AnatomicalRegion.Chest;
+            }
+        }
+
+        // =========================================================================
+        //  HARMONY ENHANCEMENTS TO VANILLA FleshDamage & UniformSkin LOD GUARD
+        // =========================================================================
+        private static readonly Type tWound = AccessTools.Inner(typeof(FleshDamage), "Wound");
+        private static readonly FieldInfo fiWoundRadius = tWound != null ? AccessTools.Field(tWound, "Radius") : null;
+        private static readonly FieldInfo fiWoundExit = tWound != null ? AccessTools.Field(tWound, "Exit") : null;
+
+        [HarmonyPatch(typeof(UniformSkin), "SetCoarse")]
+        private static class Patch_UniformSkin_SetCoarse
+        {
+            private static bool Prefix(UniformSkin __instance, bool on)
+            {
+                // Prevent UniformSkin from swapping to an un-perforated far mesh on soldiers with through-holes!
+                if (on && __instance != null && HasThroughHoleOnObject(__instance.gameObject))
+                {
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(FleshDamage), nameof(FleshDamage.RegisterHit))]
+        private static class Patch_FleshDamage_RegisterHit
+        {
+            private static void Prefix(FleshDamage __instance, ref float energy, bool exit)
+            {
+                if (!ModConfig.EnableBodyDeformation.Value || __instance == null) return;
+                __instance.CraterDepth = Mathf.Max(__instance.CraterDepth, 1.65f);
+                __instance.ImpactPunch = Mathf.Max(__instance.ImpactPunch, 1.45f);
+                if (exit && energy >= 1.1f)
+                {
+                    energy = Mathf.Max(energy, 14.0f);
+                }
+                else if (energy >= 1.8f)
+                {
+                    energy = Mathf.Max(energy, 12.6f);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(FleshDamage), "Crater")]
+        private static class Patch_FleshDamage_Crater
+        {
+            private static bool Prefix(object w)
+            {
+                if (!ModConfig.EnableBodyDeformation.Value || w == null || fiWoundRadius == null) return true;
+                float r = (float)fiWoundRadius.GetValue(w);
+                if (r < 0.015f)
+                {
+                    bool isExit = fiWoundExit != null && (bool)fiWoundExit.GetValue(w);
+                    fiWoundRadius.SetValue(w, isExit ? 0.024f : 0.0165f);
+                }
+                return true;
+            }
+        }
+    }
+}

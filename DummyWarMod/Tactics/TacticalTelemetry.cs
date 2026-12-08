@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+
+namespace DummyWarMod.Tactics
+{
+    /// <summary>
+    /// Thread-safe lightweight telemetry counters shared by TacticalCombatManager,
+    /// TacticalPatches, OptimizationManager, and AI_TEST_LAB.
+    /// </summary>
+    public static class TacticalTelemetry
+    {
+        public static int SuppressionPinEvents;
+        public static int MoralePanicEvents;
+        public static int SurrenderEvents;
+        public static int EscortEvents;
+        public static int WoundedTreatedCount;
+        public static int RescueDragCount;
+        public static int PenetrationHits;
+        public static int RicochetHits;
+        public static int CaptureFlips;
+        public static int PowExecutionsWitnessed;
+        public static int NeckWoundEvents;
+        public static int FemoralWoundEvents;
+        public static int WoundAnimEvents;
+        public static int HitReactionEvents;
+        public static int OpenFieldBandagesBlocked;
+        public static int FakeSurrendersPlanned;
+        public static int FakeSurrenderAmbushes;
+        public static int WeaponsDropped;
+        public static int WeaponsPickedUp;
+        public static int CiviliansSpawned;
+        public static int CivilianEvacEvents;
+        public static int MapSmokeCulled;
+        public static int MapObjectsCulled;
+        public static int UprightCorpsesNudged;
+        public static int EarlyGrenadesBlocked;
+        public static int GrenadesApproved;
+        public static int CommanderRallies;
+        public static int OrganHitsRecorded;
+        public static int SpinalParalysisEvents;
+        public static int BodyDeformationsApplied;
+        public static int ThroughPerforationsCreated;
+        public static int BoneFracturesRecorded;
+        public static int KneeShatterCollapses;
+        public static int DefensiveHandShieldEvents;
+        public static int SquadIntelCalloutsShared;
+        public static int SquadIntelForgottenEvents;
+        public static int VoiceLinesPlayed;
+        public static int VoiceLinesThrottled;
+
+        public static int TotalStuckEvents;
+        public static int RecoveredStuckCount;
+        public static readonly HashSet<int> UniqueStuckNpcIds = new HashSet<int>();
+
+        public static int OrdersIssued;
+        public static int OrdersCompleted;
+
+        public static int PathCount;
+        public static double TotalPathMs;
+        public static double MaxPathMs;
+
+        public static event Action<int, string> OnNpcStuckProblem;
+
+        public static void Reset()
+        {
+            SuppressionPinEvents = 0;
+            MoralePanicEvents = 0;
+            SurrenderEvents = 0;
+            EscortEvents = 0;
+            WoundedTreatedCount = 0;
+            RescueDragCount = 0;
+            PenetrationHits = 0;
+            RicochetHits = 0;
+            CaptureFlips = 0;
+            PowExecutionsWitnessed = 0;
+            NeckWoundEvents = 0;
+            FemoralWoundEvents = 0;
+            WoundAnimEvents = 0;
+            HitReactionEvents = 0;
+            OpenFieldBandagesBlocked = 0;
+            FakeSurrendersPlanned = 0;
+            FakeSurrenderAmbushes = 0;
+            WeaponsDropped = 0;
+            WeaponsPickedUp = 0;
+            CiviliansSpawned = 0;
+            CivilianEvacEvents = 0;
+            MapSmokeCulled = 0;
+            MapObjectsCulled = 0;
+            UprightCorpsesNudged = 0;
+            EarlyGrenadesBlocked = 0;
+            GrenadesApproved = 0;
+            CommanderRallies = 0;
+            OrganHitsRecorded = 0;
+            SpinalParalysisEvents = 0;
+            BodyDeformationsApplied = 0;
+            ThroughPerforationsCreated = 0;
+            BoneFracturesRecorded = 0;
+            KneeShatterCollapses = 0;
+            DefensiveHandShieldEvents = 0;
+            SquadIntelCalloutsShared = 0;
+            SquadIntelForgottenEvents = 0;
+            VoiceLinesPlayed = 0;
+            VoiceLinesThrottled = 0;
+
+            TotalStuckEvents = 0;
+            RecoveredStuckCount = 0;
+            UniqueStuckNpcIds.Clear();
+
+            OrdersIssued = 0;
+            OrdersCompleted = 0;
+
+            PathCount = 0;
+            TotalPathMs = 0.0;
+            MaxPathMs = 0.0;
+        }
+
+        public static void RecordPath(double ms)
+        {
+            PathCount++;
+            TotalPathMs += ms;
+            if (ms > MaxPathMs) MaxPathMs = ms;
+        }
+
+        public static void RecordStuck(int npcId, string detail)
+        {
+            TotalStuckEvents++;
+            UniqueStuckNpcIds.Add(npcId);
+            OnNpcStuckProblem?.Invoke(npcId, detail);
+        }
+
+        public static double AvgPathMs => PathCount > 0 ? TotalPathMs / PathCount : 0.0;
+    }
+}

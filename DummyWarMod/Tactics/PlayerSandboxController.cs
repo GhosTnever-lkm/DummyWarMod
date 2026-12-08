@@ -1,0 +1,461 @@
+using System;
+using System.Reflection;
+using CombatSandbox;
+using CombatSandbox.Demo;
+using DummyWarMod.Civilians;
+using DummyWarMod.Simulation;
+using DummyWarMod.Weapons;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.AI;
+
+namespace DummyWarMod.Tactics
+{
+    /// <summary>
+    /// Player Sandbox & Cheat/Arsenal Controller accessed from the 'Л' (KeyCode.K) Menu:
+    /// - God Mode (invincibility for the player-controlled soldier)
+    /// - Infinite Ammo (auto-refills magazine & reserve)
+    /// - Full Heal (resets Physiology, WoundBleeding, trauma, broken bones, pain, suppression, neck wounds)
+    /// - Give ANY of the 16 weapons in WeaponCatalog, grenades (MK2/F-1/RGD-5/RGO), and full medical supplies
+    /// - Quick test spawning (ally, enemy, surrendered prisoner, or vengeful witness enemy) right in front of the player!
+    /// </summary>
+    public sealed class PlayerSandboxController : MonoBehaviour
+    {
+        public static PlayerSandboxController Instance { get; private set; }
+
+        public static bool GodModeEnabled;
+        public static bool InfiniteAmmoEnabled;
+        public static string SelectedGrenadeId = "f1";
+
+        private static readonly FieldInfo fiTrauma = AccessTools.Field(typeof(ArenaTarget), "trauma");
+        private static readonly FieldInfo fiBleeding = AccessTools.Field(typeof(ArenaTarget), "bleeding");
+        private static readonly FieldInfo fiHeartFailsAt = AccessTools.Field(typeof(ArenaTarget), "heartFailsAt");
+        private static readonly MethodInfo miUpdateHealth = AccessTools.Method(typeof(ArenaTarget), "UpdateHealth");
+        private static readonly MethodInfo miPossess = AccessTools.Method(typeof(BattleDirector), "Possess");
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this) { Destroy(this); return; }
+            Instance = this;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        private void Update()
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null)
+                return;
+
+            CombatBrain player = dir.Possessed;
+            ArenaTarget body = player.Body;
+            if (body == null) return;
+
+            if (GodModeEnabled)
+            {
+                KeepPlayerInvincible(player, body);
+            }
+
+            if (InfiniteAmmoEnabled && body.Rifle != null && body.Rifle.Def != null)
+            {
+                CarriedRifle r = body.Rifle;
+                if (r.Rounds >= 0 && r.Rounds < Math.Max(1, r.Def.Magazine / 2))
+                {
+                    r.Rounds = r.Def.Magazine;
+                }
+                if (r.Spare != null)
+                {
+                    for (int i = 0; i < r.Spare.Count; i++)
+                    {
+                        if (r.Spare[i] < r.Def.Magazine) r.Spare[i] = r.Def.Magazine;
+                    }
+                }
+                if (player.Grenades < 2) player.Grenades = 5;
+            }
+        }
+
+        public static bool IsProtectedPlayer(ArenaTarget target)
+        {
+            if (!GodModeEnabled || target == null) return false;
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed && dir.Possessed != null && dir.Possessed.Body == target)
+                return true;
+            return target.Brain != null && target.Brain.PlayerControlled;
+        }
+
+        public static bool IsProtectedPlayer(Physiology vitals)
+        {
+            if (!GodModeEnabled || vitals == null) return false;
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed && dir.Possessed != null && dir.Possessed.Body != null)
+            {
+                return dir.Possessed.Body.Vitals == vitals;
+            }
+            return false;
+        }
+
+        private static void KeepPlayerInvincible(CombatBrain player, ArenaTarget body)
+        {
+            if (body.Vitals != null && (body.Vitals.BloodLost > 0f || body.Vitals.Dying || body.Vitals.Stun > 0f || body.Vitals.InShock || body.Vitals.Injuries != Organ.None))
+            {
+                body.Vitals.Reset();
+            }
+            if (fiTrauma != null)
+            {
+                float tr = (float)fiTrauma.GetValue(body);
+                if (tr > 0f) fiTrauma.SetValue(body, 0f);
+            }
+            if (fiHeartFailsAt != null)
+            {
+                float hf = (float)fiHeartFailsAt.GetValue(body);
+                if (hf >= 0f) fiHeartFailsAt.SetValue(body, -1f);
+            }
+            if (body.Health < 100f)
+            {
+                body.Health = 100f;
+            }
+            if (body.Response != null && body.Response.Pain > 0.01f)
+            {
+                body.Response.Reset();
+            }
+            if (fiBleeding != null)
+            {
+                WoundBleeding wb = fiBleeding.GetValue(body) as WoundBleeding;
+                if (wb != null && wb.WoundCount > 0) wb.ResetWounds();
+            }
+            SoldierTacticalState pst = TacticalCombatManager.Instance?.GetState(player);
+            if (pst != null)
+            {
+                pst.NeckWound.Reset();
+                pst.WoundAnim.Reset();
+                pst.Anatomy.Reset();
+            }
+        }
+
+        public static bool FullHealPlayer()
+        {
+            CombatBrain player = GetPlayer();
+            if (player == null || player.Body == null) return false;
+            ArenaTarget body = player.Body;
+
+            try
+            {
+                if (body.Body != null && body.Body.Dead)
+                {
+                    body.Body.Revive();
+                }
+                body.Vitals?.Reset();
+                body.Response?.Reset();
+                if (fiTrauma != null) fiTrauma.SetValue(body, 0f);
+                if (fiHeartFailsAt != null) fiHeartFailsAt.SetValue(body, -1f);
+                if (fiBleeding != null)
+                {
+                    WoundBleeding wb = fiBleeding.GetValue(body) as WoundBleeding;
+                    wb?.ResetWounds();
+                }
+                if (body.Body != null && body.Body.Parts != null)
+                {
+                    for (int i = 0; i < body.Body.Parts.Count; i++)
+                    {
+                        HitZone hz = body.Body.Parts[i];
+                        if (hz != null)
+                        {
+                            hz.Strength = 1f;
+                        }
+                    }
+                }
+                body.Health = 100f;
+                body.Inject(1f);
+                body.Rally();
+                miUpdateHealth?.Invoke(body, null);
+
+                SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(player);
+                if (st != null)
+                {
+                    st.Medical.Reset();
+                    st.NeckWound.Reset();
+                    st.WoundAnim.Reset();
+                    st.Anatomy.Reset();
+                    st.PlateDamage[0] = st.PlateDamage[1] = 0;
+                    st.Suppression.Reset();
+                    st.Morale.Reset(100f);
+                }
+                TacticalCombatManager.SetVanillaSuppression(player, 0f);
+                BattleDirector.Instance?.Notice?.Invoke("Полное лечение выполнено (100% кровь, раны и боль сняты)!");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"[Sandbox] FullHeal failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        public static bool GiveWeaponToPlayer(string weaponId)
+        {
+            CombatBrain player = GetPlayer();
+            if (player == null || player.Body == null) return false;
+            WeaponDef def = WeaponCatalog.Get(weaponId);
+            if (def == null) return false;
+
+            try
+            {
+                if (def.Class == WeaponClass.Launcher || def.Lobbed)
+                {
+                    player.EquipLauncher(6, def.Id);
+                    player.SwitchWeapon(2);
+                }
+                else if (def.Pistol)
+                {
+                    string curPrim = (player.Primary != null && player.Primary.Def != null) ? player.Primary.Def.Id : "ak74";
+                    player.Equip(curPrim, def.Id, Mathf.Max(player.Grenades, 2), SelectedGrenadeId);
+                    player.SwitchWeapon(1);
+                }
+                else
+                {
+                    // Equip as primary and immediately hold it in hands
+                    if (player.Primary == null && player.Body.Rifle != null)
+                    {
+                        player.Primary = player.Body.Rifle;
+                    }
+                    if (player.Body.Rifle != player.Primary && player.Primary != null)
+                    {
+                        if (player.Body.Rifle != null && player.Body.Rifle.Held) player.Body.Rifle.Stow();
+                        if (player.Primary.Stowed) player.Primary.Unstow();
+                        player.Body.Rifle = player.Primary;
+                    }
+                    if (player.Primary != null)
+                    {
+                        if (!player.Primary.Held) player.Primary.Unstow();
+                        player.Primary.SetWeapon(def);
+                        player.Primary.Rounds = def.Magazine;
+                        SoldierLook look = player.GetComponent<SoldierLook>();
+                        if (look != null) look.FitMagazines(player.Primary);
+                        WeaponModSystem.Instance?.OnWeaponSwapped(player.Primary);
+                    }
+                    else
+                    {
+                        string curPistol = (player.Sidearm != null && player.Sidearm.Def != null) ? player.Sidearm.Def.Id : "g17";
+                        player.Equip(def.Id, curPistol, Mathf.Max(player.Grenades, 2), SelectedGrenadeId);
+                    }
+                }
+                BattleDirector.Instance?.Notice?.Invoke($"Выдано оружие: {def.Name} ({def.Caliber})");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"[Sandbox] GiveWeapon({weaponId}) failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        public static bool GiveGrenadesToPlayer(string grenadeId, int count = 5)
+        {
+            CombatBrain player = GetPlayer();
+            if (player == null) return false;
+            SelectedGrenadeId = grenadeId ?? "f1";
+            GrenadeDef gd = GrenadeCatalog.Get(SelectedGrenadeId) ?? GrenadeCatalog.GetOr("f1");
+            player.GrenadeType = gd;
+            player.Grenades = Mathf.Clamp(count, 1, 9);
+            player.GrenadesIssued = Mathf.Max(player.GrenadesIssued, player.Grenades);
+            BattleDirector.Instance?.Notice?.Invoke($"Выданы гранаты: {gd.Name} ×{player.Grenades}");
+            return true;
+        }
+
+        public static bool RefillAmmoAndMeds()
+        {
+            CombatBrain player = GetPlayer();
+            if (player == null) return false;
+
+            RefillRifle(player.Primary);
+            RefillRifle(player.Sidearm);
+            RefillRifle(player.Shotgun);
+            RefillRifle(player.Launcher);
+            if (player.Body != null) RefillRifle(player.Body.Rifle);
+
+            player.Bandages = Mathf.Max(player.Bandages, 10);
+            player.Tourniquets = Mathf.Max(player.Tourniquets, 5);
+            player.Injectors = Mathf.Max(player.Injectors, 5);
+            player.Grenades = Mathf.Max(player.Grenades, 5);
+
+            BattleDirector.Instance?.Notice?.Invoke("Боекомплект, гранаты (×5) и аптечка (Бинты ×10, Жгуты ×5, Обезбол ×5) пополнены!");
+            return true;
+        }
+
+        private static void RefillRifle(CarriedRifle r)
+        {
+            if (r == null || r.Def == null) return;
+            r.Rounds = r.Def.Magazine;
+            if (r.Spare != null)
+            {
+                int targetMags = Mathf.Max(4, CarriedRifle.MagazinesFor(r.Def));
+                while (r.Spare.Count < targetMags) r.Spare.Add(r.Def.Magazine);
+                for (int i = 0; i < r.Spare.Count; i++) r.Spare[i] = r.Def.Magazine;
+            }
+        }
+
+        public static bool PossessNearestAlly()
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null) return false;
+            Camera cam = dir.View != null ? dir.View : Camera.main;
+            Vector3 refPos = cam != null ? cam.transform.position : Vector3.zero;
+
+            CombatBrain best = null;
+            float bestD = float.MaxValue;
+            foreach (CombatBrain b in CombatBrain.All)
+            {
+                if (b == null || !b.Alive || b.Captive != CombatBrain.Captivity.None) continue;
+                float d = Vector3.Distance(refPos, TacticalCombatManager.SafePos(b));
+                if (b.Team == 0) d *= 0.5f;
+                if (d < bestD) { bestD = d; best = b; }
+            }
+            if (best == null)
+            {
+                best = dir.Spawn(0, FindSpawnPointInFront(4f), CombatBrain.Role.Rifleman);
+            }
+            if (best != null && miPossess != null)
+            {
+                miPossess.Invoke(dir, new object[] { best });
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Spawns a test soldier directly in front of the player/camera for live experimentation:
+        /// mode: 0 = Ally, 1 = Enemy, 2 = Surrendered Prisoner, 3 = Vengeful Enemy (witnessed POW execution -> NEVER surrenders!)
+        /// </summary>
+        public static CombatBrain SpawnTestSoldierInFront(int mode)
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null) return null;
+
+            CombatBrain player = GetPlayer();
+            int playerTeam = player != null ? player.Team : 0;
+            int enemyTeam = 1 - playerTeam;
+            int team = mode == 0 ? playerTeam : enemyTeam;
+
+            float dist = (mode == 2) ? 3.8f : 6.0f;
+            Vector3 spot = FindSpawnPointInFront(dist);
+            CombatBrain spawned = dir.Spawn(team, spot, CombatBrain.Role.Rifleman);
+            if (spawned == null) return null;
+
+            SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(spawned);
+            if (mode == 2)
+            {
+                // Surrendered prisoner ready for Y commands!
+                spawned.Surrender();
+                if (player != null)
+                {
+                    spawned.Captor = player;
+                    spawned.Captive = CombatBrain.Captivity.Held;
+                    spawned.CaptivityDecided = true;
+                    if (st != null)
+                    {
+                        st.PlayerCaptor = player;
+                        st.PowCommand = PrisonerCommand.HoldHere;
+                        st.PowHoldPosition = spot;
+                    }
+                }
+                dir.Notice?.Invoke($"Заспавнен пленный {spawned.name} — наведите прицел и нажмите Y для приказов!");
+            }
+            else if (mode == 3)
+            {
+                if (st != null)
+                {
+                    st.Memory.RecordPowExecutionWitnessed(directSight: true, Time.time);
+                    st.Morale.Reset(40f);
+                }
+                dir.Notice?.Invoke($"Заспавнен ожесточённый враг {spawned.name} (видел казнь пленного — НИКОГДА не сдастся!)");
+            }
+            else if (mode == 4)
+            {
+                // Fake-surrendering deceiver enemy! Keeps concealed sidearm unless player uses [4] Disarm!
+                spawned.Surrender();
+                if (spawned.Primary != null)
+                {
+                    WeaponDropPickupSystem.DropWeaponToWorld(spawned, spawned.Primary, Vector3.right * 0.8f + Vector3.up * 0.35f);
+                }
+                if (player != null)
+                {
+                    spawned.Captor = player;
+                    spawned.Captive = CombatBrain.Captivity.Held;
+                    spawned.CaptivityDecided = true;
+                }
+                if (st != null)
+                {
+                    st.Traits.Archetype = BotArchetype.Deceiver;
+                    st.Traits.Deception = 0.98f;
+                    st.Perfidy = PerfidyState.FakingSurrender;
+                    st.FakeSurrenderStartedAt = Time.time;
+                    st.CompletelyDisarmed = false;
+                    st.PlayerCaptor = player;
+                    st.PowCommand = PrisonerCommand.HoldHere;
+                    st.PowHoldPosition = spot;
+                    TacticalTelemetry.FakeSurrendersPlanned++;
+                }
+                dir.Notice?.Invoke($"Заспавнен ХИТРЫЙ ПЛЕННЫЙ {spawned.name} (прячет пистолет! Отвернитесь — нападёт, или обыщите на Y -> [4]!)");
+            }
+            else if (mode == 0)
+            {
+                dir.Notice?.Invoke($"Заспавнен союзник {spawned.name}");
+            }
+            else
+            {
+                dir.Notice?.Invoke($"Заспавнен противник {spawned.name}");
+            }
+            return spawned;
+        }
+
+        public static void SpawnCivilianInFront(int kindOrFamily)
+        {
+            CivilianManager mgr = CivilianManager.Instance;
+            if (mgr == null) return;
+            Vector3 spot = FindSpawnPointInFront(4.8f);
+            if (kindOrFamily == 4)
+            {
+                mgr.SpawnFamily(spot);
+            }
+            else
+            {
+                CivilianKind k = (CivilianKind)Mathf.Clamp(kindOrFamily, 0, 3);
+                CivilianAgent c = mgr.SpawnCivilian(k, spot);
+                if (c != null)
+                {
+                    BattleDirector.Instance?.Notice?.Invoke(
+                        $"Заспавнен гражданский: {c.Profile.DisplayNameRu} ({CivilianModel.KindNameRu(k)} • {CivilianModel.PersonalityNameRu(c.Profile.Personality)})");
+                }
+            }
+        }
+
+        public static Vector3 FindSpawnPointInFront(float distance)
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            Camera cam = (dir != null && dir.View != null) ? dir.View : Camera.main;
+            Vector3 origin = cam != null ? cam.transform.position : Vector3.zero;
+            Vector3 fwd = cam != null ? cam.transform.forward : Vector3.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+            fwd.Normalize();
+
+            Vector3 probe = origin + fwd * distance;
+            if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 6f, -1))
+                return hit.position;
+            if (Physics.Raycast(probe + Vector3.up * 4f, Vector3.down, out RaycastHit rh, 12f, ~((1 << 8) | (1 << 2)), QueryTriggerInteraction.Ignore))
+                return rh.point;
+            return probe;
+        }
+
+        public static CombatBrain GetPlayer()
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed && dir.Possessed != null)
+                return dir.Possessed;
+            return null;
+        }
+    }
+}

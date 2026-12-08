@@ -1,0 +1,167 @@
+using System;
+using System.Collections.Generic;
+using CombatSandbox.Demo;
+using UnityEngine;
+
+namespace DummyWarMod.Weapons
+{
+    public enum OpticType
+    {
+        Stock = 0,
+        IronTritium = 1,
+        MicroT2_RedDot = 2,
+        EOTech_Holo = 3,
+        OKP7_Green = 4,
+        Trijicon_RMR = 5,
+        ACOG_4x = 6,
+        Vortex_Razor_1_6x = 7,
+        PSO1_4x = 8,
+        Leupold_3_12x = 9,
+        Nightforce_4_16x = 10,
+        FLIR_Thermal_2_8x = 11,
+        NVG_1PN93_1_6x = 12
+    }
+
+    public enum MuzzleType
+    {
+        Stock = 0,
+        Suppressor_SOCOM = 1,
+        Suppressor_Heavy = 2,
+        Compensator_DTK = 3,
+        FlashHider = 4
+    }
+
+    public enum LaserType
+    {
+        None = 0,
+        Red_PEQ15 = 1,
+        Green_Perst4 = 2,
+        IR_Tactical = 3
+    }
+
+    public enum FlashlightType
+    {
+        None = 0,
+        Tactical_SureFire = 1,
+        HighPower_Flood = 2
+    }
+
+    public enum GripType
+    {
+        None = 0,
+        Vertical_Grip = 1,
+        Angled_AFG = 2,
+        Bipod = 3
+    }
+
+    public enum MagAmmoType
+    {
+        Stock = 0,
+        ExtendedMag = 1,
+        Tracers_Red = 2,
+        Tracers_Green = 3,
+        Subsonic_Stealth = 4
+    }
+
+    public enum ThermalPalette
+    {
+        WhiteHot = 0,
+        BlackHot = 1,
+        IronAmber = 2
+    }
+
+    [Serializable]
+    public sealed class WeaponAttachmentConfig
+    {
+        public string WeaponId = "";
+        public int Optic;
+        public int Muzzle;
+        public int Laser;
+        public int Flashlight;
+        public int Grip;
+        public int MagAmmo;
+        public bool LaserOn = true;
+        public bool FlashlightOn = false;
+        public int ThermalPalette = 0;
+
+        public OpticType OpticEnum { get => (OpticType)Optic; set => Optic = (int)value; }
+        public MuzzleType MuzzleEnum { get => (MuzzleType)Muzzle; set => Muzzle = (int)value; }
+        public LaserType LaserEnum { get => (LaserType)Laser; set => Laser = (int)value; }
+        public FlashlightType FlashlightEnum { get => (FlashlightType)Flashlight; set => Flashlight = (int)value; }
+        public GripType GripEnum { get => (GripType)Grip; set => Grip = (int)value; }
+        public MagAmmoType MagAmmoEnum { get => (MagAmmoType)MagAmmo; set => MagAmmo = (int)value; }
+        public ThermalPalette ThermalPaletteEnum { get => (ThermalPalette)ThermalPalette; set => ThermalPalette = (int)value; }
+
+        public bool IsStock()
+        {
+            return Optic == 0 && Muzzle == 0 && Laser == 0 && Flashlight == 0 && Grip == 0 && MagAmmo == 0;
+        }
+
+        public WeaponAttachmentConfig Clone()
+        {
+            return (WeaponAttachmentConfig)MemberwiseClone();
+        }
+    }
+
+    public sealed class OpticSpec
+    {
+        public OpticType Type;
+        public string NameRu;
+        public string NameEn;
+        public string ModelKey;
+        public SightKind SightKind;
+        public Reticle Reticle;
+        public float MinZoom;
+        public float MaxZoom;
+        public float EyeRelief;
+        public float LensRadius;
+        public float SightRiseY;      // Height above rail surface to optic center
+        public float Length;
+        public bool IsThermal;
+        public bool IsNvg;
+        public bool IsReflex;
+        public Color ReticleColor;
+    }
+
+    public static class AttachmentCatalog
+    {
+        public static readonly OpticSpec[] Optics =
+        {
+            new OpticSpec { Type = OpticType.Stock, NameRu = "Штатный (Сток)", NameEn = "Stock Sight", SightKind = SightKind.Iron, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.09f },
+            new OpticSpec { Type = OpticType.IronTritium, NameRu = "Тритиевая мушка", NameEn = "Tritium Glow Irons", ModelKey = "optic_tritium", SightKind = SightKind.Iron, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.09f, SightRiseY = 0.018f, ReticleColor = new Color(0.2f, 1f, 0.35f) },
+            new OpticSpec { Type = OpticType.MicroT2_RedDot, NameRu = "Aimpoint Micro T-2 (1×)", NameEn = "Aimpoint Micro T-2 (1x)", ModelKey = "optic_microt2", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.19f, LensRadius = 0.015f, SightRiseY = 0.036f, Length = 0.068f, IsReflex = true, ReticleColor = new Color(1f, 0.12f, 0.08f) },
+            new OpticSpec { Type = OpticType.EOTech_Holo, NameRu = "EOTech EXPS3 Голограф (1×)", NameEn = "EOTech EXPS3 Holo (1x)", ModelKey = "optic_eotech", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.21f, LensRadius = 0.017f, SightRiseY = 0.039f, Length = 0.092f, IsReflex = true, ReticleColor = new Color(1f, 0.15f, 0.08f) },
+            new OpticSpec { Type = OpticType.OKP7_Green, NameRu = "ОКП-7 Шеврон (1×)", NameEn = "OKP-7 Green Reflex (1x)", ModelKey = "optic_okp7", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.20f, LensRadius = 0.016f, SightRiseY = 0.035f, Length = 0.075f, IsReflex = true, ReticleColor = new Color(0.18f, 1f, 0.3f) },
+            new OpticSpec { Type = OpticType.Trijicon_RMR, NameRu = "Trijicon RMR Мини (1×)", NameEn = "Trijicon RMR Mini (1x)", ModelKey = "optic_rmr", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.28f, LensRadius = 0.012f, SightRiseY = 0.026f, Length = 0.044f, IsReflex = true, ReticleColor = new Color(1f, 0.22f, 0.1f) },
+            new OpticSpec { Type = OpticType.ACOG_4x, NameRu = "Trijicon ACOG TA31 (4×)", NameEn = "Trijicon ACOG 4x", ModelKey = "optic_acog", SightKind = SightKind.Scope, Reticle = Reticle.Razor, MinZoom = 4f, MaxZoom = 4f, EyeRelief = 0.068f, LensRadius = 0.017f, SightRiseY = 0.042f, Length = 0.15f },
+            new OpticSpec { Type = OpticType.Vortex_Razor_1_6x, NameRu = "Vortex Razor LPVO (1–6×)", NameEn = "Vortex Razor LPVO 1-6x", ModelKey = "optic_razor", SightKind = SightKind.Scope, Reticle = Reticle.Razor, MinZoom = 1f, MaxZoom = 6f, EyeRelief = 0.088f, LensRadius = 0.0185f, SightRiseY = 0.044f, Length = 0.24f },
+            new OpticSpec { Type = OpticType.PSO1_4x, NameRu = "ПСО-1 Снайперский (4×)", NameEn = "PSO-1 4x Scope", ModelKey = "optic_pso1", SightKind = SightKind.Scope, Reticle = Reticle.PSO, MinZoom = 4f, MaxZoom = 4f, EyeRelief = 0.070f, LensRadius = 0.0165f, SightRiseY = 0.045f, Length = 0.25f },
+            new OpticSpec { Type = OpticType.Leupold_3_12x, NameRu = "Leupold Mk4 Mil-Dot (3–12×)", NameEn = "Leupold Mk4 3-12x", ModelKey = "optic_leupold", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 3f, MaxZoom = 12f, EyeRelief = 0.090f, LensRadius = 0.0195f, SightRiseY = 0.046f, Length = 0.30f },
+            new OpticSpec { Type = OpticType.Nightforce_4_16x, NameRu = "Nightforce ATACR (4–16×)", NameEn = "Nightforce ATACR 4-16x", ModelKey = "optic_nightforce", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 4f, MaxZoom = 16f, EyeRelief = 0.092f, LensRadius = 0.0205f, SightRiseY = 0.048f, Length = 0.34f },
+            new OpticSpec { Type = OpticType.FLIR_Thermal_2_8x, NameRu = "FLIR ТЕПЛОВИЗОР (2–8×)", NameEn = "FLIR Thermal Scope 2-8x", ModelKey = "optic_thermal", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2f, MaxZoom = 8f, EyeRelief = 0.082f, LensRadius = 0.0195f, SightRiseY = 0.048f, Length = 0.23f, IsThermal = true },
+            new OpticSpec { Type = OpticType.NVG_1PN93_1_6x, NameRu = "1ПН93 НОЧНОЙ ПНВ (2–6×)", NameEn = "1PN93 NVG Scope 2-6x", ModelKey = "optic_nvg", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2f, MaxZoom = 6f, EyeRelief = 0.080f, LensRadius = 0.019f, SightRiseY = 0.046f, Length = 0.22f, IsNvg = true }
+        };
+
+        public static OpticSpec GetOptic(OpticType t)
+        {
+            int idx = (int)t;
+            if (idx >= 0 && idx < Optics.Length) return Optics[idx];
+            return Optics[0];
+        }
+
+        public static readonly string[] MuzzleNamesRu = { "Штатный", "Глушитель SOCOM / ПБС", "Тяжёлый глушитель (Стелс)", "ДТК Компенсатор (-28% отд.)", "Пламегаситель" };
+        public static readonly string[] MuzzleNamesEn = { "Stock", "SOCOM / PBS Suppressor", "Heavy Stealth Suppressor", "DTK Compensator (-28% recoil)", "Flash Hider" };
+
+        public static readonly string[] LaserNamesRu = { "Нет", "PEQ-15 Красный ЛЦУ", "Перст-4 Зелёный ЛЦУ", "ИК-Лазер (для Тепло/ПНВ)" };
+        public static readonly string[] LaserNamesEn = { "None", "PEQ-15 Red Laser", "Perst-4 Green Laser", "IR Laser (Thermal/NVG)" };
+
+        public static readonly string[] FlashlightNamesRu = { "Нет", "SureFire Тактический фонарь", "Мощный прожектор (70м)" };
+        public static readonly string[] FlashlightNamesEn = { "None", "SureFire Tactical Light", "High-Power Floodlight (70m)" };
+
+        public static readonly string[] GripNamesRu = { "Нет", "Вертикальная (-20% отд.)", "Угловая AFG (+скор. приц.)", "Тактические сошки (-40% лёжа)" };
+        public static readonly string[] GripNamesEn = { "None", "Vertical Grip (-20% recoil)", "Angled AFG (+ADS speed)", "Tactical Bipod (-40% prone)" };
+
+        public static readonly string[] MagAmmoNamesRu = { "Штатный", "Увеличенный магазин (+50%)", "Красные трассеры (все)", "Зелёные трассеры (все)", "Дозвуковые (Тихие)" };
+        public static readonly string[] MagAmmoNamesEn = { "Stock", "Extended Mag (+50%)", "Full Red Tracers", "Full Green Tracers", "Subsonic Stealth" };
+    }
+}

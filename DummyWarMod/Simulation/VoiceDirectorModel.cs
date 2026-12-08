@@ -1,0 +1,632 @@
+using System;
+using System.Collections.Generic;
+
+namespace DummyWarMod.Simulation
+{
+    public enum VoiceCategory
+    {
+        ThroatChoke = 0,         // Wet choking/wheezing/gurgling when shot in throat/trachea/carotid
+        LungWheezeCough = 1,     // Raspy wheezing & coughing blood (lung/diaphragm hit)
+        SpinalShock = 2,         // Spinal cord paralysis shock cry
+        PainHit = 3,             // Sharp impact yell/grunt/curse on hit
+        WoundAgonyGroan = 4,     // Strained agony groans (abdomen/kidney/femoral/pelvis)
+        MedicHelpCall = 5,       // Wounded calling allies/medic for help
+        PleadMercy = 6,          // Surrendering / begging not to shoot
+        CommanderNoSurrender = 7,// Commander fierce rally shout
+        CommanderFlankAttack = 8,// Squad flanking / assault push shout
+        SuppressionPinned = 9,   // Pinned under heavy fire
+        GrenadeThrow = 10,       // Throwing grenade shout
+        GrenadeWarning = 11,     // Incoming enemy grenade panic warning
+        WitnessExecutionRage = 12,// Witnessed POW execution / comrade killed rage
+        PerfidyAmbush = 13,      // Fake-surrender ambush shout
+        CivilianPanic = 14,      // Civilian flee / panic scream
+        CivilianPlead = 15,      // Civilian begging mercy
+        BoneShatterScream = 16,  // Shattered knee / femur / pelvis / bone fracture scream!
+        MouthMuffledGroan = 17,  // Shattered jaw / mouth wound -> muffled closed-mouth bloody groan (NO clear words!)
+        DefensiveCowerPlead = 18,// Wounded soldier shielding face with hands when enemy approaches/aims!
+        SquadContactCallout = 19 // Tactical directional enemy spotting callout ("Контакт! Противник в том секторе!")
+    }
+
+    public enum SpeakerGenderAge
+    {
+        AdultMale = 0,
+        AdultFemale = 1,
+        Child = 2,
+        Elderly = 3
+    }
+
+    public struct VoiceAcoustics3D
+    {
+        public float DirectGain;          // 0..1 physically attenuated 3D amplitude
+        public float LowPassCutoffHz;     // Air high-frequency absorption + wall occlusion cutoff
+        public float PropagationDelaySec; // Speed of sound (dist / 343 m/s)
+        public float NearReferenceMeters; // Realistic human vocal near-field (0.85 .. 1.65m, NOT 6m!)
+        public float MaxAudibleMeters;
+    }
+
+    public struct VoiceRequest
+    {
+        public int SpeakerId;
+        public VoiceCategory Category;
+        public SpeakerGenderAge SpeakerKind;
+        public float DistanceToListener;
+        public float NowSec;
+        public bool IsDead;
+        public bool IsUnconscious;
+        public bool ThroatDamaged;       // Trachea / Carotid -> blocks ALL speech/screams; only ThroatChoke!
+        public bool MouthDamaged;        // Jaw / Mouth -> blocks ALL articulate words; transmutes pain/pleas to MouthMuffledGroan!
+        public bool LungDamaged;         // Punctured lung -> blocks loud shouting, halves volume/range, transmutes screams to LungWheezeCough!
+        public bool WindKnockedOut;      // Ribs / Diaphragm -> blocks loud shouting for ~4.8s!
+        public int VariantCount;
+        public int Seed;
+    }
+
+    public struct VoicePlayDecision
+    {
+        public bool Approved;
+        public VoiceCategory EffectiveCategory;
+        public bool CategoryTransmuted;
+        public int VariantIndex;
+        public int Priority;
+        public int PreemptChannelIndex;
+        public float EstimatedDurationSec;
+        public float VolumeMultiplier;   // Reduced for lung/wind/mouth injuries
+        public float RangeMultiplier;
+        public string RejectReason;
+    }
+
+    /// <summary>
+    /// Pure simulation Voice & 3D Acoustic Director:
+    /// - Enforces anatomical vocal-tract rules (Throat -> ThroatChoke, Mouth/Jaw -> MouthMuffledGroan, Lung -> breathless/no shouting)
+    /// - Computes realistic 3D inverse-distance + air-absorption + wall-occlusion attenuation so a soldier at 40m
+    ///   sounds genuinely distant and muffled (~2-3% gain, ~1750 Hz low-pass), NEVER point-blank or behind the listener!
+    /// - Prevents spam & identical clip repetition via per-speaker cooldowns, global cooldowns, and LRU ring buffers.
+    /// </summary>
+    public sealed class VoiceDirectorModel
+    {
+        public const int MaxChannels = 8;
+
+        private struct ActiveChannel
+        {
+            public int SpeakerId;
+            public VoiceCategory Category;
+            public int Priority;
+            public float Distance;
+            public float EndsAt;
+        }
+
+        private sealed class SpeakerMemory
+        {
+            public float NextAllowedAt;
+            public float LastPlayedAt;
+            public VoiceCategory LastCategory;
+            public int LastVariant = -1;
+            public readonly Dictionary<VoiceCategory, float> CategoryCooldowns = new Dictionary<VoiceCategory, float>();
+        }
+
+        private readonly ActiveChannel[] channels = new ActiveChannel[MaxChannels];
+        private readonly Dictionary<int, SpeakerMemory> speakers = new Dictionary<int, SpeakerMemory>(128);
+        private readonly Dictionary<VoiceCategory, float> globalCategoryNextAt = new Dictionary<VoiceCategory, float>();
+        private readonly Dictionary<VoiceCategory, Queue<int>> recentVariants = new Dictionary<VoiceCategory, Queue<int>>();
+
+        public int ApprovedCount { get; private set; }
+        public int ThrottledCount { get; private set; }
+
+        public void Reset()
+        {
+            Array.Clear(channels, 0, channels.Length);
+            speakers.Clear();
+            globalCategoryNextAt.Clear();
+            recentVariants.Clear();
+            ApprovedCount = 0;
+            ThrottledCount = 0;
+        }
+
+        public static int GetPriority(VoiceCategory c)
+        {
+            switch (c)
+            {
+                case VoiceCategory.ThroatChoke: return 98;
+                case VoiceCategory.BoneShatterScream: return 96;
+                case VoiceCategory.GrenadeWarning: return 95;
+                case VoiceCategory.MouthMuffledGroan: return 93;
+                case VoiceCategory.CommanderNoSurrender: return 91;
+                case VoiceCategory.WitnessExecutionRage: return 90;
+                case VoiceCategory.PerfidyAmbush: return 88;
+                case VoiceCategory.SpinalShock: return 87;
+                case VoiceCategory.DefensiveCowerPlead: return 85;
+                case VoiceCategory.PleadMercy: return 84;
+                case VoiceCategory.CivilianPlead: return 82;
+                case VoiceCategory.GrenadeThrow: return 78;
+                case VoiceCategory.MedicHelpCall: return 74;
+                case VoiceCategory.LungWheezeCough: return 72;
+                case VoiceCategory.SquadContactCallout: return 68;
+                case VoiceCategory.CommanderFlankAttack: return 67;
+                case VoiceCategory.PainHit: return 65;
+                case VoiceCategory.CivilianPanic: return 62;
+                case VoiceCategory.WoundAgonyGroan: return 52;
+                case VoiceCategory.SuppressionPinned: return 45;
+                default: return 30;
+            }
+        }
+
+        public static float GetNearReferenceDistance(VoiceCategory c)
+        {
+            switch (c)
+            {
+                case VoiceCategory.ThroatChoke:
+                case VoiceCategory.MouthMuffledGroan:
+                case VoiceCategory.LungWheezeCough:
+                    return 0.90f; // Intimate physiological airway sounds: loud up close (<1.5m), fade rapidly by 18-24m!
+                case VoiceCategory.WoundAgonyGroan:
+                case VoiceCategory.DefensiveCowerPlead:
+                case VoiceCategory.PleadMercy:
+                    return 1.15f;
+                case VoiceCategory.BoneShatterScream:
+                case VoiceCategory.CommanderNoSurrender:
+                case VoiceCategory.GrenadeWarning:
+                case VoiceCategory.WitnessExecutionRage:
+                    return 1.65f; // Full-lung battle shout/scream
+                default:
+                    return 1.35f; // Normal human combat shout
+            }
+        }
+
+        public static float GetMaxDistance(VoiceCategory c)
+        {
+            switch (c)
+            {
+                case VoiceCategory.BoneShatterScream:
+                case VoiceCategory.CommanderNoSurrender:
+                case VoiceCategory.GrenadeWarning:
+                case VoiceCategory.WitnessExecutionRage:
+                    return 58f;
+                case VoiceCategory.CommanderFlankAttack:
+                case VoiceCategory.SquadContactCallout:
+                case VoiceCategory.GrenadeThrow:
+                case VoiceCategory.PerfidyAmbush:
+                case VoiceCategory.MedicHelpCall:
+                case VoiceCategory.CivilianPanic:
+                    return 46f;
+                case VoiceCategory.ThroatChoke:
+                case VoiceCategory.MouthMuffledGroan:
+                case VoiceCategory.LungWheezeCough:
+                    return 22f; // Never audible from 40m away!
+                case VoiceCategory.WoundAgonyGroan:
+                case VoiceCategory.DefensiveCowerPlead:
+                    return 30f;
+                default:
+                    return 38f;
+            }
+        }
+
+        /// <summary>
+        /// Computes physically realistic 3D voice attenuation, air HF absorption, wall occlusion, and speed-of-sound delay.
+        /// Guarantees that a voice at 40m is faint (~2-4% amplitude) and warm/muffled (~1700 Hz), NEVER sounding point-blank!
+        /// </summary>
+        public static VoiceAcoustics3D Compute3dVoiceAcoustics(
+            VoiceCategory category,
+            float distanceMeters,
+            bool wallOccluded,
+            float volumeMult = 1f,
+            float rangeMult = 1f)
+        {
+            float nearR = GetNearReferenceDistance(category);
+            float maxR = SimMath.Max(nearR + 4f, GetMaxDistance(category) * SimMath.Clamp(rangeMult, 0.35f, 1.25f));
+            float d = SimMath.Max(0f, distanceMeters);
+
+            if (d >= maxR)
+            {
+                return new VoiceAcoustics3D
+                {
+                    DirectGain = 0f,
+                    LowPassCutoffHz = 700f,
+                    PropagationDelaySec = d / 343f,
+                    NearReferenceMeters = nearR,
+                    MaxAudibleMeters = maxR
+                };
+            }
+
+            // Inverse-distance spreading (1/r^1.18 over ground) + excess atmospheric attenuation + smooth zero-fade near maxR
+            float effD = SimMath.Max(d, nearR);
+            float spreadAtten = (float)Math.Pow(nearR / effD, 1.18);
+            float airExcess = (float)Math.Pow(10.0, -3.5 * Math.Max(0.0, effD - nearR) / 2000.0);
+            float edgeFade = SimMath.Clamp01((maxR - d) / (maxR * 0.24f));
+            float gain = spreadAtten * airExcess * edgeFade * SimMath.Clamp(volumeMult, 0.1f, 1.2f);
+
+            // High-frequency air absorption + obstacle/wall occlusion
+            float airCutoff = SimMath.Clamp(19000f * (float)Math.Pow(1.0 / (1.0 + d / 7.5), 0.92), 1150f, 19000f);
+            if (wallOccluded && d > 1.8f)
+            {
+                gain *= 0.36f;
+                airCutoff = SimMath.Min(airCutoff, 920f);
+            }
+
+            return new VoiceAcoustics3D
+            {
+                DirectGain = SimMath.Clamp01(gain),
+                LowPassCutoffHz = airCutoff,
+                PropagationDelaySec = SimMath.Clamp(d / 343f, 0f, 0.25f),
+                NearReferenceMeters = nearR,
+                MaxAudibleMeters = maxR
+            };
+        }
+
+        public static float GetGlobalCooldown(VoiceCategory c)
+        {
+            switch (c)
+            {
+                case VoiceCategory.CommanderNoSurrender: return 9.5f;
+                case VoiceCategory.CommanderFlankAttack: return 8.5f;
+                case VoiceCategory.SquadContactCallout: return 4.2f;
+                case VoiceCategory.WitnessExecutionRage: return 7.0f;
+                case VoiceCategory.SuppressionPinned: return 5.5f;
+                case VoiceCategory.MedicHelpCall: return 4.2f;
+                case VoiceCategory.PleadMercy: return 3.6f;
+                case VoiceCategory.DefensiveCowerPlead: return 2.8f;
+                case VoiceCategory.SpinalShock: return 3.8f;
+                case VoiceCategory.BoneShatterScream: return 1.4f;
+                case VoiceCategory.MouthMuffledGroan: return 1.8f;
+                case VoiceCategory.CivilianPanic: return 3.0f;
+                case VoiceCategory.CivilianPlead: return 3.5f;
+                case VoiceCategory.GrenadeThrow: return 2.4f;
+                case VoiceCategory.GrenadeWarning: return 2.4f;
+                case VoiceCategory.WoundAgonyGroan: return 2.8f;
+                case VoiceCategory.LungWheezeCough: return 2.2f;
+                case VoiceCategory.ThroatChoke: return 1.5f;
+                case VoiceCategory.PainHit: return 1.15f;
+                case VoiceCategory.PerfidyAmbush: return 2.5f;
+                default: return 3.0f;
+            }
+        }
+
+        public static float GetSpeakerCooldown(VoiceCategory c)
+        {
+            switch (c)
+            {
+                case VoiceCategory.ThroatChoke: return 3.4f;
+                case VoiceCategory.MouthMuffledGroan: return 3.6f;
+                case VoiceCategory.LungWheezeCough: return 4.2f;
+                case VoiceCategory.BoneShatterScream: return 4.5f;
+                case VoiceCategory.PainHit: return 2.2f;
+                case VoiceCategory.WoundAgonyGroan: return 5.8f;
+                case VoiceCategory.DefensiveCowerPlead: return 5.2f;
+                case VoiceCategory.MedicHelpCall: return 8.5f;
+                case VoiceCategory.SpinalShock: return 8.0f;
+                case VoiceCategory.PleadMercy: return 6.0f;
+                case VoiceCategory.SquadContactCallout: return 8.0f;
+                case VoiceCategory.CommanderNoSurrender: return 14.0f;
+                case VoiceCategory.CommanderFlankAttack: return 12.0f;
+                case VoiceCategory.SuppressionPinned: return 10.0f;
+                case VoiceCategory.GrenadeThrow: return 4.8f;
+                case VoiceCategory.GrenadeWarning: return 4.8f;
+                case VoiceCategory.WitnessExecutionRage: return 14.0f;
+                case VoiceCategory.CivilianPanic: return 6.0f;
+                case VoiceCategory.CivilianPlead: return 6.5f;
+                default: return 5.0f;
+            }
+        }
+
+        public static float GetEstimatedDuration(VoiceCategory c)
+        {
+            switch (c)
+            {
+                case VoiceCategory.PainHit: return 1.1f;
+                case VoiceCategory.BoneShatterScream: return 1.9f;
+                case VoiceCategory.MouthMuffledGroan: return 1.8f;
+                case VoiceCategory.DefensiveCowerPlead: return 1.6f;
+                case VoiceCategory.SquadContactCallout: return 1.7f;
+                case VoiceCategory.GrenadeThrow:
+                case VoiceCategory.GrenadeWarning: return 1.5f;
+                case VoiceCategory.ThroatChoke:
+                case VoiceCategory.LungWheezeCough: return 2.2f;
+                case VoiceCategory.WoundAgonyGroan: return 2.1f;
+                default: return 2.0f;
+            }
+        }
+
+        public static bool IsArticulateSpeechCategory(VoiceCategory c)
+        {
+            return c != VoiceCategory.ThroatChoke
+                && c != VoiceCategory.MouthMuffledGroan
+                && c != VoiceCategory.LungWheezeCough
+                && c != VoiceCategory.WoundAgonyGroan
+                && c != VoiceCategory.BoneShatterScream;
+        }
+
+        public static bool IsLoudShoutOrScreamCategory(VoiceCategory c)
+        {
+            return c == VoiceCategory.CommanderNoSurrender
+                || c == VoiceCategory.CommanderFlankAttack
+                || c == VoiceCategory.SquadContactCallout
+                || c == VoiceCategory.WitnessExecutionRage
+                || c == VoiceCategory.GrenadeThrow
+                || c == VoiceCategory.GrenadeWarning
+                || c == VoiceCategory.BoneShatterScream
+                || c == VoiceCategory.PerfidyAmbush;
+        }
+
+        private static bool IsDistressOrPainCategory(VoiceCategory c)
+        {
+            return c == VoiceCategory.PainHit
+                || c == VoiceCategory.BoneShatterScream
+                || c == VoiceCategory.WoundAgonyGroan
+                || c == VoiceCategory.SpinalShock
+                || c == VoiceCategory.MedicHelpCall
+                || c == VoiceCategory.PleadMercy
+                || c == VoiceCategory.DefensiveCowerPlead
+                || c == VoiceCategory.CivilianPanic
+                || c == VoiceCategory.CivilianPlead;
+        }
+
+        /// <summary>
+        /// Enforces realistic anatomical vocal-tract impairment:
+        /// - Throat wound -> blocks tactical speech; pain/pleas become ThroatChoke!
+        /// - Mouth/Jaw wound -> blocks all clear words; pain/pleas become MouthMuffledGroan!
+        /// - Lung wound / Wind knocked out -> blocks loud tactical shouts; screams become breathless LungWheezeCough!
+        /// </summary>
+        public static bool ResolvePhysiology(
+            in VoiceRequest req,
+            out VoiceCategory effectiveCat,
+            out float volMult,
+            out float rangeMult,
+            out string blockReason)
+        {
+            effectiveCat = req.Category;
+            volMult = 1.0f;
+            rangeMult = 1.0f;
+            blockReason = "";
+
+            // 1. Trachea / Carotid / Larynx destroyed
+            if (req.ThroatDamaged)
+            {
+                if (req.Category == VoiceCategory.ThroatChoke)
+                {
+                    volMult = 0.85f;
+                    return true;
+                }
+                if (IsDistressOrPainCategory(req.Category))
+                {
+                    effectiveCat = VoiceCategory.ThroatChoke;
+                    volMult = 0.85f;
+                    rangeMult = 0.65f;
+                    return true;
+                }
+                blockReason = "throat_damaged_cannot_speak";
+                return false;
+            }
+
+            // 2. Mouth / Mandible / Jaw shattered -> CANNOT form words!
+            if (req.MouthDamaged)
+            {
+                if (req.Category == VoiceCategory.MouthMuffledGroan || req.Category == VoiceCategory.LungWheezeCough)
+                {
+                    volMult = 0.78f;
+                    rangeMult = 0.70f;
+                    return true;
+                }
+                if (IsDistressOrPainCategory(req.Category))
+                {
+                    effectiveCat = VoiceCategory.MouthMuffledGroan;
+                    volMult = 0.78f;
+                    rangeMult = 0.68f;
+                    return true;
+                }
+                blockReason = "mouth_damaged_cannot_articulate";
+                return false;
+            }
+
+            // 3. Punctured Lung (Pneumothorax) or Wind Knocked Out (Ribs/Diaphragm)
+            if (req.LungDamaged || req.WindKnockedOut)
+            {
+                volMult = req.LungDamaged ? 0.48f : 0.52f;
+                rangeMult = req.LungDamaged ? 0.46f : 0.50f;
+
+                if (req.Category == VoiceCategory.LungWheezeCough)
+                {
+                    volMult = 0.78f;
+                    return true;
+                }
+
+                if (IsLoudShoutOrScreamCategory(req.Category))
+                {
+                    // Trying to scream with a collapsed lung triggers a bloody wheezing cough instead of a full-lung scream!
+                    if (req.Category == VoiceCategory.BoneShatterScream)
+                    {
+                        effectiveCat = VoiceCategory.LungWheezeCough;
+                        return true;
+                    }
+                    blockReason = "lung_damaged_cannot_shout_loudly";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public void InterruptSpeaker(int speakerId)
+        {
+            for (int i = 0; i < MaxChannels; i++)
+            {
+                if (channels[i].SpeakerId == speakerId)
+                {
+                    channels[i].SpeakerId = 0;
+                    channels[i].EndsAt = 0f;
+                }
+            }
+        }
+
+        public VoicePlayDecision TryRequest(in VoiceRequest req)
+        {
+            if (req.VariantCount <= 0)
+                return Reject("no_variants");
+
+            if (req.IsDead || req.IsUnconscious)
+                return Reject("dead_or_unconscious");
+
+            if (!ResolvePhysiology(in req, out VoiceCategory effCat, out float volMult, out float rangeMult, out string blockReason))
+                return Reject(blockReason);
+
+            bool transmuted = effCat != req.Category;
+
+            float maxDist = GetMaxDistance(effCat) * rangeMult;
+            if (req.DistanceToListener > maxDist)
+                return Reject("too_far");
+
+            if (globalCategoryNextAt.TryGetValue(effCat, out float globNext) && req.NowSec < globNext)
+                return Reject("global_category_cooldown");
+
+            if (!speakers.TryGetValue(req.SpeakerId, out SpeakerMemory mem))
+            {
+                mem = new SpeakerMemory();
+                speakers[req.SpeakerId] = mem;
+            }
+
+            int priority = GetPriority(effCat);
+            bool emergencyOverride = priority >= 85;
+
+            if (req.NowSec < mem.NextAllowedAt && !emergencyOverride)
+                return Reject("speaker_general_cooldown");
+
+            if (mem.CategoryCooldowns.TryGetValue(effCat, out float spCatNext) && req.NowSec < spCatNext)
+                return Reject("speaker_category_cooldown");
+
+            int existingOwnSlot = -1;
+            for (int i = 0; i < MaxChannels; i++)
+            {
+                if (channels[i].SpeakerId == req.SpeakerId && channels[i].EndsAt > req.NowSec)
+                {
+                    if (!emergencyOverride || channels[i].Priority >= priority)
+                        return Reject("speaker_already_talking");
+                    existingOwnSlot = i;
+                    break;
+                }
+            }
+
+            int slot = existingOwnSlot;
+            int preemptSlot = -1;
+            if (slot < 0)
+            {
+                for (int i = 0; i < MaxChannels; i++)
+                {
+                    if (channels[i].EndsAt <= req.NowSec || channels[i].SpeakerId == 0)
+                    {
+                        slot = i;
+                        break;
+                    }
+                }
+            }
+            if (slot < 0)
+            {
+                int worstIdx = -1;
+                float worstScore = float.MaxValue;
+                float reqScore = priority * 1.5f - req.DistanceToListener * 0.8f;
+                for (int i = 0; i < MaxChannels; i++)
+                {
+                    float chScore = channels[i].Priority * 1.5f - channels[i].Distance * 0.8f;
+                    if (chScore < worstScore)
+                    {
+                        worstScore = chScore;
+                        worstIdx = i;
+                    }
+                }
+                if (worstIdx >= 0 && reqScore > worstScore + 10f)
+                {
+                    slot = worstIdx;
+                    preemptSlot = worstIdx;
+                }
+                else
+                {
+                    return Reject("channels_full");
+                }
+            }
+
+            int variant = PickNonRepeatingVariant(effCat, req.VariantCount, mem.LastCategory == effCat ? mem.LastVariant : -1, req.Seed);
+            float dur = GetEstimatedDuration(effCat);
+
+            channels[slot] = new ActiveChannel
+            {
+                SpeakerId = req.SpeakerId,
+                Category = effCat,
+                Priority = priority,
+                Distance = req.DistanceToListener,
+                EndsAt = req.NowSec + dur
+            };
+
+            globalCategoryNextAt[effCat] = req.NowSec + GetGlobalCooldown(effCat);
+            mem.LastPlayedAt = req.NowSec;
+            mem.LastCategory = effCat;
+            mem.LastVariant = variant;
+            mem.NextAllowedAt = req.NowSec + SimMath.Max(dur + 0.7f, 2.0f);
+            mem.CategoryCooldowns[effCat] = req.NowSec + GetSpeakerCooldown(effCat);
+
+            ApprovedCount++;
+            return new VoicePlayDecision
+            {
+                Approved = true,
+                EffectiveCategory = effCat,
+                CategoryTransmuted = transmuted,
+                VariantIndex = variant,
+                Priority = priority,
+                PreemptChannelIndex = preemptSlot,
+                EstimatedDurationSec = dur,
+                VolumeMultiplier = volMult,
+                RangeMultiplier = rangeMult,
+                RejectReason = ""
+            };
+        }
+
+        private int PickNonRepeatingVariant(VoiceCategory cat, int count, int speakerLastVar, int seed)
+        {
+            if (count <= 1) return 0;
+
+            if (!recentVariants.TryGetValue(cat, out Queue<int> history))
+            {
+                history = new Queue<int>();
+                recentVariants[cat] = history;
+            }
+
+            uint h = (uint)(seed * 747796405 + (int)cat * 2654435761u + ApprovedCount * 1013904223u);
+            h = ((h >> 16) ^ h) * 0x45d9f3bu;
+            h = (h >> 16) ^ h;
+            int start = (int)(h % (uint)count);
+
+            int chosen = start;
+            for (int step = 0; step < count; step++)
+            {
+                int cand = (start + step) % count;
+                if (cand == speakerLastVar && count > 2) continue;
+                bool inRecent = false;
+                foreach (int r in history)
+                {
+                    if (r == cand) { inRecent = true; break; }
+                }
+                if (!inRecent)
+                {
+                    chosen = cand;
+                    break;
+                }
+            }
+
+            int maxKeep = Math.Min(3, count - 1);
+            history.Enqueue(chosen);
+            while (history.Count > maxKeep) history.Dequeue();
+
+            return chosen;
+        }
+
+        private VoicePlayDecision Reject(string reason)
+        {
+            ThrottledCount++;
+            return new VoicePlayDecision
+            {
+                Approved = false,
+                VariantIndex = -1,
+                PreemptChannelIndex = -1,
+                VolumeMultiplier = 0f,
+                RangeMultiplier = 0f,
+                RejectReason = reason
+            };
+        }
+    }
+}

@@ -1,0 +1,381 @@
+using System;
+using BepInEx.Configuration;
+using UnityEngine;
+
+namespace DummyWarMod
+{
+    public static class ModConfig
+    {
+        // --- Hotkeys ---
+        public static ConfigEntry<KeyCode> MenuKey;
+        public static ConfigEntry<KeyCode> WorkbenchKey;
+        public static ConfigEntry<KeyCode> AutopilotKey;
+        public static ConfigEntry<KeyCode> FlashlightKey;
+        public static ConfigEntry<KeyCode> LaserKey;
+        public static ConfigEntry<KeyCode> ThermalModeKey;
+        public static ConfigEntry<KeyCode> PrisonerCommandKey;
+        public static ConfigEntry<KeyCode> DropWeaponKey;
+
+        // --- Tactical Combat & AI Overhaul ---
+        public static ConfigEntry<bool> EnableSuppressionOverhaul;
+        public static ConfigEntry<bool> EnableMoraleSystem;
+        public static ConfigEntry<bool> EnableMedicalOverhaul;
+        public static ConfigEntry<bool> EnablePrisonerOverhaul;
+        public static ConfigEntry<bool> HumanePrisonerEscort;
+        public static ConfigEntry<bool> EnableTacticalCoordination;
+        public static ConfigEntry<bool> EnableBallisticsOverhaul;
+        public static ConfigEntry<bool> EnableAntiStuckAndNavFixes;
+        public static ConfigEntry<bool> EnableRealisticLethality;
+        public static ConfigEntry<bool> EnableHitReactionsAndSmartBandage;
+        public static ConfigEntry<bool> EnableDetailedWoundAnimations;
+        public static ConfigEntry<bool> EnableFakeSurrenderPerfidy;
+        public static ConfigEntry<bool> EnableDeepAnatomy;
+        public static ConfigEntry<bool> EnableBodyDeformation;
+        public static ConfigEntry<bool> EnableVoiceOverhaul;
+        public static ConfigEntry<float> VoiceVolume;
+
+        // --- Camera, Weapons & Civilians ---
+        public static ConfigEntry<bool> EnableGunCamera;
+        public static ConfigEntry<int> GunCameraMount; // 0 = Top Rail, 1 = Side Barrel, 2 = Under Barrel
+        public static ConfigEntry<bool> EnableWeaponDropPickup;
+        public static ConfigEntry<int> MapOptimizationLevel; // 0 = Off, 1 = Balanced (No Far Smoke), 2 = Aggressive (Max FPS)
+
+        // --- Large-Scale Physics & AI LOD ---
+        public static ConfigEntry<bool> EnablePhysicsAiLod;
+        public static ConfigEntry<int> MaxActiveRagdolls;
+        public static ConfigEntry<int> MaxActiveCorpses;
+        public static ConfigEntry<int> RamLimitMb;
+
+        // --- 3D Render Scale (Sharp UI!) ---
+        public static ConfigEntry<float> RenderScale;          // 0.25 .. 1.00 (1.0 = native)
+        public static ConfigEntry<int> RenderTargetHeight;     // 0 = use RenderScale%, else fixed 3D vertical height e.g. 360, 480, 540, 720, 900
+        public static ConfigEntry<int> UpscaleFilter;          // 0 = Bilinear (smooth), 1 = Point (crisp pixel)
+        public static ConfigEntry<bool> KeepNativeScreenRes;   // Legacy alias
+        public static ConfigEntry<bool> KeepNativeUiResolution;// Default TRUE: screen & UI ALWAYS stay at native monitor resolution (crisp text!), lower resolutions scale ONLY 3D!
+
+        // --- Scope & Post-Processing ---
+        public static ConfigEntry<int> ScopeResolution;        // 256, 384, 512, 768, 1024
+        public static ConfigEntry<bool> ScopeMsaa;             // false = faster PiP scope
+        public static ConfigEntry<int> UltraLookMode;          // 0 = Vanilla, 1 = Fast (No Bloom), 2 = Off
+
+        // --- Shadows & Lighting ---
+        public static ConfigEntry<int> ShadowMode;             // 0 = Off, 1 = Hard, 2 = Soft, 3 = Vanilla
+        public static ConfigEntry<int> ShadowResolution;       // 0 = Low, 1 = Medium, 2 = High, 3 = VeryHigh
+        public static ConfigEntry<float> ShadowDistance;       // 0 .. 180 (-1 = Vanilla)
+        public static ConfigEntry<int> ShadowCascades;         // 0, 2, 4 (-1 = Vanilla)
+        public static ConfigEntry<bool> DisableDynamicLights;  // Muzzle/Fire/NearLamp point lights
+        public static ConfigEntry<bool> DisableReflectionProbe;// Stops Atmosphere realtime cubemap probes
+
+        // --- Textures, Geometry & Rendering ---
+        public static ConfigEntry<int> TextureQuality;         // 0 = Full, 1 = Half, 2 = Quarter, 3 = Eighth
+        public static ConfigEntry<int> MsaaLevel;              // 0, 2, 4
+        public static ConfigEntry<bool> AnisotropicFiltering;  // false/true
+        public static ConfigEntry<bool> SoftParticles;         // false saves huge smoke fillrate
+        public static ConfigEntry<float> LodBias;              // 0.4 .. 1.5
+        public static ConfigEntry<float> FarClipPlane;         // 200 .. 1500 (0 = Vanilla)
+        public static ConfigEntry<float> DetailDistanceScale;  // 0.25 .. 1.25 (scales Detail.Near)
+        public static ConfigEntry<bool> HideGrassAndWeeds;     // Hides small ground grass/weeds/leaves
+
+        // --- Blood, Gore & Particles ---
+        public static ConfigEntry<int> BloodFieldAtlas;        // 0 = Off, 1024, 2048, 4096
+        public static ConfigEntry<int> BloodSimDivisor;        // 1 = Vanilla, 2 = Half, 4 = Quarter, 0 = Off
+        public static ConfigEntry<float> BloodDropletScale;    // 0 .. 1.0
+        public static ConfigEntry<int> FleshDamageMode;        // 0 = Off, 1 = Light (throttled), 2 = Full
+        public static ConfigEntry<int> FootprintThrottle;      // 0 = Off, 1 = Vanilla, 4 = 4x slower
+        public static ConfigEntry<float> ShellCasingRate;      // 0 .. 1.0
+        public static ConfigEntry<float> ImpactEffectsRate;    // 0.2 .. 1.0
+        public static ConfigEntry<bool> DisableDecorVfx;       // Birds, distant smoke, room dust, distant war
+
+        // --- CPU: Physics, Ragdolls & AI ---
+        public static ConfigEntry<int> RagdollSolverPreset;    // 0 = Vanilla (48/12), 1 = Balanced (24/6->10/3), 2 = Performance (16/4->6/2), 3 = UltraFPS (10/2->4/1)
+        public static ConfigEntry<int> PhysicsTickHz;          // 50 (Vanilla), 40, 33
+        public static ConfigEntry<int> DistantAiThrottle;      // 0 = Vanilla, 1 = Balanced, 2 = Aggressive
+        public static ConfigEntry<bool> FastCorpseCleanup;     // Aggressively freezes/statics corpses faster
+        public static ConfigEntry<bool> ShowPerfHud;           // Compact live FPS/ms/Res HUD
+
+        // --- Autopilot Bot ---
+        public static ConfigEntry<int> BotSkillPreset;         // 0 = Tactical, 1 = Pro (Recommended), 2 = Ace
+        public static ConfigEntry<bool> BotAutoHeal;
+        public static ConfigEntry<bool> BotAutoGrenades;
+        public static ConfigEntry<bool> BotAntiDrone;
+        public static ConfigEntry<bool> BotPlayObjectives;
+        public static ConfigEntry<bool> BotShowStatusHud;
+
+        // --- Weapons ---
+        public static ConfigEntry<bool> AutoApplySavedAttachments;
+        public static ConfigEntry<int> DefaultThermalPalette;  // 0 = WhiteHot, 1 = BlackHot, 2 = IronAmber
+
+        public static event Action OnOptimizationChanged;
+
+        public static void Init(ConfigFile cfg)
+        {
+            bool prevSave = cfg.SaveOnConfigSet;
+            cfg.SaveOnConfigSet = false;
+            try
+            {
+                BindAll(cfg);
+            }
+            finally
+            {
+                cfg.SaveOnConfigSet = prevSave;
+                try { cfg.Save(); }
+                catch (Exception ex) { Plugin.Log?.LogWarning($"[Config] Deferred save skipped (file busy): {ex.Message}"); }
+            }
+        }
+
+        private static void BindAll(ConfigFile cfg)
+        {
+            MenuKey = cfg.Bind("Hotkeys", "ModMenuKey", KeyCode.F8, "Open Optimization & Mod Menu");
+            WorkbenchKey = cfg.Bind("Hotkeys", "WeaponWorkbenchKey", KeyCode.K, "Open Arsenal, Weapon Modding & Player Sandbox Menu (K = Russian Л)");
+            AutopilotKey = cfg.Bind("Hotkeys", "AutopilotToggleKey", KeyCode.L, "Toggle Smart Autopilot Bot ON/OFF");
+            FlashlightKey = cfg.Bind("Hotkeys", "FlashlightToggleKey", KeyCode.J, "Toggle attached Tactical Flashlight");
+            LaserKey = cfg.Bind("Hotkeys", "LaserToggleKey", KeyCode.O, "Toggle attached Tactical Laser");
+            ThermalModeKey = cfg.Bind("Hotkeys", "ThermalPaletteKey", KeyCode.I, "Cycle Thermal Scope palette (White-Hot / Black-Hot / Amber)");
+            PrisonerCommandKey = cfg.Bind("Hotkeys", "PrisonerCommandKey", KeyCode.Y, "Demand enemy surrender / open prisoner command menu (Y)");
+            DropWeaponKey = cfg.Bind("Hotkeys", "DropWeaponKey", KeyCode.M, "Drop / throw currently held weapon onto the ground (M)");
+
+            // Auto-migrate legacy v2.0 defaults (U=Workbench, K=Laser) -> v2.1 (K/Л=Arsenal+Mods, O=Laser)
+            if (WorkbenchKey.Value == KeyCode.U && LaserKey.Value == KeyCode.K)
+            {
+                WorkbenchKey.Value = KeyCode.K;
+                LaserKey.Value = KeyCode.O;
+            }
+
+            EnableSuppressionOverhaul = cfg.Bind("Tactics", "EnableSuppressionOverhaul", true, "Realistic suppression: soldiers fear incoming fire, flinch, seek cover and pin prone");
+            EnableMoraleSystem = cfg.Bind("Tactics", "EnableMoraleSystem", true, "Unit & squad morale: casualties, flanking and commander loss cause panic and retreat");
+            EnableMedicalOverhaul = cfg.Bind("Tactics", "EnableMedicalOverhaul", true, "Differentiated wounds (arterial/venous/fracture/concussion), triage and buddy CASEVAC evacuation");
+            EnablePrisonerOverhaul = cfg.Bind("Tactics", "EnablePrisonerOverhaul", true, "Realistic morale-driven surrender, prisoner capture, and player/AI escort");
+            HumanePrisonerEscort = cfg.Bind("Tactics", "HumanePrisonerEscort", true, "Captors reliably escort surrendered prisoners to rear POW points instead of random execution");
+            EnableTacticalCoordination = cfg.Bind("Tactics", "EnableTacticalCoordination", true, "Squad roles (Base of Fire, Flank Left/Right, Assault), killzone avoidance and CaptureMode fixes");
+            EnableBallisticsOverhaul = cfg.Bind("Tactics", "EnableBallisticsOverhaul", true, "Transonic drag, distance energy drop, obstacle material penetration and enhanced ricochets");
+            EnableAntiStuckAndNavFixes = cfg.Bind("Tactics", "EnableAntiStuckAndNavFixes", true, "SpatialGrid O(1) avoidance/cover, wider NavMesh sampling, dynamic path budget and anti-stuck recovery");
+            EnableRealisticLethality = cfg.Bind("Tactics", "EnableRealisticLethality", true, "Realistic armor penetration & torso lethality (SVD 7.62x54R drops/kills in 1-2 torso shots instead of 4-5!)");
+            EnableHitReactionsAndSmartBandage = cfg.Bind("Tactics", "EnableHitReactionsAndSmartBandage", true, "Individual personality hit reactions + forbid bots from bandaging in open fields under fire");
+            EnableDetailedWoundAnimations = cfg.Bind("Tactics", "EnableDetailedWoundAnimations", true, "Procedural hit/wound animations: spinal paralysis, eyes/face, heart, femoral artery, neck, gut, chest, kidney, pelvis, arm, concussion");
+            EnableFakeSurrenderPerfidy = cfg.Bind("Tactics", "EnableFakeSurrenderPerfidy", true, "Cunning/Fanatic POWs can fake surrender and ambush if not disarmed via [4]");
+            EnableDeepAnatomy = cfg.Bind("Tactics", "EnableDeepAnatomy", true, "20-organ 3D anatomical simulation (spinal cord paralysis without instant death, trachea, lungs, heart, liver, spleen, kidneys, eyes, jaw, vessels)");
+            EnableBodyDeformation = cfg.Bind("Tactics", "EnableBodyDeformation", true, "Localized 3D body & uniform mesh deformation craters, exit blowouts, armor dents and limb bone kinks on bullet hit");
+            EnableVoiceOverhaul = cfg.Bind("Audio", "EnableVoiceOverhaul", true, "Realistic Russian battlefield voices & organic physiological audio (throat choking, lung coughing, spinal shock, pleas, medic calls, commander shouts) with strict anti-spam");
+            VoiceVolume = cfg.Bind("Audio", "VoiceVolume", 0.92f, new ConfigDescription("Master volume multiplier for mod combat voices & physiological sounds", new AcceptableValueRange<float>(0f, 1.5f)));
+
+            EnableGunCamera = cfg.Bind("Features", "EnableGunCamera", true, "Add Weapon-Mounted Gun Cam mode to the V camera cycle");
+            GunCameraMount = cfg.Bind("Features", "GunCameraMount", 0, "Gun Cam mount position: 0 = Receiver Rail, 1 = Side Barrel, 2 = Under Barrel");
+            EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (E)");
+            MapOptimizationLevel = cfg.Bind("Rendering", "MapOptimizationLevel", 1, "Map Optimization: 0 = Off, 1 = Balanced (remove distant smoke/ash/birds/room dust + tiny shadows), 2 = Aggressive (also cull distant city/panorama clutter/grass)");
+
+            EnablePhysicsAiLod = cfg.Bind("LargeScaleOpt", "EnablePhysicsAiLod", true, "Dynamic distance & crowd-based PhysX ragdoll LOD, AI tick throttling and active object budgets");
+            MaxActiveRagdolls = cfg.Bind("LargeScaleOpt", "MaxActiveRagdolls", 0, "Max near/mid active dynamic ragdolls (0 = Auto scale by preset & RAM)");
+            MaxActiveCorpses = cfg.Bind("LargeScaleOpt", "MaxActiveCorpses", 0, "Max kept corpses on map before fast cleanup (0 = Auto scale by preset & RAM)");
+            RamLimitMb = cfg.Bind("LargeScaleOpt", "RamLimitMb", 2200, "Soft RAM watchdog limit in MB (triggers aggressive debris/corpse/blood trim)");
+
+            RenderScale = cfg.Bind("RenderScale", "Scale3D", 1.0f, new ConfigDescription("3D render scale (0.25 - 1.0). UI stays crisp at native resolution!", new AcceptableValueRange<float>(0.25f, 1.0f)));
+            RenderTargetHeight = cfg.Bind("RenderScale", "TargetHeight3D", 0, "Fixed 3D vertical resolution (0=Use Scale%, 360, 480, 540, 720, 900). UI stays native!");
+            UpscaleFilter = cfg.Bind("RenderScale", "UpscaleFilter", 0, "0 = Bilinear (smooth), 1 = Point (sharp retro)");
+            KeepNativeScreenRes = cfg.Bind("RenderScale", "KeepNativeScreenRes", true, "Legacy toggle (use KeepNativeUiResolution)");
+            KeepNativeUiResolution = cfg.Bind("RenderScale", "KeepNativeUiResolution", true, "Keep display & UI at full native monitor resolution (e.g. 1920x1080) so text NEVER blurs; lower resolutions in Graphics settings scale ONLY 3D!");
+
+            ScopeResolution = cfg.Bind("ScopeAndPost", "ScopeResolution", 512, "PiP scope RenderTexture size (256, 384, 512, 768, 1024)");
+            ScopeMsaa = cfg.Bind("ScopeAndPost", "ScopeMsaa", false, "Enable 2x MSAA on PiP scopes (off = faster)");
+            UltraLookMode = cfg.Bind("ScopeAndPost", "UltraLookMode", 0, "0 = Vanilla, 1 = Fast (no 5-pass HDR Bloom), 2 = Off");
+
+            ShadowMode = cfg.Bind("Shadows", "ShadowMode", 3, "0 = Off, 1 = Hard, 2 = Soft, 3 = Vanilla");
+            ShadowResolution = cfg.Bind("Shadows", "ShadowResolution", 1, "0 = Low, 1 = Medium, 2 = High, 3 = VeryHigh");
+            ShadowDistance = cfg.Bind("Shadows", "ShadowDistance", -1f, "Shadow draw distance in meters (-1 = Vanilla, 0 = Off, 20..180)");
+            ShadowCascades = cfg.Bind("Shadows", "ShadowCascades", -1, "Shadow cascades (-1 = Vanilla, 0, 2, 4)");
+            DisableDynamicLights = cfg.Bind("Shadows", "DisableDynamicLights", false, "Disable muzzle flash lights, flickering fire lights and near lamps");
+            DisableReflectionProbe = cfg.Bind("Shadows", "DisableReflectionProbe", true, "Stop expensive realtime sky ReflectionProbe updates");
+
+            TextureQuality = cfg.Bind("Rendering", "TextureQuality", 0, "0 = Full, 1 = Half, 2 = Quarter, 3 = Eighth");
+            MsaaLevel = cfg.Bind("Rendering", "MsaaLevel", 0, "Hardware MSAA (0, 2, 4)");
+            AnisotropicFiltering = cfg.Bind("Rendering", "AnisotropicFiltering", true, "Enable anisotropic texture filtering");
+            SoftParticles = cfg.Bind("Rendering", "SoftParticles", false, "Disable soft particles to save GPU fillrate on smoke/dust");
+            LodBias = cfg.Bind("Rendering", "LodBias", 1.0f, new ConfigDescription("Mesh LOD bias", new AcceptableValueRange<float>(0.35f, 1.5f)));
+            FarClipPlane = cfg.Bind("Rendering", "FarClipPlane", 0f, "Camera far clip plane in meters (0 = Vanilla, 200..1500)");
+            DetailDistanceScale = cfg.Bind("Rendering", "DetailDistanceScale", 0.85f, new ConfigDescription("Scales visual detail & face/kit culling distance", new AcceptableValueRange<float>(0.25f, 1.25f)));
+            HideGrassAndWeeds = cfg.Bind("Rendering", "HideGrassAndWeeds", false, "Hide small ground grass, weeds and leaves for extra FPS");
+
+            BloodFieldAtlas = cfg.Bind("BloodAndVFX", "BloodFieldAtlas", 2048, "Ground blood fluid atlas size on map load (0=Off, 1024, 2048, 4096)");
+            BloodSimDivisor = cfg.Bind("BloodAndVFX", "BloodSimDivisor", 2, "Blood fluid GPU sim tick divisor (0=Off, 1=Every tick, 2=Half, 4=Quarter)");
+            BloodDropletScale = cfg.Bind("BloodAndVFX", "BloodDropletScale", 0.8f, new ConfigDescription("Blood droplet emission multiplier", new AcceptableValueRange<float>(0f, 1f)));
+            FleshDamageMode = cfg.Bind("BloodAndVFX", "FleshDamageMode", 2, "0 = Off, 1 = Throttled, 2 = Full");
+            FootprintThrottle = cfg.Bind("BloodAndVFX", "FootprintThrottle", 4, "Bloody footprint polling divisor (0=Off, 1=Vanilla, 4=4x lighter)");
+            ShellCasingRate = cfg.Bind("BloodAndVFX", "ShellCasingRate", 0.8f, new ConfigDescription("Spent shell casing spawn rate", new AcceptableValueRange<float>(0f, 1f)));
+            ImpactEffectsRate = cfg.Bind("BloodAndVFX", "ImpactEffectsRate", 1.0f, new ConfigDescription("Bullet impact VFX density", new AcceptableValueRange<float>(0.2f, 1f)));
+            DisableDecorVfx = cfg.Bind("BloodAndVFX", "DisableDecorVfx", false, "Disable ambient birds, distant smoke columns, room dust, distant war VFX");
+
+            RagdollSolverPreset = cfg.Bind("CPU", "RagdollSolverPreset", 1, "0 = Vanilla (48/12), 1 = Balanced (24/6->10/3), 2 = Performance (16/4->6/2), 3 = UltraFPS (10/2->4/1)");
+            PhysicsTickHz = cfg.Bind("CPU", "PhysicsTickHz", 50, "Physics tick rate Hz (50 = Vanilla, 40 = Lighter, 33 = Potato CPU)");
+            DistantAiThrottle = cfg.Bind("CPU", "DistantAiThrottle", 1, "0 = Vanilla, 1 = Balanced distant AI throttle, 2 = Aggressive distant AI throttle");
+            FastCorpseCleanup = cfg.Bind("CPU", "FastCorpseCleanup", false, "Freeze & convert dead bodies to static faster");
+            ShowPerfHud = cfg.Bind("CPU", "ShowPerfHud", true, "Show compact FPS / FrameTime / 3D vs UI resolution HUD");
+
+            BotSkillPreset = cfg.Bind("Autopilot", "SkillPreset", 1, "0 = Tactical, 1 = Pro (Recommended), 2 = Ace");
+            BotAutoHeal = cfg.Bind("Autopilot", "AutoHeal", true, "Bot automatically uses bandages/tourniquets/injectors when injured");
+            BotAutoGrenades = cfg.Bind("Autopilot", "AutoGrenades", true, "Bot throws grenades at enemies behind cover");
+            BotAntiDrone = cfg.Bind("Autopilot", "AntiDrone", true, "Bot prioritizes shooting down incoming FPV and Bomber drones");
+            BotPlayObjectives = cfg.Bind("Autopilot", "PlayObjectives", true, "Bot pushes/defends Capture Points and flanks enemies");
+            BotShowStatusHud = cfg.Bind("Autopilot", "ShowStatusHud", true, "Show compact Auto-Bot tactical status banner");
+
+            AutoApplySavedAttachments = cfg.Bind("Weapons", "AutoApplySavedAttachments", true, "Automatically equip saved weapon attachments on player weapons");
+            DefaultThermalPalette = cfg.Bind("Weapons", "DefaultThermalPalette", 0, "0 = White-Hot, 1 = Black-Hot, 2 = Iron Amber");
+        }
+
+        public static void NotifyOptimizationChanged()
+        {
+            OnOptimizationChanged?.Invoke();
+        }
+
+        public static void ApplyPreset(int preset)
+        {
+            // 0 = Vanilla, 1 = Balanced (Beautiful + Fast), 2 = 480p Crisp UI, 3 = Ultra Performance (Max FPS)
+            switch (preset)
+            {
+                case 0: // Vanilla
+                    RenderScale.Value = 1.0f;
+                    RenderTargetHeight.Value = 0;
+                    UpscaleFilter.Value = 0;
+                    ScopeResolution.Value = 1024;
+                    ScopeMsaa.Value = true;
+                    UltraLookMode.Value = 0;
+                    ShadowMode.Value = 3;
+                    ShadowResolution.Value = 2;
+                    ShadowDistance.Value = -1f;
+                    ShadowCascades.Value = -1;
+                    DisableDynamicLights.Value = false;
+                    DisableReflectionProbe.Value = false;
+                    TextureQuality.Value = 0;
+                    MsaaLevel.Value = 2;
+                    AnisotropicFiltering.Value = true;
+                    SoftParticles.Value = true;
+                    LodBias.Value = 1.25f;
+                    FarClipPlane.Value = 0f;
+                    DetailDistanceScale.Value = 1.0f;
+                    HideGrassAndWeeds.Value = false;
+                    BloodFieldAtlas.Value = 4096;
+                    BloodSimDivisor.Value = 1;
+                    BloodDropletScale.Value = 1.0f;
+                    FleshDamageMode.Value = 2;
+                    FootprintThrottle.Value = 1;
+                    ShellCasingRate.Value = 1.0f;
+                    ImpactEffectsRate.Value = 1.0f;
+                    DisableDecorVfx.Value = false;
+                    MapOptimizationLevel.Value = 0;
+                    RagdollSolverPreset.Value = 0;
+                    PhysicsTickHz.Value = 50;
+                    DistantAiThrottle.Value = 0;
+                    FastCorpseCleanup.Value = false;
+                    break;
+
+                case 1: // Balanced (High FPS + Looks great!)
+                    RenderScale.Value = 0.80f;
+                    RenderTargetHeight.Value = 0;
+                    UpscaleFilter.Value = 0;
+                    ScopeResolution.Value = 512;
+                    ScopeMsaa.Value = false;
+                    UltraLookMode.Value = 1;
+                    ShadowMode.Value = 1; // Hard shadows (much faster, crisp)
+                    ShadowResolution.Value = 1; // Medium
+                    ShadowDistance.Value = 65f;
+                    ShadowCascades.Value = 2;
+                    DisableDynamicLights.Value = false;
+                    DisableReflectionProbe.Value = true;
+                    TextureQuality.Value = 0;
+                    MsaaLevel.Value = 0;
+                    AnisotropicFiltering.Value = true;
+                    SoftParticles.Value = false;
+                    LodBias.Value = 0.9f;
+                    FarClipPlane.Value = 600f;
+                    DetailDistanceScale.Value = 0.75f;
+                    HideGrassAndWeeds.Value = false;
+                    BloodFieldAtlas.Value = 2048;
+                    BloodSimDivisor.Value = 2;
+                    BloodDropletScale.Value = 0.75f;
+                    FleshDamageMode.Value = 1;
+                    FootprintThrottle.Value = 4;
+                    ShellCasingRate.Value = 0.7f;
+                    ImpactEffectsRate.Value = 0.85f;
+                    DisableDecorVfx.Value = true;
+                    MapOptimizationLevel.Value = 1;
+                    RagdollSolverPreset.Value = 1;
+                    PhysicsTickHz.Value = 50;
+                    DistantAiThrottle.Value = 1;
+                    FastCorpseCleanup.Value = false;
+                    break;
+
+                case 2: // 480p Crisp UI (Exact user request: 480p 3D, razor sharp UI, great FPS!)
+                    RenderScale.Value = 1.0f;
+                    RenderTargetHeight.Value = 480;
+                    UpscaleFilter.Value = 0;
+                    ScopeResolution.Value = 384;
+                    ScopeMsaa.Value = false;
+                    UltraLookMode.Value = 2;
+                    ShadowMode.Value = 1;
+                    ShadowResolution.Value = 0;
+                    ShadowDistance.Value = 45f;
+                    ShadowCascades.Value = 0;
+                    DisableDynamicLights.Value = true;
+                    DisableReflectionProbe.Value = true;
+                    TextureQuality.Value = 1;
+                    MsaaLevel.Value = 0;
+                    AnisotropicFiltering.Value = false;
+                    SoftParticles.Value = false;
+                    LodBias.Value = 0.75f;
+                    FarClipPlane.Value = 450f;
+                    DetailDistanceScale.Value = 0.55f;
+                    HideGrassAndWeeds.Value = true;
+                    BloodFieldAtlas.Value = 1024;
+                    BloodSimDivisor.Value = 4;
+                    BloodDropletScale.Value = 0.5f;
+                    FleshDamageMode.Value = 1;
+                    FootprintThrottle.Value = 0;
+                    ShellCasingRate.Value = 0.4f;
+                    ImpactEffectsRate.Value = 0.65f;
+                    DisableDecorVfx.Value = true;
+                    MapOptimizationLevel.Value = 2;
+                    RagdollSolverPreset.Value = 2;
+                    PhysicsTickHz.Value = 50;
+                    DistantAiThrottle.Value = 2;
+                    FastCorpseCleanup.Value = true;
+                    break;
+
+                case 3: // Ultra Performance (Maximum possible FPS)
+                    RenderScale.Value = 1.0f;
+                    RenderTargetHeight.Value = 360;
+                    UpscaleFilter.Value = 0;
+                    ScopeResolution.Value = 256;
+                    ScopeMsaa.Value = false;
+                    UltraLookMode.Value = 2;
+                    ShadowMode.Value = 0; // Shadows off
+                    ShadowResolution.Value = 0;
+                    ShadowDistance.Value = 0f;
+                    ShadowCascades.Value = 0;
+                    DisableDynamicLights.Value = true;
+                    DisableReflectionProbe.Value = true;
+                    TextureQuality.Value = 2;
+                    MsaaLevel.Value = 0;
+                    AnisotropicFiltering.Value = false;
+                    SoftParticles.Value = false;
+                    LodBias.Value = 0.5f;
+                    FarClipPlane.Value = 320f;
+                    DetailDistanceScale.Value = 0.35f;
+                    HideGrassAndWeeds.Value = true;
+                    BloodFieldAtlas.Value = 0;
+                    BloodSimDivisor.Value = 0;
+                    BloodDropletScale.Value = 0.25f;
+                    FleshDamageMode.Value = 0;
+                    FootprintThrottle.Value = 0;
+                    ShellCasingRate.Value = 0.15f;
+                    ImpactEffectsRate.Value = 0.4f;
+                    DisableDecorVfx.Value = true;
+                    MapOptimizationLevel.Value = 2;
+                    RagdollSolverPreset.Value = 3;
+                    PhysicsTickHz.Value = 40;
+                    DistantAiThrottle.Value = 2;
+                    FastCorpseCleanup.Value = true;
+                    break;
+            }
+
+            NotifyOptimizationChanged();
+        }
+    }
+}

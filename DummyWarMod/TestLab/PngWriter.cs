@@ -1,0 +1,299 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using UnityEngine;
+
+namespace DummyWarMod.TestLab
+{
+    /// <summary>
+    /// Pure-C# PNG encoder & Camera screenshot capture that works even when UnityEngine's
+    /// ImageConversionModule and ScreenCaptureModule are stripped from DummyWar!
+    /// Uses unstripped Texture2D.ReadPixels + GetPixels32 + System.IO.Compression.DeflateStream.
+    /// </summary>
+    public static class PngWriter
+    {
+        private static readonly uint[] CrcTable = BuildCrcTable();
+
+        public static bool CaptureCameraToPng(Camera cam, string filePath, int width = 960, int height = 540)
+        {
+            if (TestLabConfig.IsHeadless || Application.isBatchMode || cam == null)
+                return false;
+
+            RenderTexture rt = null;
+            Texture2D tex = null;
+            RenderTexture prevCamTarget = cam.targetTexture;
+            RenderTexture prevActive = RenderTexture.active;
+
+            try
+            {
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                rt = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32);
+                tex = new Texture2D(width, height, TextureFormat.RGB24, false);
+
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
+                tex.Apply(false, false);
+
+                Color32[] pixels = tex.GetPixels32();
+                byte[] png = EncodeRgb24Png(pixels, width, height);
+                File.WriteAllBytes(filePath, png);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"[TestLab] Screenshot capture skipped ({ex.Message})");
+                return false;
+            }
+            finally
+            {
+                cam.targetTexture = prevCamTarget;
+                RenderTexture.active = prevActive;
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+                if (tex != null) UnityEngine.Object.Destroy(tex);
+            }
+        }
+
+        /// <summary>
+        /// Captures the REAL screen backbuffer (what the player actually sees on screen, including RenderScale presenter & UI!).
+        /// Must be called after WaitForEndOfFrame().
+        /// </summary>
+        public static bool CaptureBackbufferToPng(string filePath, out float centerAvgLuma, out float centerNonBlackPct)
+        {
+            centerAvgLuma = 0f;
+            centerNonBlackPct = 0f;
+            if (TestLabConfig.IsHeadless || Application.isBatchMode)
+                return false;
+
+            int sw = Mathf.Max(1, Screen.width);
+            int sh = Mathf.Max(1, Screen.height);
+            Texture2D tex = null;
+            RenderTexture prevActive = RenderTexture.active;
+            try
+            {
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                RenderTexture.active = null;
+                tex = new Texture2D(sw, sh, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, sw, sh), 0, 0, false);
+                tex.Apply(false, false);
+
+                Color32[] pixels = tex.GetPixels32();
+                // Sample center 3D viewport area (20%..80% X, 25%..75% Y) to detect black 3D screen!
+                double sum = 0.0;
+                int nonBlack = 0;
+                int total = 0;
+                int x0 = (int)(sw * 0.20f), x1 = (int)(sw * 0.80f);
+                int y0 = (int)(sh * 0.25f), y1 = (int)(sh * 0.75f);
+                int step = Mathf.Max(2, sw / 160);
+                for (int y = y0; y < y1; y += step)
+                {
+                    int row = y * sw;
+                    for (int x = x0; x < x1; x += step)
+                    {
+                        Color32 c = pixels[row + x];
+                        float l = (c.r + c.g + c.b) / 3f;
+                        sum += l;
+                        if (l > 5f) nonBlack++;
+                        total++;
+                    }
+                }
+                if (total > 0)
+                {
+                    centerAvgLuma = (float)(sum / total);
+                    centerNonBlackPct = (float)nonBlack / total;
+                }
+
+                byte[] png = EncodeRgb24Png(pixels, sw, sh);
+                File.WriteAllBytes(filePath, png);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"[TestLab] Backbuffer capture failed ({ex.Message})");
+                return false;
+            }
+            finally
+            {
+                RenderTexture.active = prevActive;
+                if (tex != null) UnityEngine.Object.Destroy(tex);
+            }
+        }
+
+        public static float MeasureRenderTextureCenterLuma(RenderTexture rt, out float nonBlackPct)
+        {
+            nonBlackPct = 0f;
+            if (rt == null || rt.width <= 0) return -1f;
+            RenderTexture prev = RenderTexture.active;
+            Texture2D tex = null;
+            try
+            {
+                int w = rt.width;
+                int h = rt.height;
+                RenderTexture.active = rt;
+                tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+                tex.Apply(false, false);
+                Color32[] pixels = tex.GetPixels32();
+                double sum = 0.0;
+                int nonBlack = 0, total = 0;
+                int x0 = (int)(w * 0.20f), x1 = (int)(w * 0.80f);
+                int y0 = (int)(h * 0.25f), y1 = (int)(h * 0.75f);
+                int step = Mathf.Max(2, w / 120);
+                for (int y = y0; y < y1; y += step)
+                {
+                    int row = y * w;
+                    for (int x = x0; x < x1; x += step)
+                    {
+                        Color32 c = pixels[row + x];
+                        float l = (c.r + c.g + c.b) / 3f;
+                        sum += l;
+                        if (l > 5f) nonBlack++;
+                        total++;
+                    }
+                }
+                if (total > 0) nonBlackPct = (float)nonBlack / total;
+                return total > 0 ? (float)(sum / total) : 0f;
+            }
+            catch
+            {
+                return -2f;
+            }
+            finally
+            {
+                RenderTexture.active = prev;
+                if (tex != null) UnityEngine.Object.Destroy(tex);
+            }
+        }
+
+        public static byte[] EncodeRgb24Png(Color32[] pixelsBottomUp, int width, int height)
+        {
+            // Build raw PNG scanlines (top-down, filter byte 0 per row)
+            int stride = 1 + width * 3;
+            byte[] raw = new byte[stride * height];
+            for (int y = 0; y < height; y++)
+            {
+                int srcRow = (height - 1 - y) * width;
+                int dstOff = y * stride;
+                raw[dstOff++] = 0; // None filter
+                for (int x = 0; x < width; x++)
+                {
+                    Color32 c = pixelsBottomUp[srcRow + x];
+                    raw[dstOff++] = c.r;
+                    raw[dstOff++] = c.g;
+                    raw[dstOff++] = c.b;
+                }
+            }
+
+            byte[] zlibData = CompressZlib(raw);
+
+            using (var ms = new MemoryStream(zlibData.Length + 128))
+            {
+                // PNG Signature
+                ms.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, 0, 8);
+
+                // IHDR chunk
+                byte[] ihdr = new byte[13];
+                WriteBE32(ihdr, 0, (uint)width);
+                WriteBE32(ihdr, 4, (uint)height);
+                ihdr[8] = 8; // bit depth
+                ihdr[9] = 2; // color type: Truecolor RGB
+                ihdr[10] = 0; // compression
+                ihdr[11] = 0; // filter
+                ihdr[12] = 0; // interlace
+                WriteChunk(ms, "IHDR", ihdr);
+
+                // IDAT chunk
+                WriteChunk(ms, "IDAT", zlibData);
+
+                // IEND chunk
+                WriteChunk(ms, "IEND", Array.Empty<byte>());
+
+                return ms.ToArray();
+            }
+        }
+
+        private static byte[] CompressZlib(byte[] raw)
+        {
+            using (var ms = new MemoryStream(raw.Length / 2 + 32))
+            {
+                // Standard zlib header (CMF=0x78, FLG=0x9C)
+                ms.WriteByte(0x78);
+                ms.WriteByte(0x9C);
+                using (var def = new DeflateStream(ms, System.IO.Compression.CompressionLevel.Fastest, true))
+                {
+                    def.Write(raw, 0, raw.Length);
+                }
+                uint adler = Adler32(raw);
+                byte[] foot = new byte[4];
+                WriteBE32(foot, 0, adler);
+                ms.Write(foot, 0, 4);
+                return ms.ToArray();
+            }
+        }
+
+        private static void WriteChunk(Stream s, string type, byte[] data)
+        {
+            byte[] lenBuf = new byte[4];
+            WriteBE32(lenBuf, 0, (uint)data.Length);
+            s.Write(lenBuf, 0, 4);
+
+            byte[] typeBytes = new byte[4] { (byte)type[0], (byte)type[1], (byte)type[2], (byte)type[3] };
+            s.Write(typeBytes, 0, 4);
+            if (data.Length > 0) s.Write(data, 0, data.Length);
+
+            uint crc = 0xFFFFFFFFu;
+            crc = UpdateCrc(crc, typeBytes);
+            if (data.Length > 0) crc = UpdateCrc(crc, data);
+            crc ^= 0xFFFFFFFFu;
+
+            byte[] crcBuf = new byte[4];
+            WriteBE32(crcBuf, 0, crc);
+            s.Write(crcBuf, 0, 4);
+        }
+
+        private static void WriteBE32(byte[] buf, int off, uint val)
+        {
+            buf[off] = (byte)(val >> 24);
+            buf[off + 1] = (byte)(val >> 16);
+            buf[off + 2] = (byte)(val >> 8);
+            buf[off + 3] = (byte)val;
+        }
+
+        private static uint Adler32(byte[] data)
+        {
+            uint a = 1, b = 0;
+            const uint Mod = 65521;
+            for (int i = 0; i < data.Length; i++)
+            {
+                a = (a + data[i]) % Mod;
+                b = (b + a) % Mod;
+            }
+            return (b << 16) | a;
+        }
+
+        private static uint[] BuildCrcTable()
+        {
+            uint[] tbl = new uint[256];
+            for (uint n = 0; n < 256; n++)
+            {
+                uint c = n;
+                for (int k = 0; k < 8; k++)
+                    c = (c & 1) != 0 ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+                tbl[n] = c;
+            }
+            return tbl;
+        }
+
+        private static uint UpdateCrc(uint crc, byte[] buf)
+        {
+            for (int i = 0; i < buf.Length; i++)
+                crc = CrcTable[(crc ^ buf[i]) & 0xFF] ^ (crc >> 8);
+            return crc;
+        }
+    }
+}

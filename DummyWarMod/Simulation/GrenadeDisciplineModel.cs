@@ -1,0 +1,188 @@
+using System;
+
+namespace DummyWarMod.Simulation
+{
+    public struct GrenadeThrowInput
+    {
+        public float MatchElapsedSec;
+        public float SoldierInitialHoldSec;
+        public float TimeSinceOwnThrowSec;
+        public float TimeSinceTeamThrowSec;
+        public float TimeSinceSectorThrowSec;
+        public bool FriendlyGrenadeInFlightNearTarget;
+        public float TargetDist;
+        public int EnemyCountAtTarget;
+        public bool TargetInCoverOrBuilding;
+        public float NearestFriendlyToTargetDist;
+        public float NearestCivilianToTargetDist;
+        public BotArchetype Archetype;
+        public float Rng01;
+    }
+
+    public struct GrenadeThrowDecision
+    {
+        public bool AllowThrow;
+        public float NextCheckDelaySec;
+        public string Reason;
+    }
+
+    /// <summary>
+    /// Pure simulation model preventing early-match mass grenade spam.
+    /// Enforces staggered match-start hold windows, squad/team/sector throw coordination,
+    /// friendly & civilian blast safety, and tactical justification.
+    /// </summary>
+    public static class GrenadeDisciplineModel
+    {
+        public const float DefaultTeamCooldownSec = 7.5f;
+        public const float DefaultSectorCooldownSec = 14.0f;
+
+        /// <summary>
+        /// Computes a staggered per-soldier initial hold time (seconds after match start)
+        /// so bots NEVER throw grenades en masse in the opening seconds of a match.
+        /// </summary>
+        public static float ComputeInitialHoldSeconds(int soldierSeed, BotArchetype archetype)
+        {
+            uint h = (uint)(soldierSeed * 747796405 + 2891336453);
+            h = ((h >> ((int)(h >> 28) + 4)) ^ h) * 277803737u;
+            h = (h >> 22) ^ h;
+            float u = (h & 0xFFFFu) / 65535f;
+
+            float minHold = 16f;
+            float maxHold = 34f;
+            switch (archetype)
+            {
+                case BotArchetype.Aggressive:
+                case BotArchetype.Fanatic:
+                    minHold = 14f;
+                    maxHold = 24f;
+                    break;
+                case BotArchetype.Cautious:
+                case BotArchetype.Rookie:
+                case BotArchetype.Coward:
+                    minHold = 22f;
+                    maxHold = 38f;
+                    break;
+            }
+            return minHold + u * (maxHold - minHold);
+        }
+
+        public static GrenadeThrowDecision EvaluateThrow(in GrenadeThrowInput input)
+        {
+            // 1. Match-start hold: NEVER allow opening-second grenade volleys!
+            float holdUntil = input.SoldierInitialHoldSec > 0f ? input.SoldierInitialHoldSec : 18f;
+            if (input.MatchElapsedSec < holdUntil)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = SimMath.Clamp(holdUntil - input.MatchElapsedSec, 2f, 8f),
+                    Reason = "match_start_hold"
+                };
+            }
+
+            // 2. Personal cooldown
+            if (input.TimeSinceOwnThrowSec < 18f)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 4f,
+                    Reason = "personal_cooldown"
+                };
+            }
+
+            // 3. Squad / Team / Sector coordination (max 1 thrower at a time!)
+            if (input.FriendlyGrenadeInFlightNearTarget)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 6f,
+                    Reason = "grenade_already_in_flight"
+                };
+            }
+            if (input.TimeSinceTeamThrowSec < DefaultTeamCooldownSec)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 3.5f,
+                    Reason = "team_grenade_cooldown"
+                };
+            }
+            if (input.TimeSinceSectorThrowSec < DefaultSectorCooldownSec)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 5.0f,
+                    Reason = "sector_grenade_cooldown"
+                };
+            }
+
+            // 4. Range & friendly/civilian blast safety
+            if (input.TargetDist < 10.5f || input.TargetDist > 29f)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 2.5f,
+                    Reason = "bad_range"
+                };
+            }
+            if (input.NearestFriendlyToTargetDist < 12f)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 3f,
+                    Reason = "friendly_danger_close"
+                };
+            }
+            if (input.NearestCivilianToTargetDist < 14f && input.Archetype != BotArchetype.Fanatic)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 4f,
+                    Reason = "civilian_danger_close"
+                };
+            }
+
+            // 5. Tactical justification: cluster of >=2 enemies OR entrenched enemy in cover
+            if (input.EnemyCountAtTarget < 2 && !input.TargetInCoverOrBuilding)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 3.5f,
+                    Reason = "no_cluster_or_cover_target"
+                };
+            }
+
+            // 6. Personality-weighted probability so throws stay deliberate, not spammy
+            float chance = input.TargetInCoverOrBuilding ? 0.42f : 0.30f;
+            if (input.EnemyCountAtTarget >= 3) chance += 0.14f;
+            if (input.Archetype == BotArchetype.Aggressive || input.Archetype == BotArchetype.Fanatic) chance += 0.10f;
+            else if (input.Archetype == BotArchetype.Cautious || input.Archetype == BotArchetype.Rookie) chance -= 0.12f;
+            chance = SimMath.Clamp(chance, 0.10f, 0.60f);
+
+            if (input.Rng01 > chance)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 5.5f,
+                    Reason = "held_grenade"
+                };
+            }
+
+            return new GrenadeThrowDecision
+            {
+                AllowThrow = true,
+                NextCheckDelaySec = 20f,
+                Reason = "tactical_throw_approved"
+            };
+        }
+    }
+}

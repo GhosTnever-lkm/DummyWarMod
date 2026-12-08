@@ -1,0 +1,304 @@
+using System;
+
+namespace DummyWarMod.Simulation
+{
+    public enum PrisonerCommand
+    {
+        None = 0,
+        FollowEscort = 1,
+        KneelDown = 2,
+        LieProne = 3,
+        HoldHere = 4,
+        MarchToRearPowPoint = 5,
+        Released = 6
+    }
+
+    public enum PerfidyState
+    {
+        None = 0,             // Genuine compliant prisoner
+        FakingSurrender = 1,  // Hands up, secretly waiting for captor to turn away / reload!
+        AmbushTriggered = 2,  // Snapped out of surrender, drawing concealed sidearm / rushing dropped rifle!
+        FoiledByDisarm = 3    // Captor confiscated all concealed weapons via [4] Disarm!
+    }
+
+    public struct PerfidyPlanInput
+    {
+        public BotTraits Traits;
+        public bool WitnessedPowExecution;
+        public bool HasConcealedSidearmOrGrenade;
+        public bool NearbyDroppedWeapon;
+        public float InjurySeverity;
+        public float Rng01;
+    }
+
+    public struct PerfidyAmbushInput
+    {
+        public float FakeDurationSec;
+        public float CaptorDist;
+        public float CaptorAimAngleAwayDeg; // 0 = captor aiming right at POW, 180 = captor has back turned!
+        public bool CaptorReloadingOrBandaging;
+        public bool CaptorAlive;
+        public int OtherArmedCaptorAlliesWithin12m;
+        public bool HasConcealedWeapon;
+        public bool DroppedWeaponWithin5m;
+        public bool CompletelyDisarmed;
+    }
+
+    public struct SurrenderInput
+    {
+        public float Morale;             // 0..100
+        public float Suppression;        // 0..1
+        public float InjurySeverity;     // 0..1
+        public bool OutOfAmmo;
+        public bool Unarmed;
+        public int NearbyArmedAllies;    // Within 25m
+        public int NearbyVisibleEnemies; // Within 30m
+        public float NearestEnemyDist;
+        public bool DirectDemandShouted; // Player or AI demanded surrender
+        public bool AimedAtByEnemy;
+        public bool WitnessedPowExecution; // Saw/heard enemy kill a surrendered/captive ally -> NEVER surrenders!
+        public float DistrustPenalty;      // 0..1 extra hesitation to surrender
+        public float MercyTrustBonus;      // 0..0.4 bonus when enemy spared/released POWs
+        public float MatchElapsedSec;      // Seconds since battle started (prevents premature opening-second surrenders)
+        public bool CommanderRallyActive;  // Nearby commander shouted "Не сдаваться!" -> steels resolve
+        public BotArchetype Archetype;     // Soldier's character heavily influences willingness to surrender
+    }
+
+    public struct SurrenderDecision
+    {
+        public bool ShouldSurrender;
+        public float SurrenderScore; // >= 1.0 triggers surrender
+        public string Reason;
+    }
+
+    /// <summary>
+    /// Pure simulation model for realistic battlefield surrender, POW execution deterrence,
+    /// prisoner capture, escort compliance, kneeling/prone postures, full disarmament,
+    /// AND deceptive FAKE SURRENDER / PERFIDY ambushes with clear counterplay!
+    /// </summary>
+    public static class PrisonerModel
+    {
+        public static SurrenderDecision EvaluateSurrender(in SurrenderInput input)
+        {
+            // HARD RULE: If this soldier saw or learned that enemies execute surrendered prisoners,
+            // they will NEVER surrender — they fight to the bitter end!
+            if (input.WitnessedPowExecution || input.DistrustPenalty >= 0.95f)
+            {
+                return new SurrenderDecision
+                {
+                    ShouldSurrender = false,
+                    SurrenderScore = 0f,
+                    Reason = "witnessed_pow_execution"
+                };
+            }
+
+            if (input.NearbyVisibleEnemies <= 0 || input.NearestEnemyDist > 30f)
+            {
+                return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0f, Reason = "no_close_enemy" };
+            }
+
+            // Opening-phase combat discipline: armed soldiers don't throw hands up in the first 18s of a battle
+            // unless directly demanded by the player or completely unarmed!
+            if (input.MatchElapsedSec > 0f && input.MatchElapsedSec < 18f && !input.DirectDemandShouted && !input.Unarmed)
+            {
+                return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.05f, Reason = "early_battle_resolve" };
+            }
+
+            // Commander rally shout ("Не сдаваться!") keeps armed soldiers fighting!
+            if (input.CommanderRallyActive && !input.Unarmed && !input.DirectDemandShouted && input.Morale > 8f)
+            {
+                return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.12f, Reason = "commander_rally_active" };
+            }
+
+            // Fanatics & vengeful veterans refuse passive surrender while armed and conscious
+            if ((input.Archetype == BotArchetype.Fanatic || input.Archetype == BotArchetype.Vengeful)
+                && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted)
+            {
+                return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.05f, Reason = "fanatic_refusal" };
+            }
+
+            // Strong squad presence prevents premature surrender: even 1 nearby armed buddy holds morale
+            // unless critically broken & directly confronted!
+            if (input.NearbyArmedAllies >= 2 && input.Morale > 10f && !input.Unarmed)
+            {
+                return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.10f, Reason = "allies_present" };
+            }
+            if (input.NearbyArmedAllies >= 1 && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted && input.Morale > 18f)
+            {
+                return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.18f, Reason = "buddy_still_fighting" };
+            }
+
+            float score = 0f;
+            if (input.Morale < 30f)
+            {
+                score += SimMath.Clamp01((30f - input.Morale) / 28f) * 0.72f;
+            }
+            score += SimMath.Clamp01(input.Suppression) * 0.28f;
+            if (input.Unarmed) score += 0.68f;
+            else if (input.OutOfAmmo) score += 0.45f;
+
+            if (input.InjurySeverity > 0.35f && input.InjurySeverity < 0.85f)
+            {
+                score += 0.22f;
+            }
+
+            if (input.NearbyArmedAllies == 0) score += 0.32f;
+            if (input.NearestEnemyDist < 12f) score += 0.22f;
+            if (input.NearbyVisibleEnemies >= 2) score += 0.20f;
+            if (input.NearbyVisibleEnemies >= 4 && input.NearbyArmedAllies == 0) score += 0.18f;
+            if (input.AimedAtByEnemy) score += 0.22f;
+            if (input.DirectDemandShouted) score += 0.55f;
+
+            // Personality modifier
+            switch (input.Archetype)
+            {
+                case BotArchetype.Coward: score += 0.16f; break;
+                case BotArchetype.Rookie: score += 0.08f; break;
+                case BotArchetype.Stoic: score -= 0.22f; break;
+                case BotArchetype.Aggressive: score -= 0.18f; break;
+                case BotArchetype.Fanatic: score -= 0.45f; break;
+                case BotArchetype.Vengeful: score -= 0.35f; break;
+            }
+
+            if (input.MercyTrustBonus > 0f)
+            {
+                score += SimMath.Clamp(input.MercyTrustBonus, 0f, 0.35f);
+            }
+            if (input.DistrustPenalty > 0f)
+            {
+                score *= (1f - SimMath.Clamp01(input.DistrustPenalty));
+            }
+
+            if (input.Morale > 45f && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted)
+            {
+                score *= 0.20f;
+            }
+
+            // Armed soldiers with ammo need truly hopeless conditions (>= 1.38) to surrender passively,
+            // while unarmed/dry/directly-demanded soldiers surrender at >= 1.00!
+            float threshold = (!input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted) ? 1.38f : 1.0f;
+            bool surrender = score >= threshold;
+            string reason = input.DirectDemandShouted ? "demanded_surrender"
+                : (input.Unarmed || input.OutOfAmmo ? "disarmed_isolated" : "morale_broken");
+
+            return new SurrenderDecision
+            {
+                ShouldSurrender = surrender,
+                SurrenderScore = score,
+                Reason = reason
+            };
+        }
+
+        /// <summary>
+        /// Decides at the moment of surrender whether a cunning/fanatic bot is secretly FAKING surrender
+        /// to conceal a pistol/grenade or grab a nearby rifle when the captor lowers their guard!
+        /// </summary>
+        public static bool ShouldPlanFakeSurrender(in PerfidyPlanInput input)
+        {
+            if (input.InjurySeverity >= 0.72f) return false; // Too badly wounded to pull off an ambush
+            if (!input.HasConcealedSidearmOrGrenade && !input.NearbyDroppedWeapon) return false;
+            if (input.Traits.Archetype == BotArchetype.Coward
+                || input.Traits.Archetype == BotArchetype.Rookie
+                || input.Traits.Archetype == BotArchetype.MedicHeart)
+                return false;
+
+            float prob = 0f;
+            if (input.Traits.Archetype == BotArchetype.Deceiver)
+                prob = 0.68f;
+            else if (input.Traits.Archetype == BotArchetype.Fanatic)
+                prob = 0.45f;
+            else if (input.Traits.Deception >= 0.45f)
+                prob = (input.Traits.Deception - 0.35f) * 0.45f;
+            else
+                prob = input.Traits.Deception * 0.14f; // Rare surprise (~2-5%) from standard soldiers
+
+            if (input.HasConcealedSidearmOrGrenade && prob > 0.15f) prob += 0.08f;
+            if (input.WitnessedPowExecution) prob += 0.18f;
+            prob = SimMath.Clamp(prob, 0f, 0.85f);
+
+            return input.Rng01 < prob;
+        }
+
+        /// <summary>
+        /// Evaluates whether a faking prisoner sees their opening to betray the captor and grab a weapon!
+        /// </summary>
+        public static bool ShouldTriggerFakeSurrenderAmbush(in PerfidyAmbushInput input)
+        {
+            if (input.FakeDurationSec < 1.8f) return false; // Wait at least 1.8s so captor relaxes
+
+            // Cannot ambush without a weapon to grab or concealed pistol/grenade!
+            bool hasMeans = (!input.CompletelyDisarmed && input.HasConcealedWeapon) || input.DroppedWeaponWithin5m;
+            if (!hasMeans) return false;
+
+            // Don't suicide into 3+ guns actively aiming at you
+            if (input.OtherArmedCaptorAlliesWithin12m >= 2 && input.CaptorAimAngleAwayDeg < 45f)
+                return false;
+
+            if (!input.CaptorAlive) return true;
+            if (input.CaptorDist > 22f) return false;
+
+            // Prime opening: captor turned their back / looked away (> 52 deg) OR is reloading/bandaging!
+            if (input.CaptorAimAngleAwayDeg >= 52f && input.CaptorDist <= 16f)
+                return true;
+            if (input.CaptorReloadingOrBandaging && input.CaptorDist <= 14f)
+                return true;
+            // Or captor walked right up close (< 3.5m) without disarming and looked slightly aside (> 28 deg)
+            if (input.CaptorDist <= 3.5f && input.CaptorAimAngleAwayDeg >= 28f && input.FakeDurationSec >= 3.0f)
+                return true;
+
+            return false;
+        }
+
+        /// <summary>
+        /// Shooting a prisoner ONLY counts as a POW execution war-crime if they were genuinely surrendered
+        /// (NOT after they initiated a perfidious fake-surrender ambush!).
+        /// </summary>
+        public static bool CountsAsPowExecution(bool isCaptive, PerfidyState perfidy)
+        {
+            if (perfidy == PerfidyState.AmbushTriggered) return false;
+            return isCaptive;
+        }
+
+        public static bool ShouldRejoinFriendlies(bool captorAlive, float captorDist, int nearbyEnemiesWithin30m, int nearbyArmedAlliesWithin15m, float unguardedSeconds)
+        {
+            if (captorAlive && captorDist < 22f) return false;
+            if (nearbyEnemiesWithin30m > 0) return false;
+            return nearbyArmedAlliesWithin15m > 0 && unguardedSeconds >= 8f;
+        }
+
+        public static PrisonerCommand NextPlayerCommand(PrisonerCommand current)
+        {
+            switch (current)
+            {
+                case PrisonerCommand.None:
+                case PrisonerCommand.MarchToRearPowPoint:
+                case PrisonerCommand.Released:
+                    return PrisonerCommand.FollowEscort;
+                case PrisonerCommand.FollowEscort:
+                    return PrisonerCommand.KneelDown;
+                case PrisonerCommand.KneelDown:
+                    return PrisonerCommand.LieProne;
+                case PrisonerCommand.LieProne:
+                    return PrisonerCommand.HoldHere;
+                case PrisonerCommand.HoldHere:
+                    return PrisonerCommand.MarchToRearPowPoint;
+                default:
+                    return PrisonerCommand.FollowEscort;
+            }
+        }
+
+        public static string CommandLabelRu(PrisonerCommand cmd)
+        {
+            switch (cmd)
+            {
+                case PrisonerCommand.FollowEscort: return "Конвой (идёт за вами)";
+                case PrisonerCommand.KneelDown: return "На коленях";
+                case PrisonerCommand.LieProne: return "Лёжа на земле";
+                case PrisonerCommand.HoldHere: return "Стоит на месте";
+                case PrisonerCommand.MarchToRearPowPoint: return "Идёт в тыл";
+                case PrisonerCommand.Released: return "Отпущен";
+                default: return "Сдался";
+            }
+        }
+    }
+}

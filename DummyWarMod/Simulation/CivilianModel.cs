@@ -1,0 +1,402 @@
+using System;
+
+namespace DummyWarMod.Simulation
+{
+    public enum CivilianKind
+    {
+        Man = 0,
+        Woman = 1,
+        Child = 2,
+        Elderly = 3
+    }
+
+    public enum CivilianPersonality
+    {
+        Panicked = 0,        // Drops everything and flees wildly from gunfire
+        ProtectiveParent = 1,// Prioritizes shielding and guiding nearby children to safety
+        BraveHelper = 2,     // Stays calmer, helps elderly or injured civilians get to shelter
+        FrozenInShock = 3,   // Freezes, crouches/kneels covering ears & head when shooting erupts
+        CautiousEvacuee = 4, // Moves briskly and methodically from cover to cover away from danger
+        CuriousBystander = 5 // Hesitates briefly looking at noise before fleeing to shelter
+    }
+
+    public enum CivilianAiState
+    {
+        CalmWander = 0,
+        AlertLook = 1,
+        FleeToCover = 2,
+        ShelterCower = 3,
+        ProtectChild = 4,
+        FollowParent = 5,
+        HelpElderlyOrWounded = 6,
+        FrozenShock = 7,
+        HandsUpYield = 8,
+        WoundedCrawl = 9
+    }
+
+    public struct CivilianProfile
+    {
+        public CivilianKind Kind;
+        public CivilianPersonality Personality;
+        public string DisplayNameRu;
+        public float BodyScale;      // 1.0 Man, 0.95 Woman, 0.68 Child, 0.93 Elderly
+        public float WalkSpeed;
+        public float RunSpeed;
+        public float MaxStamina;     // Elderly tire faster; children nimble
+        public float PanicSensitivity;
+        public float Empathy;
+        public float HunchBase;      // Elderly slight natural hunch
+        public int OutfitVariant;    // 0..5 deterministic palette/style
+    }
+
+    public struct CivilianStepInput
+    {
+        public float Dt;
+        public float NearestGunshotDist;    // 999 if none recently
+        public float TimeSinceGunshot;
+        public float NearestSoldierDist;
+        public bool SoldierAimingClose;
+        public bool HasCoverNearby;
+        public bool InCover;
+        public bool HasChildNearby;
+        public bool HasParentNearby;
+        public bool HasNeedyCivilianNearby; // Elderly or wounded civilian exposed
+        public float InjurySeverity;        // 0..1
+    }
+
+    public struct CivilianStepOutput
+    {
+        public CivilianAiState State;
+        public float MoveSpeed;
+        public float Crouch01;
+        public float Hunch01;
+        public bool CoverHeadOrEars;
+        public bool HandsUp;
+        public float Fear01;
+        public float Stamina01;
+    }
+
+    /// <summary>
+    /// Pure simulation model for realistic civilians (Men, Women, Children, Elderly) with distinct
+    /// physical proportions, personalities, stamina, parent-child protection, elderly sheltering, and panic.
+    /// </summary>
+    public sealed class CivilianModel
+    {
+        public CivilianProfile Profile { get; private set; }
+        public CivilianAiState State { get; private set; } = CivilianAiState.CalmWander;
+        public float Fear { get; private set; }
+        public float Stamina { get; private set; } = 1f;
+        public float ShockTimer { get; private set; }
+        public float HesitateTimer { get; private set; }
+
+        private static readonly string[] ManNames = { "Алексей", "Дмитрий", "Сергей", "Иван", "Андрей", "Михаил" };
+        private static readonly string[] WomanNames = { "Елена", "Ольга", "Анна", "Мария", "Наталья", "Ирина" };
+        private static readonly string[] ChildNames = { "Максим (реб.)", "София (реб.)", "Артём (реб.)", "Даша (реб.)", "Кирилл (реб.)", "Алиса (реб.)" };
+        private static readonly string[] ElderlyNames = { "Николай Петрович", "Галина Ивановна", "Виктор Семёнович", "Тамара Васильевна", "Борис Фёдорович", "Нина Павловна" };
+
+        public CivilianModel(CivilianProfile profile)
+        {
+            Profile = profile;
+            Stamina = 1f;
+        }
+
+        public static CivilianProfile GenerateProfile(int seed, CivilianKind kind)
+        {
+            uint h = (uint)(seed * 1664525 + 1013904223);
+            h ^= h >> 13;
+            h *= 0x5bd1e995u;
+            h ^= h >> 15;
+
+            int bucket = (int)(h % 100u);
+            int nameIdx = (int)((h >> 8) % 6u);
+            int outfit = (int)((h >> 16) % 6u);
+
+            CivilianPersonality pers;
+            if (kind == CivilianKind.Child)
+            {
+                pers = bucket < 50 ? CivilianPersonality.Panicked
+                    : (bucket < 78 ? CivilianPersonality.FrozenInShock : CivilianPersonality.CuriousBystander);
+            }
+            else if (kind == CivilianKind.Elderly)
+            {
+                pers = bucket < 40 ? CivilianPersonality.FrozenInShock
+                    : (bucket < 78 ? CivilianPersonality.CautiousEvacuee : CivilianPersonality.Panicked);
+            }
+            else if (kind == CivilianKind.Woman)
+            {
+                pers = bucket < 36 ? CivilianPersonality.ProtectiveParent
+                    : (bucket < 62 ? CivilianPersonality.CautiousEvacuee
+                    : (bucket < 80 ? CivilianPersonality.Panicked
+                    : (bucket < 92 ? CivilianPersonality.BraveHelper : CivilianPersonality.FrozenInShock)));
+            }
+            else // Man
+            {
+                pers = bucket < 28 ? CivilianPersonality.CautiousEvacuee
+                    : (bucket < 52 ? CivilianPersonality.BraveHelper
+                    : (bucket < 72 ? CivilianPersonality.ProtectiveParent
+                    : (bucket < 86 ? CivilianPersonality.Panicked : CivilianPersonality.CuriousBystander)));
+            }
+
+            switch (kind)
+            {
+                case CivilianKind.Woman:
+                    return new CivilianProfile
+                    {
+                        Kind = kind,
+                        Personality = pers,
+                        DisplayNameRu = WomanNames[nameIdx],
+                        BodyScale = 0.94f,
+                        WalkSpeed = 1.18f,
+                        RunSpeed = 2.35f,
+                        MaxStamina = 0.92f,
+                        PanicSensitivity = pers == CivilianPersonality.Panicked ? 1.25f : 0.95f,
+                        Empathy = pers == CivilianPersonality.ProtectiveParent || pers == CivilianPersonality.BraveHelper ? 0.92f : 0.65f,
+                        HunchBase = 0.0f,
+                        OutfitVariant = outfit
+                    };
+
+                case CivilianKind.Child:
+                    return new CivilianProfile
+                    {
+                        Kind = kind,
+                        Personality = pers,
+                        DisplayNameRu = ChildNames[nameIdx],
+                        BodyScale = 0.68f,
+                        WalkSpeed = 1.12f,
+                        RunSpeed = 2.55f,
+                        MaxStamina = 0.85f,
+                        PanicSensitivity = 1.35f,
+                        Empathy = 0.50f,
+                        HunchBase = 0.0f,
+                        OutfitVariant = outfit
+                    };
+
+                case CivilianKind.Elderly:
+                    return new CivilianProfile
+                    {
+                        Kind = kind,
+                        Personality = pers,
+                        DisplayNameRu = ElderlyNames[nameIdx],
+                        BodyScale = 0.92f,
+                        WalkSpeed = 0.78f,
+                        RunSpeed = 1.32f,
+                        MaxStamina = 0.45f,
+                        PanicSensitivity = 1.10f,
+                        Empathy = 0.75f,
+                        HunchBase = 0.36f,
+                        OutfitVariant = outfit
+                    };
+
+                default: // Man
+                    return new CivilianProfile
+                    {
+                        Kind = CivilianKind.Man,
+                        Personality = pers,
+                        DisplayNameRu = ManNames[nameIdx],
+                        BodyScale = 1.0f,
+                        WalkSpeed = 1.25f,
+                        RunSpeed = 2.55f,
+                        MaxStamina = 1.0f,
+                        PanicSensitivity = pers == CivilianPersonality.Panicked ? 1.15f : 0.80f,
+                        Empathy = pers == CivilianPersonality.BraveHelper ? 0.90f : 0.58f,
+                        HunchBase = 0.0f,
+                        OutfitVariant = outfit
+                    };
+            }
+        }
+
+        public static string KindNameRu(CivilianKind kind)
+        {
+            switch (kind)
+            {
+                case CivilianKind.Woman: return "Женщина";
+                case CivilianKind.Child: return "Ребёнок";
+                case CivilianKind.Elderly: return "Старик";
+                default: return "Мужчина";
+            }
+        }
+
+        public static string PersonalityNameRu(CivilianPersonality p)
+        {
+            switch (p)
+            {
+                case CivilianPersonality.Panicked: return "Паникёр";
+                case CivilianPersonality.ProtectiveParent: return "Защищает детей";
+                case CivilianPersonality.BraveHelper: return "Помогает людям";
+                case CivilianPersonality.FrozenInShock: return "Впадает в ступор";
+                case CivilianPersonality.CuriousBystander: return "Растерянный";
+                default: return "Осторожный";
+            }
+        }
+
+        public void OnGunshotOrBlast(float distanceMeters, float intensity = 1f)
+        {
+            if (distanceMeters > 85f) return;
+            float prox = SimMath.Clamp01(1f - distanceMeters / 85f);
+            float gain = prox * intensity * Profile.PanicSensitivity * 0.85f;
+            Fear = SimMath.Clamp01(Fear + gain);
+
+            if (Profile.Personality == CivilianPersonality.FrozenInShock && Fear > 0.45f && ShockTimer <= 0f)
+            {
+                ShockTimer = 3.2f + prox * 2.5f;
+            }
+            else if (Profile.Personality == CivilianPersonality.CuriousBystander && State == CivilianAiState.CalmWander)
+            {
+                HesitateTimer = 1.2f;
+            }
+        }
+
+        public CivilianStepOutput Step(in CivilianStepInput inp)
+        {
+            float dt = Math.Max(0f, inp.Dt);
+            if (inp.TimeSinceGunshot > 5f && inp.NearestSoldierDist > 18f)
+            {
+                Fear = Math.Max(0f, Fear - dt * 0.07f);
+            }
+            if (inp.NearestGunshotDist < 45f && inp.TimeSinceGunshot < 1.5f)
+            {
+                Fear = SimMath.Clamp01(Math.Max(Fear, (1f - inp.NearestGunshotDist / 45f) * Profile.PanicSensitivity));
+            }
+            if (ShockTimer > 0f) ShockTimer = Math.Max(0f, ShockTimer - dt);
+            if (HesitateTimer > 0f) HesitateTimer = Math.Max(0f, HesitateTimer - dt);
+
+            var outp = new CivilianStepOutput
+            {
+                Fear01 = Fear,
+                Stamina01 = Stamina,
+                Hunch01 = Profile.HunchBase
+            };
+
+            // 1. Injured civilian -> crawls/stumbles to cover
+            if (inp.InjurySeverity > 0.35f)
+            {
+                State = CivilianAiState.WoundedCrawl;
+                outp.State = State;
+                outp.MoveSpeed = Profile.WalkSpeed * 0.45f;
+                outp.Crouch01 = 0.9f;
+                outp.Hunch01 = 0.92f;
+                outp.CoverHeadOrEars = false;
+                return outp;
+            }
+
+            // 2. Armed soldier right in front aiming at civilian -> raise hands in fear!
+            if (inp.SoldierAimingClose && inp.NearestSoldierDist < 10f)
+            {
+                State = CivilianAiState.HandsUpYield;
+                Fear = Math.Max(Fear, 0.78f);
+                outp.State = State;
+                outp.MoveSpeed = 0f;
+                outp.Crouch01 = Profile.Kind == CivilianKind.Child || Profile.Kind == CivilianKind.Elderly ? 0.45f : 0.1f;
+                outp.Hunch01 = Math.Max(Profile.HunchBase, 0.25f);
+                outp.HandsUp = true;
+                outp.Fear01 = Fear;
+                return outp;
+            }
+
+            // 3. Frozen in shock
+            if (ShockTimer > 0f && !inp.InCover)
+            {
+                State = CivilianAiState.FrozenShock;
+                outp.State = State;
+                outp.MoveSpeed = 0f;
+                outp.Crouch01 = 0.95f;
+                outp.Hunch01 = 0.90f;
+                outp.CoverHeadOrEars = true;
+                return outp;
+            }
+
+            // 4. Child follows nearby parent tightly when scared
+            if (Profile.Kind == CivilianKind.Child && Fear > 0.25f && inp.HasParentNearby)
+            {
+                State = inp.InCover ? CivilianAiState.ShelterCower : CivilianAiState.FollowParent;
+                outp.State = State;
+                outp.MoveSpeed = inp.InCover ? 0f : ComputeSpeed(true, dt);
+                outp.Crouch01 = inp.InCover ? 0.95f : 0.25f;
+                outp.Hunch01 = inp.InCover ? 0.85f : 0.35f;
+                outp.CoverHeadOrEars = inp.InCover || Fear > 0.65f;
+                outp.Stamina01 = Stamina;
+                return outp;
+            }
+
+            // 5. Protective Parent rushes to shield/lead nearby child!
+            if (Profile.Personality == CivilianPersonality.ProtectiveParent && Fear > 0.28f && inp.HasChildNearby)
+            {
+                State = inp.InCover ? CivilianAiState.ShelterCower : CivilianAiState.ProtectChild;
+                outp.State = State;
+                outp.MoveSpeed = inp.InCover ? 0f : ComputeSpeed(true, dt);
+                outp.Crouch01 = inp.InCover ? 0.90f : 0.30f;
+                outp.Hunch01 = inp.InCover ? 0.85f : 0.45f;
+                outp.CoverHeadOrEars = inp.InCover;
+                outp.Stamina01 = Stamina;
+                return outp;
+            }
+
+            // 6. Brave Helper escorts elderly/wounded exposed civilian to cover
+            if (Profile.Personality == CivilianPersonality.BraveHelper && Fear > 0.25f && inp.HasNeedyCivilianNearby && !inp.InCover)
+            {
+                State = CivilianAiState.HelpElderlyOrWounded;
+                outp.State = State;
+                outp.MoveSpeed = ComputeSpeed(true, dt) * 0.88f;
+                outp.Crouch01 = 0.25f;
+                outp.Hunch01 = 0.45f;
+                outp.Stamina01 = Stamina;
+                return outp;
+            }
+
+            // 7. Scared & in danger -> flee to cover or cower inside cover
+            if (Fear > 0.30f)
+            {
+                if (HesitateTimer > 0f)
+                {
+                    State = CivilianAiState.AlertLook;
+                    outp.State = State;
+                    outp.MoveSpeed = 0f;
+                    outp.Crouch01 = 0.25f;
+                    outp.Hunch01 = Math.Max(Profile.HunchBase, 0.25f);
+                    return outp;
+                }
+
+                if (inp.InCover)
+                {
+                    State = CivilianAiState.ShelterCower;
+                    Stamina = Math.Min(1f, Stamina + dt * 0.14f);
+                    outp.State = State;
+                    outp.MoveSpeed = 0f;
+                    outp.Crouch01 = 1.0f;
+                    outp.Hunch01 = 0.90f;
+                    outp.CoverHeadOrEars = Fear > 0.50f;
+                    outp.Stamina01 = Stamina;
+                    return outp;
+                }
+
+                State = CivilianAiState.FleeToCover;
+                outp.State = State;
+                outp.MoveSpeed = ComputeSpeed(true, dt);
+                outp.Crouch01 = Fear > 0.72f ? 0.40f : 0.15f;
+                outp.Hunch01 = Math.Max(Profile.HunchBase, 0.55f);
+                outp.CoverHeadOrEars = Fear > 0.78f;
+                outp.Stamina01 = Stamina;
+                return outp;
+            }
+
+            // 8. Calm everyday strolling
+            State = CivilianAiState.CalmWander;
+            Stamina = Math.Min(1f, Stamina + dt * 0.20f);
+            outp.State = State;
+            outp.MoveSpeed = Profile.WalkSpeed;
+            outp.Crouch01 = 0f;
+            outp.Hunch01 = Profile.HunchBase;
+            outp.Stamina01 = Stamina;
+            return outp;
+        }
+
+        private float ComputeSpeed(bool sprinting, float dt)
+        {
+            if (!sprinting) return Profile.WalkSpeed;
+            float drain = (1f / Math.Max(0.2f, Profile.MaxStamina)) * 0.08f;
+            Stamina = Math.Max(0f, Stamina - drain * dt);
+            float fatigueFactor = SimMath.Lerp(0.55f, 1.0f, SimMath.Clamp01(Stamina * 2.5f));
+            return Profile.RunSpeed * fatigueFactor;
+        }
+    }
+}

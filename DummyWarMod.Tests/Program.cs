@@ -1,0 +1,1630 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using DummyWarMod.Simulation;
+
+namespace DummyWarMod.Tests
+{
+    /// <summary>
+    /// Fast, zero-render, low-RAM (<30MB) deterministic test suite for DummyWarMod.Simulation.
+    /// Tests Suppression, Morale, Medical/CASEVAC, Prisoners/Escort, Ballistics Penetration/Drag/Ricochet,
+    /// Tactical Coordinator, SpatialGrid O(1) queries, PhysX/AI LOD budgets, and seeded multi-minute battles.
+    /// </summary>
+    internal static class Program
+    {
+        private static int passed;
+        private static int failed;
+        private static readonly List<string> failures = new List<string>();
+
+        private static int Main(string[] args)
+        {
+            Stopwatch totalSw = Stopwatch.StartNew();
+            Console.WriteLine("=================================================================");
+            Console.WriteLine("  DummyWarMod Pure-Logic & Headless Simulation Test Suite");
+            Console.WriteLine("=================================================================");
+
+            Run("Suppression: near-miss builds fear & pins prone", TestSuppressionBuildupAndPinning);
+            Run("Suppression: cover dampens suppression & speeds recovery", TestSuppressionCoverAndCommander);
+            Run("Suppression: explosion causes immediate high suppression & flinch", TestSuppressionExplosion);
+            Run("Morale: casualties + commander death break unit into panic", TestMoraleCascadeToPanic);
+            Run("Morale: cover + commander + allies rally shaken squad", TestMoraleRally);
+            Run("Morale: flanking + outnumbered drains morale faster", TestMoraleFlankedAndOutnumbered);
+            Run("Medical: arterial bleed lethal without tourniquet/bandage", TestMedicalArterialBleedAndTourniquet);
+            Run("Medical: leg fracture degrades mobility & triggers CASEVAC", TestMedicalLegFractureAndCasevac);
+            Run("Medical: triage prioritizes arterial bleed over minor wound", TestMedicalTriagePriority);
+            Run("Medical: medic treatment stabilizes & restores fluid", TestMedicalMedicStabilization);
+            Run("Prisoner: healthy squad with allies refuses surrender", TestPrisonerRefusesWithAllies);
+            Run("Prisoner: isolated demoralized or disarmed soldier surrenders", TestPrisonerSurrendersWhenBroken);
+            Run("Prisoner: player direct surrender demand tips shaken enemy", TestPrisonerDirectDemand);
+            Run("Prisoner: unguarded captive rejoins nearby armed friendlies", TestPrisonerEscapeAndCommands);
+            Run("Ballistics: transonic drag & distance velocity/energy drop", TestBallisticsDistanceAndTransonicDrag);
+            Run("Ballistics: rifle penetrates wood/drywall, stops at thick concrete/armor", TestBallisticsMaterialPenetration);
+            Run("Ballistics: grazing hit on steel/concrete ricochets cleanly", TestBallisticsRicochet);
+            Run("Ballistics: material classifier handles map prop names", TestBallisticsMaterialClassifier);
+            Run("Tactics: squad role split assigns BaseOfFire + FlankL + FlankR + Assault + Medic", TestTacticsRoleAssignment);
+            Run("Tactics: orthogonal flank waypoints diverge left & right", TestTacticsFlankWaypoints);
+            Run("Tactics: cover selector prefers protected high-ground & avoids killzones", TestTacticsCoverAndKillzones);
+            Run("Tactics: capture priority breaks deadlocks & targets interior slot", TestTacticsCapturePriorityAndInterior);
+            Run("SpatialGrid: exact match vs brute force on 200 soldiers + O(1) speed", TestSpatialGridAccuracyAndSpeed);
+            Run("Physics/AI LOD: scales budgets cleanly for 10v10, 50v50, 100v100", TestPhysicsAiLodScaling);
+            Run("Corpse Fix: never freezes/disables colliders while upright or mid-fall", TestCorpseNeverFreezesUprightOrMidFall);
+            Run("Bot Personality: archetypes & situational CQB/withdraw/push decisions", TestBotPersonalityAndSituationalDecisions);
+            Run("POW Memory: soldier who witnessed POW execution NEVER surrenders & fights to death", TestWitnessedPowExecutionRefusesSurrenderForever);
+            Run("POW Mercy: sparing/releasing POW boosts enemy trust in surrender", TestEnemyMercyBoostsSurrenderTrust);
+            Run("Neck Wound: throat hit triggers two-hand clutch, kneeling & systolic blood pulse", TestNeckWoundDetectionAndPulsingBleed);
+            Run("Lethality: SVD 7.62x54R drops/kills armored torso in 1-2 hits (NEVER 4-5!)", TestSvdLethalityKillsInOneToTwoBodyHits);
+            Run("Lethality: 5.45/5.56 vs 9mm armor plate durability & backface trauma", TestRifleVsPistolArmorPlateDurability);
+            Run("Lethality: helmet deflects pistol/graze with concussion, rifle penetrates direct", TestHelmetDeflectionAndPenetration);
+            Run("Personalities: 10 distinct soldier archetypes with unique courage/deception/empathy", TestTenDistinctBotPersonalities);
+            Run("Anti-Open-Field Bandage: strictly forbids bandaging exposed under fire, allows in cover", TestOpenFieldBandagingBlockedUnderFire);
+            Run("Hit Reactions: individual characters react differently (cover sprint, crawl, rage fire, panic)", TestIndividualHitReactionsDiverge);
+            Run("Wound Animations: femoral leg artery forces two-hand thigh clutch + pulsing bleed", TestFemoralLegArteryWoundAnimation);
+            Run("Wound Animations: gut, chest, arm, leg limp, helmet & blast concussion state machine", TestAllDetailedWoundAnimations);
+            Run("Fake Surrender: Deceiver/Fanatic fakes surrender & ambushes when captor turns away", TestFakeSurrenderPlanningAndAmbush);
+            Run("Fake Surrender Counterplay: [4] Disarm foils ambush & shooting ambusher is NOT POW crime", TestFullDisarmFoilsAmbushAndWarCrimeRule);
+            Run("Civilians: Man/Woman/Child(0.68x)/Elderly profiles, speed & stamina differentiation", TestCivilianProfilesAndProportions);
+            Run("Civilians AI: Parent protects Child, Child follows, BraveHelper helps Elderly, HandsUp", TestCivilianBehaviorsAndFamilyProtection);
+            Run("Map Optimizer: culls distant smoke/city/birds/grass while preserving tactical smoke & borders", TestMapOptimizationClassifier);
+            Run("Anatomy: Thoracic/Lumbar spinal cord hit paralyzes legs & drops IMMEDIATELY without instant death", TestAnatomySpinalCordParalyzesWithoutInstantDeath);
+            Run("Anatomy: Cervical spine quadriplegia + Trachea/Carotid blocks clear speech into choking", TestAnatomyCervicalAndTracheaChoking);
+            Run("Anatomy: 20 organs (Brain/Eyes/Jaw/Heart/Lungs/Liver/Spleen/Kidneys/Pelvis/Femoral/Bones)", TestAnatomyTwentyOrgansDistinctConsequences);
+            Run("Body Deformation: bounded entry craters, larger exit blowouts, armor dents & bone kinks", TestBodyDeformationBoundedAndExitLarger);
+            Run("Wound Animations: SpinalParalysis, EyesFaceBlind, HeartStagger, KidneySpasm & 3 variants", TestNewOrganWoundAnimationsAndVariants);
+            Run("Grenade Discipline: blocks opening-second volleys, enforces team/sector cooldown & blast safety", TestGrenadeDisciplineBlocksMatchStartSpam);
+            Run("Surrender Rebalance: blocks premature surrender with buddies / opening 18s / Commander Rally", TestSurrenderRebalanceAndCommanderRally);
+            Run("Voice Director: anti-spam cooldowns, LRU non-repeating clips, throat speech gate & preemption", TestVoiceDirectorAntiSpamAndPhysiologyGate);
+            Run("v2.4 Bone Fractures: knee/femur/arm/jaw/rib tracing, immediate knee collapse & permanent limp", TestBoneFracturesKneeFemurArmsJawRibs);
+            Run("v2.4 Pose Arbiter: phased knee agony (scream->writhe->self-aid) & zero animation overlap", TestPoseArbiterPhasedBoneAgonyAndZeroOverlap);
+            Run("v2.4 Defensive Hand-Shield: wounded cowering respects broken left/right/both arms strictly", TestInstinctiveDefensiveHandShieldingWithBrokenArms);
+            Run("v2.4 Body Perforation: 3 rifle chest hits or 1 .50 BMG punches 3D see-through hole", TestThroughAndThroughBodyPerforationEscalation);
+            Run("v2.4 Vocal & 3D Acoustics: mouth/lung debuffs + true 40m inverse-distance & wall occlusion", TestVocalPhysiologyMouthLungThroatAnd40m3dAcoustics);
+            Run("v2.4 Squad Intel: vocal-gated fuzzy enemy callout, 7-13s decay & instant combat distraction", TestSquadTacticalIntelFuzzyShareDecayAndDistraction);
+            Run("v2.4 Anti-Oscillation: obstacle-avoid deadband lock, target hysteresis & facing filter", TestPuppetAntiOscillationAvoidAndTargetHysteresis);
+            Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
+
+            totalSw.Stop();
+            long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
+            Console.WriteLine("-----------------------------------------------------------------");
+            Console.WriteLine($"Result: {passed} PASSED, {failed} FAILED | Time: {totalSw.ElapsedMilliseconds} ms | RAM: {ramMb} MB");
+            if (failed > 0)
+            {
+                Console.WriteLine("FAILURES:");
+                foreach (string f in failures) Console.WriteLine("  - " + f);
+                return 1;
+            }
+            Console.WriteLine("STATUS: OK");
+            return 0;
+        }
+
+        private static void Run(string name, Action test)
+        {
+            try
+            {
+                test();
+                passed++;
+                Console.WriteLine($"  [PASS] {name}");
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                string msg = $"{name}: {ex.Message}";
+                failures.Add(msg);
+                Console.WriteLine($"  [FAIL] {msg}");
+            }
+        }
+
+        private static void Assert(bool condition, string message)
+        {
+            if (!condition) throw new Exception(message);
+        }
+
+        // ---------------- SUPPRESSION ----------------
+
+        private static void TestSuppressionBuildupAndPinning()
+        {
+            var sup = new SuppressionModel();
+            for (int i = 0; i < 4; i++)
+                sup.AddNearMiss(0.8f, 0.004f, 880f, inCover: false, morale01: 0.7f);
+
+            var snap = sup.Step(0.1f, inCover: false, commanderNearby: false, morale01: 0.7f);
+            Assert(snap.Level >= 0.72f, $"Expected heavy suppression >=0.72, got {snap.Level:0.00}");
+            Assert(snap.Posture == SuppressionPosture.PinnedProne, $"Expected PinnedProne, got {snap.Posture}");
+            Assert(snap.AccuracyPenaltyDeg > 2.5f, $"Expected high aim penalty, got {snap.AccuracyPenaltyDeg:0.00}");
+            Assert(snap.WantsImmediateCover, "Exposed pinned soldier must want cover");
+        }
+
+        private static void TestSuppressionCoverAndCommander()
+        {
+            var open = new SuppressionModel();
+            var covered = new SuppressionModel();
+            float gOpen = open.AddNearMiss(1.5f, 0.004f, 880f, inCover: false, morale01: 0.8f);
+            float gCov = covered.AddNearMiss(1.5f, 0.004f, 880f, inCover: true, morale01: 0.8f);
+            Assert(gCov < gOpen * 0.75f, $"Cover should reduce suppression gain ({gCov:0.00} vs {gOpen:0.00})");
+
+            // Now bring both to high suppression and verify faster decay in cover + near commander
+            open.AddCombatShock(0.95f);
+            covered.AddCombatShock(0.95f);
+            for (int i = 0; i < 25; i++) // 2.5s
+            {
+                open.Step(0.1f, inCover: false, commanderNearby: false, morale01: 0.8f);
+                covered.Step(0.1f, inCover: true, commanderNearby: true, morale01: 0.8f);
+            }
+            Assert(covered.Level < open.Level - 0.12f, $"Covered soldier with commander should recover faster ({covered.Level:0.00} vs {open.Level:0.00})");
+            for (int i = 0; i < 40; i++)
+                covered.Step(0.1f, inCover: true, commanderNearby: true, morale01: 0.8f);
+            Assert(covered.Level < 0.05f, $"Expected near-zero suppression after safe cover recovery, got {covered.Level:0.00}");
+        }
+
+        private static void TestSuppressionExplosion()
+        {
+            var sup = new SuppressionModel();
+            float gain = sup.AddExplosion(6f, 1.0f, inCover: false);
+            var snap = sup.Step(0.05f, inCover: false, commanderNearby: false, morale01: 0.8f);
+            Assert(gain > 0.65f && snap.Posture == SuppressionPosture.PinnedProne,
+                $"Nearby blast should pin soldier (gain={gain:0.00}, posture={snap.Posture})");
+        }
+
+        // ---------------- MORALE ----------------
+
+        private static void TestMoraleCascadeToPanic()
+        {
+            var m = new MoraleModel(80f, bravery: 0.55f);
+            m.OnAllyKilledNearby(5f, wasCommander: true);
+            m.OnAllyKilledNearby(8f, wasCommander: false);
+            m.OnWounded(0.6f);
+            m.OnExplosionShock(0.8f);
+            var ctx = new MoraleContext
+            {
+                Suppression = 0.85f,
+                InjurySeverity = 0.5f,
+                NearbyAliveAllies = 0,
+                NearbyVisibleEnemies = 4,
+                InCover = false,
+                CommanderAliveNearby = false,
+                IsFlanked = true,
+                SquadAverageMorale = 25f
+            };
+            MoraleSnapshot snap = default;
+            for (int i = 0; i < 30; i++) snap = m.Step(0.1f, in ctx);
+
+            Assert(snap.State == MoraleState.Panicked, $"Expected Panicked, got {snap.State} ({snap.Morale:0.0})");
+            Assert(snap.ShouldRetreat && snap.CombatIneffective, "Panicked unit must retreat & lose combat effectiveness");
+        }
+
+        private static void TestMoraleRally()
+        {
+            var m = new MoraleModel(38f, bravery: 0.7f);
+            var ctx = new MoraleContext
+            {
+                Suppression = 0.05f,
+                InjurySeverity = 0f,
+                NearbyAliveAllies = 4,
+                NearbyVisibleEnemies = 1,
+                InCover = true,
+                CommanderAliveNearby = true,
+                SquadAverageMorale = 80f
+            };
+            MoraleSnapshot snap = default;
+            for (int i = 0; i < 80; i++) snap = m.Step(0.1f, in ctx);
+            Assert(snap.State == MoraleState.Steady, $"Expected rally to Steady, got {snap.State} ({snap.Morale:0.0})");
+        }
+
+        private static void TestMoraleFlankedAndOutnumbered()
+        {
+            var mFront = new MoraleModel(75f, 0.6f);
+            var mFlank = new MoraleModel(75f, 0.6f);
+            var c1 = new MoraleContext { Suppression = 0.4f, NearbyAliveAllies = 2, NearbyVisibleEnemies = 2, InCover = true, SquadAverageMorale = 70f };
+            var c2 = new MoraleContext { Suppression = 0.4f, NearbyAliveAllies = 0, NearbyVisibleEnemies = 4, InCover = false, IsFlanked = true, SquadAverageMorale = 70f };
+            for (int i = 0; i < 30; i++) { mFront.Step(0.1f, in c1); mFlank.Step(0.1f, in c2); }
+            Assert(mFlank.Morale < mFront.Morale - 25f, $"Flanked/outnumbered morale ({mFlank.Morale:0.0}) must drop far below front ({mFront.Morale:0.0})");
+        }
+
+        // ---------------- MEDICAL ----------------
+
+        private static void TestMedicalArterialBleedAndTourniquet()
+        {
+            var untreated = new MedicalModel();
+            var treated = new MedicalModel();
+            untreated.InflictWound(WoundZoneKind.Leg, 1.2f, arterial: true, venous: false);
+            treated.InflictWound(WoundZoneKind.Leg, 1.2f, arterial: true, venous: false);
+
+            treated.ApplyTourniquet();
+            treated.ApplyBandage();
+
+            MedicalSnapshot sUnt = default, sTr = default;
+            for (int i = 0; i < 1200; i++) // 120s
+            {
+                sUnt = untreated.Step(0.1f, exposedToEnemy: false, inCover: true);
+                sTr = treated.Step(0.1f, exposedToEnemy: false, inCover: true);
+            }
+            Assert(sUnt.Status == EvacStatus.Deceased, $"Untreated arterial bleed should be fatal, bloodLost={sUnt.BloodLostMl:0}");
+            Assert(sTr.Status != EvacStatus.Deceased && sTr.BloodLostMl < 500f, $"Tourniquet+bandage must save soldier, bloodLost={sTr.BloodLostMl:0}");
+        }
+
+        private static void TestMedicalLegFractureAndCasevac()
+        {
+            var med = new MedicalModel();
+            WoundType wt = med.InflictWound(WoundZoneKind.Leg, 1.4f, arterial: false, venous: true);
+            var snap = med.Step(0.5f, exposedToEnemy: true, inCover: false);
+            Assert(snap.HasLegFracture, $"Heavy leg shot should fracture leg (type={wt}, legDmg={snap.LegDamage:0.00})");
+            Assert(snap.MobilityMultiplier < 0.65f, $"Leg fracture must impair mobility ({snap.MobilityMultiplier:0.00})");
+            Assert(snap.Status == EvacStatus.NeedsCasevacDrag, $"Exposed leg-fractured soldier needs CASEVAC drag, got {snap.Status}");
+        }
+
+        private static void TestMedicalTriagePriority()
+        {
+            var minor = new MedicalModel();
+            minor.InflictWound(WoundZoneKind.Arm, 0.4f, false, false);
+            var severe = new MedicalModel();
+            severe.InflictWound(WoundZoneKind.Chest, 1.1f, arterial: true, venous: false);
+
+            var sMin = minor.Step(1f, false, true);
+            var sSev = severe.Step(1f, true, false);
+            Assert(sSev.TriagePriority > sMin.TriagePriority + 50f,
+                $"Arterial+chest triage ({sSev.TriagePriority:0}) must beat minor wound ({sMin.TriagePriority:0})");
+        }
+
+        private static void TestMedicalMedicStabilization()
+        {
+            var med = new MedicalModel();
+            med.InflictWound(WoundZoneKind.Chest, 1.0f, true, false);
+            for (int i = 0; i < 200; i++) med.Step(0.1f, false, true);
+            float beforeLoss = med.BloodLostMl;
+            med.ApplyMedicTreatment(800f);
+            var snap = med.Step(0.1f, false, true);
+            Assert(snap.Stabilized && snap.BleedRateMlPerSec < 0.01f && snap.BloodLostMl < beforeLoss,
+                "Medic treatment must stop bleeding and restore fluids");
+        }
+
+        // ---------------- PRISONERS ----------------
+
+        private static void TestPrisonerRefusesWithAllies()
+        {
+            var res = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 75f, Suppression = 0.2f, NearbyArmedAllies = 3,
+                NearbyVisibleEnemies = 2, NearestEnemyDist = 14f
+            });
+            Assert(!res.ShouldSurrender, "Healthy soldier with 3 armed allies must not surrender");
+        }
+
+        private static void TestPrisonerSurrendersWhenBroken()
+        {
+            var res = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 10f, Suppression = 0.8f, OutOfAmmo = true,
+                NearbyArmedAllies = 0, NearbyVisibleEnemies = 2, NearestEnemyDist = 9f, AimedAtByEnemy = true
+            });
+            Assert(res.ShouldSurrender && res.SurrenderScore >= 1f, $"Broken isolated soldier should surrender (score={res.SurrenderScore:0.00})");
+        }
+
+        private static void TestPrisonerDirectDemand()
+        {
+            var withoutDemand = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 28f, Suppression = 0.45f, NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 1, NearestEnemyDist = 8f, AimedAtByEnemy = true, DirectDemandShouted = false
+            });
+            var withDemand = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 28f, Suppression = 0.45f, NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 1, NearestEnemyDist = 8f, AimedAtByEnemy = true, DirectDemandShouted = true
+            });
+            Assert(withDemand.SurrenderScore > withoutDemand.SurrenderScore + 0.4f && withDemand.ShouldSurrender,
+                "Player surrender shout must push shaken isolated enemy to surrender");
+        }
+
+        private static void TestPrisonerEscapeAndCommands()
+        {
+            Assert(!PrisonerModel.ShouldRejoinFriendlies(captorAlive: true, captorDist: 4f, nearbyEnemiesWithin30m: 1, nearbyArmedAlliesWithin15m: 2, unguardedSeconds: 20f),
+                "Escorted prisoner must stay compliant while guard is right there");
+            Assert(PrisonerModel.ShouldRejoinFriendlies(captorAlive: false, captorDist: 99f, nearbyEnemiesWithin30m: 0, nearbyArmedAlliesWithin15m: 2, unguardedSeconds: 10f),
+                "Abandoned prisoner with rescued allies nearby should rejoin");
+            Assert(PrisonerModel.NextPlayerCommand(PrisonerCommand.None) == PrisonerCommand.FollowEscort, "First POW cmd should be FollowEscort");
+            Assert(PrisonerModel.NextPlayerCommand(PrisonerCommand.FollowEscort) == PrisonerCommand.KneelDown, "Second POW cmd should be KneelDown");
+            Assert(PrisonerModel.NextPlayerCommand(PrisonerCommand.KneelDown) == PrisonerCommand.LieProne, "Third POW cmd should be LieProne");
+            Assert(PrisonerModel.NextPlayerCommand(PrisonerCommand.LieProne) == PrisonerCommand.HoldHere, "Fourth POW cmd should be HoldHere");
+            Assert(PrisonerModel.NextPlayerCommand(PrisonerCommand.HoldHere) == PrisonerCommand.MarchToRearPowPoint, "Fifth POW cmd should be MarchToRearPowPoint");
+            Assert(!string.IsNullOrEmpty(PrisonerModel.CommandLabelRu(PrisonerCommand.KneelDown))
+                && !string.IsNullOrEmpty(PrisonerModel.CommandLabelRu(PrisonerCommand.LieProne))
+                && !string.IsNullOrEmpty(PrisonerModel.CommandLabelRu(PrisonerCommand.Released)), "All POW command labels must be localized");
+        }
+
+        // ---------------- BALLISTICS ----------------
+
+        private static void TestBallisticsDistanceAndTransonicDrag()
+        {
+            // Compare 5.45mm at 0m, 200m, 500m
+            SimVec3 pos = SimVec3.Zero;
+            SimVec3 vel = new SimVec3(0f, 0f, 890f);
+            float e0 = BallisticsModel.EnergyOf(0.0034f, vel.Magnitude);
+            float e200 = 0f, e500 = 0f;
+            float drop500 = 0f;
+
+            for (int step = 0; step < 3000; step++)
+            {
+                BallisticsModel.StepFlight(ref pos, ref vel, new SimVec3(3f, 0f, 0f), 0.0014f, -9.81f, 1f / 240f);
+                if (e200 == 0f && pos.Z >= 200f) e200 = BallisticsModel.EnergyOf(0.0034f, vel.Magnitude);
+                if (e500 == 0f && pos.Z >= 500f) { e500 = BallisticsModel.EnergyOf(0.0034f, vel.Magnitude); drop500 = -pos.Y; break; }
+            }
+            Assert(e200 > 0f && e500 > 0f && e0 > e200 && e200 > e500,
+                $"Energy must strictly decay with distance (e0={e0:0.00}, e200={e200:0.00}, e500={e500:0.00})");
+            Assert(drop500 > 0.8f && drop500 < 5.5f, $"Realistic 500m bullet drop expected, got {drop500:0.00}m");
+            Assert(pos.X > 0.1f, $"Crosswind must deflect bullet laterally (x={pos.X:0.00}m)");
+            // Transonic wave-drag boost check
+            Assert(BallisticsModel.EffectiveDrag(0.0014f, 360f) > BallisticsModel.EffectiveDrag(0.0014f, 200f),
+                "Transonic drag near Mach 1 must exceed subsonic drag");
+        }
+
+        private static void TestBallisticsMaterialPenetration()
+        {
+            SimVec3 dir = new SimVec3(0f, 0f, 1f);
+            SimVec3 norm = new SimVec3(0f, 0f, -1f);
+            SimVec3 zeroScatter = SimVec3.Zero;
+
+            // 5.45mm rifle hits 12cm wood door -> MUST penetrate
+            var wood = BallisticsModel.EvaluateObstacleImpact(dir, norm, 860f, 0.0034f, 0.12f, ObstacleMaterial.Wood, false, 0.99f, zeroScatter);
+            Assert(wood.Penetrated && wood.ExitSpeed > 300f && wood.ExitSpeed < 860f,
+                $"Rifle must penetrate 12cm wood (pen={wood.Penetrated}, exit={wood.ExitSpeed:0})");
+
+            // 5.45mm rifle hits 40cm concrete bunker -> MUST stop
+            var bunker = BallisticsModel.EvaluateObstacleImpact(dir, norm, 860f, 0.0034f, 0.40f, ObstacleMaterial.Concrete, false, 0.99f, zeroScatter);
+            Assert(!bunker.Penetrated, "5.45mm must NOT penetrate 40cm concrete");
+
+            // 7.62x54R heavy round penetrates 15cm brick, whereas 9mm pistol stops!
+            var heavyBrick = BallisticsModel.EvaluateObstacleImpact(dir, norm, 830f, 0.0096f, 0.15f, ObstacleMaterial.Brick, false, 0.99f, zeroScatter);
+            var pistolBrick = BallisticsModel.EvaluateObstacleImpact(dir, norm, 360f, 0.0075f, 0.15f, ObstacleMaterial.Brick, false, 0.99f, zeroScatter);
+            Assert(heavyBrick.Penetrated && !pistolBrick.Penetrated,
+                $"7.62x54R should pierce 15cm brick ({heavyBrick.Penetrated}) while 9mm stops ({pistolBrick.Penetrated})");
+
+            // Steel armor stops rifle
+            var armor = BallisticsModel.EvaluateObstacleImpact(dir, norm, 880f, 0.004f, 0.05f, ObstacleMaterial.SteelArmor, false, 0.99f, zeroScatter);
+            Assert(!armor.Penetrated, "5cm steel armor must stop rifle round");
+        }
+
+        private static void TestBallisticsRicochet()
+        {
+            // 6-degree grazing shot on concrete
+            SimVec3 dir = new SimVec3(0.9945f, -0.1045f, 0f).Normalized();
+            SimVec3 norm = SimVec3.Up;
+            var res = BallisticsModel.EvaluateObstacleImpact(dir, norm, 820f, 0.004f, 0.5f, ObstacleMaterial.Concrete, false, 0.05f, SimVec3.Zero);
+            Assert(res.Ricocheted && res.ExitDirection.Y > 0f && res.ExitSpeed < 820f,
+                $"Grazing concrete hit should ricochet upward (rico={res.Ricocheted}, y={res.ExitDirection.Y:0.00})");
+        }
+
+        private static void TestBallisticsMaterialClassifier()
+        {
+            Assert(BallisticsModel.ClassifyMaterial("Wood_Crate_01", "Box") == ObstacleMaterial.Wood, "Wood classify");
+            Assert(BallisticsModel.ClassifyMaterial("Sandbag_Mat", "Cover") == ObstacleMaterial.EarthSandbag, "Sandbag classify");
+            Assert(BallisticsModel.ClassifyMaterial("BTR_Steel", "Hull") == ObstacleMaterial.SteelArmor, "Armor classify");
+            Assert(BallisticsModel.ClassifyMaterial("BrickWall", "Wall") == ObstacleMaterial.Brick, "Brick classify");
+            Assert(BallisticsModel.ClassifyMaterial("Drywall_Int", "Partition") == ObstacleMaterial.PlasterDrywall, "Drywall classify");
+        }
+
+        // ---------------- TACTICAL COORDINATOR ----------------
+
+        private static void TestTacticsRoleAssignment()
+        {
+            Assert(TacticalCoordinatorModel.AssignRole(0, 6, true, false) == FireteamRole.SupportMedic, "Medic role");
+            Assert(TacticalCoordinatorModel.AssignRole(1, 6, false, true) == FireteamRole.BaseOfFire, "Gunner/Sniper BaseOfFire");
+            var roles = new HashSet<FireteamRole>();
+            for (int i = 0; i < 5; i++) roles.Add(TacticalCoordinatorModel.AssignRole(i, 5, false, false));
+            Assert(roles.Contains(FireteamRole.BaseOfFire) && roles.Contains(FireteamRole.FlankLeft)
+                && roles.Contains(FireteamRole.FlankRight) && roles.Contains(FireteamRole.AssaultCap),
+                "5-man squad must include BaseOfFire, FlankLeft, FlankRight, AssaultCap");
+        }
+
+        private static void TestTacticsFlankWaypoints()
+        {
+            SimVec3 unit = new SimVec3(0f, 0f, 0f);
+            SimVec3 enemy = new SimVec3(0f, 0f, 80f);
+            SimVec3 left = TacticalCoordinatorModel.ComputeFlankWaypoint(unit, enemy, FireteamRole.FlankLeft, 24f);
+            SimVec3 right = TacticalCoordinatorModel.ComputeFlankWaypoint(unit, enemy, FireteamRole.FlankRight, 24f);
+            Assert(left.X < -15f && right.X > 15f, $"Flanks should diverge laterally (L.X={left.X:0.0}, R.X={right.X:0.0})");
+            Assert(left.Z > 35f && right.Z > 35f, "Flanks should advance forward toward objective");
+        }
+
+        private static void TestTacticsCoverAndKillzones()
+        {
+            var covers = new List<CoverCandidate>
+            {
+                // Index 0: close, low, inside a recent killzone
+                new CoverCandidate { Index = 0, Position = new SimVec3(0f, 0f, 8f), Facing = SimVec3.Forward, ArcDeg = 65f, Low = true },
+                // Index 1: slightly farther, high ground (+3m), safe
+                new CoverCandidate { Index = 1, Position = new SimVec3(6f, 3f, 10f), Facing = SimVec3.Forward, ArcDeg = 65f, Low = true },
+                // Index 2: facing wrong way (back to threat)
+                new CoverCandidate { Index = 2, Position = new SimVec3(1f, 0f, 3f), Facing = -SimVec3.Forward, ArcDeg = 65f, Low = true }
+            };
+            var killzones = new List<KillzoneEntry>
+            {
+                new KillzoneEntry { Position = new SimVec3(0f, 0f, 8f), Timestamp = 95f, DangerWeight = 2f }
+            };
+            int picked = TacticalCoordinatorModel.ChooseBestCover(
+                SimVec3.Zero, new SimVec3(0f, 0f, 60f), new SimVec3(0f, 0f, 60f),
+                FireteamRole.AssaultCap, 25f, covers, killzones, now: 100f);
+            Assert(picked == 1, $"Expected high-ground non-killzone cover #1, got #{picked}");
+        }
+
+        private static void TestTacticsCapturePriorityAndInterior()
+        {
+            var points = new List<CapturePointState>
+            {
+                new CapturePointState { Index = 0, Position = new SimVec3(0f, 0f, 40f), Radius = 8f, Owner = 1, NearbyEnemies = 5, StuckSeconds = 60f },
+                new CapturePointState { Index = 1, Position = new SimVec3(30f, 0f, 55f), Radius = 8f, Owner = -1, NearbyEnemies = 0, StuckSeconds = 0f }
+            };
+            int best = TacticalCoordinatorModel.ChooseCapturePriority(0, SimVec3.Zero, points);
+            Assert(best == 1, $"Should pivot from stalled heavily-defended point 0 to open neutral point 1 (got {best})");
+
+            SimVec3 slot = TacticalCoordinatorModel.ComputeCaptureInteriorSlot(points[1].Position, points[1].Radius, 4);
+            float d = SimVec3.FlatDistance(slot, points[1].Position);
+            Assert(d < points[1].Radius * 0.75f, $"Capture interior slot must be well inside radius ({d:0.0}m / {points[1].Radius}m)");
+        }
+
+        // ---------------- SPATIAL GRID ----------------
+
+        private static void TestSpatialGridAccuracyAndSpeed()
+        {
+            var rng = new SimRng(42);
+            var grid = new SpatialGrid<int>(12f);
+            var pts = new (float x, float z)[200];
+            for (int i = 0; i < 200; i++)
+            {
+                pts[i] = (rng.Range(-120f, 120f), rng.Range(-120f, 120f));
+                grid.Insert(i, pts[i].x, pts[i].z);
+            }
+
+            var found = new List<int>(32);
+            Stopwatch sw = Stopwatch.StartNew();
+            for (int q = 0; q < 200; q++)
+            {
+                grid.QueryRadius(pts[q].x, pts[q].z, 18f, found);
+                // Verify exact match against brute-force on first 25 queries
+                if (q < 25)
+                {
+                    int brute = 0;
+                    for (int j = 0; j < 200; j++)
+                    {
+                        float dx = pts[j].x - pts[q].x;
+                        float dz = pts[j].z - pts[q].z;
+                        if (dx * dx + dz * dz <= 18f * 18f) brute++;
+                    }
+                    Assert(found.Count == brute, $"SpatialGrid mismatch at q={q}: grid={found.Count}, brute={brute}");
+                }
+            }
+            sw.Stop();
+            Assert(sw.ElapsedMilliseconds < 25, $"200 SpatialGrid queries took too long: {sw.ElapsedMilliseconds}ms");
+        }
+
+        // ---------------- PHYSICS / AI LOD ----------------
+
+        private static void TestPhysicsAiLodScaling()
+        {
+            var b10 = PhysicsAiLodModel.ComputeBudget(20, 1, 0.2f);
+            var b100 = PhysicsAiLodModel.ComputeBudget(200, 2, 0.7f);
+            Assert(b100.MaxActiveRagdolls < b10.MaxActiveRagdolls, "100v100 must tighten active ragdoll cap");
+            Assert(b100.MaxPathsPerFrame > b10.MaxPathsPerFrame, "100v100 must increase pathfinding budget above vanilla 2/frame");
+            Assert(b100.DisableWoundDecals, "100v100 must disable wound decals to save RAM/draw calls");
+
+            var near = PhysicsAiLodModel.EvaluateSoldier(10f, 2, 200, false, false, 0f, true, 2, 1, in b100);
+            var overCap = PhysicsAiLodModel.EvaluateSoldier(95f, 80, 200, false, false, 0f, false, 2, 2, in b100);
+            var deadOld = PhysicsAiLodModel.EvaluateSoldier(20f, 5, 200, false, true, 15f, false, 2, 2, in b100);
+
+            Assert(near.Tier == PhysicsLodTier.NearFull && near.AiTickDivisor == 1, "Near combat soldier must stay NearFull");
+            Assert(overCap.Tier == PhysicsLodTier.UltraFarMinimal && overCap.AiTickDivisor >= 8 && overCap.SimplifiedVision,
+                $"Far over-budget soldier must downgrade (tier={overCap.Tier}, div={overCap.AiTickDivisor})");
+            Assert(deadOld.Tier == PhysicsLodTier.StaticCorpse, "Old corpse must become StaticCorpse");
+        }
+
+        private static void TestCorpseNeverFreezesUprightOrMidFall()
+        {
+            var b = PhysicsAiLodModel.ComputeBudget(80, 2, 0.5f);
+
+            // Fresh corpse (0.2s) over MaxDynamicCorpses cap -> MUST NOT freeze mid-air or standing!
+            var midFall = PhysicsAiLodModel.EvaluateSoldier(12f, 25, 80, false, true, 0.2f, corpseSettledOnGround: false, false, 2, 2, in b);
+            Assert(midFall.Tier != PhysicsLodTier.FrozenCorpse && midFall.Tier != PhysicsLodTier.StaticCorpse,
+                $"Fresh mid-fall corpse must stay dynamic, got {midFall.Tier}");
+
+            // Even after 12 seconds, if corpse is still upright/not settled -> MUST NOT freeze!
+            var stuckUpright = PhysicsAiLodModel.EvaluateSoldier(25f, 25, 80, false, true, 12f, corpseSettledOnGround: false, false, 2, 2, in b);
+            Assert(stuckUpright.Tier != PhysicsLodTier.FrozenCorpse && stuckUpright.Tier != PhysicsLodTier.StaticCorpse,
+                $"Unsettled upright corpse must NOT freeze/static, got {stuckUpright.Tier}");
+
+            // Close settled corpse (8m from player) -> stays FrozenCorpse (tangible colliders), NOT collider-less StaticCorpse!
+            var nearSettled = PhysicsAiLodModel.EvaluateSoldier(8f, 2, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(nearSettled.Tier == PhysicsLodTier.FrozenCorpse, $"Close settled corpse should stay tangible FrozenCorpse, got {nearSettled.Tier}");
+
+            // Far settled corpse (28m, 20s dead) -> safely becomes StaticCorpse
+            var farSettled = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(farSettled.Tier == PhysicsLodTier.StaticCorpse, $"Far settled corpse should become StaticCorpse, got {farSettled.Tier}");
+        }
+
+        private static void TestBotPersonalityAndSituationalDecisions()
+        {
+            // Verify archetype diversity across seeds
+            var seen = new HashSet<BotArchetype>();
+            for (int s = 1; s <= 120; s++)
+            {
+                seen.Add(BotPersonalityModel.GenerateTraits(s, false, false).Archetype);
+            }
+            Assert(seen.Count >= 5, $"Generator should produce all 5 base archetypes (got {seen.Count})");
+
+            // Aggressive bot vs suppressed close enemy -> AggressivePush + grenade
+            var aggro = new BotTraits { Archetype = BotArchetype.Aggressive, Aggression = 0.9f, Caution = 0.3f, SelfPreservation = 0.35f, Initiative = 0.85f, BaseTrust = 0.5f };
+            var memClean = new WitnessMemory();
+            var dPush = BotPersonalityModel.EvaluateSituation(in aggro, memClean, new SituationInput
+            {
+                Morale = 80f, Suppression = 0.15f, NearbyAllies = 2, NearbyEnemies = 1, NearestEnemyDist = 14f,
+                HasCover = true, HasGrenades = true, EnemySuppressedOrReloading = true, InCloseQuarters = true
+            });
+            Assert(dPush.Intent == TacticalIntent.AggressivePush && dPush.WantThrowGrenade,
+                $"Aggressive bot should push & grenade suppressed foe (got {dPush.Intent}, gren={dPush.WantThrowGrenade})");
+
+            // Cautious bot heavily outnumbered without cover -> TacticalWithdraw
+            var cautious = new BotTraits { Archetype = BotArchetype.Cautious, Aggression = 0.35f, Caution = 0.85f, SelfPreservation = 0.85f, Initiative = 0.5f, BaseTrust = 0.7f };
+            var dRetreat = BotPersonalityModel.EvaluateSituation(in cautious, memClean, new SituationInput
+            {
+                Morale = 40f, Suppression = 0.55f, NearbyAllies = 0, NearbyEnemies = 4, NearestEnemyDist = 18f,
+                HasCover = false, HasGrenades = true, InCloseQuarters = false
+            });
+            Assert(dRetreat.Intent == TacticalIntent.TacticalWithdraw, $"Outnumbered exposed cautious bot should tactically withdraw (got {dRetreat.Intent})");
+
+            // Cautious bot in cover in CQB room -> AmbushCorner
+            var dAmbush = BotPersonalityModel.EvaluateSituation(in cautious, memClean, new SituationInput
+            {
+                Morale = 78f, Suppression = 0.1f, NearbyAllies = 1, NearbyEnemies = 1, NearestEnemyDist = 12f,
+                HasCover = true, HasGrenades = false, InCloseQuarters = true
+            });
+            Assert(dAmbush.Intent == TacticalIntent.AmbushCorner, $"Cautious bot in CQB cover should ambush corner (got {dAmbush.Intent})");
+        }
+
+        private static void TestWitnessedPowExecutionRefusesSurrenderForever()
+        {
+            var mem = new WitnessMemory();
+            mem.RecordPowExecutionWitnessed(directSight: true, currentTime: 10f);
+            Assert(mem.NeverSurrender && mem.WitnessedPowExecution && mem.VengeanceRage >= 0.99f, "Direct witness must trigger NeverSurrender + max rage");
+
+            // Even after 100s cooling + enemy later showing mercy, memory NEVER resets!
+            mem.Step(100f);
+            mem.RecordEnemyMercy();
+            Assert(mem.NeverSurrender && mem.ComputeSurrenderDistrust() >= 0.99f && mem.ComputeMercyTrustBonus() == 0f,
+                "POW execution witness memory must permanently block surrender trust");
+
+            // Extreme hopeless situation: morale=2, unarmed, out of ammo, 0 allies, 3 enemies 4m away shouting surrender
+            var dec = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 2f, Suppression = 0.95f, InjurySeverity = 0.7f,
+                OutOfAmmo = true, Unarmed = true, NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 3, NearestEnemyDist = 4f,
+                DirectDemandShouted = true, AimedAtByEnemy = true,
+                WitnessedPowExecution = mem.WitnessedPowExecution,
+                DistrustPenalty = mem.ComputeSurrenderDistrust(),
+                MercyTrustBonus = mem.ComputeMercyTrustBonus()
+            });
+            Assert(!dec.ShouldSurrender && dec.Reason == "witnessed_pow_execution",
+                $"Witness of POW execution MUST refuse surrender even when cornered/unarmed (surrender={dec.ShouldSurrender}, reason={dec.Reason})");
+
+            // Situational AI switches to FightToTheDeath + Vengeful archetype
+            var rookie = new BotTraits { Archetype = BotArchetype.Rookie, Aggression = 0.35f, Caution = 0.6f, SelfPreservation = 0.9f, Initiative = 0.3f, BaseTrust = 0.85f };
+            var sitDec = BotPersonalityModel.EvaluateSituation(in rookie, mem, new SituationInput
+            {
+                Morale = 15f, Suppression = 0.6f, NearbyAllies = 0, NearbyEnemies = 3, NearestEnemyDist = 10f,
+                HasGrenades = true, OutOfAmmo = false, InCloseQuarters = true
+            });
+            Assert(sitDec.Intent == TacticalIntent.FightToTheDeath && sitDec.RefuseSurrender && sitDec.EffectiveArchetype == BotArchetype.Vengeful,
+                $"Cornered witness must enter FightToTheDeath (got {sitDec.Intent}, arch={sitDec.EffectiveArchetype})");
+        }
+
+        private static void TestEnemyMercyBoostsSurrenderTrust()
+        {
+            var mem = new WitnessMemory();
+            mem.RecordEnemyMercy();
+            mem.RecordEnemyMercy();
+            float bonus = mem.ComputeMercyTrustBonus();
+            Assert(bonus >= 0.30f, $"Mercy should boost surrender trust (got {bonus:0.00})");
+
+            var baseDec = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 30f, Suppression = 0.4f, NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 1, NearestEnemyDist = 10f, AimedAtByEnemy = true
+            });
+            var mercyDec = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 30f, Suppression = 0.4f, NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 1, NearestEnemyDist = 10f, AimedAtByEnemy = true,
+                MercyTrustBonus = bonus
+            });
+            Assert(mercyDec.SurrenderScore > baseDec.SurrenderScore + 0.25f, "Enemy mercy should measurably increase surrender willingness");
+        }
+
+        private static void TestNeckWoundDetectionAndPulsingBleed()
+        {
+            // Geometry detection tests matching RagdollBody proportions
+            Assert(NeckWoundModel.IsNeckHit(isHeadZone: true, headLocalY: -0.08f, isChestZone: false, chestLocalY: 0f), "Lower Head / throat must detect neck hit");
+            Assert(!NeckWoundModel.IsNeckHit(isHeadZone: true, headLocalY: 0.04f, isChestZone: false, chestLocalY: 0f), "Upper Head / skull is NOT a neck hit");
+            Assert(NeckWoundModel.IsNeckHit(isHeadZone: false, headLocalY: 0f, isChestZone: true, chestLocalY: 0.19f), "Upper Chest / Neck capsule must detect neck hit");
+            Assert(!NeckWoundModel.IsNeckHit(isHeadZone: false, headLocalY: 0f, isChestZone: true, chestLocalY: 0.0f), "Mid Chest is NOT a neck hit");
+
+            var neck = new NeckWoundModel();
+            neck.Inflict(1.0f);
+            // Systole (heartPhase = 0.25 -> sin = +1) vs Diastole (heartPhase = 0.75 -> sin = -1)
+            var sys = neck.Step(0.1f, heartPhase: 0.25f, bloodPressure01: 0.9f, consciousness01: 0.9f, isDead: false);
+            var dia = neck.Step(0.1f, heartPhase: 0.75f, bloodPressure01: 0.9f, consciousness01: 0.9f, isDead: false);
+            Assert(sys.Active && sys.ClutchingNeck && !sys.CollapsedToKnees, "Conscious neck-wounded soldier must immediately clutch throat with both hands");
+            Assert(sys.PulseIntensity01 > 0.8f && dia.PulseIntensity01 < 0.05f && sys.BleedMlPerSec > dia.BleedMlPerSec * 2f,
+                $"Carotid bleed must pulse strongly on systole ({sys.PulseIntensity01:0.00}, {sys.BleedMlPerSec:0}ml/s) vs diastole ({dia.PulseIntensity01:0.00}, {dia.BleedMlPerSec:0}ml/s)");
+
+            // After ~2s of bleeding -> collapses to knees while still clutching neck
+            NeckWoundSnapshot later = default;
+            for (int i = 0; i < 20; i++) later = neck.Step(0.1f, 0.25f, 0.65f, 0.60f, false);
+            Assert(later.ClutchingNeck && later.CollapsedToKnees, "Neck-wounded soldier should drop to knees while clutching throat");
+
+            // Medic stabilization stops neck bleed
+            neck.Stabilize();
+            var healed = neck.Step(0.1f, 0.25f, 0.9f, 0.9f, false);
+            Assert(!healed.Active && !healed.ClutchingNeck, "Bandaging must stabilize neck wound");
+        }
+
+        // ---------------- V2.2 REALISM, PERSONALITIES, WOUNDS, PERFIDY, CIVILIANS & MAP OPT ----------------
+
+        private static void TestSvdLethalityKillsInOneToTwoBodyHits()
+        {
+            // SVD 7.62x54R: mass=0.0098kg, v=830m/s -> Ballistics energy ~ 3.20 * 1.35 = 4.32
+            float svdEnergy = BallisticsModel.EnergyOf(0.0098f, 830f) * 1.35f;
+            Assert(svdEnergy >= 3.8f, $"Expected SVD normalized energy >=3.8, got {svdEnergy:0.00}");
+
+            // Even worst-case rng=0.95 (plate catches 1st SVD hit): massive backface trauma + knockdown, AND 2nd hit GUARANTEED penetrates & kills!
+            var hit1 = LethalityModel.EvaluateArmor(isChest: true, isHead: false, hasPlate: true, hasHelmet: true, priorPlateHits: 0, svdEnergy, 0.95f, rng01: 0.95f);
+            Assert(hit1.Outcome == ArmorOutcome.StoppedByPlate && hit1.BackfaceTrauma >= 35f && hit1.KnockdownForce,
+                $"Stopped 1st SVD hit must cause heavy backface trauma & knockdown (got trauma={hit1.BackfaceTrauma:0})");
+
+            var hit2 = LethalityModel.EvaluateArmor(isChest: true, isHead: false, hasPlate: true, hasHelmet: true, priorPlateHits: hit1.PlateDamageAdded, svdEnergy, 0.95f, rng01: 0.95f);
+            Assert(hit2.Outcome == ArmorOutcome.PenetratedPlate, "2nd SVD chest hit MUST penetrate plate!");
+
+            var torso2 = LethalityModel.EvaluatePenetratingTorsoHit(isChest: true, isPelvis: false, hit2.ResidualEnergy, currentTrauma: hit1.BackfaceTrauma, hitVitalOrgan: false, isCivilian: false);
+            Assert(torso2.ForceCollapse && (hit1.BackfaceTrauma + torso2.ExtraTrauma + 28f) >= 135f,
+                $"2 SVD chest hits must severely incapacitate/kill (projected trauma={hit1.BackfaceTrauma + torso2.ExtraTrauma + 28f:0})");
+
+            // Direct AP penetration on Hit 1 (rng < 0.68): immediately penetrates & collapses/kills!
+            var ap1 = LethalityModel.EvaluateArmor(true, false, true, true, 0, svdEnergy, 0.95f, rng01: 0.25f);
+            Assert(ap1.Outcome == ArmorOutcome.PenetratedPlate, "Close direct SVD shot should frequently penetrate plate on Hit 1");
+            var torsoVital = LethalityModel.EvaluatePenetratingTorsoHit(true, false, ap1.ResidualEnergy, 0f, hitVitalOrgan: true, isCivilian: false);
+            Assert(torsoVital.InstantLethal, "Direct penetrating SVD hit to vital chest organs must be 1-shot lethal!");
+        }
+
+        private static void TestRifleVsPistolArmorPlateDurability()
+        {
+            // 5.45x39 AK-74: energy ~ 1.95 -> stops 2 hits, 3rd penetrates! (Vanilla stopped 6!)
+            float akEnergy = BallisticsModel.EnergyOf(0.0034f, 880f);
+            int plateDmg = 0;
+            var r1 = LethalityModel.EvaluateArmor(true, false, true, false, plateDmg, akEnergy, 0.95f, 0.5f);
+            plateDmg += r1.PlateDamageAdded;
+            var r2 = LethalityModel.EvaluateArmor(true, false, true, false, plateDmg, akEnergy, 0.95f, 0.5f);
+            plateDmg += r2.PlateDamageAdded;
+            var r3 = LethalityModel.EvaluateArmor(true, false, true, false, plateDmg, akEnergy, 0.95f, 0.5f);
+            Assert(r1.Outcome == ArmorOutcome.StoppedByPlate && r2.Outcome == ArmorOutcome.StoppedByPlate && r3.Outcome == ArmorOutcome.PenetratedPlate,
+                $"AK-74 must stop 2 plate hits and penetrate on 3rd (got {r1.Outcome}, {r2.Outcome}, {r3.Outcome})");
+
+            // 9mm pistol (energy ~ 1.0): plate reliably stops 4 hits
+            float pistolEnergy = BallisticsModel.EnergyOf(0.0075f, 360f);
+            var p3 = LethalityModel.EvaluateArmor(true, false, true, false, priorPlateHits: 2, pistolEnergy, 0.95f, 0.5f);
+            Assert(p3.Outcome == ArmorOutcome.StoppedByPlate, "9mm pistol should be stopped by chest plate");
+        }
+
+        private static void TestHelmetDeflectionAndPenetration()
+        {
+            var pistolHit = LethalityModel.EvaluateArmor(false, true, false, true, 0, 1.0f, 0.90f, 0.5f);
+            Assert(pistolHit.Outcome == ArmorOutcome.DeflectedByHelmet && pistolHit.HelmetConcussion, "Helmet should stop pistol round with concussion animation");
+
+            var svdDirect = LethalityModel.EvaluateArmor(false, true, false, true, 0, 4.1f, 0.92f, 0.2f);
+            Assert(svdDirect.Outcome == ArmorOutcome.PenetratedHelmet, "Direct SVD headshot must penetrate helmet");
+
+            var svdGraze = LethalityModel.EvaluateArmor(false, true, false, true, 0, 4.1f, 0.25f, 0.1f);
+            Assert(svdGraze.Outcome == ArmorOutcome.DeflectedByHelmet && svdGraze.HelmetConcussion, "Extreme grazing SVD hit can deflect off helmet with concussion");
+        }
+
+        private static void TestTenDistinctBotPersonalities()
+        {
+            var seen = new HashSet<BotArchetype>();
+            for (int seed = 1; seed <= 400; seed++)
+            {
+                var tr = BotPersonalityModel.GenerateTraits(seed * 73, false, false);
+                seen.Add(tr.Archetype);
+                Assert(tr.Courage > 0f && tr.Courage <= 1f && tr.PainTolerance > 0f && tr.Deception >= 0f, "Traits must stay bounded");
+            }
+            // All 9 base archetypes (Vengeful is activated dynamically on POW witness) must appear!
+            Assert(seen.Contains(BotArchetype.Coward) && seen.Contains(BotArchetype.Fanatic) && seen.Contains(BotArchetype.Deceiver) && seen.Contains(BotArchetype.MedicHeart),
+                $"Expected diverse roster of archetypes (found {seen.Count}: {string.Join(",", seen)})");
+            Assert(seen.Count >= 9, $"Expected all 9 spawn archetypes across 400 seeds, got {seen.Count}");
+        }
+
+        private static void TestOpenFieldBandagingBlockedUnderFire()
+        {
+            var traits = BotPersonalityModel.GenerateTraits(10, false, false);
+            // Exposed in open field, enemy at 45m (vanilla allowed bandaging here!), under light fire -> MUST BE BLOCKED!
+            bool openUnderFire = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: false, underFire: true, suppression: 0.25f, enemyVisible: true, enemyDist: 45f,
+                isOnGroundCrippled: false, openBleedingRate: 0.30f, in traits);
+            Assert(!openUnderFire, "Soldier exposed in open field under fire MUST NOT kneel to bandage!");
+
+            // Exposed with visible enemy at 60m even at 0 suppression -> MUST seek cover first!
+            bool openVisibleEnemy = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: false, underFire: false, suppression: 0.05f, enemyVisible: true, enemyDist: 60f,
+                isOnGroundCrippled: false, openBleedingRate: 0.25f, in traits);
+            Assert(!openVisibleEnemy, "Soldier exposed to visible enemy at 60m must get to cover before bandaging!");
+
+            // Behind cover, moderate suppression, enemy at 45m -> SAFE to bandage!
+            bool behindCover = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: true, underFire: true, suppression: 0.35f, enemyVisible: false, enemyDist: 45f,
+                isOnGroundCrippled: false, openBleedingRate: 0.30f, in traits);
+            Assert(behindCover, "Wounded soldier safely behind cover should be allowed to bandage");
+        }
+
+        private static void TestIndividualHitReactionsDiverge()
+        {
+            var coward = new BotTraits { Archetype = BotArchetype.Coward, Courage = 0.2f, SelfPreservation = 0.95f, PainTolerance = 0.25f };
+            var fanatic = new BotTraits { Archetype = BotArchetype.Fanatic, Courage = 0.96f, Aggression = 0.92f, PainTolerance = 0.92f };
+            var disciplined = new BotTraits { Archetype = BotArchetype.Disciplined, Courage = 0.65f, Caution = 0.60f, PainTolerance = 0.64f };
+
+            var openHit = new HitReactionInput
+            {
+                InjurySeverity = 0.35f, HitEnergy = 1.9f, InCover = false, UnderFire = true, EnemyVisible = true,
+                NearestEnemyDist = 35f, NearbyAllies = 1, Morale = 60f, Suppression = 0.30f, Rng01 = 0.4f
+            };
+
+            var rCoward = BotPersonalityModel.EvaluateHitReaction(in coward, in openHit);
+            var rFanatic = BotPersonalityModel.EvaluateHitReaction(in fanatic, in openHit);
+            var rDisc = BotPersonalityModel.EvaluateHitReaction(in disciplined, in openHit);
+
+            Assert(rCoward.Kind == HitReactionKind.PanicFlee && rCoward.ForbidImmediateBandage, $"Coward must panic flee (got {rCoward.Kind})");
+            Assert(rFanatic.Kind == HitReactionKind.AdrenalineReturnFire && rFanatic.ForbidImmediateBandage, $"Fanatic must adrenaline return fire (got {rFanatic.Kind})");
+            Assert(rDisc.Kind == HitReactionKind.SprintToCover && rDisc.ForbidImmediateBandage, $"Disciplined soldier must sprint to cover (got {rDisc.Kind})");
+
+            var legHit = openHit;
+            legHit.IsLegHit = true;
+            legHit.InjurySeverity = 0.45f;
+            var rLeg = BotPersonalityModel.EvaluateHitReaction(in disciplined, in legHit);
+            Assert(rLeg.Kind == HitReactionKind.DiveProneAndCrawl, $"Heavy leg hit in open must drop prone & crawl to cover (got {rLeg.Kind})");
+        }
+
+        private static void TestFemoralLegArteryWoundAnimation()
+        {
+            var kind = WoundAnimationModel.ClassifyHit(
+                isHead: false, headLocalY: 0f, isChest: false, chestLocalY: 0f,
+                isPelvis: false, isThigh: true, isShinOrFoot: false, isArm: false,
+                hitArtery: true, hitLungOrHeart: false, hitGut: false, helmetStopped: false, energy: 2.0f);
+            Assert(kind == WoundAnimKind.FemoralLegArtery, $"Thigh arterial hit must classify as FemoralLegArtery (got {kind})");
+
+            var anim = new WoundAnimationModel();
+            anim.Trigger(kind, 2.0f, limbSide: 0);
+            var sys = anim.Step(0.1f, heartPhase: 0.25f, bloodPressure01: 0.9f, consciousness01: 0.9f, isDead: false);
+            var dia = anim.Step(0.1f, heartPhase: 0.75f, bloodPressure01: 0.9f, consciousness01: 0.9f, isDead: false);
+
+            Assert(sys.Active && sys.ClutchWithBothHands && sys.DropTwoHandWeapon && sys.ForceKneelOrSit,
+                "Femoral artery hit must drop weapon, kneel/sit & clutch thigh with BOTH hands!");
+            Assert(sys.PulseIntensity01 > 0.75f && dia.PulseIntensity01 < 0.05f && sys.ExtraBleedMlPerSec > dia.ExtraBleedMlPerSec * 2f,
+                $"Femoral artery must pulse strongly on systole ({sys.ExtraBleedMlPerSec:0} vs {dia.ExtraBleedMlPerSec:0} ml/s)");
+        }
+
+        private static void TestAllDetailedWoundAnimations()
+        {
+            Assert(WoundAnimationModel.ClassifyHit(false, 0, false, 0, true, false, false, false, false, false, true, false, 1.8f) == WoundAnimKind.AbdomenGut, "Gut hit classification");
+            Assert(WoundAnimationModel.ClassifyHit(false, 0, true, 0, false, false, false, false, false, true, false, false, 1.9f) == WoundAnimKind.ChestLung, "Chest lung classification");
+            Assert(WoundAnimationModel.ClassifyHit(false, 0, false, 0, false, false, false, true, false, false, false, false, 1.5f) == WoundAnimKind.ArmShoulder, "Arm hit classification");
+            Assert(WoundAnimationModel.ClassifyHit(true, 0.05f, false, 0, false, false, false, false, false, false, false, true, 1.4f) == WoundAnimKind.HelmetConcussion, "Helmet stop classification");
+
+            var anim = new WoundAnimationModel();
+            anim.Trigger(WoundAnimKind.AbdomenGut, 1.8f);
+            var gut = anim.Step(0.2f, 0.1f, 0.9f, 0.9f, false);
+            Assert(gut.TargetHunch >= 0.85f && gut.ClutchWithBothHands && gut.SpeedMultiplier < 0.5f, "Gut hit must double soldier over clutching stomach");
+
+            // Higher priority Neck/Femoral overrides lower priority LegLimp!
+            anim.Reset();
+            anim.Trigger(WoundAnimKind.LegLimpStumble, 1.2f, 1);
+            anim.Trigger(WoundAnimKind.FemoralLegArtery, 2.0f, 1);
+            Assert(anim.ActiveKind == WoundAnimKind.FemoralLegArtery, "Femoral artery must override minor leg limp");
+
+            anim.Stabilize();
+            Assert(!anim.Active, "Stabilizing must clear active wound animation");
+        }
+
+        private static void TestFakeSurrenderPlanningAndAmbush()
+        {
+            var deceiver = new BotTraits { Archetype = BotArchetype.Deceiver, Deception = 0.92f, Courage = 0.7f };
+            var coward = new BotTraits { Archetype = BotArchetype.Coward, Deception = 0.1f, Courage = 0.2f };
+
+            bool decPlans = PrisonerModel.ShouldPlanFakeSurrender(new PerfidyPlanInput
+            {
+                Traits = deceiver, HasConcealedSidearmOrGrenade = true, InjurySeverity = 0.2f, Rng01 = 0.3f
+            });
+            bool cowPlans = PrisonerModel.ShouldPlanFakeSurrender(new PerfidyPlanInput
+            {
+                Traits = coward, HasConcealedSidearmOrGrenade = true, InjurySeverity = 0.2f, Rng01 = 0.05f
+            });
+            Assert(decPlans && !cowPlans, $"Deceiver should fake surrender while Coward should not ({decPlans}, {cowPlans})");
+
+            // While captor aims right at them (angle = 8 deg) -> does NOT ambush yet!
+            bool premature = PrisonerModel.ShouldTriggerFakeSurrenderAmbush(new PerfidyAmbushInput
+            {
+                FakeDurationSec = 3.0f, CaptorDist = 5f, CaptorAimAngleAwayDeg = 8f, CaptorReloadingOrBandaging = false,
+                CaptorAlive = true, HasConcealedWeapon = true, CompletelyDisarmed = false
+            });
+            Assert(!premature, "Faking POW must wait while captor aims straight at them");
+
+            // Captor turns back (angle = 110 deg) -> AMBUSHES!
+            bool ambushTurn = PrisonerModel.ShouldTriggerFakeSurrenderAmbush(new PerfidyAmbushInput
+            {
+                FakeDurationSec = 2.5f, CaptorDist = 6f, CaptorAimAngleAwayDeg = 110f, CaptorReloadingOrBandaging = false,
+                CaptorAlive = true, HasConcealedWeapon = true, CompletelyDisarmed = false
+            });
+            Assert(ambushTurn, "Faking POW MUST ambush when captor turns back!");
+        }
+
+        private static void TestFullDisarmFoilsAmbushAndWarCrimeRule()
+        {
+            // Fully disarmed via [4] and no dropped gun within 5m -> ambush FOILED!
+            bool afterDisarm = PrisonerModel.ShouldTriggerFakeSurrenderAmbush(new PerfidyAmbushInput
+            {
+                FakeDurationSec = 5.0f, CaptorDist = 5f, CaptorAimAngleAwayDeg = 150f, CaptorAlive = true,
+                HasConcealedWeapon = true, DroppedWeaponWithin5m = false, CompletelyDisarmed = true
+            });
+            Assert(!afterDisarm, "Full disarm [4] with no loose gun nearby must prevent fake surrender ambush!");
+
+            // War-crime rule: shooting genuine POW = war crime; shooting betrayed ambusher = NOT war crime!
+            Assert(PrisonerModel.CountsAsPowExecution(isCaptive: true, PerfidyState.None), "Killing genuine POW counts as POW execution");
+            Assert(!PrisonerModel.CountsAsPowExecution(isCaptive: true, PerfidyState.AmbushTriggered), "Killing ambushing fake-surrenderer must NOT count as POW execution");
+        }
+
+        private static void TestCivilianProfilesAndProportions()
+        {
+            var man = CivilianModel.GenerateProfile(101, CivilianKind.Man);
+            var woman = CivilianModel.GenerateProfile(102, CivilianKind.Woman);
+            var child = CivilianModel.GenerateProfile(103, CivilianKind.Child);
+            var elderly = CivilianModel.GenerateProfile(104, CivilianKind.Elderly);
+
+            Assert(child.BodyScale < 0.72f && man.BodyScale >= 0.99f && woman.BodyScale < man.BodyScale,
+                $"Expected distinct civilian scales: Man={man.BodyScale}, Woman={woman.BodyScale}, Child={child.BodyScale}");
+            Assert(elderly.RunSpeed < man.RunSpeed * 0.65f && elderly.MaxStamina < 0.55f && elderly.HunchBase > 0.25f,
+                "Elderly must be slower, hunch naturally & tire much faster than young adults");
+        }
+
+        private static void TestCivilianBehaviorsAndFamilyProtection()
+        {
+            // 1. Protective parent rushes to protect child when shots erupt
+            var parentProf = CivilianModel.GenerateProfile(1, CivilianKind.Woman);
+            parentProf.Personality = CivilianPersonality.ProtectiveParent;
+            var parent = new CivilianModel(parentProf);
+            parent.OnGunshotOrBlast(18f, 1.0f);
+            var pOut = parent.Step(new CivilianStepInput { Dt = 0.2f, NearestGunshotDist = 18f, TimeSinceGunshot = 0.5f, HasChildNearby = true, NearestSoldierDist = 20f });
+            Assert(pOut.State == CivilianAiState.ProtectChild && pOut.MoveSpeed > 1.5f, $"Parent must move to protect child (got {pOut.State})");
+
+            // 2. Child tightly follows parent
+            var child = new CivilianModel(CivilianModel.GenerateProfile(2, CivilianKind.Child));
+            child.OnGunshotOrBlast(18f, 1.0f);
+            var cOut = child.Step(new CivilianStepInput { Dt = 0.2f, NearestGunshotDist = 18f, TimeSinceGunshot = 0.5f, HasParentNearby = true, NearestSoldierDist = 20f });
+            Assert(cOut.State == CivilianAiState.FollowParent && cOut.MoveSpeed > 1.5f, $"Scared child must follow parent (got {cOut.State})");
+
+            // 3. Soldier aiming close -> civilian yields with HandsUp
+            var man = new CivilianModel(CivilianModel.GenerateProfile(3, CivilianKind.Man));
+            var yOut = man.Step(new CivilianStepInput { Dt = 0.2f, NearestSoldierDist = 5f, SoldierAimingClose = true, NearestGunshotDist = 999f, TimeSinceGunshot = 99f });
+            Assert(yOut.State == CivilianAiState.HandsUpYield && yOut.HandsUp && yOut.MoveSpeed == 0f, "Civilian must raise hands when armed soldier aims close");
+        }
+
+        private static void TestMapOptimizationClassifier()
+        {
+            // Distant smoke & ash -> CULLED at Level 1 & 2!
+            var farSmoke = MapOptModel.ClassifyParticleSystem("Smoke column", "Distant smoke", false, false);
+            Assert(farSmoke == MapOptCategory.CullDistantSmoke && MapOptModel.ShouldDisableCategory(farSmoke, 1, false), "Distant smoke must be culled at MapOptLevel=1");
+
+            // Tactical smoke grenade (SmokeScreen) & bullet impacts -> STRICTLY KEPT!
+            var tactSmoke = MapOptModel.ClassifyParticleSystem("Smoke", "SmokeScreen", false, isTacticalSmokeGrenade: true);
+            Assert(tactSmoke == MapOptCategory.KeepTactical && !MapOptModel.ShouldDisableCategory(tactSmoke, 2, true), "Tactical smoke grenades must NEVER be culled!");
+
+            // Map edge border -> STRICTLY KEPT!
+            var border = MapOptModel.ClassifySceneMesh("Map edge (invisible)", "Panorama", true, 300f, false, false);
+            Assert(border == MapOptCategory.KeepTactical, "Map edge borders must NEVER be culled!");
+
+            // Distant city & grass -> culled at Aggressive (Level 2)
+            var city = MapOptModel.ClassifySceneMesh("Distant city", "Atmosphere", false, 800f, false, false);
+            var grass = MapOptModel.ClassifySceneMesh("Dry grass 12", "Ground", false, 0.4f, false, false);
+            Assert(city == MapOptCategory.CullDistantScenery && MapOptModel.ShouldDisableCategory(city, 2, false), "Distant city culled in Aggressive mode");
+            Assert(grass == MapOptCategory.CullSmallClutter && MapOptModel.ShouldDisableCategory(grass, 2, false), "Grass culled in Aggressive mode");
+        }
+
+        private static void TestAnatomySpinalCordParalyzesWithoutInstantDeath()
+        {
+            // Shot straight through Thoracic spine along Chest posterior midline (localZ = -0.095)
+            var hitT = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest, new SimVec3(0f, 0f, -0.15f), new SimVec3(0f, 0f, -0.04f));
+            Assert((hitT & AnatomicalOrgan.ThoracicSpine) != 0, $"Expected ThoracicSpine hit, got {hitT}");
+
+            var model = new AnatomyModel();
+            var outT = model.ApplyOrganDamage(hitT, 1.8f);
+            Assert(outT.ImmediateCollapse && outT.ParalyzeLegs && !outT.InstantFatal && !outT.ParalyzeArms,
+                $"Thoracic spine must collapse & paralyze legs WITHOUT instant death! (fatal={outT.InstantFatal}, legs={outT.ParalyzeLegs}, collapse={outT.ImmediateCollapse})");
+            Assert(model.GetSnapshot().MoveSpeedMult == 0f, "Paralyzed soldier MoveSpeedMult must be 0");
+
+            // Lumbar spine hit in Pelvis -> also immediate paraplegia without instant death
+            var hitL = AnatomyModel.TraceOrgans(AnatomicalRegion.Pelvis, new SimVec3(0f, 0.02f, -0.14f), new SimVec3(0f, 0.02f, -0.05f));
+            Assert((hitL & AnatomicalOrgan.LumbarSpine) != 0, $"Expected LumbarSpine hit, got {hitL}");
+            var model2 = new AnatomyModel();
+            var outL = model2.ApplyOrganDamage(hitL, 1.6f);
+            Assert(outL.ImmediateCollapse && outL.ParalyzeLegs && !outL.InstantFatal, "Lumbar spine must paralyze legs without instant death");
+        }
+
+        private static void TestAnatomyCervicalAndTracheaChoking()
+        {
+            // Cervical spine -> quadriplegia + breathing paralyzed, NOT instant death!
+            var hitC = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest, new SimVec3(0f, 0.22f, -0.10f), new SimVec3(0f, 0.22f, 0.0f));
+            Assert((hitC & AnatomicalOrgan.CervicalSpine) != 0, $"Expected CervicalSpine hit, got {hitC}");
+            var m1 = new AnatomyModel();
+            var outC = m1.ApplyOrganDamage(hitC, 1.5f);
+            Assert(outC.ParalyzeLegs && outC.ParalyzeArms && outC.ParalyzeBreathing && !outC.InstantFatal && outC.CannotShoutClearWords,
+                "Cervical spine must paralyze limbs & breathing without instant death");
+
+            // Trachea hit -> cannot shout clear words, throat damaged, drop weapon!
+            var hitTr = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest, new SimVec3(0f, 0.22f, 0.09f), new SimVec3(0f, 0.22f, 0.0f));
+            Assert((hitTr & AnatomicalOrgan.Trachea) != 0, $"Expected Trachea hit, got {hitTr}");
+            var m2 = new AnatomyModel();
+            var outTr = m2.ApplyOrganDamage(hitTr, 1.4f);
+            Assert(outTr.CannotShoutClearWords && outTr.DropWeapon && m2.ThroatDamaged, "Trachea hit must impair voice and drop weapon");
+        }
+
+        private static void TestAnatomyTwentyOrgansDistinctConsequences()
+        {
+            // Brain -> instant fatal
+            var brain = AnatomyModel.TraceOrgans(AnatomicalRegion.Head, new SimVec3(0f, 0.06f, 0.12f), new SimVec3(0f, 0.06f, -0.12f));
+            var mB = new AnatomyModel();
+            Assert((brain & AnatomicalOrgan.Brain) != 0 && mB.ApplyOrganDamage(brain, 1.5f).InstantFatal, "Brain hit must be instant fatal");
+
+            // Eyes -> blinded + drop weapon
+            var eyes = AnatomyModel.TraceOrgans(AnatomicalRegion.Head, new SimVec3(-0.08f, 0.018f, 0.082f), new SimVec3(0.08f, 0.018f, 0.082f));
+            var mE = new AnatomyModel();
+            var outE = mE.ApplyOrganDamage(eyes, 1.0f);
+            Assert((eyes & AnatomicalOrgan.Eyes) != 0 && outE.Blinded && outE.DropWeapon, "Eyes hit must blind & drop weapon");
+
+            // Heart, Lungs, Liver, Spleen, Kidneys, Femoral, Femur bone
+            var heart = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest, new SimVec3(-0.035f, -0.005f, 0.12f), new SimVec3(-0.035f, -0.005f, 0.01f));
+            var liver = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest, new SimVec3(0.08f, -0.155f, 0.12f), new SimVec3(0.08f, -0.155f, -0.02f));
+            var spleen = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest, new SimVec3(-0.10f, -0.15f, 0.06f), new SimVec3(-0.10f, -0.15f, -0.06f));
+            var kidney = AnatomyModel.TraceOrgans(AnatomicalRegion.Pelvis, new SimVec3(0.078f, 0.085f, -0.12f), new SimVec3(0.078f, 0.085f, -0.02f));
+            var thigh = AnatomyModel.TraceOrgans(AnatomicalRegion.Thigh, new SimVec3(0.08f, 0.05f, 0.06f), new SimVec3(-0.05f, 0.05f, -0.04f), sideIndex: 0);
+
+            Assert((heart & AnatomicalOrgan.Heart) != 0, "Heart trace failed");
+            Assert((liver & AnatomicalOrgan.Liver) != 0, "Liver trace failed");
+            Assert((spleen & AnatomicalOrgan.Spleen) != 0, "Spleen trace failed");
+            Assert((kidney & AnatomicalOrgan.Kidneys) != 0, "Kidney trace failed");
+            Assert((thigh & AnatomicalOrgan.FemoralArtery) != 0 && (thigh & AnatomicalOrgan.FemurOrKnee) != 0, "Thigh femoral+femur trace failed");
+
+            var mT = new AnatomyModel();
+            var outTh = mT.ApplyOrganDamage(thigh, 2.0f);
+            Assert(outTh.TriggerLimbBoneKink && outTh.ImmediateCollapse, "Femur+Femoral hit must collapse & trigger limb bone kink");
+        }
+
+        private static void TestBodyDeformationBoundedAndExitLarger()
+        {
+            var entry = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Chest, 3.5f, isExitWound: false, isBluntArmorDent: false, boneFractured: false);
+            var exit = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Chest, 3.5f, isExitWound: true, isBluntArmorDent: false, boneFractured: false);
+            var armor = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Chest, 3.5f, isExitWound: false, isBluntArmorDent: true, boneFractured: false);
+            var limbBreak = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Thigh, 2.5f, isExitWound: false, isBluntArmorDent: false, boneFractured: true);
+
+            Assert(exit.CraterRadiusMeters > entry.CraterRadiusMeters && exit.CraterDepthMeters > entry.CraterDepthMeters,
+                "Exit wound crater must be larger & deeper than entry crater");
+            Assert(armor.CraterDepthMeters > 0.006f && armor.CraterDepthMeters < exit.CraterDepthMeters, "Armor dent must be visible yet milder than exit cavity");
+            Assert(limbBreak.ShouldKinkBone && limbBreak.KinkAngleDeg >= 10f, "Fractured limb must kink bone visibly");
+
+            float centerDisp = DeformationModel.EvaluateRadialProfile(0f, in entry, 0.5f);
+            float rimDisp = DeformationModel.EvaluateRadialProfile(entry.CraterRadiusMeters * 1.35f, in entry, 0.5f);
+            float farDisp = DeformationModel.EvaluateRadialProfile(entry.CraterRadiusMeters * 2.5f, in entry, 0.5f);
+            Assert(centerDisp > 0.01f && rimDisp < 0f && farDisp == 0f,
+                $"Radial profile must depress center ({centerDisp:0.000}), bulge rim ({rimDisp:0.000}), and vanish far ({farDisp:0.000})");
+        }
+
+        private static void TestNewOrganWoundAnimationsAndVariants()
+        {
+            Assert(WoundAnimationModel.ClassifyFromOrgans(AnatomicalOrgan.ThoracicSpine, false) == WoundAnimKind.SpinalParalysis, "ThoracicSpine -> SpinalParalysis");
+            Assert(WoundAnimationModel.ClassifyFromOrgans(AnatomicalOrgan.Eyes, false) == WoundAnimKind.EyesFaceBlind, "Eyes -> EyesFaceBlind");
+            Assert(WoundAnimationModel.ClassifyFromOrgans(AnatomicalOrgan.Heart, false) == WoundAnimKind.HeartStaggerCollapse, "Heart -> HeartStaggerCollapse");
+            Assert(WoundAnimationModel.ClassifyFromOrgans(AnatomicalOrgan.Kidneys, false) == WoundAnimKind.KidneyBackSpasm, "Kidneys -> KidneyBackSpasm");
+            Assert(WoundAnimationModel.ClassifyFromOrgans(AnatomicalOrgan.PelvisBone, false) == WoundAnimKind.PelvisCollapse, "PelvisBone -> PelvisCollapse");
+
+            var wa = new WoundAnimationModel();
+            wa.Trigger(WoundAnimKind.SpinalParalysis, 1.8f, -1, variant: 2);
+            var s = wa.Step(0.5f, 0.2f, 0.9f, 0.9f, false);
+            Assert(s.Active && s.ParalyzedLegsSprawl && s.ForceProne && s.SpeedMultiplier == 0f && s.Variant == 2,
+                "SpinalParalysis animation must force prone sprawl with variant preserved");
+        }
+
+        private static void TestGrenadeDisciplineBlocksMatchStartSpam()
+        {
+            // All soldiers get staggered initial holds >= 14s
+            float holdMin = 999f, holdMax = 0f;
+            for (int i = 0; i < 40; i++)
+            {
+                float h = GrenadeDisciplineModel.ComputeInitialHoldSeconds(100 + i * 7, (BotArchetype)(i % 10));
+                if (h < holdMin) holdMin = h;
+                if (h > holdMax) holdMax = h;
+            }
+            Assert(holdMin >= 14f && holdMax <= 38f && (holdMax - holdMin) >= 8f,
+                $"Match-start grenade hold must be staggered 14..38s (got {holdMin:0.0}..{holdMax:0.0})");
+
+            // At t=3s (match start!) -> MUST BLOCK!
+            var early = GrenadeDisciplineModel.EvaluateThrow(new GrenadeThrowInput
+            {
+                MatchElapsedSec = 3.0f, SoldierInitialHoldSec = 20f, TimeSinceOwnThrowSec = 99f,
+                TimeSinceTeamThrowSec = 99f, TimeSinceSectorThrowSec = 99f, TargetDist = 18f,
+                EnemyCountAtTarget = 3, TargetInCoverOrBuilding = true, NearestFriendlyToTargetDist = 25f, NearestCivilianToTargetDist = 40f, Rng01 = 0.05f
+            });
+            Assert(!early.AllowThrow && early.Reason == "match_start_hold", $"Opening grenade must be blocked! ({early.Reason})");
+
+            // After hold expires (t=28s) + clear of friendlies/civilians -> ALLOWED!
+            var ok = GrenadeDisciplineModel.EvaluateThrow(new GrenadeThrowInput
+            {
+                MatchElapsedSec = 28.0f, SoldierInitialHoldSec = 20f, TimeSinceOwnThrowSec = 99f,
+                TimeSinceTeamThrowSec = 12f, TimeSinceSectorThrowSec = 20f, TargetDist = 18f,
+                EnemyCountAtTarget = 2, TargetInCoverOrBuilding = true, NearestFriendlyToTargetDist = 22f, NearestCivilianToTargetDist = 30f, Rng01 = 0.15f
+            });
+            Assert(ok.AllowThrow, $"Valid mid-match tactical grenade should be allowed ({ok.Reason})");
+
+            // Second soldier on same team 2s later -> BLOCKED by team cooldown!
+            var spam = GrenadeDisciplineModel.EvaluateThrow(new GrenadeThrowInput
+            {
+                MatchElapsedSec = 30.0f, SoldierInitialHoldSec = 20f, TimeSinceOwnThrowSec = 99f,
+                TimeSinceTeamThrowSec = 2.0f, TimeSinceSectorThrowSec = 20f, TargetDist = 18f,
+                EnemyCountAtTarget = 3, TargetInCoverOrBuilding = true, NearestFriendlyToTargetDist = 22f, NearestCivilianToTargetDist = 30f, Rng01 = 0.05f
+            });
+            Assert(!spam.AllowThrow && spam.Reason == "team_grenade_cooldown", "Team cooldown must stop simultaneous squad grenade volleys!");
+        }
+
+        private static void TestSurrenderRebalanceAndCommanderRally()
+        {
+            // Armed soldier with 1 buddy fighting nearby -> refuses passive surrender!
+            var withBuddy = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 22f, Suppression = 0.65f, NearbyArmedAllies = 1, NearbyVisibleEnemies = 2,
+                NearestEnemyDist = 11f, AimedAtByEnemy = true, MatchElapsedSec = 40f
+            });
+            Assert(!withBuddy.ShouldSurrender, "Armed soldier with a fighting buddy must NOT casually surrender!");
+
+            // Opening 10s of battle -> armed soldier refuses passive surrender!
+            var opening = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 12f, Suppression = 0.85f, NearbyArmedAllies = 0, NearbyVisibleEnemies = 3,
+                NearestEnemyDist = 9f, AimedAtByEnemy = true, MatchElapsedSec = 10f
+            });
+            Assert(!opening.ShouldSurrender, "Armed soldier must NOT passively surrender in opening 18s!");
+
+            // Commander Rally ("Не сдаваться!") blocks passive surrender!
+            var rallied = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 14f, Suppression = 0.90f, NearbyArmedAllies = 0, NearbyVisibleEnemies = 3,
+                NearestEnemyDist = 9f, AimedAtByEnemy = true, MatchElapsedSec = 45f, CommanderRallyActive = true
+            });
+            Assert(!rallied.ShouldSurrender, "Commander rally shout must steel resolve against surrender!");
+        }
+
+        private static void TestVoiceDirectorAntiSpamAndPhysiologyGate()
+        {
+            var vd = new VoiceDirectorModel();
+
+            // 1. First commander shout succeeds; immediate duplicate 0.5s later is THROTTLED!
+            var r1 = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 10, Category = VoiceCategory.CommanderNoSurrender, DistanceToListener = 15f,
+                NowSec = 10.0f, VariantCount = 7, Seed = 101
+            });
+            var r2 = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 11, Category = VoiceCategory.CommanderNoSurrender, DistanceToListener = 14f,
+                NowSec = 10.5f, VariantCount = 7, Seed = 102
+            });
+            Assert(r1.Approved && !r2.Approved, "Global category cooldown must prevent consecutive commander shout spam!");
+
+            // 2. Non-repeating LRU check over 6 consecutive pain calls -> NEVER repeats same variant back-to-back!
+            int prevVar = -1;
+            for (int i = 0; i < 6; i++)
+            {
+                var p = vd.TryRequest(new VoiceRequest
+                {
+                    SpeakerId = 200 + i, Category = VoiceCategory.PainHit, DistanceToListener = 12f,
+                    NowSec = 20f + i * 2.0f, VariantCount = 6, Seed = 500 + i
+                });
+                Assert(p.Approved, $"Pain call {i} should succeed after cooldown ({p.RejectReason})");
+                Assert(p.VariantIndex != prevVar, $"VoiceDirector repeated exact same clip {p.VariantIndex} back-to-back!");
+                prevVar = p.VariantIndex;
+            }
+
+            // 3. Throat-damaged soldier CANNOT shout tactical Russian orders, and distress cries transmute to ThroatChoke!
+            var blockedSpeech = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 301, Category = VoiceCategory.CommanderNoSurrender, DistanceToListener = 8f,
+                NowSec = 50f, ThroatDamaged = true, VariantCount = 8, Seed = 301
+            });
+            var transmutedDistress = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 302, Category = VoiceCategory.MedicHelpCall, DistanceToListener = 8f,
+                NowSec = 51f, ThroatDamaged = true, VariantCount = 7, Seed = 302
+            });
+            Assert(!blockedSpeech.Approved && blockedSpeech.RejectReason == "throat_damaged_cannot_speak",
+                "Throat-damaged soldier must NOT speak tactical orders!");
+            Assert(transmutedDistress.Approved && transmutedDistress.EffectiveCategory == VoiceCategory.ThroatChoke,
+                "Throat-damaged distress cry MUST transmute into ThroatChoke gurgle!");
+
+            // 4. Dead or distant (>100m) rejected
+            var deadReq = vd.TryRequest(new VoiceRequest { SpeakerId = 400, Category = VoiceCategory.PainHit, DistanceToListener = 5f, NowSec = 60f, IsDead = true, VariantCount = 6 });
+            var farReq = vd.TryRequest(new VoiceRequest { SpeakerId = 401, Category = VoiceCategory.PainHit, DistanceToListener = 120f, NowSec = 60f, VariantCount = 6 });
+            Assert(!deadReq.Approved && !farReq.Approved, "Dead & distant (>100m) speakers must be rejected");
+        }
+
+        // ---------------- v2.4.0 BONE FRACTURES, POSE ARBITER, PERFORATION, 3D AUDIO & SQUAD INTEL ----------------
+
+        private static void TestBoneFracturesKneeFemurArmsJawRibs()
+        {
+            // 1. Left Knee shatter (proximal shin / patella)
+            var anat = new AnatomyModel();
+            var kneeBones = AnatomyModel.TraceBones(AnatomicalRegion.Shin, new SimVec3(0f, 0.185f, 0.12f), new SimVec3(0f, 0.185f, -0.12f), sideIndex: 0, impactEnergy: 1.3f);
+            Assert((kneeBones & BoneFractureFlags.LeftKneeJoint) != 0, $"Expected LeftKneeJoint, got {kneeBones}");
+            var kneeOut = anat.ApplyOrganDamage(AnatomicalOrgan.None, 1.3f, kneeBones);
+            Assert(kneeOut.BoneShatteredNow && kneeOut.KneeShatteredNow && kneeOut.ImmediateCollapse, "Shattered knee must trigger immediate collapse & KneeShatteredNow!");
+            Assert(anat.AnyKneeShattered && anat.LeftLegOrKneeBroken && !anat.GetSnapshot().CanSprint && anat.GetSnapshot().MoveSpeedMult <= 0.36f,
+                "Shattered knee must disable sprint and cause severe permanent limp!");
+
+            // 2. Left & Right Arm fractures tracked independently
+            var armBonesR = AnatomyModel.TraceBones(AnatomicalRegion.Forearm, new SimVec3(0f, 0.02f, 0.08f), new SimVec3(0f, 0.02f, -0.08f), sideIndex: 1, impactEnergy: 1.1f);
+            Assert((armBonesR & BoneFractureFlags.RightHumerusForearm) != 0, "Expected RightHumerusForearm");
+            anat.ApplyOrganDamage(AnatomicalOrgan.None, 1.1f, armBonesR);
+            Assert(anat.RightArmBroken && !anat.LeftArmBroken, "Only right arm should be broken!");
+
+            // 3. Lower Jaw / Mouth fracture -> MouthJawDamaged + CannotShoutClearWords
+            var anatJaw = new AnatomyModel();
+            var jawOrg = AnatomyModel.TraceOrgans(AnatomicalRegion.Head, new SimVec3(0f, -0.052f, 0.14f), new SimVec3(0f, -0.052f, 0.01f));
+            var jawBone = AnatomyModel.TraceBones(AnatomicalRegion.Head, new SimVec3(0f, -0.052f, 0.14f), new SimVec3(0f, -0.052f, 0.01f), 0, 1.1f);
+            var jawOut = anatJaw.ApplyOrganDamage(jawOrg, 1.1f, jawBone);
+            Assert(anatJaw.MouthJawDamaged && jawOut.CannotShoutClearWords && !jawOut.InstantFatal, "Jaw/mouth hit must block speech without instant brain death!");
+
+            // 4. Rib cage fracture + lung puncture -> CannotShoutLoudly + wind knocked out
+            var anatRib = new AnatomyModel();
+            var ribBone = AnatomyModel.TraceBones(AnatomicalRegion.Chest, new SimVec3(0f, 0.02f, 0.14f), new SimVec3(0f, 0.02f, 0.04f), 0, 1.2f);
+            var ribOut = anatRib.ApplyOrganDamage(AnatomicalOrgan.LeftLung, 1.2f, ribBone);
+            Assert((ribBone & BoneFractureFlags.RibCageSternum) != 0 && anatRib.LungDamaged && ribOut.CannotShoutLoudly,
+                "Rib/lung hit must puncture lung and block loud shouting!");
+        }
+
+        private static void TestPoseArbiterPhasedBoneAgonyAndZeroOverlap()
+        {
+            var arb = new PoseArbiterModel();
+            arb.NotifyBoneShattered(nowSec: 10.0f, limbSide: 0, isLegOrKnee: true);
+
+            // Phase 1 (t = 11.0s, age = 1.0s): CollapseAndScream overrides active bandaging & surrender!
+            var p1 = arb.Evaluate(11.0f, new PoseArbiterInput
+            {
+                IsPerformingSelfAid = true,
+                IsSurrenderedOrCaptive = true,
+                IsOnGround = true,
+                InjurySeverity = 0.45f,
+                LeftLegBroken = true,
+                ActiveBoneAgony = arb.IsBoneAgonyActive(11.0f),
+                BoneAgonyAgeSec = arb.BoneAgonyAge(11.0f),
+                BoneAgonyLimbSide = arb.BoneFractureSide
+            });
+            Assert(p1.WinningState == ExclusivePoseState.BoneFractureAgony && p1.BonePhase == BoneAgonyPhase.CollapseAndScream,
+                $"Expected BoneFractureAgony/CollapseAndScream, got {p1.WinningState}/{p1.BonePhase}");
+            Assert(p1.RequestBoneScreamVoice && p1.CancelActiveSelfAid && p1.ClearSurrenderHands && p1.BlockAimingAndFiring,
+                "Phase 1 knee agony must scream, cancel overlapping self-aid/surrender, and block firing!");
+
+            // Phase 2 (t = 14.2s, age = 4.2s): WritheAndDragToCover (no duplicate scream!)
+            var p2 = arb.Evaluate(14.2f, new PoseArbiterInput
+            {
+                IsOnGround = true,
+                InjurySeverity = 0.45f,
+                LeftLegBroken = true,
+                ActiveBoneAgony = arb.IsBoneAgonyActive(14.2f),
+                BoneAgonyAgeSec = arb.BoneAgonyAge(14.2f),
+                BoneAgonyLimbSide = arb.BoneFractureSide
+            });
+            Assert(p2.WinningState == ExclusivePoseState.BoneFractureAgony && p2.BonePhase == BoneAgonyPhase.WritheAndDragToCover && !p2.RequestBoneScreamVoice,
+                $"Expected WritheAndDragToCover without duplicate scream, got {p2.BonePhase}");
+
+            // Phase 3 (t = 17.0s, age = 7.0s): Acute bone shock over -> SelfAidBandaging cleanly allowed!
+            var p3 = arb.Evaluate(17.0f, new PoseArbiterInput
+            {
+                IsPerformingSelfAid = true,
+                IsOnGround = true,
+                InjurySeverity = 0.45f,
+                LeftLegBroken = true,
+                ActiveBoneAgony = arb.IsBoneAgonyActive(17.0f),
+                BoneAgonyAgeSec = arb.BoneAgonyAge(17.0f),
+                BoneAgonyLimbSide = arb.BoneFractureSide
+            });
+            Assert(p3.WinningState == ExclusivePoseState.SelfAidBandaging && !p3.CancelActiveSelfAid,
+                $"After 6.2s acute agony, soldier must transition cleanly to SelfAidBandaging (got {p3.WinningState})");
+        }
+
+        private static void TestInstinctiveDefensiveHandShieldingWithBrokenArms()
+        {
+            var arb = new PoseArbiterModel();
+
+            // 1. Both arms intact: downed wounded soldier sees enemy aiming at him at 9m -> shields with BOTH hands!
+            var both = arb.Evaluate(20f, new PoseArbiterInput
+            {
+                IsOnGround = true,
+                InjurySeverity = 0.55f,
+                EnemyAimingDirectlyAtMe = true,
+                NearestEnemyDist = 9.0f,
+                IsPerformingSelfAid = true
+            });
+            Assert(both.WinningState == ExclusivePoseState.DefensiveHandShield, $"Expected DefensiveHandShield, got {both.WinningState}");
+            Assert(both.UseLeftArm && both.UseRightArm && both.ForceTwoHands && both.TriggerNativeGroundCower && both.CancelActiveSelfAid,
+                "Both intact arms must shield together and interrupt bandaging!");
+
+            // 2. Left arm broken: shields ONLY with RIGHT arm; left arm forced limp!
+            var leftBroken = arb.Evaluate(22f, new PoseArbiterInput
+            {
+                IsKneelingOrCrippled = true,
+                InjurySeverity = 0.55f,
+                LeftArmBroken = true,
+                EnemyApproachingClose = true,
+                NearestEnemyDist = 5.2f
+            });
+            Assert(leftBroken.WinningState == ExclusivePoseState.DefensiveHandShield, "Should still shield with intact right arm");
+            Assert(!leftBroken.UseLeftArm && leftBroken.UseRightArm && !leftBroken.ForceTwoHands && leftBroken.LeftArmForceLimp && !leftBroken.RightArmForceLimp,
+                "Broken left arm must NEVER be raised to shield!");
+
+            // 3. Right arm broken: shields ONLY with LEFT arm; right arm forced limp!
+            var rightBroken = arb.Evaluate(24f, new PoseArbiterInput
+            {
+                IsOnGround = true,
+                InjurySeverity = 0.55f,
+                RightArmBroken = true,
+                EnemyAimingDirectlyAtMe = true,
+                NearestEnemyDist = 6.0f
+            });
+            Assert(rightBroken.UseLeftArm && !rightBroken.UseRightArm && !rightBroken.ForceTwoHands && rightBroken.RightArmForceLimp,
+                "Broken right arm must NEVER be raised to shield!");
+
+            // 4. Both arms broken: neither arm used, both forced limp!
+            var bothBroken = arb.Evaluate(26f, new PoseArbiterInput
+            {
+                IsOnGround = true,
+                InjurySeverity = 0.65f,
+                LeftArmBroken = true,
+                RightArmBroken = true,
+                EnemyAimingDirectlyAtMe = true,
+                NearestEnemyDist = 4.0f
+            });
+            Assert(!bothBroken.UseLeftArm && !bothBroken.UseRightArm && !bothBroken.ForceTwoHands && bothBroken.LeftArmForceLimp && bothBroken.RightArmForceLimp,
+                "When both arms are broken, neither arm may shield!");
+        }
+
+        private static void TestThroughAndThroughBodyPerforationEscalation()
+        {
+            var tracker = new WoundClusterTracker();
+            SimVec3 spot = new SimVec3(0.01f, 0.03f, 0.11f);
+            SimVec3 dir = new SimVec3(0f, 0f, -1f);
+
+            // Armor plate block never perforates flesh
+            var blocked = tracker.RecordImpact(AnatomicalRegion.Chest, 0, spot, dir, 2.2f, stoppedByArmor: true);
+            var blockedSpec = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Chest, 2.2f, false, true, false, in blocked);
+            Assert(!blockedSpec.PunchThroughHole, "Armor-stopped hit must never punch a through-hole!");
+
+            // 3 unarmored rifle hits in same chest spot escalate: SurfaceEntry -> DeepTornCrater -> ThroughPerforation!
+            var h1 = tracker.RecordImpact(AnatomicalRegion.Chest, 0, spot, dir, 1.25f, stoppedByArmor: false);
+            var h2 = tracker.RecordImpact(AnatomicalRegion.Chest, 0, spot + new SimVec3(0.01f, -0.01f, 0f), dir, 1.25f, stoppedByArmor: false);
+            var h3 = tracker.RecordImpact(AnatomicalRegion.Chest, 0, spot + new SimVec3(-0.01f, 0.01f, 0f), dir, 1.25f, stoppedByArmor: false);
+
+            Assert(h1.Stage == PerforationStage.SurfaceEntry, $"Hit 1 expected SurfaceEntry, got {h1.Stage}");
+            Assert(h2.Stage == PerforationStage.DeepTornCrater, $"Hit 2 expected DeepTornCrater, got {h2.Stage}");
+            Assert(h3.Stage == PerforationStage.ThroughPerforation, $"Hit 3 expected ThroughPerforation, got {h3.Stage}");
+
+            var spec3 = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Chest, 1.25f, false, false, true, in h3);
+            Assert(spec3.PunchThroughHole && spec3.ThroughHoleRadiusMeters >= 0.025f && spec3.ThroughHoleRadiusMeters <= 0.060f,
+                $"Expected valid through-hole radius 2.5..6.0cm, got {spec3.ThroughHoleRadiusMeters:0.000}m");
+
+            // Single .50 BMG / 4-gauge KS-23 blast (6.2 kJ) punches through immediately on 1st hit!
+            var bmg = tracker.RecordImpact(AnatomicalRegion.Pelvis, 0, new SimVec3(0f, 0f, 0.10f), dir, 6.2f, stoppedByArmor: false);
+            Assert(bmg.Stage == PerforationStage.ThroughPerforation, ".50 BMG / KS-23 blast must perforate on first unarmored torso hit!");
+        }
+
+        private static void TestVocalPhysiologyMouthLungThroatAnd40m3dAcoustics()
+        {
+            var vd = new VoiceDirectorModel();
+
+            // 1. Mouth/Jaw wound blocks clear tactical words, transmutes pain/pleas into MouthMuffledGroan!
+            var mouthOrder = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 701, Category = VoiceCategory.SquadContactCallout, DistanceToListener = 10f,
+                NowSec = 10f, MouthDamaged = true, VariantCount = 8, Seed = 1
+            });
+            var mouthPain = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 702, Category = VoiceCategory.PleadMercy, DistanceToListener = 10f,
+                NowSec = 10f, MouthDamaged = true, VariantCount = 8, Seed = 2
+            });
+            Assert(!mouthOrder.Approved && mouthOrder.RejectReason == "mouth_damaged_cannot_articulate",
+                "Mouth-wounded soldier must NOT articulate tactical callouts!");
+            Assert(mouthPain.Approved && mouthPain.EffectiveCategory == VoiceCategory.MouthMuffledGroan && mouthPain.CategoryTransmuted,
+                "Mouth-wounded plea must transmute to MouthMuffledGroan!");
+
+            // 2. Lung puncture blocks loud shouting & halves volume/range, transmutes scream into LungWheezeCough!
+            var lungShout = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 703, Category = VoiceCategory.CommanderNoSurrender, DistanceToListener = 10f,
+                NowSec = 12f, LungDamaged = true, VariantCount = 7, Seed = 3
+            });
+            var lungScream = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 704, Category = VoiceCategory.BoneShatterScream, DistanceToListener = 10f,
+                NowSec = 12f, LungDamaged = true, VariantCount = 8, Seed = 4
+            });
+            Assert(!lungShout.Approved, "Punctured lung must block loud tactical shouting!");
+            Assert(lungScream.Approved && lungScream.EffectiveCategory == VoiceCategory.LungWheezeCough && lungScream.VolumeMultiplier <= 0.50f && lungScream.RangeMultiplier <= 0.50f,
+                "Punctured lung scream must become quiet breathless LungWheezeCough!");
+
+            // 3. True 3D spatial acoustics: 1.2m vs 40m vs wall-occluded vs beyond max range!
+            var nearAc = VoiceDirectorModel.Compute3dVoiceAcoustics(VoiceCategory.PainHit, 1.2f, wallOccluded: false);
+            var far40Ac = VoiceDirectorModel.Compute3dVoiceAcoustics(VoiceCategory.PainHit, 40.0f, wallOccluded: false);
+            var wall20Ac = VoiceDirectorModel.Compute3dVoiceAcoustics(VoiceCategory.PainHit, 20.0f, wallOccluded: true);
+            var beyondAc = VoiceDirectorModel.Compute3dVoiceAcoustics(VoiceCategory.ThroatChoke, 45.0f, wallOccluded: false);
+
+            Assert(nearAc.DirectGain >= 0.90f && nearAc.LowPassCutoffHz > 15000f, $"1.2m voice should be crisp & loud (gain={nearAc.DirectGain:0.00})");
+            Assert(far40Ac.DirectGain < 0.035f && far40Ac.LowPassCutoffHz < 3900f && far40Ac.PropagationDelaySec > 0.10f,
+                $"40m voice MUST sound distant (<3.5% gain, air low-pass), got gain={far40Ac.DirectGain:0.000}, lpf={far40Ac.LowPassCutoffHz:0}Hz");
+            Assert(wall20Ac.LowPassCutoffHz <= 920f, $"Wall-occluded voice must muffle <=920Hz, got {wall20Ac.LowPassCutoffHz:0}Hz");
+            Assert(beyondAc.DirectGain == 0f, $"Beyond max audible distance gain must reach exact 0, got {beyondAc.DirectGain}");
+        }
+
+        private static void TestSquadTacticalIntelFuzzyShareDecayAndDistraction()
+        {
+            var spotter = new SquadIntelModel();
+            var mateA = new SquadIntelModel();
+            var mateB = new SquadIntelModel();
+
+            SimVec3 matePos = new SimVec3(0f, 0f, 0f);
+            SimVec3 actualEnemy = new SimVec3(28f, 0f, 14f);
+
+            // Muted spotter (shot in throat/mouth) CANNOT shout squad callout!
+            Assert(!spotter.TryEmitSpotCallout(new SpotCalloutInput
+            {
+                SpotterId = 50, SpotterPos = matePos, EnemyActualPos = actualEnemy, NowSec = 10f,
+                SpotterAlive = true, SpotterConscious = true, EnemyCurrentlyVisible = true, ThroatDamaged = true
+            }, out _), "Throat-wounded soldier cannot call out enemy direction!");
+            Assert(spotter.TryEmitSpotCallout(new SpotCalloutInput
+            {
+                SpotterId = 50, SpotterPos = matePos, EnemyActualPos = actualEnemy, NowSec = 10f,
+                SpotterAlive = true, SpotterConscious = true, EnemyCurrentlyVisible = true
+            }, out float vocalRange) && vocalRange >= 30f, "Healthy spotter should emit 38m callout!");
+
+            mateA.ReceiveSquadCallout(1, matePos, actualEnemy, enemyCount: 3, receiverStress01: 0.4f, receiverComposure01: 0.6f, nowSec: 10f, deterministicSeed: 777);
+            mateB.ReceiveSquadCallout(1, matePos, actualEnemy, enemyCount: 3, receiverStress01: 0.2f, receiverComposure01: 0.7f, nowSec: 10f, deterministicSeed: 888);
+
+            float errA = (mateA.CurrentReport.EstimatedPos - actualEnemy).Magnitude;
+            Assert(mateA.CurrentReport.Active && errA > 0.5f && errA <= mateA.CurrentReport.UncertaintyRadiusM + 0.05f,
+                $"Callout must be approximate/fuzzy (err={errA:0.00}m, maxR={mateA.CurrentReport.UncertaintyRadiusM:0.00}m), never exact wallhack!");
+
+            // MateA takes suppressive fire 1.5s later -> IMMEDIATELY forgets stale verbal report to focus on survival!
+            var afterFire = mateA.StepMemory(0.2f, 11.5f, matePos, hasDirectVisualEnemy: false, tookHitOrHeavySuppression: true, heardCloserThreat: false, hasClearLineOfSightToReportedSpot: false);
+            Assert(!afterFire.Active && !mateA.CurrentReport.Active, "Taking heavy suppression/hit must immediately clear stale verbal report!");
+
+            // MateB checks the reported sector visually for 2.4s and sees nobody -> forgets cleanly without endless fixation!
+            for (int i = 0; i < 6; i++)
+            {
+                mateB.StepMemory(0.45f, 11f + i * 0.45f, matePos, false, false, false, hasClearLineOfSightToReportedSpot: true);
+            }
+            Assert(!mateB.CurrentReport.Active, "Clearing the reported sector visually for >2.2s must clear the report!");
+        }
+
+        private static void TestPuppetAntiOscillationAvoidAndTargetHysteresis()
+        {
+            var nav = new SquadIntelModel();
+
+            // Jittering perpendicular dot product across [-0.19 .. +0.19] MUST keep a locked sign without left-right waddling!
+            int firstSign = nav.StabilizeAvoidTangentSign(0.08f, nowSec: 5.0f, fallbackInstanceId: 42);
+            float[] jitterDots = { -0.14f, 0.17f, -0.05f, 0.19f, -0.18f, 0.02f };
+            for (int i = 0; i < jitterDots.Length; i++)
+            {
+                int s = nav.StabilizeAvoidTangentSign(jitterDots[i], 5.1f + i * 0.1f, 42);
+                Assert(s == firstSign, $"Avoid tangent flipped sign inside deadband at step {i} (dot={jitterDots[i]})!");
+            }
+
+            // Target hysteresis blocks 10Hz switching between two nearly equidistant visible enemies
+            Assert(nav.ShouldAcceptNewTarget(101, 24f, 999f, false, 10.0f), "Initial target lock must succeed");
+            Assert(!nav.ShouldAcceptNewTarget(102, 22.5f, 24.0f, currentTargetVisible: true, nowSec: 10.2f),
+                "Must NOT thrash to marginally closer enemy 0.2s after locking a visible target!");
+            Assert(nav.ShouldAcceptNewTarget(103, 4.5f, 24.0f, currentTargetVisible: true, nowSec: 10.3f),
+                "MUST switch immediately when a point-blank (<8m) threat rushes in!");
+        }
+
+        // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
+
+        private sealed class SimSoldier
+        {
+            public int Id;
+            public int Team;
+            public SimVec3 Pos;
+            public FireteamRole Role;
+            public SuppressionModel Sup = new SuppressionModel();
+            public MoraleModel Morale;
+            public MedicalModel Med = new MedicalModel();
+            public bool Surrendered;
+            public int Ammo = 30;
+            public int OrdersCompleted;
+        }
+
+        private static (int aliveA, int aliveB, int surrendered, int pinned, int treated, int checksum) RunHeadlessBattle(int perSide, int seed, float simSeconds)
+        {
+            var rng = new SimRng(seed);
+            var units = new List<SimSoldier>(perSide * 2);
+            var grid = new SpatialGrid<SimSoldier>(16f);
+            var scratch = new List<SimSoldier>(32);
+
+            for (int t = 0; t < 2; t++)
+            {
+                for (int i = 0; i < perSide; i++)
+                {
+                    units.Add(new SimSoldier
+                    {
+                        Id = t * 1000 + i,
+                        Team = t,
+                        Pos = new SimVec3(rng.Range(-45f, 45f), 0f, t == 0 ? rng.Range(-70f, -45f) : rng.Range(45f, 70f)),
+                        Role = TacticalCoordinatorModel.AssignRole(i, perSide, i % 6 == 5, i % 6 == 0),
+                        Morale = new MoraleModel(rng.Range(72f, 92f), rng.Range(0.45f, 0.85f))
+                    });
+                }
+            }
+
+            float dt = 0.25f;
+            int steps = (int)(simSeconds / dt);
+            int pinnedEvents = 0;
+            int treatedEvents = 0;
+
+            for (int s = 0; s < steps; s++)
+            {
+                grid.Clear();
+                for (int i = 0; i < units.Count; i++)
+                {
+                    if (!units[i].Med.IsDead) grid.Insert(units[i], units[i].Pos.X, units[i].Pos.Z);
+                }
+
+                for (int i = 0; i < units.Count; i++)
+                {
+                    SimSoldier u = units[i];
+                    if (u.Med.IsDead || u.Surrendered) continue;
+
+                    grid.QueryRadius(u.Pos.X, u.Pos.Z, 40f, scratch);
+                    int allies = 0, enemies = 0;
+                    SimSoldier nearestEnemy = null;
+                    float nearestDist = float.MaxValue;
+                    SimSoldier woundedAlly = null;
+
+                    for (int j = 0; j < scratch.Count; j++)
+                    {
+                        SimSoldier o = scratch[j];
+                        if (o == u || o.Med.IsDead || o.Surrendered) continue;
+                        float d = SimVec3.FlatDistance(u.Pos, o.Pos);
+                        if (o.Team == u.Team)
+                        {
+                            allies++;
+                            if (u.Role == FireteamRole.SupportMedic && o.Med.BloodLostMl > 350f && !o.Med.Stabilized && woundedAlly == null)
+                                woundedAlly = o;
+                        }
+                        else
+                        {
+                            enemies++;
+                            if (d < nearestDist) { nearestDist = d; nearestEnemy = o; }
+                        }
+                    }
+
+                    bool inCover = (u.Id % 3 == 0);
+                    var medSnap = u.Med.Step(dt, exposedToEnemy: !inCover && enemies > 0, inCover: inCover);
+                    if (u.Med.IsDead) continue;
+
+                    var supSnap = u.Sup.Step(dt, inCover, allies > 2, u.Morale.Morale * 0.01f);
+                    if (supSnap.Posture == SuppressionPosture.PinnedProne) pinnedEvents++;
+
+                    var morSnap = u.Morale.Step(dt, new MoraleContext
+                    {
+                        Suppression = supSnap.Level,
+                        InjurySeverity = medSnap.Shock,
+                        NearbyAliveAllies = allies,
+                        NearbyVisibleEnemies = enemies,
+                        InCover = inCover,
+                        CommanderAliveNearby = allies >= 2,
+                        OutOfAmmo = u.Ammo <= 0,
+                        SquadAverageMorale = 65f
+                    });
+
+                    // Check surrender
+                    if (morSnap.State == MoraleState.Panicked && nearestEnemy != null && nearestDist < 28f)
+                    {
+                        var sur = PrisonerModel.EvaluateSurrender(new SurrenderInput
+                        {
+                            Morale = morSnap.Morale,
+                            Suppression = supSnap.Level,
+                            InjurySeverity = medSnap.Shock,
+                            OutOfAmmo = u.Ammo <= 0,
+                            NearbyArmedAllies = allies,
+                            NearbyVisibleEnemies = enemies,
+                            NearestEnemyDist = nearestDist,
+                            AimedAtByEnemy = true
+                        });
+                        if (sur.ShouldSurrender) { u.Surrendered = true; continue; }
+                    }
+
+                    // Medic treats nearby casualty
+                    if (woundedAlly != null && SimVec3.FlatDistance(u.Pos, woundedAlly.Pos) < 4f)
+                    {
+                        woundedAlly.Med.ApplyMedicTreatment(600f);
+                        treatedEvents++;
+                        u.OrdersCompleted++;
+                        continue;
+                    }
+
+                    // Movement toward flank/objective or retreat
+                    SimVec3 goal = woundedAlly != null ? woundedAlly.Pos : (u.Team == 0 ? new SimVec3(0f, 0f, 15f) : new SimVec3(0f, 0f, -15f));
+                    if (morSnap.ShouldRetreat && nearestEnemy != null)
+                    {
+                        goal = u.Pos + (u.Pos - nearestEnemy.Pos).FlatNormalized() * 12f;
+                    }
+                    else if (u.Role == FireteamRole.FlankLeft || u.Role == FireteamRole.FlankRight)
+                    {
+                        goal = TacticalCoordinatorModel.ComputeFlankWaypoint(u.Pos, goal, u.Role, 20f);
+                    }
+
+                    SimVec3 toGoal = (goal - u.Pos).Flat();
+                    if (toGoal.Magnitude > 2f)
+                    {
+                        float speed = 3.2f * medSnap.MobilityMultiplier * supSnap.SpeedMultiplier;
+                        u.Pos = u.Pos + toGoal.Normalized() * (speed * dt);
+                    }
+                    else
+                    {
+                        u.OrdersCompleted++;
+                    }
+
+                    // Fire at nearest enemy
+                    if (nearestEnemy != null && nearestDist < 42f && !morSnap.CombatIneffective && u.Ammo > 0 && rng.NextFloat() < 0.22f)
+                    {
+                        u.Ammo--;
+                        // Near miss suppression + hit chance scaled by distance & suppression
+                        nearestEnemy.Sup.AddNearMiss(rng.Range(0.5f, 3.5f), 0.004f, 840f, inCover: false, morale01: nearestEnemy.Morale.Morale * 0.01f);
+                        float hitChance = SimMath.Clamp(0.24f - nearestDist * 0.003f - supSnap.Level * 0.14f, 0.02f, 0.25f);
+                        if (rng.NextFloat() < hitChance)
+                        {
+                            var zone = (WoundZoneKind)rng.RangeInt(0, 5);
+                            nearestEnemy.Med.InflictWound(zone, rng.Range(0.45f, 1.25f), arterial: rng.NextFloat() < 0.22f, venous: rng.NextFloat() < 0.35f);
+                            nearestEnemy.Morale.OnWounded(0.35f);
+                        }
+                    }
+                    else if (u.Ammo <= 0 && rng.NextFloat() < 0.08f)
+                    {
+                        u.Ammo = 30;
+                    }
+                }
+            }
+
+            int a = 0, b = 0, surr = 0, checksum = 17;
+            foreach (var u in units)
+            {
+                if (u.Surrendered) surr++;
+                else if (!u.Med.IsDead) { if (u.Team == 0) a++; else b++; }
+                checksum = unchecked(checksum * 31 + (int)(u.Pos.X * 10f) + (int)(u.Pos.Z * 10f) + (int)u.Morale.Morale + (u.Med.IsDead ? 7 : 0));
+            }
+            return (a, b, surr, pinnedEvents, treatedEvents, checksum);
+        }
+
+        private static void TestDeterministicHeadlessBattles()
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            var r10a = RunHeadlessBattle(10, seed: 1337, simSeconds: 300f); // 5-minute 10v10
+            var r10b = RunHeadlessBattle(10, seed: 1337, simSeconds: 300f); // exact replay!
+            var r50 = RunHeadlessBattle(50, seed: 2026, simSeconds: 300f);  // 5-minute 50v50
+            var r100 = RunHeadlessBattle(100, seed: 9001, simSeconds: 300f);// 5-minute 100v100
+            sw.Stop();
+
+            Assert(r10a.checksum == r10b.checksum && r10a.aliveA == r10b.aliveA && r10a.aliveB == r10b.aliveB,
+                $"Determinism violation! Run1={r10a.checksum} vs Run2={r10b.checksum}");
+            Assert(r100.pinned > 100, $"Expected active suppression pinning in 100v100 (got {r100.pinned})");
+            Assert(r100.treated > 0, $"Expected medics treating casualties in 100v100 (got {r100.treated})");
+            Assert(sw.ElapsedMilliseconds < 2500, $"Four 5-min headless sims should finish <2.5s, took {sw.ElapsedMilliseconds}ms");
+            Console.WriteLine($"         [SIM] 4x 5-min battles (10v10x2, 50v50, 100v100) completed in {sw.ElapsedMilliseconds}ms | 100v100: alive={r100.aliveA}v{r100.aliveB}, POW={r100.surrendered}, pinned={r100.pinned}, treated={r100.treated}");
+        }
+    }
+}

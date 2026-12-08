@@ -1,0 +1,392 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using CombatSandbox.Demo;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace DummyWarMod.Optimization
+{
+    /// <summary>
+    /// Injects a native "Optimization+" tab directly inside DummyWar's built-in GameMenu Settings screen
+    /// using DummyWar's own UIKit styling, plus ScrollRect for rich optimization controls.
+    /// </summary>
+    [HarmonyPatch(typeof(GameMenu), "BuildSettings")]
+    public static class SettingsTabInjector
+    {
+        private static readonly FieldInfo fiPanel = AccessTools.Field(typeof(GameMenu), "settingsPanel");
+        private static readonly FieldInfo fiPages = AccessTools.Field(typeof(GameMenu), "settingsPages");
+        private static readonly FieldInfo fiTabBtns = AccessTools.Field(typeof(GameMenu), "settingsTabButtons");
+        private static readonly MethodInfo miShowTab = AccessTools.Method(typeof(GameMenu), "ShowSettingsTab");
+        private static readonly MethodInfo miRebuild = AccessTools.Method(typeof(GameMenu), "RebuildSettings");
+
+        private static readonly int[] TargetHeights = { 0, 360, 480, 540, 720, 900 };
+        private static readonly string[] TargetHeightLabels = { "By % Scale", "360p (3D only)", "480p (3D only)", "540p (3D only)", "720p (3D only)", "900p (3D only)" };
+        private static readonly int[] ScopeResList = { 256, 384, 512, 768, 1024 };
+        private static readonly int[] BloodAtlasList = { 0, 1024, 2048, 4096 };
+        private static readonly int[] BloodDivList = { 0, 4, 2, 1 };
+        private static readonly int[] PhysicsHzList = { 33, 40, 50 };
+        private static readonly int[] MsaaList = { 0, 2, 4 };
+        private static readonly int[] CascadeList = { -1, 0, 2, 4 };
+
+        private static void Postfix(GameMenu __instance)
+        {
+            try
+            {
+                RectTransform panel = fiPanel?.GetValue(__instance) as RectTransform;
+                var pages = fiPages?.GetValue(__instance) as List<RectTransform>;
+                var tabBtns = fiTabBtns?.GetValue(__instance) as List<UIKit.ButtonParts>;
+                if (panel == null || pages == null || tabBtns == null) return;
+
+                Transform tabsBox = panel.Find("Tabs");
+                if (tabsBox == null) return;
+
+                int tabIndex = pages.Count;
+                bool ru = !Loc.English;
+
+                // Clean up any previous injected tab/page when RebuildSettings runs
+                Transform oldPage = panel.Find("Page OptimizationPlus");
+                if (oldPage != null) UnityEngine.Object.DestroyImmediate(oldPage.gameObject);
+                Transform oldBtn = tabsBox.Find("Button OptimizationPlus");
+                if (oldBtn != null) UnityEngine.Object.DestroyImmediate(oldBtn.gameObject);
+
+                // Make sure tab button fits nicely inside Tabs box (10 buttons x 58px)
+                RectTransform tabsRt = (RectTransform)tabsBox;
+                if (tabsRt.sizeDelta.y < 650f) tabsRt.sizeDelta = new Vector2(tabsRt.sizeDelta.x, 650f);
+
+                UIKit.ButtonParts btn = UIKit.MakeButton(tabsBox, ru ? "Оптимизация+" : "Optimization+", "gear", UIKit.Good, () =>
+                {
+                    miShowTab?.Invoke(__instance, new object[] { tabIndex, true });
+                }, 18);
+                btn.Button.gameObject.name = "Button OptimizationPlus";
+                RectTransform btnRt = (RectTransform)btn.Button.transform;
+                btnRt.anchorMin = btnRt.anchorMax = btnRt.pivot = new Vector2(0.5f, 1f);
+                btnRt.anchoredPosition = new Vector2(0f, -12f - tabIndex * 62f);
+                btnRt.sizeDelta = new Vector2(244f, 54f);
+                tabBtns.Add(btn);
+
+                // Create page
+                RectTransform page = UIKit.Node(panel, "Page OptimizationPlus");
+                page.anchorMin = page.anchorMax = page.pivot = new Vector2(0f, 1f);
+                page.anchoredPosition = new Vector2(316f, -100f);
+                page.sizeDelta = new Vector2(1150f, 660f);
+                pages.Add(page);
+
+                Text title = UIKit.Label(page, ru ? "РАСШИРЕННАЯ ОПТИМИЗАЦИЯ И РЕНДЕР 3D (ЧЁТКИЙ UI)" : "ADVANCED OPTIMIZATION & 3D RENDER SCALE (CRISP UI)", 22, UIKit.Good, TextAnchor.MiddleLeft, true);
+                PlaceDirect(title.rectTransform, new Vector2(0f, 1f), new Vector2(4f, 0f), new Vector2(900f, 30f));
+
+                Text blurb = UIKit.Label(page,
+                    ru ? "Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими! (Быстрое меню в бою: F8)"
+                       : "Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution! (In-game quick menu: F8)",
+                    14, UIKit.Muted);
+                PlaceDirect(blurb.rectTransform, new Vector2(0f, 1f), new Vector2(4f, -30f), new Vector2(1120f, 22f));
+
+                // 1-Click Preset bar
+                float px = 4f;
+                string[] presetNames = ru
+                    ? new[] { "Ваниль", "Баланс (Красиво+FPS)", "480p Чёткий UI", "Ультра FPS" }
+                    : new[] { "Vanilla", "Balanced (Nice+FPS)", "480p Crisp UI", "Ultra FPS" };
+                Color[] presetColors = { UIKit.Muted, UIKit.Accent, UIKit.Good, new Color(0.35f, 0.85f, 1f) };
+                for (int p = 0; p < 4; p++)
+                {
+                    int idx = p;
+                    var pb = UIKit.MakeButton(page, presetNames[p], "", presetColors[p], () =>
+                    {
+                        ModConfig.ApplyPreset(idx);
+                        miRebuild?.Invoke(__instance, null);
+                    }, 15);
+                    PlaceDirect((RectTransform)pb.Button.transform, new Vector2(0f, 1f), new Vector2(px, -58f), new Vector2(272f, 38f));
+                    px += 284f;
+                }
+
+                // Scrollable container
+                Image frame = UIKit.Box(page, "OptScrollFrame", new Color(0f, 0f, 0f, 0.16f));
+                PlaceDirect(frame.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -104f), new Vector2(1150f, 556f));
+                frame.raycastTarget = true;
+                frame.gameObject.AddComponent<RectMask2D>();
+
+                RectTransform content = UIKit.Node(frame.transform, "OptScrollContent");
+                content.anchorMin = new Vector2(0f, 1f);
+                content.anchorMax = new Vector2(1f, 1f);
+                content.pivot = new Vector2(0.5f, 1f);
+                content.anchoredPosition = Vector2.zero;
+
+                ScrollRect scroll = frame.gameObject.AddComponent<ScrollRect>();
+                scroll.content = content;
+                scroll.viewport = frame.rectTransform;
+                scroll.horizontal = false;
+                scroll.movementType = ScrollRect.MovementType.Clamped;
+                scroll.scrollSensitivity = 48f;
+                scroll.inertia = true;
+
+                Image contentBg = content.gameObject.AddComponent<Image>();
+                contentBg.color = new Color(0f, 0f, 0f, 0f);
+                contentBg.raycastTarget = true;
+
+                float y = -8f;
+                const float rowH = 54f;
+                const float rowStep = 58f;
+
+                RectTransform MakeRow(string label, string desc)
+                {
+                    Image r = UIKit.Box(content, "Row_" + label, new Color(1f, 1f, 1f, 0.035f));
+                    PlaceDirect(r.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(1130f, rowH));
+                    PlaceDirect(UIKit.Label(r.transform, label, 17, UIKit.Text).rectTransform, new Vector2(0f, 1f), new Vector2(16f, -4f), new Vector2(680f, 24f));
+                    PlaceDirect(UIKit.Label(r.transform, desc, 12, UIKit.Muted).rectTransform, new Vector2(0f, 0f), new Vector2(16f, 5f), new Vector2(720f, 18f));
+                    y -= rowStep;
+                    return r.rectTransform;
+                }
+
+                void AddSlider(string label, string desc, float min, float max, float val, Func<float, string> fmt, Action<float> setter)
+                {
+                    RectTransform row = MakeRow(label, desc);
+                    Text vt = UIKit.Label(row, fmt(val), 15, UIKit.Accent, TextAnchor.MiddleRight, true);
+                    PlaceDirect(vt.rectTransform, new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(110f, 28f));
+                    Slider s = UIKit.MakeSlider(row, min, max, val, f =>
+                    {
+                        setter(f);
+                        vt.text = fmt(f);
+                        ModConfig.NotifyOptimizationChanged();
+                    }, UIKit.Good);
+                    PlaceDirect((RectTransform)s.transform, new Vector2(1f, 0.5f), new Vector2(-132f, 0f), new Vector2(280f, 28f));
+                }
+
+                void AddSwitch(string label, string desc, bool val, Action<bool> setter)
+                {
+                    RectTransform row = MakeRow(label, desc);
+                    var sw = UIKit.MakeSwitch(row, val, b =>
+                    {
+                        setter(b);
+                        ModConfig.NotifyOptimizationChanged();
+                    }, UIKit.Good);
+                    PlaceDirect((RectTransform)sw.transform, new Vector2(1f, 0.5f), new Vector2(-18f, 0f), new Vector2(54f, 28f));
+                }
+
+                void AddSelect(string label, string desc, string[] opts, int idx, Action<int> setter)
+                {
+                    RectTransform row = MakeRow(label, desc);
+                    var sel = UIKit.MakeSelector(row, opts, Mathf.Clamp(idx, 0, opts.Length - 1), i =>
+                    {
+                        setter(i);
+                        ModConfig.NotifyOptimizationChanged();
+                    });
+                    PlaceDirect((RectTransform)sel.transform.parent, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(320f, 34f));
+                }
+
+                // === RENDER SCALE (SHARP UI) ===
+                AddSelect(
+                    ru ? "3D Разрешение (Текст не мутнеет!)" : "3D Resolution Preset (UI Stays Crisp!)",
+                    ru ? "Снижает разрешение ТОЛЬКО 3D-мира (например 480p). Меню, HUD и текст остаются в родном разрешении." : "Scales ONLY 3D rendering (e.g. 480p). All text and UI remain native resolution.",
+                    TargetHeightLabels,
+                    Mathf.Max(0, Array.IndexOf(TargetHeights, ModConfig.RenderTargetHeight.Value)),
+                    i => ModConfig.RenderTargetHeight.Value = TargetHeights[i]);
+
+                AddSlider(
+                    ru ? "Масштаб 3D рендера (%)" : "3D Render Scale (%)",
+                    ru ? "Работает при выборе 'By % Scale'. Снижает нагрузку на видеокарту без мыльного текста." : "Active when preset is 'By % Scale'. Boosts GPU FPS with razor-sharp UI.",
+                    0.25f, 1.0f, ModConfig.RenderScale.Value,
+                    f => $"{Mathf.RoundToInt(f * 100f)}% ({Mathf.RoundToInt(Screen.height * f)}p)",
+                    f => { ModConfig.RenderTargetHeight.Value = 0; ModConfig.RenderScale.Value = Mathf.Round(f * 20f) / 20f; });
+
+                AddSelect(
+                    ru ? "Фильтрация апскейла 3D" : "3D Upscale Filter",
+                    ru ? "Bilinear — сглаженный, Point — чёткие пиксели без мыла." : "Bilinear = smooth, Point = crisp retro pixels.",
+                    new[] { "Bilinear", "Point (Sharp)" },
+                    ModConfig.UpscaleFilter.Value,
+                    i => ModConfig.UpscaleFilter.Value = i);
+
+                // === SCOPES & POST ===
+                AddSelect(
+                    ru ? "Разрешение оптики (PiP прицелы)" : "PiP Scope Resolution",
+                    ru ? "Оптические прицелы рендерят сцену второй раз. 384-512px даёт большой прирост FPS в прицеле." : "Scopes render a 2nd camera. 384-512px gives huge FPS boost when scoped.",
+                    Array.ConvertAll(ScopeResList, x => x + "×" + x),
+                    Mathf.Max(0, Array.IndexOf(ScopeResList, ModConfig.ScopeResolution.Value)),
+                    i => ModConfig.ScopeResolution.Value = ScopeResList[i]);
+
+                AddSwitch(
+                    ru ? "Сглаживание MSAA в оптике" : "Scope Camera MSAA",
+                    ru ? "Отключение ускоряет прицеливание через оптику." : "Disable for faster PiP scope rendering.",
+                    ModConfig.ScopeMsaa.Value,
+                    b => ModConfig.ScopeMsaa.Value = b);
+
+                AddSelect(
+                    ru ? "Постобработка UltraLook (SSAO + Bloom)" : "UltraLook Post-Processing",
+                    ru ? "Fast отключает тяжёлый 5-проходный Bloom и SSAO, оставляя приятный цвет." : "Fast skips heavy 5-pass HDR Bloom & SSAO while keeping color grading.",
+                    new[] { "Vanilla", "Fast (No Bloom/AO)", "Off" },
+                    ModConfig.UltraLookMode.Value,
+                    i => ModConfig.UltraLookMode.Value = i);
+
+                // === SHADOWS & LIGHTING ===
+                AddSelect(
+                    ru ? "Режим теней" : "Shadow Mode",
+                    ru ? "Hard тени почти вдвое быстрее Soft и выглядят чётко; Off даёт максимум FPS." : "Hard shadows are much faster than Soft; Off gives maximum GPU FPS.",
+                    new[] { "Off", "Hard Only", "Soft", "Vanilla" },
+                    ModConfig.ShadowMode.Value,
+                    i => ModConfig.ShadowMode.Value = i);
+
+                AddSlider(
+                    ru ? "Дальность теней" : "Shadow Distance",
+                    ru ? "0 = без теней, 40-70м — оптимум по красоте и FPS." : "0 = off, 40-70m is the sweet spot.",
+                    0f, 180f, ModConfig.ShadowDistance.Value < 0f ? 90f : ModConfig.ShadowDistance.Value,
+                    f => Mathf.RoundToInt(f) + " m",
+                    f => ModConfig.ShadowDistance.Value = Mathf.Round(f));
+
+                AddSelect(
+                    ru ? "Каскады теней" : "Shadow Cascades",
+                    ru ? "0 или 2 каскада существенно снижают нагрузку на CPU и GPU." : "0 or 2 cascades reduce shadow pass overhead.",
+                    new[] { "Vanilla", "0 (Fastest)", "2", "4" },
+                    Mathf.Max(0, Array.IndexOf(CascadeList, ModConfig.ShadowCascades.Value)),
+                    i => ModConfig.ShadowCascades.Value = CascadeList[i]);
+
+                AddSwitch(
+                    ru ? "Откл. динамический свет (вспышки/лампы)" : "Disable Dynamic Point Lights",
+                    ru ? "Убирает лишние проходы освещения от вспышек выстрелов и костров." : "Removes per-shot flash lights and flickering fire point lights.",
+                    ModConfig.DisableDynamicLights.Value,
+                    b => ModConfig.DisableDynamicLights.Value = b);
+
+                AddSwitch(
+                    ru ? "Откл. реалтайм Reflection Probe" : "Disable Realtime Reflection Probe",
+                    ru ? "Убирает фризы от периодического пересчёта 6-гранной карты отражений неба." : "Eliminates skybox cubemap re-render spikes.",
+                    ModConfig.DisableReflectionProbe.Value,
+                    b => ModConfig.DisableReflectionProbe.Value = b);
+
+                AddSelect(
+                    ru ? "Оптимизация карт (дальний дым и декор)" : "Map Optimization (Distant Smoke & Decor)",
+                    ru ? "Убирает далёкие столбы дыма, пепел, птиц, пыль, тени мелочи и лишний дальний декор без ущерба геймплею." : "Removes distant smoke columns, ash, birds, dust, tiny shadows, and distant clutter cleanly.",
+                    ru ? new[] { "Выкл (Ваниль)", "Баланс (Без дыма/птиц)", "Макс FPS (Без декора)" }
+                       : new[] { "Off (Vanilla)", "Balanced (No Smoke/Birds)", "Max FPS (No Clutter)" },
+                    ModConfig.MapOptimizationLevel.Value,
+                    i => ModConfig.MapOptimizationLevel.Value = i);
+
+                // === RENDERING & GEOMETRY ===
+                AddSelect(
+                    ru ? "Сглаживание камеры (MSAA)" : "Camera MSAA",
+                    ru ? "Off рекомендуется для максимального FPS." : "Off is recommended for best FPS.",
+                    new[] { "Off", "2x", "4x" },
+                    Mathf.Max(0, Array.IndexOf(MsaaList, ModConfig.MsaaLevel.Value)),
+                    i => ModConfig.MsaaLevel.Value = MsaaList[i]);
+
+                AddSlider(
+                    ru ? "Смещение LOD моделей (LOD Bias)" : "Mesh LOD Bias",
+                    ru ? "Меньше значение — раньше упрощаются дальние 3D-модели." : "Lower values switch distant meshes to lighter LOD sooner.",
+                    0.35f, 1.5f, ModConfig.LodBias.Value,
+                    f => f.ToString("0.00") + "×",
+                    f => ModConfig.LodBias.Value = Mathf.Round(f * 20f) / 20f);
+
+                AddSlider(
+                    ru ? "Дальность прорисовки (Far Clip)" : "Camera Far Clip Plane",
+                    ru ? "Ограничивает отрисовку далёкого фона (0 = Ваниль)." : "Limits distant draw calls (0 = Vanilla).",
+                    200f, 1500f, ModConfig.FarClipPlane.Value < 150f ? 1000f : ModConfig.FarClipPlane.Value,
+                    f => Mathf.RoundToInt(f) + " m",
+                    f => ModConfig.FarClipPlane.Value = Mathf.Round(f));
+
+                AddSlider(
+                    ru ? "Дальность мелких деталей (LOD)" : "Micro-Detail Distance Scale",
+                    ru ? "Масштабирует дистанцию прорисовки лиц, глаз, ремней и мелких деталей бойцов." : "Scales face/eyes/kit/effect culling distances.",
+                    0.25f, 1.25f, ModConfig.DetailDistanceScale.Value,
+                    f => Mathf.RoundToInt(f * 100f) + "%",
+                    f => ModConfig.DetailDistanceScale.Value = Mathf.Round(f * 20f) / 20f);
+
+                AddSwitch(
+                    ru ? "Скрыть мелкую траву и сорняки" : "Hide Small Grass & Weeds",
+                    ru ? "Убирает сотни мелких объектов травы с земли (хороший буст FPS)." : "Hides decorative grass and weed meshes.",
+                    ModConfig.HideGrassAndWeeds.Value,
+                    b => ModConfig.HideGrassAndWeeds.Value = b);
+
+                // === CPU: RAGDOLLS, PHYSICS & AI ===
+                AddSelect(
+                    ru ? "Оптимизация физики рэгдоллов (CPU!)" : "Dynamic Ragdoll Physics Solver (CPU!)",
+                    ru ? "В оригинале у всех 48 итераций! Динамически снижает итерации у дальних/мёртвых бойцов." : "Vanilla runs 48 iterations on every limb! Dynamically scales solver by distance.",
+                    new[] { "Vanilla (48/12)", "Balanced (28->10)", "Performance (18->7)", "Ultra FPS (12->5)" },
+                    ModConfig.RagdollSolverPreset.Value,
+                    i => ModConfig.RagdollSolverPreset.Value = i);
+
+                AddSelect(
+                    ru ? "Оптимизация дальнего ИИ (CPU)" : "Distant AI Think Throttle (CPU)",
+                    ru ? "Снижает частоту тиков ИИ у далёких ботов (>65м), не трогая ближний бой." : "Throttles AI ticks for far-away soldiers without affecting nearby combat.",
+                    new[] { "Vanilla", "Balanced (>65m)", "Aggressive (>42m)" },
+                    ModConfig.DistantAiThrottle.Value,
+                    i => ModConfig.DistantAiThrottle.Value = i);
+
+                AddSelect(
+                    ru ? "Частота физики (Hz)" : "Physics Tick Rate (Hz)",
+                    ru ? "50 Hz — стандарт. 40 или 33 Hz ощутимо разгружают слабый процессор." : "50 Hz = vanilla. 40/33 Hz saves CPU on large battles.",
+                    Array.ConvertAll(PhysicsHzList, x => x + " Hz"),
+                    Mathf.Max(0, Array.IndexOf(PhysicsHzList, ModConfig.PhysicsTickHz.Value)),
+                    i => ModConfig.PhysicsTickHz.Value = PhysicsHzList[i]);
+
+                AddSwitch(
+                    ru ? "Быстрая заморозка трупов" : "Fast Corpse Freeze & Cleanup",
+                    ru ? "Быстрее переводит тела в статику, освобождая PhysX." : "Freezes and converts dead ragdolls to static faster.",
+                    ModConfig.FastCorpseCleanup.Value,
+                    b => ModConfig.FastCorpseCleanup.Value = b);
+
+                // === BLOOD & VFX ===
+                AddSelect(
+                    ru ? "Атлас луж крови (VRAM, след. карта)" : "Blood Field GPU Atlas (Next Map)",
+                    ru ? "Оригинал выделяет 4096×4096 (128 МБ RGBA16F). 1024-2048 экономит GPU." : "Vanilla allocates 4096x4096 RGBA16F. 1024-2048 saves massive VRAM/GPU.",
+                    new[] { "Off", "1024×1024", "2048×2048", "4096×4096 (Vanilla)" },
+                    Mathf.Max(0, Array.IndexOf(BloodAtlasList, ModConfig.BloodFieldAtlas.Value)),
+                    i => ModConfig.BloodFieldAtlas.Value = BloodAtlasList[i]);
+
+                AddSelect(
+                    ru ? "Частота GPU-симуляции растекания крови" : "Blood Fluid Sim Rate",
+                    ru ? "Реже обновляет шейдер растекания луж крови." : "Throttles GPU blood spread shader passes.",
+                    new[] { "Off", "Quarter (1/4)", "Half (1/2)", "Full (Vanilla)" },
+                    Mathf.Max(0, Array.IndexOf(BloodDivList, ModConfig.BloodSimDivisor.Value)),
+                    i => ModConfig.BloodSimDivisor.Value = BloodDivList[i]);
+
+                AddSlider(
+                    ru ? "Капли и брызги крови" : "Blood Droplet Density",
+                    ru ? "Снижает число физических капель крови." : "Scales physical blood droplet emission.",
+                    0f, 1f, ModConfig.BloodDropletScale.Value,
+                    f => Mathf.RoundToInt(f * 100f) + "%",
+                    f => ModConfig.BloodDropletScale.Value = f);
+
+                AddSelect(
+                    ru ? "Деформация плоти (FleshDamage)" : "Flesh Damage Simulation",
+                    ru ? "Throttled снижает нагрузку на перестроение мешей ран." : "Throttles flesh mesh & rivulet updates.",
+                    new[] { "Off", "Throttled", "Full" },
+                    ModConfig.FleshDamageMode.Value,
+                    i => ModConfig.FleshDamageMode.Value = i);
+
+                AddSlider(
+                    ru ? "Гильзы (CasingSystem)" : "Shell Casing Rate",
+                    ru ? "Количество физических вылетающих гильз." : "Percentage of ejected physical casings.",
+                    0f, 1f, ModConfig.ShellCasingRate.Value,
+                    f => Mathf.RoundToInt(f * 100f) + "%",
+                    f => ModConfig.ShellCasingRate.Value = f);
+
+                AddSwitch(
+                    ru ? "Откл. декор (птицы, пыль, далёкий дым)" : "Disable Ambient Decor VFX",
+                    ru ? "Отключает птиц, комнатную пыль, дым на горизонте и фоновую войну." : "Disables birds, room dust, distant smoke columns & war VFX.",
+                    ModConfig.DisableDecorVfx.Value,
+                    b => ModConfig.DisableDecorVfx.Value = b);
+
+                AddSwitch(
+                    ru ? "Монитор FPS и разрешения (HUD)" : "Compact FPS & Resolution HUD",
+                    ru ? "Показывает FPS, мс кадра и текущее 3D / UI разрешение в углу экрана." : "Shows live FPS, ms, and 3D vs native UI resolution.",
+                    ModConfig.ShowPerfHud.Value,
+                    b => ModConfig.ShowPerfHud.Value = b);
+
+                content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 16f);
+                page.gameObject.SetActive(false);
+                Plugin.Log?.LogInfo($"[SettingsTab] Injected native Optimization+ tab (#{tabIndex + 1}) into GameMenu");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"SettingsTabInjector error: {ex}");
+            }
+        }
+
+        private static void PlaceDirect(RectTransform r, Vector2 anchor, Vector2 pos, Vector2 size)
+        {
+            r.anchorMin = anchor;
+            r.anchorMax = anchor;
+            r.pivot = anchor;
+            r.anchoredPosition = pos;
+            r.sizeDelta = size;
+        }
+    }
+}

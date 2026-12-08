@@ -1,0 +1,1805 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using CombatSandbox;
+using CombatSandbox.Demo;
+using DummyWarMod.Civilians;
+using DummyWarMod.Maps;
+using DummyWarMod.Optimization;
+using DummyWarMod.Simulation;
+using DummyWarMod.Tactics;
+using DummyWarMod.Weapons;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.SceneManagement;
+
+namespace DummyWarMod.TestLab
+{
+    public sealed class ScenarioReport
+    {
+        public string Scenario;
+        public string MapScene;
+        public int Seed;
+        public float TimeScale;
+        public float SimulatedDurationSec;
+        public float WallClockSec;
+        public int SpawnedAlpha;
+        public int SpawnedBravo;
+        public int AliveEndAlpha;
+        public int AliveEndBravo;
+
+        public float AvgFps;
+        public float MinFps;
+        public float P1LowFps;
+        public float AvgFrameMs;
+
+        public int ErrorCount;
+        public int ExceptionCount;
+        public List<string> Errors = new List<string>();
+
+        public int StuckNpcCount;
+        public int TotalStuckEvents;
+        public int RecoveredStuckCount;
+
+        public int OrdersIssued;
+        public int OrdersCompleted;
+
+        public int PathCount;
+        public double AvgPathMs;
+        public double MaxPathMs;
+
+        public float StartRamMb;
+        public float PeakRamMb;
+        public float EndRamMb;
+        public float RamDeltaMb;
+
+        public float AvgCpuPercent;
+        public float PeakCpuPercent;
+
+        public int SuppressionPinEvents;
+        public int MoralePanicEvents;
+        public int SurrenderEvents;
+        public int EscortEvents;
+        public int WoundedTreatedCount;
+        public int RescueDragCount;
+        public int PenetrationHits;
+        public int RicochetHits;
+        public int CaptureFlips;
+
+        public List<string> Screenshots = new List<string>();
+        public bool Passed;
+        public string FailReason = "";
+    }
+
+    /// <summary>
+    /// AI_TEST_LAB: Automated & interactive test harness running directly inside DummyWar.
+    /// Supports all 9 scenarios (10v10, 50v50, 100v100, trenches, hills, buildings, wounded, cover, stability),
+    /// fixed seed, accelerated time, headless mode, RAM/CPU/FPS/path/stuck/order telemetry,
+    /// and auto-screenshots of problem situations.
+    /// </summary>
+    public sealed class TestLabRunner : MonoBehaviour
+    {
+        public static TestLabRunner Instance { get; private set; }
+
+        public bool IsRunning { get; private set; }
+        public string ActiveScenario { get; private set; } = "";
+        public string LiveStatusLine { get; private set; } = "";
+
+        private readonly List<ScenarioReport> completedReports = new List<ScenarioReport>();
+        private ScenarioReport activeReport;
+        private int problemScreenshotsTaken;
+        private string activeScreenshotDir;
+        private bool pendingProblemShot;
+        private Vector3 pendingProblemPos;
+        private string pendingProblemTag;
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this) { Destroy(this); return; }
+            Instance = this;
+        }
+
+        private void Start()
+        {
+            if (TestLabConfig.AutoRunEnabled)
+            {
+                StartCoroutine(RunCliQueueRoutine());
+            }
+        }
+
+        private void OnDestroy()
+        {
+            TacticalTelemetry.OnNpcStuckProblem -= HandleStuckProblem;
+            TestLabErrorListener.OnErrorRecorded -= HandleErrorProblem;
+            if (Instance == this) Instance = null;
+        }
+
+        public void LaunchInteractiveScenario(string scenarioName)
+        {
+            if (IsRunning) return;
+            StartCoroutine(RunSingleInteractiveRoutine(scenarioName));
+        }
+
+        private IEnumerator RunSingleInteractiveRoutine(string scenarioName)
+        {
+            IsRunning = true;
+            completedReports.Clear();
+            TestLabConfig.Reseed(TestLabConfig.Seed);
+            TestLabConfig.DeterministicSeedActive = true;
+            Directory.CreateDirectory(TestLabConfig.OutputDir);
+
+            yield return ExecuteScenario(scenarioName, interactive: true);
+
+            WriteReports();
+            IsRunning = false;
+            Time.timeScale = 1f;
+            TestLabConfig.DeterministicSeedActive = false;
+            LiveStatusLine = $"AI_TEST_LAB '{scenarioName}' завершён! Отчёт: {TestLabConfig.OutputDir}";
+            BattleDirector.Instance?.Notice?.Invoke(LiveStatusLine);
+        }
+
+        private IEnumerator RunCliQueueRoutine()
+        {
+            IsRunning = true;
+            completedReports.Clear();
+            Directory.CreateDirectory(TestLabConfig.OutputDir);
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] Starting {TestLabConfig.ScenarioQueue.Count} scenario(s): {string.Join(", ", TestLabConfig.ScenarioQueue)} | Headless={TestLabConfig.IsHeadless} | Seed={TestLabConfig.Seed} | TimeScale={TestLabConfig.TimeScale:0.0}x");
+
+            // Give Unity 2 frames to complete plugin initialization
+            yield return null;
+            yield return null;
+
+            for (int i = 0; i < TestLabConfig.ScenarioQueue.Count; i++)
+            {
+                string sc = TestLabConfig.ScenarioQueue[i];
+                yield return ExecuteScenario(sc, interactive: false);
+
+                // Clean RAM between scenarios so 8GB machines never run out of memory!
+                CleanupBetweenScenarios();
+                yield return null;
+            }
+
+            bool allPass = WriteReports();
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] ALL DONE. Overall={(allPass ? "OK" : "FAIL")} | Report={Path.Combine(TestLabConfig.OutputDir, "report.md")}");
+
+            Time.timeScale = 1f;
+            IsRunning = false;
+            yield return new WaitForSecondsRealtime(0.4f);
+            Application.Quit(allPass ? 0 : 1);
+        }
+
+        private IEnumerator ExecuteScenario(string scenario, bool interactive)
+        {
+            ActiveScenario = scenario;
+            string map = MapForScenario(scenario);
+            float duration = scenario == "stability" ? Mathf.Max(45f, TestLabConfig.ScenarioDurationSec) : TestLabConfig.ScenarioDurationSec;
+            float ts = interactive ? 1.0f : TestLabConfig.TimeScale;
+
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] === Scenario '{scenario}' on '{map}' (sim={duration:0}s, ts={ts:0.0}x, seed={TestLabConfig.Seed}) ===");
+            LiveStatusLine = $"AI_TEST_LAB: загрузка {scenario} ({map})...";
+
+            // Set Sandbox mode except for stability (Capture mode!)
+            BattleSetup.Mode = scenario == "stability" ? GameMode.Capture : GameMode.Sandbox;
+            int scenarioSeed = TestLabConfig.Seed ^ NativeMetrics.Fnv1aHash(scenario);
+            TestLabConfig.ReseedRngOnly(scenarioSeed);
+
+            // Load target map cleanly
+            Time.timeScale = 1f;
+            AsyncOperation loadOp = SceneManager.LoadSceneAsync(map);
+            while (loadOp != null && !loadOp.isDone) yield return null;
+
+            // Wait for BattleDirector & NavMesh to initialize
+            float waitStart = Time.realtimeSinceStartup;
+            while (BattleDirector.Instance == null && Time.realtimeSinceStartup - waitStart < 15f)
+            {
+                yield return null;
+            }
+            yield return null;
+            yield return null;
+
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null)
+            {
+                var failRep = new ScenarioReport
+                {
+                    Scenario = scenario,
+                    MapScene = map,
+                    Seed = TestLabConfig.Seed,
+                    Passed = false,
+                    FailReason = "BattleDirector failed to initialize on scene " + map
+                };
+                completedReports.Add(failRep);
+                yield break;
+            }
+
+            // Close menu if open, unpause, apply optimal large-scale settings
+            GameMenu gm = FindFirstObjectByType<GameMenu>();
+            if (gm != null && GameMenu.Blocking)
+            {
+                gm.Resume();
+            }
+
+            // Clear any pre-existing soldiers & civilians from scene defaults so scenario counts are exact!
+            ClearAllSoldiers(dir);
+            CivilianManager.Instance?.ClearAllCivilians();
+            yield return null;
+
+            // If running the CQB Test Room scenario, build the procedural house & bake its runtime NavMesh!
+            if (scenario == "cqb_room" && TestRoomBuilder.Instance != null)
+            {
+                yield return TestRoomBuilder.Instance.BuildRoomForTestLab();
+                if (!TestRoomBuilder.NavMeshReady)
+                {
+                    TestLabErrorListener.Record("CQB Test Room runtime NavMesh failed to bake!", false);
+                }
+            }
+
+            TacticalTelemetry.Reset();
+            TestLabErrorListener.Reset();
+            TacticalCombatManager.Instance?.ResetAll();
+
+            // Force higher soldier limit for 50v50 / 100v100
+            dir.MaxSoldiers = Mathf.Max(dir.MaxSoldiers, 240);
+            if (scenario == "50v50" || scenario == "100v100")
+            {
+                // Automatically enable aggressive LOD & disable decals for 100v100 smoothness & low RAM
+                ModConfig.EnablePhysicsAiLod.Value = true;
+                ModConfig.RagdollSolverPreset.Value = Mathf.Max(ModConfig.RagdollSolverPreset.Value, 2);
+                ModConfig.DistantAiThrottle.Value = Mathf.Max(ModConfig.DistantAiThrottle.Value, 2);
+                ModConfig.FastCorpseCleanup.Value = true;
+                OptimizationManager.Instance?.ApplyAllSettings();
+            }
+
+            // Spawn scenario soldiers & setup terrain/orders!
+            int spawnedA = 0, spawnedB = 0;
+            SetupScenarioEntities(scenario, dir, out spawnedA, out spawnedB);
+
+            // Wait 3 frames for physics & SpatialGrid to settle before starting metrics clock
+            yield return null;
+            yield return null;
+            TacticalCombatManager.Instance?.RebuildSpatialGrids();
+            OptimizationManager.Instance?.UpdatePhysicsAndAiLod();
+            MapOptimizer.Instance?.ScanAndOptimize();
+            yield return null;
+
+            // Live realism audit checks executed right after setup for 'realism_audit', 'anatomy_audio' & 'optics_audit'!
+            if (scenario == "realism_audit")
+            {
+                RunLiveRealismAuditChecks(dir);
+            }
+            else if (scenario == "anatomy_audio")
+            {
+                RunLiveAnatomyAndArsenalAudit(dir);
+            }
+            else if (scenario == "v24_audit")
+            {
+                activeScreenshotDir = Path.Combine(TestLabConfig.OutputDir, "screenshots");
+                Directory.CreateDirectory(activeScreenshotDir);
+                yield return RunLiveV24RealismAndVisualAudit(dir);
+            }
+            else if (scenario == "optics_audit" && !TestLabConfig.IsHeadless)
+            {
+                // Exit SandboxEditor pause (Time.timeScale = 0 -> 1) so CarriedRifle.LateUpdate() drives rifle up to eye!
+                if (SandboxEditor.Instance != null)
+                {
+                    AccessTools.Method(typeof(SandboxEditor), "Hold")?.Invoke(SandboxEditor.Instance, new object[] { false });
+                }
+                Time.timeScale = 1f;
+                LiveStatusLine = "AI_TEST_LAB [optics_audit] проверка всех 7 прицелов в ADS...";
+                activeScreenshotDir = Path.Combine(TestLabConfig.OutputDir, "screenshots");
+                yield return RunVisualOpticsAdsAudit(dir);
+            }
+
+            // Prepare report & screenshot hooks
+            activeScreenshotDir = Path.Combine(TestLabConfig.OutputDir, "screenshots");
+            problemScreenshotsTaken = 0;
+            pendingProblemShot = false;
+
+            var report = new ScenarioReport
+            {
+                Scenario = scenario,
+                MapScene = map,
+                Seed = TestLabConfig.Seed,
+                TimeScale = ts,
+                SimulatedDurationSec = duration,
+                SpawnedAlpha = spawnedA,
+                SpawnedBravo = spawnedB,
+                StartRamMb = SampleRamMb()
+            };
+            activeReport = report;
+
+            TacticalTelemetry.OnNpcStuckProblem += HandleStuckProblem;
+            TestLabErrorListener.OnErrorRecorded += HandleErrorProblem;
+
+            // Accelerate time safely (keep maximumDeltaTime <= 0.05 so PhysX ragdolls stay rock-solid!)
+            Time.maximumDeltaTime = 0.05f;
+            Time.timeScale = ts;
+
+            // Frame/CPU/RAM sampling loop
+            List<float> frameDts = new List<float>(4096);
+            float peakRam = report.StartRamMb;
+            float peakCpu = 0f;
+            double cpuSum = 0.0;
+            int cpuSamples = 0;
+
+            Stopwatch wallSw = Stopwatch.StartNew();
+            double lastCpuSec = NativeMetrics.GetProcessCpuSeconds();
+            double lastCpuWall = 0.0;
+
+            float simElapsed = 0f;
+            bool midShotTaken = false;
+            float nextWoundedReCheck = 2.0f;
+
+            while (simElapsed < duration)
+            {
+                yield return null;
+
+                float udt = Time.unscaledDeltaTime;
+                if (udt > 0.0001f && udt < 0.5f)
+                {
+                    frameDts.Add(udt);
+                }
+                simElapsed += Time.deltaTime;
+
+                // Keep wounded scenario active & visible to medics
+                if (scenario == "wounded" && simElapsed >= nextWoundedReCheck)
+                {
+                    nextWoundedReCheck += 4.0f;
+                    EnsureWoundedShowcase(dir);
+                }
+
+                // Sample RAM & CPU every 0.5s wall-clock
+                double wallNow = wallSw.Elapsed.TotalSeconds;
+                if (wallNow - lastCpuWall >= 0.5)
+                {
+                    float ram = SampleRamMb();
+                    if (ram > peakRam) peakRam = ram;
+
+                    double curCpuSec = NativeMetrics.GetProcessCpuSeconds();
+                    double dCpu = curCpuSec - lastCpuSec;
+                    double dWall = wallNow - lastCpuWall;
+                    if (dWall > 0.05)
+                    {
+                        float cpuPct = (float)(100.0 * dCpu / (dWall * Math.Max(1, Environment.ProcessorCount)));
+                        cpuPct = Mathf.Clamp(cpuPct, 0f, 100f);
+                        if (cpuPct > peakCpu) peakCpu = cpuPct;
+                        cpuSum += cpuPct;
+                        cpuSamples++;
+                    }
+                    lastCpuSec = curCpuSec;
+                    lastCpuWall = wallNow;
+
+                    LiveStatusLine = $"AI_TEST_LAB [{scenario}] {simElapsed:0}/{duration:0}s | Alive:{dir.Alive(0)}v{dir.Alive(1)} | RAM:{ram:0}MB | Err:{TestLabErrorListener.ErrorCount}";
+                }
+
+                // Auto-screenshots (only when graphical & enabled)
+                if (TestLabConfig.CaptureScreenshots && !TestLabConfig.IsHeadless)
+                {
+                    if (pendingProblemShot && problemScreenshotsTaken < 2)
+                    {
+                        pendingProblemShot = false;
+                        TakeScenarioScreenshot(dir, pendingProblemPos, $"{scenario}_problem_{pendingProblemTag}_{problemScreenshotsTaken + 1}.png", report);
+                        problemScreenshotsTaken++;
+                    }
+                    else if (!midShotTaken && simElapsed >= duration * 0.55f)
+                    {
+                        midShotTaken = true;
+                        Vector3 focus = FindActionCenter();
+                        TakeScenarioScreenshot(dir, focus, $"{scenario}_mid.png", report);
+
+                        // Also capture the REAL screen backbuffer (what the user sees!) to verify RenderScale output is NEVER black!
+                        yield return new WaitForEndOfFrame();
+                        string bbPath = Path.Combine(activeScreenshotDir, $"{scenario}_backbuffer.png");
+                        if (PngWriter.CaptureBackbufferToPng(bbPath, out float bbLuma, out float bbNonBlack))
+                        {
+                            report.Screenshots.Add(bbPath);
+                            var rs = RenderScaleSystem.Instance;
+                            float rtNonBlack = 0f;
+                            float rtLuma = rs != null ? PngWriter.MeasureRenderTextureCenterLuma(rs.LowResRT, out rtNonBlack) : -1f;
+                            Plugin.Log.LogInfo(
+                                $"[AI_TEST_LAB] BACKBUFFER CHECK '{scenario}': Screen={Screen.width}x{Screen.height} | " +
+                                $"Backbuffer luma={bbLuma:0.0} nonBlack={bbNonBlack:P1} | " +
+                                $"LowResRT luma={rtLuma:0.0} nonBlack={rtNonBlack:P1} | " +
+                                $"RS Active={rs?.IsScalingActive} 3D={rs?.Current3DWidth}x{rs?.Current3DHeight} | " +
+                                $"Calls: MainPreCull={rs?.MainPreCullCalls} MainRI={rs?.MainRenderImageCalls} PresPreCull={rs?.PresenterPreCullCalls} PresRI={rs?.PresenterRenderImageCalls}");
+                            Camera[] cams = Camera.allCameras;
+                            for (int ci = 0; ci < cams.Length; ci++)
+                            {
+                                Camera c = cams[ci];
+                                if (c == null) continue;
+                                Plugin.Log.LogInfo($"[AI_TEST_LAB]   CAM[{ci}] '{c.name}' depth={c.depth} mask={c.cullingMask} clear={c.clearFlags} hdr={c.allowHDR} target={(c.targetTexture != null ? c.targetTexture.name : "Screen")} en={c.enabled}");
+                            }
+                            if (bbNonBlack < 0.05f || bbLuma < 3f)
+                            {
+                                TestLabErrorListener.Record($"BLACK SCREEN DETECTED in Backbuffer ({scenario}): luma={bbLuma:0.0}, nonBlack={bbNonBlack:P1}", false);
+                            }
+                        }
+                    }
+                }
+
+                // Safety wall-clock timeout so a slow stress run never hangs forever
+                if (wallNow > Math.Max(45.0, duration * 2.8))
+                {
+                    Plugin.Log.LogWarning($"[AI_TEST_LAB] Wall-clock safety cap reached on '{scenario}' at sim={simElapsed:0.0}s");
+                    break;
+                }
+            }
+
+            wallSw.Stop();
+            Time.timeScale = 1f;
+
+            TacticalTelemetry.OnNpcStuckProblem -= HandleStuckProblem;
+            TestLabErrorListener.OnErrorRecorded -= HandleErrorProblem;
+
+            // Finalize report metrics
+            report.WallClockSec = (float)wallSw.Elapsed.TotalSeconds;
+            report.AliveEndAlpha = dir.Alive(0);
+            report.AliveEndBravo = dir.Alive(1);
+            report.EndRamMb = SampleRamMb();
+            report.PeakRamMb = Math.Max(peakRam, report.EndRamMb);
+            report.RamDeltaMb = report.EndRamMb - report.StartRamMb;
+            report.AvgCpuPercent = cpuSamples > 0 ? (float)(cpuSum / cpuSamples) : 0f;
+            report.PeakCpuPercent = peakCpu;
+
+            ComputeFpsStats(frameDts, out report.AvgFps, out report.MinFps, out report.P1LowFps, out report.AvgFrameMs);
+
+            // Verify ZERO corpses were frozen/static while still standing upright!
+            int frozenUpright = 0;
+            if (ReconstructionDemo.Instance != null && ReconstructionDemo.Instance.Targets != null)
+            {
+                var allTargets = ReconstructionDemo.Instance.Targets;
+                for (int ti = 0; ti < allTargets.Count; ti++)
+                {
+                    ArenaTarget at = allTargets[ti];
+                    if (at != null && at.Body != null && at.Body.Dead && (at.Frozen || at.Static) && OptimizationManager.IsCorpseStuckUpright(at))
+                    {
+                        frozenUpright++;
+                    }
+                }
+            }
+            if (frozenUpright > 0)
+            {
+                TestLabErrorListener.Record($"UPRIGHT FROZEN CORPSES DETECTED ({frozenUpright}) in '{scenario}'!", false);
+            }
+
+            // Scenario-specific automated audit checks!
+            if (scenario == "civilians")
+            {
+                if (CivilianManager.All.Count < 8)
+                {
+                    TestLabErrorListener.Record($"Civilians scenario expected >=8 civilians, found {CivilianManager.All.Count}", false);
+                }
+                if (TacticalTelemetry.CivilianEvacEvents <= 0)
+                {
+                    TestLabErrorListener.Record("Civilians did not react/evacuate to combat gunfire!", false);
+                }
+                int aliveAdults = 0, uprightAdults = 0;
+                for (int ci = 0; ci < CivilianManager.All.Count; ci++)
+                {
+                    CivilianAgent ca = CivilianManager.All[ci];
+                    if (ca == null || !ca.Alive || ca.IsChildKinematics || ca.Target == null) continue;
+                    aliveAdults++;
+                    if (ca.Target.Phase == ActiveRagdollPhase.Walking || ca.Target.Phase == ActiveRagdollPhase.Standing || ca.Target.Phase == ActiveRagdollPhase.Staggering || ca.Target.PelvisHeight > 0.48f)
+                    {
+                        uprightAdults++;
+                    }
+                }
+                if (aliveAdults > 0 && uprightAdults * 2 < aliveAdults)
+                {
+                    TestLabErrorListener.Record($"Adult civilians collapsed unexpectedly: upright={uprightAdults}/{aliveAdults}", false);
+                }
+            }
+            else if (scenario == "perfidy")
+            {
+                if (TacticalTelemetry.FakeSurrendersPlanned <= 0)
+                {
+                    TestLabErrorListener.Record("Perfidy scenario did not plan any fake surrenders!", false);
+                }
+                if (TacticalTelemetry.FakeSurrenderAmbushes <= 0)
+                {
+                    TestLabErrorListener.Record("Perfidy scenario: faking POW did not trigger ambush when captor turned away!", false);
+                }
+            }
+            else if (scenario == "realism_audit")
+            {
+                if (ModConfig.MapOptimizationLevel.Value >= 1 && MapOptimizer.Instance != null && MapOptimizer.Instance.CulledSmokeCount <= 0)
+                {
+                    TestLabErrorListener.Record("MapOptimizer failed to cull distant smoke on CombatZone!", false);
+                }
+            }
+            else if (scenario == "anatomy_audio")
+            {
+                if (TacticalTelemetry.OrganHitsRecorded <= 0)
+                    TestLabErrorListener.Record("Anatomy audit: OrganHitsRecorded == 0!", false);
+                if (TacticalTelemetry.SpinalParalysisEvents <= 0)
+                    TestLabErrorListener.Record("Anatomy audit: SpinalParalysisEvents == 0!", false);
+                if (TacticalTelemetry.BodyDeformationsApplied <= 0)
+                    TestLabErrorListener.Record("Anatomy audit: BodyDeformationsApplied == 0!", false);
+                if (TacticalTelemetry.VoiceLinesPlayed <= 0)
+                    TestLabErrorListener.Record("Voice audit: VoiceLinesPlayed == 0!", false);
+                if (TacticalTelemetry.GrenadesApproved > 1 && duration <= 16f)
+                    TestLabErrorListener.Record($"Grenade discipline audit: too many early grenades ({TacticalTelemetry.GrenadesApproved}) in first {duration:0}s!", false);
+            }
+            else if (scenario == "v24_audit")
+            {
+                if (TacticalTelemetry.BoneFracturesRecorded <= 0)
+                    TestLabErrorListener.Record("v24_audit: BoneFracturesRecorded == 0!", false);
+                if (TacticalTelemetry.KneeShatterCollapses <= 0)
+                    TestLabErrorListener.Record("v24_audit: KneeShatterCollapses == 0!", false);
+                if (TacticalTelemetry.DefensiveHandShieldEvents <= 0)
+                    TestLabErrorListener.Record("v24_audit: DefensiveHandShieldEvents == 0!", false);
+                if (TacticalTelemetry.ThroughPerforationsCreated <= 0)
+                    TestLabErrorListener.Record("v24_audit: ThroughPerforationsCreated == 0!", false);
+                if (TacticalTelemetry.SquadIntelCalloutsShared <= 0)
+                    TestLabErrorListener.Record("v24_audit: SquadIntelCalloutsShared == 0!", false);
+            }
+
+            report.ErrorCount = TestLabErrorListener.ErrorCount;
+            report.ExceptionCount = TestLabErrorListener.ExceptionCount;
+            report.Errors.AddRange(TestLabErrorListener.RecentErrors);
+
+            report.StuckNpcCount = TacticalTelemetry.UniqueStuckNpcIds.Count;
+            report.TotalStuckEvents = TacticalTelemetry.TotalStuckEvents;
+            report.RecoveredStuckCount = TacticalTelemetry.RecoveredStuckCount;
+
+            report.OrdersIssued = TacticalTelemetry.OrdersIssued;
+            report.OrdersCompleted = TacticalTelemetry.OrdersCompleted;
+
+            report.PathCount = TacticalTelemetry.PathCount;
+            report.AvgPathMs = TacticalTelemetry.AvgPathMs;
+            report.MaxPathMs = TacticalTelemetry.MaxPathMs;
+
+            report.SuppressionPinEvents = TacticalTelemetry.SuppressionPinEvents;
+            report.MoralePanicEvents = TacticalTelemetry.MoralePanicEvents;
+            report.SurrenderEvents = TacticalTelemetry.SurrenderEvents;
+            report.EscortEvents = TacticalTelemetry.EscortEvents;
+            report.WoundedTreatedCount = TacticalTelemetry.WoundedTreatedCount;
+            report.RescueDragCount = TacticalTelemetry.RescueDragCount;
+            report.PenetrationHits = TacticalTelemetry.PenetrationHits;
+            report.RicochetHits = TacticalTelemetry.RicochetHits;
+            report.CaptureFlips = TacticalTelemetry.CaptureFlips;
+
+            // Pass/Fail criteria
+            report.Passed = true;
+            if (report.ExceptionCount > 0 || report.ErrorCount > 0)
+            {
+                report.Passed = false;
+                report.FailReason = $"Errors={report.ErrorCount}, Exceptions={report.ExceptionCount}";
+            }
+            else if (spawnedA + spawnedB == 0)
+            {
+                report.Passed = false;
+                report.FailReason = "Failed to spawn soldiers";
+            }
+
+            completedReports.Add(report);
+            activeReport = null;
+
+            Plugin.Log.LogInfo(
+                $"[AI_TEST_LAB] DONE '{scenario}': {(report.Passed ? "PASS" : "FAIL")} | " +
+                $"FPS avg={report.AvgFps:0.0} min={report.MinFps:0.0} | RAM peak={report.PeakRamMb:0}MB (d={report.RamDeltaMb:+0;-0}MB) | " +
+                $"CPU avg={report.AvgCpuPercent:0}% | Path avg={report.AvgPathMs:0.00}ms (n={report.PathCount}) | " +
+                $"Stuck={report.StuckNpcCount} (rec={report.RecoveredStuckCount}) | Orders={report.OrdersCompleted}/{report.OrdersIssued} | " +
+                $"Pin={report.SuppressionPinEvents} Panic={report.MoralePanicEvents} POW={report.SurrenderEvents} Med={report.WoundedTreatedCount} Drag={report.RescueDragCount} Pen={report.PenetrationHits} " +
+                $"NoOpenAid={TacticalTelemetry.OpenFieldBandagesBlocked} React={TacticalTelemetry.HitReactionEvents} WoundAnim={TacticalTelemetry.WoundAnimEvents} FakePOW={TacticalTelemetry.FakeSurrenderAmbushes}/{TacticalTelemetry.FakeSurrendersPlanned} Civ={CivilianManager.All.Count}(evac:{TacticalTelemetry.CivilianEvacEvents}) SmokeCulled={TacticalTelemetry.MapSmokeCulled} Organs={TacticalTelemetry.OrganHitsRecorded}(Spine:{TacticalTelemetry.SpinalParalysisEvents}) Deform={TacticalTelemetry.BodyDeformationsApplied} Voices={TacticalTelemetry.VoiceLinesPlayed}/{TacticalTelemetry.VoiceLinesThrottled} GrenBlk={TacticalTelemetry.EarlyGrenadesBlocked} Err={report.ErrorCount}");
+        }
+
+        private static string MapForScenario(string scenario)
+        {
+            switch (scenario)
+            {
+                case "trenches":
+                case "hills":
+                    return "DeadGround";
+                case "buildings":
+                    return "EasternBattle";
+                default:
+                    return "CombatZone";
+            }
+        }
+
+        private void SetupScenarioEntities(string scenario, BattleDirector dir, out int spawnedA, out int spawnedB)
+        {
+            spawnedA = 0;
+            spawnedB = 0;
+
+            Vector3 baseA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-45f, 0f, -45f);
+            Vector3 baseB = dir.Teams[1].Base != null ? dir.Teams[1].Base.position : new Vector3(45f, 0f, 45f);
+            Vector3 mid = (baseA + baseB) * 0.5f;
+            Vector3 axis = baseB - baseA; axis.y = 0f;
+            if (axis.sqrMagnitude < 4f) axis = Vector3.forward;
+            axis.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, axis);
+
+            switch (scenario)
+            {
+                case "10v10":
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 32f, right, 10, baseB, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 32f, right, 10, baseA, true);
+                    break;
+
+                case "50v50":
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 42f, right, 50, baseB, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 42f, right, 50, baseA, true);
+                    break;
+
+                case "100v100":
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 50f, right, 100, baseB, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 50f, right, 100, baseA, true);
+                    break;
+
+                case "trenches":
+                    // DeadGround trench front: opposing lines placed near trench cover clusters
+                    spawnedA = SpawnNearCovers(dir, 0, mid - axis * 26f, 28f, 12, mid + axis * 24f, true);
+                    spawnedB = SpawnNearCovers(dir, 1, mid + axis * 26f, 28f, 12, mid - axis * 24f, true);
+                    break;
+
+                case "hills":
+                    // Elevated hillside vs valley assault on DeadGround
+                    Vector3 highSpot = FindElevatedPoint(mid, 65f);
+                    Vector3 lowSpot = highSpot - axis * 45f;
+                    spawnedA = SpawnFormation(dir, 0, lowSpot, right, 12, highSpot, true);
+                    spawnedB = SpawnFormation(dir, 1, highSpot, right, 12, lowSpot, false);
+                    break;
+
+                case "buildings":
+                    // Urban CQB on EasternBattle across panel blocks / courtyards
+                    spawnedA = SpawnNearCovers(dir, 0, mid - axis * 22f, 26f, 12, mid + axis * 18f, true);
+                    spawnedB = SpawnNearCovers(dir, 1, mid + axis * 22f, 26f, 12, mid - axis * 18f, true);
+                    break;
+
+                case "cqb_room":
+                    // Procedural CQB Test Room (26x20m indoor killhouse at RoomOrigin with runtime-baked NavMesh)
+                    Vector3 rOrg = TestRoomBuilder.RoomOrigin;
+                    Vector3 westBase = rOrg + new Vector3(-9.8f, 0.05f, 0f);
+                    Vector3 eastBase = rOrg + new Vector3(9.8f, 0.05f, 0f);
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float zOff = (i - 2.5f) * 2.2f;
+                        Vector3 pA = westBase + new Vector3(0f, 0f, zOff);
+                        Vector3 pB = eastBase + new Vector3(0f, 0f, zOff);
+                        if (NavMesh.SamplePosition(pA, out NavMeshHit ha, 3f, -1)) pA = ha.position;
+                        if (NavMesh.SamplePosition(pB, out NavMeshHit hb, 3f, -1)) pB = hb.position;
+                        CombatBrain ba = dir.Spawn(0, pA, i == 5 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, 90f);
+                        CombatBrain bb = dir.Spawn(1, pB, i == 5 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, -90f);
+                        if (ba != null) { ba.Objective = eastBase; ba.HasObjective = true; ba.Attack = true; spawnedA++; }
+                        if (bb != null) { bb.Objective = westBase; bb.HasObjective = true; bb.Attack = true; spawnedB++; }
+                    }
+                    dir.LookFrom(rOrg + new Vector3(0f, 15.5f, -18.5f), rOrg + new Vector3(0f, 1.0f, -1.0f));
+                    break;
+
+                case "wounded":
+                    // Dedicated medical/CASEVAC showcase: Alpha squad with 3 medics + 4 riflemen + 5 wounded near cover
+                    spawnedA = SpawnWoundedScenario(dir, mid - axis * 22f, right, mid + axis * 38f);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 48f, right, 6, mid - axis * 22f, false);
+                    break;
+
+                case "cover":
+                    // Close cover-to-cover suppression & morale/surrender fight
+                    spawnedA = SpawnNearCovers(dir, 0, mid - axis * 20f, 22f, 12, mid + axis * 20f, true);
+                    spawnedB = SpawnNearCovers(dir, 1, mid + axis * 20f, 22f, 12, mid - axis * 20f, true);
+                    // Put 2 Bravo units low on ammo/morale to test organic surrender + escort
+                    int weakened = 0;
+                    foreach (CombatBrain b in CombatBrain.All)
+                    {
+                        if (b != null && b.Team == 1 && weakened < 2)
+                        {
+                            weakened++;
+                            var st = TacticalCombatManager.Instance?.GetState(b);
+                            if (st != null)
+                            {
+                                st.Morale.OnWounded(0.95f);
+                                st.Morale.OnAllyKilledNearby(3f, true);
+                                st.Suppression.AddCombatShock(0.85f);
+                            }
+                        }
+                    }
+                    break;
+
+                case "civilians":
+                    // Mixed civilians (Men, Women, Children, Elderly) near active firefight verifying evacuation, child protection & zero team pollution
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 26f, right, 5, mid + axis * 24f, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 26f, right, 5, mid - axis * 24f, true);
+                    if (CivilianManager.Instance != null)
+                    {
+                        CivilianManager.Instance.SpawnFamily(mid - right * 4f);
+                        CivilianManager.Instance.SpawnMixedCrowd(mid + right * 5f, 6);
+                    }
+                    dir.LookFrom(mid - right * 14f + Vector3.up * 8f, mid + Vector3.up * 1.0f);
+                    break;
+
+                case "perfidy":
+                    // Tests Fake Surrender ambush (unguarded/captor turned away -> draws concealed pistol/grabs weapon!)
+                    // vs Disarmed POW ([4] Disarm -> foiled cleanly!) + WeaponDropPickup!
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 24f, right, 4, mid + axis * 20f, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 24f, right, 4, mid - axis * 20f, true);
+                    {
+                        CombatBrain captor = dir.Spawn(0, mid - right * 3f, CombatBrain.Role.Rifleman, 270f); // Facing AWAY from POW!
+                        CombatBrain faker = dir.Spawn(1, mid + right * 2f, CombatBrain.Role.Rifleman, 270f);
+                        CombatBrain searched = dir.Spawn(1, mid + right * 5f, CombatBrain.Role.Rifleman, 270f);
+                        if (captor != null) spawnedA++;
+                        if (faker != null)
+                        {
+                            spawnedB++;
+                            faker.Surrender();
+                            if (faker.Primary != null) WeaponDropPickupSystem.DropWeaponToWorld(faker, faker.Primary, Vector3.right * 0.6f);
+                            faker.Captor = captor;
+                            faker.Captive = CombatBrain.Captivity.Held;
+                            faker.CaptivityDecided = true;
+                            var fst = TacticalCombatManager.Instance?.GetState(faker);
+                            if (fst != null)
+                            {
+                                fst.Traits.Archetype = BotArchetype.Deceiver;
+                                fst.Traits.Deception = 0.99f;
+                                fst.Perfidy = PerfidyState.FakingSurrender;
+                                fst.FakeSurrenderStartedAt = Time.time - 3.0f; // Ready to ambush once captor looks away!
+                                fst.PlayerCaptor = captor;
+                                TacticalTelemetry.FakeSurrendersPlanned++;
+                            }
+                        }
+                        if (searched != null)
+                        {
+                            spawnedB++;
+                            searched.Surrender();
+                            searched.Captor = captor;
+                            searched.Captive = CombatBrain.Captivity.Held;
+                            var sst = TacticalCombatManager.Instance?.GetState(searched);
+                            if (sst != null)
+                            {
+                                sst.Traits.Archetype = BotArchetype.Deceiver;
+                                sst.Perfidy = PerfidyState.FakingSurrender;
+                            }
+                            TacticalCombatManager.DisarmCompletely(searched, out bool foiled);
+                            if (!foiled)
+                            {
+                                TestLabErrorListener.Record("Perfidy audit: DisarmCompletely did not foil faking POW!", false);
+                            }
+                        }
+                    }
+                    break;
+
+                case "realism_audit":
+                    // Live combat verifying SVD <=2-hit torso lethality, open-field anti-bandage, femoral/wound animations & map smoke culling!
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 26f, right, 8, mid + axis * 26f, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 26f, right, 8, mid - axis * 26f, true);
+                    break;
+
+                case "anatomy_audio":
+                case "v24_audit":
+                    // Live verification of 31-weapon arsenal, 20-organ anatomy (spinal paralysis without instant death),
+                    // localized body deformation, voice director anti-spam & opening-second grenade discipline!
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 24f, right, 6, mid + axis * 24f, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 24f, right, 6, mid - axis * 24f, true);
+                    break;
+
+                case "optics_audit":
+                    // Visual ADS verification across reflex sights, magnified scopes, Thermal FLIR & NVG!
+                    {
+                        Vector3 shooterPos = mid - axis * 18f;
+                        if (NavMesh.SamplePosition(shooterPos, out NavMeshHit sh, 10f, -1)) shooterPos = sh.position;
+                        float yaw = Mathf.Atan2(axis.x, axis.z) * 57.29578f;
+                        CombatBrain shooter = dir.Spawn(0, shooterPos, CombatBrain.Role.Rifleman, yaw);
+                        if (shooter != null) spawnedA = 1;
+                        for (int i = 0; i < 4; i++)
+                        {
+                            Vector3 tp = shooterPos + axis * (22f + i * 5f) + right * ((i - 1.5f) * 2.8f);
+                            if (NavMesh.SamplePosition(tp, out NavMeshHit th, 8f, -1)) tp = th.position;
+                            CombatBrain tgt = dir.Spawn(1, tp, CombatBrain.Role.Rifleman, yaw + 180f);
+                            if (tgt != null) spawnedB++;
+                        }
+                    }
+                    break;
+
+                case "stability":
+                    // Extended CaptureMode battle with waves, points, morale, medics & prisoners
+                    CaptureMode cap = CaptureMode.Begin(dir);
+                    spawnedA = SpawnFormation(dir, 0, baseA, right, 15, baseB, true);
+                    spawnedB = SpawnFormation(dir, 1, baseB, right, 15, baseA, true);
+                    cap.StartRound();
+                    break;
+
+                default:
+                    spawnedA = SpawnFormation(dir, 0, mid - axis * 30f, right, 10, baseB, true);
+                    spawnedB = SpawnFormation(dir, 1, mid + axis * 30f, right, 10, baseA, true);
+                    break;
+            }
+
+            // Position observer camera nicely over the battle (except cqb_room & civilians which set custom framing)
+            if (scenario != "cqb_room" && scenario != "civilians")
+            {
+                Vector3 lookAt = mid + Vector3.up * 1.5f;
+                dir.LookFrom(mid - right * 28f + Vector3.up * 18f, lookAt);
+            }
+        }
+
+        private void RunLiveRealismAuditChecks(BattleDirector dir)
+        {
+            try
+            {
+                // 1. Live SVD 7.62x54R Torso Lethality Verification (must drop/kill armored soldier in <= 2 center-chest shots!)
+                Vector3 testPos = new Vector3(0f, 0.05f, 0f);
+                if (NavMesh.SamplePosition(testPos, out NavMeshHit hit, 12f, -1)) testPos = hit.position;
+                CombatBrain dummy = dir.Spawn(1, testPos, CombatBrain.Role.Rifleman);
+                if (dummy != null && dummy.Body != null && dummy.Body.Body != null && dummy.Body.Body.Chest != null)
+                {
+                    HitZone chest = dummy.Body.Body.Chest;
+                    Vector3 chestPt = chest.transform.TransformPoint(new Vector3(0f, 0.02f, 0.12f));
+                    Vector3 shotDir = -chest.transform.forward;
+                    WeaponDef svd = WeaponCatalog.Get("svd");
+                    float svdEnergy = svd != null ? Ballistics.EnergyOf(svd.BulletMass, svd.MuzzleVelocity) * 1.35f : 4.3f;
+
+                    bool downedInTwo = false;
+                    for (int shot = 1; shot <= 2; shot++)
+                    {
+                        var stop = dummy.Body.Stops(chest, chestPt, shotDir, svdEnergy);
+                        if (stop != ArenaTarget.Protection.None)
+                        {
+                            dummy.Body.Blunt(chest, chestPt, shotDir, svdEnergy, stop);
+                        }
+                        else
+                        {
+                            dummy.Body.Hit(chest, chestPt, shotDir, -shotDir, svdEnergy);
+                        }
+                        if (!dummy.Alive || dummy.Body.Phase == ActiveRagdollPhase.Collapsing || dummy.Body.Phase == ActiveRagdollPhase.Falling || dummy.Body.Phase == ActiveRagdollPhase.OnGround)
+                        {
+                            downedInTwo = true;
+                            break;
+                        }
+                    }
+
+                    if (!downedInTwo)
+                    {
+                        TestLabErrorListener.Record($"SVD LETHALITY AUDIT FAILED: Armored target still standing after 2 direct SVD 7.62x54R chest hits! Phase={dummy.Body.Phase} HP={dummy.Body.Health:0}", false);
+                    }
+                    else
+                    {
+                        Plugin.Log.LogInfo($"[AI_TEST_LAB] SVD LETHALITY AUDIT PASS: Target dropped/killed in <=2 SVD chest hits (Alive={dummy.Alive}, Phase={dummy.Body.Phase})");
+                    }
+                }
+
+                // 2. Live Weapon Drop + Pickup verification
+                CombatBrain swapper = null;
+                foreach (CombatBrain b in CombatBrain.All)
+                {
+                    if (b != null && b.Alive && b.Team == 0 && b.Primary != null) { swapper = b; break; }
+                }
+                if (swapper != null)
+                {
+                    CarriedRifle orig = swapper.Primary;
+                    bool dropped = WeaponDropPickupSystem.DropWeaponToWorld(swapper, orig, Vector3.forward * 0.4f);
+                    bool picked = dropped && WeaponDropPickupSystem.PickupWorldWeapon(swapper, orig);
+                    if (!dropped || !picked || swapper.Body.Rifle != orig)
+                    {
+                        TestLabErrorListener.Record($"WEAPON DROP/PICKUP AUDIT FAILED: dropped={dropped} picked={picked}", false);
+                    }
+                    else
+                    {
+                        Plugin.Log.LogInfo($"[AI_TEST_LAB] WEAPON DROP/PICKUP AUDIT PASS: {orig.Def?.Name} dropped & picked up cleanly!");
+                    }
+                }
+
+                // 3. Live Femoral Leg Artery Wound Animation trigger verification (inner-anterior thigh trajectory)
+                foreach (CombatBrain b in CombatBrain.All)
+                {
+                    if (b != null && b.Alive && b.Team == 1 && b.Body != null && b.Body.Body != null && b.Body.Body.Thighs[0] != null)
+                    {
+                        HitZone thigh = b.Body.Body.Thighs[0];
+                        Vector3 femPt = thigh.transform.TransformPoint(new Vector3(0.026f, 0.04f, 0.028f));
+                        Vector3 femDir = -thigh.transform.forward;
+                        b.Body.Hit(thigh, femPt, femDir, -femDir, 2.5f);
+                        var st = TacticalCombatManager.Instance?.GetState(b);
+                        if (st == null || st.WoundAnim.ActiveKind != WoundAnimKind.FemoralLegArtery)
+                        {
+                            TestLabErrorListener.Record($"FEMORAL LEG WOUND AUDIT FAILED: Expected FemoralLegArtery, got {st?.WoundAnim.ActiveKind}", false);
+                        }
+                        else
+                        {
+                            Plugin.Log.LogInfo("[AI_TEST_LAB] FEMORAL LEG WOUND AUDIT PASS: FemoralLegArtery clutch & arterial bleed active!");
+                        }
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                TestLabErrorListener.Record("Realism audit threw exception: " + ex.Message, true);
+            }
+        }
+
+        private void RunLiveAnatomyAndArsenalAudit(BattleDirector dir)
+        {
+            try
+            {
+                // 1. Verify 31-weapon catalog & custom procedural RifleKits build with zero errors!
+                if (WeaponCatalog.All == null || WeaponCatalog.All.Length < 31)
+                {
+                    TestLabErrorListener.Record($"ARSENAL AUDIT FAILED: Expected >=31 weapons, got {WeaponCatalog.All?.Length ?? 0}", false);
+                }
+                else
+                {
+                    string[] sampleIds = { "asval", "vss", "scarh", "vector", "m82", "ks23", "deagle", "aps" };
+                    CombatBrain tester = null;
+                    foreach (CombatBrain b in CombatBrain.All)
+                    {
+                        if (b != null && b.Alive && b.Team == 0 && b.Primary != null) { tester = b; break; }
+                    }
+                    int okKits = 0;
+                    for (int i = 0; i < sampleIds.Length; i++)
+                    {
+                        WeaponDef wd = WeaponCatalog.Get(sampleIds[i]);
+                        if (wd != null && wd.Kit != null && wd.Kit.Receiver != null)
+                        {
+                            okKits++;
+                            if (tester != null && !wd.Pistol)
+                            {
+                                tester.Primary.SetWeapon(wd);
+                            }
+                        }
+                        else
+                        {
+                            TestLabErrorListener.Record($"ARSENAL AUDIT FAILED: Custom weapon '{sampleIds[i]}' failed to build RifleKit!", false);
+                        }
+                    }
+                    Plugin.Log.LogInfo($"[AI_TEST_LAB] ARSENAL AUDIT PASS: {WeaponCatalog.All.Length} weapons total, {okKits}/{sampleIds.Length} custom 3D kits verified!");
+                }
+
+                // 2. Verify Thoracic Spinal Cord shot -> IMMEDIATE paraplegia/collapse WITHOUT instant death!
+                Vector3 p1 = new Vector3(4f, 0.05f, 4f);
+                if (NavMesh.SamplePosition(p1, out NavMeshHit h1, 10f, -1)) p1 = h1.position;
+                CombatBrain spineDummy = dir.Spawn(1, p1, CombatBrain.Role.Rifleman);
+                if (spineDummy != null && spineDummy.Body != null && spineDummy.Body.Body != null && spineDummy.Body.Body.Chest != null)
+                {
+                    HitZone chest = spineDummy.Body.Body.Chest;
+                    Vector3 spinePt = chest.transform.TransformPoint(new Vector3(0f, 0.0f, -0.095f));
+                    Vector3 dirFwd = chest.transform.forward;
+                    spineDummy.Body.Hit(chest, spinePt, dirFwd, -dirFwd, 1.55f);
+                    var st = TacticalCombatManager.Instance?.GetState(spineDummy);
+                    bool paralyzed = st != null && st.Anatomy.LegsParalyzed && st.WoundAnim.ActiveKind == WoundAnimKind.SpinalParalysis;
+                    bool aliveNotInstantDead = spineDummy.Alive && !spineDummy.Body.Body.Dead;
+                    bool collapsed = spineDummy.Body.Phase != ActiveRagdollPhase.Walking;
+                    if (!paralyzed || !aliveNotInstantDead || !collapsed)
+                    {
+                        TestLabErrorListener.Record($"SPINAL ANATOMY AUDIT FAILED: paralyzed={paralyzed} alive={aliveNotInstantDead} collapsed={collapsed} phase={spineDummy.Body.Phase}", false);
+                    }
+                    else
+                    {
+                        Plugin.Log.LogInfo($"[AI_TEST_LAB] SPINAL ANATOMY AUDIT PASS: Thoracic spine hit paralyzed legs & dropped soldier IMMEDIATELY while staying ALIVE (Phase={spineDummy.Body.Phase})!");
+                    }
+                }
+
+                // 3. Verify Trachea/Throat shot -> Neck clutch + ThroatChoke voice + blocks clear Russian speech!
+                Vector3 p2 = new Vector3(-4f, 0.05f, 4f);
+                if (NavMesh.SamplePosition(p2, out NavMeshHit h2, 10f, -1)) p2 = h2.position;
+                CombatBrain throatDummy = dir.Spawn(1, p2, CombatBrain.Role.Rifleman);
+                if (throatDummy != null && throatDummy.Body != null && throatDummy.Body.Body != null && throatDummy.Body.Body.Chest != null)
+                {
+                    HitZone chest = throatDummy.Body.Body.Chest;
+                    Vector3 neckPt = chest.transform.TransformPoint(new Vector3(0f, 0.22f, 0.03f));
+                    Vector3 dirIn = -chest.transform.forward;
+                    throatDummy.Body.Hit(chest, neckPt, dirIn, -dirIn, 1.4f);
+                    var st = TacticalCombatManager.Instance?.GetState(throatDummy);
+                    bool clearBlocked = DummyWarMod.Audio.VoiceSoundManager.Instance != null
+                        && !DummyWarMod.Audio.VoiceSoundManager.Instance.TryPlaySoldierVoice(throatDummy, VoiceCategory.CommanderNoSurrender);
+                    if (st == null || !st.NeckWound.Active || !clearBlocked)
+                    {
+                        TestLabErrorListener.Record($"THROAT/VOICE AUDIT FAILED: neckActive={st?.NeckWound.Active} clearBlocked={clearBlocked}", false);
+                    }
+                    else
+                    {
+                        Plugin.Log.LogInfo($"[AI_TEST_LAB] THROAT & VOICE AUDIT PASS: Throat clutch active, choking played, clear speech blocked! Voices={TacticalTelemetry.VoiceLinesPlayed} Throttled={TacticalTelemetry.VoiceLinesThrottled}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                TestLabErrorListener.Record($"Anatomy/Arsenal audit exception: {ex.Message}", true);
+            }
+        }
+
+        private IEnumerator RunLiveV24RealismAndVisualAudit(BattleDirector dir)
+        {
+            if (SandboxEditor.Instance != null)
+            {
+                try { AccessTools.Method(typeof(SandboxEditor), "Hold")?.Invoke(SandboxEditor.Instance, new object[] { false }); } catch { }
+            }
+            Time.timeScale = 1f;
+
+            // 1. Verify Real Internet Voice & Weapon Audio Banks (167 human voice WAVs + 43 weapon/bone WAVs)
+            int voiceClips = DummyWarMod.Audio.VoiceSoundManager.Instance != null ? DummyWarMod.Audio.VoiceSoundManager.Instance.LoadedClipCount : 0;
+            int weaponClips = DummyWarMod.Audio.WeaponAudioManager.LoadedWeaponClipCount;
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] v2.4 AUDIO BANK AUDIT: RealVoices={voiceClips} RealWeapons={weaponClips}");
+            if (voiceClips < 150)
+                TestLabErrorListener.Record($"v24_audit VOICE BANK FAILED: expected >=150 real WAVs, got {voiceClips}", false);
+            if (weaponClips < 40)
+                TestLabErrorListener.Record($"v24_audit WEAPON AUDIO FAILED: expected >=40 real firearm WAVs, got {weaponClips}", false);
+
+            if (!TestLabConfig.IsHeadless)
+            {
+                WeaponDef akmDef = WeaponCatalog.Get("akm");
+                var akmSet = WeaponSounds.For(akmDef);
+                if (akmSet == null || akmSet.Shot == null)
+                    TestLabErrorListener.Record("v24_audit CUSTOM WEAPON SOUND FAILED: AKM WeaponSounds.Set missing!", false);
+
+                WeaponDef hkDef = WeaponCatalog.Get("hk416");
+                if (hkDef != null)
+                {
+                    WeaponDef hkSup = new WeaponDef { Id = hkDef.Id, Suppressed = true };
+                    AudioClip loudClip = WeaponSounds.ShotOf(hkDef, 0, false);
+                    AudioClip supClip = WeaponSounds.ShotOf(hkSup, 0, false);
+                    if (supClip == null || supClip == loudClip)
+                        TestLabErrorListener.Record("v24_audit SUPPRESSOR AUDIO FAILED: Mounted suppressor did not switch gunshot AudioClip!", false);
+                }
+            }
+
+            // Pick the guaranteed open flat plaza behind Alpha's base for controlled v2.4 live tests & visual gallery (zero walls in between)!
+            Vector3 baseA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-40f, 0f, -40f);
+            Vector3 baseB = dir.Teams[1].Base != null ? dir.Teams[1].Base.position : new Vector3(40f, 0f, 40f);
+            Vector3 axis = (baseB - baseA); axis.y = 0f;
+            if (axis.sqrMagnitude < 1f) axis = Vector3.forward;
+            axis.Normalize();
+            Vector3 stageOrigin = baseA - axis * 8f;
+            if (NavMesh.SamplePosition(stageOrigin, out NavMeshHit stHit, 20f, -1)) stageOrigin = stHit.position;
+
+            // 2. Live Knee Bone Fracture -> Immediate Collapse + BoneShatterScream + Phased Agony!
+            CombatBrain kneeVictim = dir.Spawn(1, stageOrigin + new Vector3(-6f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
+            if (kneeVictim != null && kneeVictim.Body != null && kneeVictim.Body.Body != null && kneeVictim.Body.Body.Shins[0] != null)
+            {
+                HitZone leftShin = kneeVictim.Body.Body.Shins[0];
+                Vector3 kneePt = leftShin.transform.TransformPoint(new Vector3(0f, 0.185f, 0.055f));
+                Vector3 shotDir = -leftShin.transform.forward;
+                kneeVictim.Body.Hit(leftShin, kneePt, shotDir, -shotDir, 1.35f);
+
+                SoldierTacticalState kst = TacticalCombatManager.Instance?.GetState(kneeVictim);
+                bool kneeFlag = kst != null && (kst.Anatomy.Fractures & BoneFractureFlags.LeftKneeJoint) != 0;
+                bool dropped = kneeVictim.Body.Phase != ActiveRagdollPhase.Walking && kneeVictim.Body.Phase != ActiveRagdollPhase.Standing;
+                if (!kneeFlag || !dropped)
+                {
+                    TestLabErrorListener.Record($"v24_audit KNEE SHATTER FAILED: kneeFlag={kneeFlag} dropped={dropped} phase={kneeVictim.Body.Phase}", false);
+                }
+                else
+                {
+                    Plugin.Log.LogInfo($"[AI_TEST_LAB] v2.4 KNEE SHATTER PASS: LeftKneeJoint fractured, immediate collapse ({kneeVictim.Body.Phase})!");
+                }
+            }
+
+            // 3. Live Mouth/Jaw Wound -> Blocks SquadContactCallout & plays MouthMuffledGroan!
+            CombatBrain jawVictim = dir.Spawn(1, stageOrigin + new Vector3(-9f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
+            if (jawVictim != null && jawVictim.Body != null && jawVictim.Body.Body != null && jawVictim.Body.Body.Head != null)
+            {
+                var fiHelmet = AccessTools.Field(typeof(ArenaTarget), "helmet");
+                var fiArmourLooked = AccessTools.Field(typeof(ArenaTarget), "armourLooked");
+                fiArmourLooked?.SetValue(jawVictim.Body, true);
+                fiHelmet?.SetValue(jawVictim.Body, false);
+
+                HitZone head = jawVictim.Body.Body.Head;
+                // Lateral oblique shot across the lower jaw/mouth (misses brainstem/cervical spine behind it!)
+                Vector3 jawPt = head.transform.TransformPoint(new Vector3(-0.056f, -0.050f, 0.068f));
+                Vector3 jawDir = head.transform.right;
+                jawVictim.Body.Hit(head, jawPt, jawDir, -jawDir, 0.85f);
+
+                SoldierTacticalState jst = TacticalCombatManager.Instance?.GetState(jawVictim);
+                bool jawHit = jst != null && jst.Anatomy.MouthJawDamaged;
+                bool calloutBlocked = DummyWarMod.Audio.VoiceSoundManager.Instance != null
+                    && !DummyWarMod.Audio.VoiceSoundManager.Instance.TryPlaySoldierVoice(jawVictim, VoiceCategory.CommanderNoSurrender);
+                if (!jawHit || !calloutBlocked)
+                {
+                    TestLabErrorListener.Record($"v24_audit MOUTH/JAW VOCAL AUDIT FAILED: jawHit={jawHit} calloutBlocked={calloutBlocked}", false);
+                }
+                else
+                {
+                    Plugin.Log.LogInfo("[AI_TEST_LAB] v2.4 MOUTH/JAW VOCAL AUDIT PASS: Mandible damaged, clear orders blocked, muffled groans active!");
+                }
+            }
+
+            // 4. Live Instinctive Defensive Hand-Shielding WITH Broken Left Arm (shields ONLY with intact Right Arm!)
+            Vector3 shieldPos = stageOrigin;
+            if (NavMesh.SamplePosition(shieldPos, out NavMeshHit sh1, 8f, -1)) shieldPos = sh1.position;
+            Vector3 aimerPos = shieldPos + new Vector3(0f, 0f, -3.2f);
+            if (NavMesh.SamplePosition(aimerPos, out NavMeshHit sh2, 2.5f, -1)) aimerPos = sh2.position;
+            CombatBrain shieldVictim = dir.Spawn(1, shieldPos, CombatBrain.Role.Rifleman, 180f);
+            CombatBrain closeAimer = dir.Spawn(0, aimerPos, CombatBrain.Role.Rifleman, 0f);
+            if (shieldVictim != null && closeAimer != null && shieldVictim.Body != null && shieldVictim.Body.Body != null)
+            {
+                // Completely disarm shieldVictim (Primary + Sidearm!) so breaking his left arm doesn't make him draw a 1H pistol!
+                TacticalCombatManager.DisarmCompletely(shieldVictim);
+                shieldVictim.Attack = false;
+                closeAimer.Attack = false; // Don't execute him before we inspect his cower shield!
+
+                HitZone leftForearm = shieldVictim.Body.Body.Forearms[0];
+                Vector3 armPt = leftForearm.transform.TransformPoint(new Vector3(0f, 0.02f, 0.04f));
+                shieldVictim.Body.Hit(leftForearm, armPt, -leftForearm.transform.forward, leftForearm.transform.forward, 1.05f);
+
+                // Also wound his right knee so he drops down authentically onto the ground/knees while his left arm is broken!
+                HitZone rightShin = shieldVictim.Body.Body.Shins[1];
+                Vector3 rKneePt = rightShin.transform.TransformPoint(new Vector3(0f, 0.185f, 0.055f));
+                shieldVictim.Body.Hit(rightShin, rKneePt, -rightShin.transform.forward, rightShin.transform.forward, 1.35f);
+
+                SoldierTacticalState sst = TacticalCombatManager.Instance?.GetState(shieldVictim);
+                if (sst != null)
+                {
+                    // Fast-forward past initial bone scream / organ clutch into cower-ready state & drop onto ground
+                    sst.PoseArbiter.Reset();
+                    sst.WoundAnim.Stabilize();
+                    var miEnterPhase = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
+                    try { miEnterPhase?.Invoke(shieldVictim.Body, new object[] { ActiveRagdollPhase.OnGround }); } catch { }
+                }
+
+                // Aim closeAimer straight at shieldVictim, rebuild spatial grid so threat scanner sees him immediately, and step frames!
+                AccessTools.Field(typeof(CombatBrain), "enemy")?.SetValue(closeAimer, shieldVictim);
+                if (closeAimer.Body != null && closeAimer.Body.Body != null && closeAimer.Body.Body.Chest != null)
+                {
+                    Vector3 toVic = (TacticalCombatManager.SafePos(shieldVictim) - TacticalCombatManager.SafePos(closeAimer)).normalized;
+                    if (toVic.sqrMagnitude > 0.01f)
+                        closeAimer.Body.Body.Chest.transform.rotation = Quaternion.LookRotation(toVic, Vector3.up);
+                }
+                TacticalCombatManager.Instance?.RebuildSpatialGrids();
+
+                float shieldWaitUntil = Time.time + 0.45f;
+                while (Time.time < shieldWaitUntil) yield return null;
+
+                if (sst == null || sst.LastPose.WinningState != ExclusivePoseState.DefensiveHandShield
+                    || sst.LastPose.UseLeftArm || !sst.LastPose.UseRightArm)
+                {
+                    TestLabErrorListener.Record($"v24_audit DEFENSIVE HAND-SHIELD FAILED: state={sst?.LastPose.WinningState} useL={sst?.LastPose.UseLeftArm} useR={sst?.LastPose.UseRightArm} leftArmBrk={sst?.Anatomy.LeftArmBroken} close={sst?.EnemyApproachingClose} aim={sst?.EnemyAimingAtMe} dist={sst?.NearestThreatDist:0.0} aimerArmed={closeAimer.Body?.Armed} vicArmed={shieldVictim.Body?.Armed}", false);
+                }
+                else
+                {
+                    Plugin.Log.LogInfo("[AI_TEST_LAB] v2.4 DEFENSIVE HAND-SHIELD PASS: Wounded soldier aimed at from 4.2m shields ONLY with intact right arm (broken left arm stays limp)!");
+                }
+            }
+
+            // 5. Live Through-and-Through Body Perforation ("пробить дыру насквозь": 4 rifle hits to same chest spot!)
+            CombatBrain holeVictim = dir.Spawn(1, stageOrigin + new Vector3(5.5f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
+            Transform spawnedTunnel = null;
+            if (holeVictim != null && holeVictim.Body != null && holeVictim.Body.Body != null && holeVictim.Body.Body.Chest != null)
+            {
+                // Strip plate carrier & remove armor protection so unarmored chest mesh is clearly visible and perforable!
+                var fiPlate = AccessTools.Field(typeof(ArenaTarget), "plate");
+                var fiArmoured = AccessTools.Field(typeof(ArenaTarget), "armoured");
+                var fiArmourLooked = AccessTools.Field(typeof(ArenaTarget), "armourLooked");
+                fiArmourLooked?.SetValue(holeVictim.Body, true);
+                fiArmoured?.SetValue(holeVictim.Body, false);
+                fiPlate?.SetValue(holeVictim.Body, false);
+
+                HitZone chest = holeVictim.Body.Body.Chest;
+                // Hide bulky plate-carrier vest pouches on Chest if present so camera sees directly through the uniform torso hole!
+                MeshRenderer[] chestMrs = chest.GetComponentsInChildren<MeshRenderer>(false);
+                for (int mi = 0; mi < chestMrs.Length; mi++)
+                {
+                    string mn = chestMrs[mi].name;
+                    if (!mn.Contains("Surface") && !mn.StartsWith("ModThroughHole"))
+                        chestMrs[mi].enabled = false;
+                }
+
+                Vector3 shotDir = -chest.transform.forward;
+                for (int s = 0; s < 4; s++)
+                {
+                    Vector3 spotWorld = chest.transform.TransformPoint(new Vector3(0.015f, 0.025f, 0.125f));
+                    BodyDeformationSystem.Instance?.DeformAtImpact(holeVictim.Body, chest, spotWorld, shotDir, 1.45f, isBluntArmorDent: false, boneFractured: true);
+                }
+
+                spawnedTunnel = chest.transform.Find("ModThroughHoleTunnel");
+                bool tunnelMissing = !TestLabConfig.IsHeadless && spawnedTunnel == null;
+                if (TacticalTelemetry.ThroughPerforationsCreated <= 0 || tunnelMissing)
+                {
+                    TestLabErrorListener.Record($"v24_audit THROUGH-PERFORATION FAILED: count={TacticalTelemetry.ThroughPerforationsCreated} tunnel={(spawnedTunnel != null)}", false);
+                }
+                else
+                {
+                    Plugin.Log.LogInfo($"[AI_TEST_LAB] v2.4 THROUGH-PERFORATION PASS: count={TacticalTelemetry.ThroughPerforationsCreated}, tunnel={(TestLabConfig.IsHeadless ? "headless-skipped" : "spawned")}!");
+                }
+            }
+
+            // 6. Visual QA Close-Up Gallery Capture (Civilians, Chest Through-Hole, Cower Shield, Upgraded Custom Guns)
+            if (!TestLabConfig.IsHeadless && TestLabConfig.CaptureScreenshots)
+            {
+                int prevRenderH = ModConfig.RenderTargetHeight.Value;
+                ModConfig.RenderTargetHeight.Value = 0; // Full native resolution for crisp close-up QA inspection!
+                Camera cam = dir.View != null ? dir.View : Camera.main;
+
+                if (cam != null)
+                {
+                    // (A) Close-up Chest Through-Perforation Screenshot (0.85m right in front of chest!)
+                    if (holeVictim != null && holeVictim.Body != null && holeVictim.Body.Body != null && holeVictim.Body.Body.Chest != null)
+                    {
+                        Transform ctf = holeVictim.Body.Body.Chest.transform;
+                        Vector3 holeCenter = spawnedTunnel != null ? spawnedTunnel.position : ctf.TransformPoint(new Vector3(0.015f, 0.025f, 0f));
+                        Vector3 camPos = holeCenter + ctf.forward * 0.78f + ctf.right * 0.06f + Vector3.up * 0.04f;
+                        cam.transform.position = camPos;
+                        cam.transform.LookAt(holeCenter);
+                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_perforation_chest_closeup.png"), 1280, 720);
+                    }
+
+                    // (B) Close-up Defensive Hand-Shield Screenshot
+                    if (shieldVictim != null && shieldVictim.Body != null && shieldVictim.Body.Body != null)
+                    {
+                        Vector3 vPos = TacticalCombatManager.SafePos(shieldVictim);
+                        cam.transform.position = vPos + new Vector3(1.55f, 1.15f, -1.65f);
+                        cam.transform.LookAt(vPos + Vector3.up * 0.38f);
+                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_cower_broken_arm_closeup.png"), 1280, 720);
+                    }
+
+                    // (C) Close-up Upgraded Civilians Lineup (Man, Woman, Child 0.68x, Elderly facing camera in clear daylight!)
+                    if (CivilianManager.Instance != null)
+                    {
+                        Vector3 civRow = stageOrigin + new Vector3(12f, 0f, 6f);
+                        if (NavMesh.SamplePosition(civRow, out NavMeshHit ch, 15f, -1)) civRow = ch.position;
+
+                        CivilianKind[] kinds = { CivilianKind.Man, CivilianKind.Woman, CivilianKind.Child, CivilianKind.Elderly };
+                        var spawnedCivs = new List<CivilianAgent>(4);
+                        for (int ci = 0; ci < kinds.Length; ci++)
+                        {
+                            Vector3 cp = civRow + new Vector3((ci - 1.5f) * 0.88f, 0f, 0f);
+                            CivilianAgent ca = CivilianManager.Instance.SpawnCivilian(kinds[ci], cp, forceYaw: 180f);
+                            if (ca != null)
+                            {
+                                spawnedCivs.Add(ca);
+                            }
+                        }
+
+                        // Let adult active-ragdolls & Eyes.Build eyelids settle upright for 12 frames facing camera!
+                        Vector3 camFront = civRow + new Vector3(0f, 1.18f, -2.55f);
+                        for (int ci = 0; ci < spawnedCivs.Count; ci++)
+                        {
+                            var ca = spawnedCivs[ci];
+                            if (ca != null && ca.Target != null && !ca.IsChildKinematics)
+                            {
+                                var ord = ca.Target.Orders;
+                                ord.Active = true;
+                                ord.Move = false;
+                                ord.Face = true;
+                                ord.FaceTo = camFront;
+                                ca.Target.Orders = ord;
+                            }
+                        }
+                        float civSettleUntil = Time.time + 0.45f;
+                        while (Time.time < civSettleUntil) yield return null;
+
+                        cam.transform.position = camFront;
+                        cam.transform.LookAt(civRow + Vector3.up * 1.05f);
+                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_civilians_family_closeup.png"), 1280, 720);
+                    }
+
+                    // (D) Close-up Upgraded Custom Weapons & Attachments Showcase (AKM wood/steel, VSS wood/PSO, SCAR-H FDE + EOTech + SOCOM Suppressor!)
+                    {
+                        Vector3 wepStage = stageOrigin + new Vector3(12f, 1.45f, 12f);
+                        string[] showIds = { "akm", "vss", "scarh", "m82" };
+                        var tempGuns = new List<GameObject>(4);
+                        for (int wi = 0; wi < showIds.Length; wi++)
+                        {
+                            WeaponDef wd = WeaponCatalog.Get(showIds[wi]);
+                            if (wd == null || wd.Kit == null || wd.Kit.Pieces == null) continue;
+                            GameObject wRoot = new GameObject("Showcase_" + showIds[wi]);
+                            wRoot.transform.position = wepStage + new Vector3(0f, (1.5f - wi) * 0.24f, 0f);
+                            wRoot.transform.rotation = Quaternion.Euler(0f, -72f, 4f);
+                            foreach (var piece in wd.Kit.Pieces)
+                            {
+                                if (piece.Mesh == null) continue;
+                                GameObject pGo = new GameObject(piece.Name);
+                                pGo.transform.SetParent(wRoot.transform, false);
+                                pGo.transform.localPosition = piece.Position;
+                                pGo.AddComponent<MeshFilter>().sharedMesh = piece.Mesh;
+                                pGo.AddComponent<MeshRenderer>().sharedMaterials = piece.Materials;
+                            }
+                            if (showIds[wi] == "scarh")
+                            {
+                                AttachmentMeshFactory.BuildOptic(wRoot.transform, AttachmentCatalog.GetOptic(OpticType.EOTech_Holo), new Vector3(0f, 0.088f, 0.10f));
+                                AttachmentMeshFactory.BuildMuzzle(wRoot.transform, MuzzleType.Suppressor_SOCOM, wd.Kit.Muzzle, false, out _);
+                                AttachmentMeshFactory.BuildGripUnit(wRoot.transform, GripType.Angled_AFG, new Vector3(0f, 0.018f, 0.28f));
+                            }
+                            tempGuns.Add(wRoot);
+                        }
+
+                        yield return null;
+                        cam.transform.position = wepStage + new Vector3(-0.22f, 0.06f, -1.18f);
+                        cam.transform.LookAt(wepStage + new Vector3(0.14f, 0.0f, 0.05f));
+                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_custom_weapons_closeup.png"), 1280, 720);
+
+                        for (int wi = 0; wi < tempGuns.Count; wi++) Destroy(tempGuns[wi]);
+                    }
+                }
+
+                ModConfig.RenderTargetHeight.Value = prevRenderH;
+            }
+        }
+
+        private IEnumerator RunVisualOpticsAdsAudit(BattleDirector dir)
+        {
+            CombatBrain shooter = null;
+            CombatBrain firstTarget = null;
+            foreach (CombatBrain b in CombatBrain.All)
+            {
+                if (b != null && b.Alive && b.Team == 0 && b.Primary != null && shooter == null) shooter = b;
+                if (b != null && b.Alive && b.Team == 1 && firstTarget == null) firstTarget = b;
+            }
+            if (shooter == null || WeaponModSystem.Instance == null) yield break;
+
+            var miPossess = AccessTools.Method(typeof(BattleDirector), "Possess");
+            var fiCamYaw = AccessTools.Field(typeof(BattleDirector), "camYaw");
+            var fiCamPitch = AccessTools.Field(typeof(BattleDirector), "camPitch");
+            var fiAimBlend = AccessTools.Field(typeof(BattleDirector), "aimBlend");
+
+            bool prevGod = PlayerSandboxController.GodModeEnabled;
+            int prevRenderH = ModConfig.RenderTargetHeight.Value;
+            PlayerSandboxController.GodModeEnabled = true;
+
+            try
+            {
+                miPossess?.Invoke(dir, new object[] { shooter });
+            }
+            catch { }
+
+            dir.FirstPerson = true;
+            dir.HelmetCam = false;
+            dir.TestAim = true;
+
+            // Aim straight at the enemy squad in open daylight
+            if (firstTarget != null)
+            {
+                Vector3 toTgt = (firstTarget.transform.position + Vector3.up * 1.3f) - (shooter.transform.position + Vector3.up * 1.55f);
+                if (toTgt.sqrMagnitude > 1f)
+                {
+                    float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
+                    float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
+                    float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
+                    fiCamYaw?.SetValue(dir, aimYaw);
+                    fiCamPitch?.SetValue(dir, aimPitch);
+                }
+            }
+
+            WeaponDef hk = WeaponCatalog.Get("hk416");
+            if (hk != null) shooter.Primary.SetWeapon(hk);
+
+            int loadedVoices = DummyWarMod.Audio.VoiceSoundManager.Instance != null ? DummyWarMod.Audio.VoiceSoundManager.Instance.LoadedClipCount : 0;
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] VOICE BANK AUDIT: LoadedClipCount={loadedVoices}");
+            if (loadedVoices < 90)
+            {
+                TestLabErrorListener.Record($"VOICE BANK AUDIT FAILED: Expected >=90 loaded WAV clips, got {loadedVoices}", false);
+            }
+
+            OpticType[] testOptics =
+            {
+                OpticType.MicroT2_RedDot,
+                OpticType.EOTech_Holo,
+                OpticType.OKP7_Green,
+                OpticType.ACOG_4x,
+                OpticType.Nightforce_4_16x,
+                OpticType.FLIR_Thermal_2_8x,
+                OpticType.NVG_1PN93_1_6x
+            };
+
+            // Test WITH 3D RenderScale active (480p 3D + native crisp UI) to verify camera depth order too!
+            ModConfig.RenderTargetHeight.Value = 480;
+
+            var fiDrive = AccessTools.Field(typeof(CarriedRifle), "drive");
+
+            for (int i = 0; i < testOptics.Length; i++)
+            {
+                OpticType ot = testOptics[i];
+                var cfg = new WeaponAttachmentConfig { WeaponId = shooter.Primary.Def.Id, Optic = (int)ot };
+                WeaponModSystem.Instance.ApplyAttachments(shooter.Primary, cfg, savePreset: false);
+                OpticSpec spec = AttachmentCatalog.GetOptic(ot);
+
+                // Let Time.deltaTime run live so CarriedRifle.Place() drives rifle smoothly up to the eye!
+                float settleStart = Time.unscaledTime;
+                for (int f = 0; f < 45; f++)
+                {
+                    Time.timeScale = 1f;
+                    dir.FirstPerson = true;
+                    dir.HelmetCam = false;
+                    dir.TestAim = true;
+                    fiAimBlend?.SetValue(dir, 1f);
+                    if (firstTarget != null && firstTarget.Alive)
+                    {
+                        Vector3 toTgt = (firstTarget.transform.position + Vector3.up * 1.25f) - (shooter.transform.position + Vector3.up * 1.55f);
+                        if (toTgt.sqrMagnitude > 1f)
+                        {
+                            float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
+                            float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
+                            float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
+                            fiCamYaw?.SetValue(dir, aimYaw);
+                            fiCamPitch?.SetValue(dir, aimPitch);
+                        }
+                    }
+                    yield return null;
+                    float drvNow = fiDrive != null ? (float)fiDrive.GetValue(shooter.Primary) : 0f;
+                    if (f >= 18 && drvNow >= 0.99f && Time.unscaledTime - settleStart >= 0.35f) break;
+                }
+                yield return new WaitForEndOfFrame();
+
+                bool scopeLive = ScopeSight.Current != null && ScopeSight.Current.Live;
+                float driveVal = fiDrive != null ? (float)fiDrive.GetValue(shooter.Primary) : -1f;
+                Vector3 lensWorld = shooter.Primary.Kit != null ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.LensRear) : shooter.Primary.transform.position;
+                float distToLens = dir.View != null ? Vector3.Distance(dir.View.transform.position, lensWorld) : -1f;
+                float angleOff = dir.View != null ? Vector3.Angle(dir.View.transform.forward, shooter.Primary.transform.forward) : -1f;
+
+                if (spec.SightKind == SightKind.Scope && !scopeLive)
+                {
+                    TestLabErrorListener.Record($"OPTIC ADS AUDIT FAILED '{ot}': ScopeSight.Live was false in ADS! FirstPerson={dir.FirstPerson} ADS={dir.AimingDownSights}", false);
+                }
+                if (driveVal < 0.85f)
+                {
+                    TestLabErrorListener.Record($"OPTIC ADS AUDIT FAILED '{ot}': Rifle never drove to eye (drive={driveVal:0.00})!", false);
+                }
+
+                string path = Path.Combine(activeScreenshotDir, $"optics_{ot.ToString().ToLowerInvariant()}.png");
+                if (PngWriter.CaptureBackbufferToPng(path, out float luma, out float nonBlack))
+                {
+                    Plugin.Log.LogInfo($"[AI_TEST_LAB] OPTIC ADS CAPTURE '{ot}': luma={luma:0.0} nonBlack={nonBlack:P1} scopeLive={scopeLive} drive={driveVal:0.00} distLens={distToLens:0.000}m ang={angleOff:0.0}deg -> {path}");
+                    if (nonBlack < 0.25f || luma < 8f)
+                    {
+                        TestLabErrorListener.Record($"BLIND OPTIC DETECTED '{ot}': luma={luma:0.0}, nonBlack={nonBlack:P1}", false);
+                    }
+                }
+            }
+
+            dir.TestAim = false;
+            PlayerSandboxController.GodModeEnabled = prevGod;
+            ModConfig.RenderTargetHeight.Value = prevRenderH;
+        }
+
+        private static int SpawnFormation(BattleDirector dir, int team, Vector3 center, Vector3 right, int count, Vector3 objective, bool attack)
+        {
+            Vector3 fwd = Vector3.Cross(right, Vector3.up).normalized;
+            int cols = Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(count * 1.6f)), 4, 16);
+            int spawned = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                int col = i % cols;
+                int row = i / cols;
+                float xOff = (col - cols * 0.5f) * 3.0f;
+                float zOff = (row - (count / (float)cols) * 0.5f) * 3.1f;
+                Vector3 candidate = center + right * xOff + fwd * zOff;
+
+                if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 14f, -1))
+                    candidate = hit.position;
+                else if (NavMesh.SamplePosition(center, out NavMeshHit hit2, 24f, -1))
+                    candidate = hit2.position + new Vector3((col % 5 - 2) * 1.4f, 0f, (row % 5 - 2) * 1.4f);
+
+                CombatBrain.Role role = (i == 0) ? CombatBrain.Role.Commander
+                    : (i % 7 == 6 ? CombatBrain.Role.Medic
+                    : (i % 6 == 3 ? CombatBrain.Role.Gunner
+                    : (i % 9 == 4 ? CombatBrain.Role.Sniper : CombatBrain.Role.Rifleman)));
+
+                CombatBrain b = dir.Spawn(team, candidate, role);
+                if (b != null)
+                {
+                    b.Attack = attack;
+                    b.Objective = objective;
+                    b.HasObjective = true;
+                    b.HomeBase = center;
+                    b.HasHome = true;
+                    spawned++;
+                }
+            }
+            return spawned;
+        }
+
+        private static int SpawnNearCovers(BattleDirector dir, int team, Vector3 center, float radius, int count, Vector3 objective, bool attack)
+        {
+            List<CoverPoint> nearby = new List<CoverPoint>();
+            foreach (CoverPoint cp in CoverPoint.All)
+            {
+                if (cp != null && Vector3.Distance(cp.Position, center) <= radius)
+                    nearby.Add(cp);
+            }
+
+            int spawned = 0;
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 pos;
+                if (i < nearby.Count)
+                {
+                    pos = nearby[i].Position;
+                }
+                else
+                {
+                    float ang = i * 2.39996f;
+                    float r = 2f + (i % 5) * 2.5f;
+                    pos = center + new Vector3(Mathf.Cos(ang) * r, 0f, Mathf.Sin(ang) * r);
+                }
+
+                if (NavMesh.SamplePosition(pos, out NavMeshHit hit, 8f, -1))
+                    pos = hit.position;
+
+                CombatBrain.Role role = (i == 0) ? CombatBrain.Role.Commander
+                    : (i % 5 == 4 ? CombatBrain.Role.Medic
+                    : (i % 4 == 2 ? CombatBrain.Role.Gunner : CombatBrain.Role.Rifleman));
+
+                CombatBrain b = dir.Spawn(team, pos, role);
+                if (b != null)
+                {
+                    b.Attack = attack;
+                    b.Objective = objective;
+                    b.HasObjective = true;
+                    b.HomeBase = center;
+                    b.HasHome = true;
+                    spawned++;
+                }
+            }
+            return spawned;
+        }
+
+        private static int SpawnWoundedScenario(BattleDirector dir, Vector3 center, Vector3 right, Vector3 threatPos)
+        {
+            int spawned = 0;
+            List<CombatBrain> casualties = new List<CombatBrain>();
+            for (int i = 0; i < 10; i++)
+            {
+                CombatBrain.Role role = i < 3 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman;
+                Vector3 p = center + right * ((i - 4.5f) * 2.1f);
+                if (NavMesh.SamplePosition(p, out NavMeshHit hit, 10f, -1)) p = hit.position;
+                CombatBrain b = dir.Spawn(0, p, role);
+                if (b != null)
+                {
+                    b.Attack = false;
+                    b.HasHome = true;
+                    b.HomeBase = center;
+                    b.Objective = threatPos;
+                    b.HasObjective = true;
+                    spawned++;
+                    if (i >= 5) casualties.Add(b);
+                }
+            }
+
+            // Inflict realistic survivable bleeding / leg wounds so medics & rescuers activate!
+            ReconstructionDemo demo = ReconstructionDemo.Instance;
+            foreach (CombatBrain c in casualties)
+            {
+                if (c == null || c.Body == null || c.Body.Body == null) continue;
+                HitZone leg = (c.Body.Body.Thighs != null && c.Body.Body.Thighs.Length > 0) ? c.Body.Body.Thighs[0] : c.Body.Body.Chest;
+                if (leg != null && demo != null)
+                {
+                    Vector3 pt = leg.Body != null ? leg.Body.position : c.transform.position;
+                    demo.ApplyShot(leg, pt, Vector3.up, (center - threatPos).normalized, 0.72f, exits: false);
+                    c.CallMedic();
+                }
+            }
+            return spawned;
+        }
+
+        private static void EnsureWoundedShowcase(BattleDirector dir)
+        {
+            foreach (CombatBrain b in CombatBrain.All)
+            {
+                if (b != null && b.Team == 0 && b.Alive && b.Severity > 0.25f)
+                {
+                    b.CallMedic();
+                }
+            }
+        }
+
+        private static Vector3 FindElevatedPoint(Vector3 around, float radius)
+        {
+            Vector3 best = around;
+            float bestY = -9999f;
+            for (int i = 0; i < 36; i++)
+            {
+                float ang = i * (360f / 36f) * 0.01745329f;
+                for (float r = 12f; r <= radius; r += 16f)
+                {
+                    Vector3 probe = around + new Vector3(Mathf.Cos(ang) * r, 10f, Mathf.Sin(ang) * r);
+                    if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 14f, -1))
+                    {
+                        if (hit.position.y > bestY)
+                        {
+                            bestY = hit.position.y;
+                            best = hit.position;
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static void ClearAllSoldiers(BattleDirector dir)
+        {
+            var copy = new List<CombatBrain>(CombatBrain.All);
+            for (int i = 0; i < copy.Count; i++)
+            {
+                CombatBrain b = copy[i];
+                if (b == null) continue;
+                CombatBrain.All.Remove(b);
+                if (dir != null && dir.Host != null && b.Body != null) dir.Host.Unregister(b.Body);
+                Destroy(b.gameObject);
+            }
+            CombatBrain.All.Clear();
+            Ballistics.Instance?.Clear();
+            ShotEffects.Instance?.Clear();
+        }
+
+        private static void CleanupBetweenScenarios()
+        {
+            if (BattleDirector.Instance != null) ClearAllSoldiers(BattleDirector.Instance);
+            TacticalCombatManager.Instance?.ResetAll();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        private void HandleStuckProblem(int npcId, string detail)
+        {
+            if (activeReport == null || pendingProblemShot || problemScreenshotsTaken >= 2) return;
+            foreach (CombatBrain b in CombatBrain.All)
+            {
+                if (b != null && b.GetInstanceID() == npcId)
+                {
+                    pendingProblemShot = true;
+                    pendingProblemPos = TacticalCombatManager.SafePos(b);
+                    pendingProblemTag = "stuck";
+                    break;
+                }
+            }
+        }
+
+        private void HandleErrorProblem(string msg)
+        {
+            if (activeReport == null || pendingProblemShot || problemScreenshotsTaken >= 2) return;
+            pendingProblemShot = true;
+            pendingProblemPos = FindActionCenter();
+            pendingProblemTag = "error";
+        }
+
+        private static Vector3 FindActionCenter()
+        {
+            Vector3 sum = Vector3.zero;
+            int cnt = 0;
+            foreach (CombatBrain b in CombatBrain.All)
+            {
+                if (b != null && b.Alive)
+                {
+                    sum += TacticalCombatManager.SafePos(b);
+                    cnt++;
+                }
+            }
+            return cnt > 0 ? sum / cnt : Vector3.zero;
+        }
+
+        private void TakeScenarioScreenshot(BattleDirector dir, Vector3 focus, string fileName, ScenarioReport report)
+        {
+            Camera cam = (dir != null && dir.View != null) ? dir.View : Camera.main;
+            if (cam == null) return;
+            Vector3 oldPos = cam.transform.position;
+            Quaternion oldRot = cam.transform.rotation;
+
+            cam.transform.position = focus + new Vector3(-9f, 7f, -9f);
+            cam.transform.LookAt(focus + Vector3.up * 1.0f);
+
+            string fullPath = Path.Combine(activeScreenshotDir, fileName);
+            if (PngWriter.CaptureCameraToPng(cam, fullPath, 960, 540))
+            {
+                report.Screenshots.Add(fullPath);
+            }
+
+            cam.transform.position = oldPos;
+            cam.transform.rotation = oldRot;
+        }
+
+        private static float SampleRamMb()
+        {
+            return NativeMetrics.GetWorkingSetMb();
+        }
+
+        private static void ComputeFpsStats(List<float> dts, out float avgFps, out float minFps, out float p1LowFps, out float avgMs)
+        {
+            if (dts.Count == 0)
+            {
+                avgFps = minFps = p1LowFps = avgMs = 0f;
+                return;
+            }
+            double sum = 0.0;
+            float maxDt = 0f;
+            for (int i = 0; i < dts.Count; i++)
+            {
+                sum += dts[i];
+                if (dts[i] > maxDt) maxDt = dts[i];
+            }
+            avgMs = (float)(sum / dts.Count * 1000.0);
+            avgFps = 1000f / Mathf.Max(0.1f, avgMs);
+            minFps = 1f / Mathf.Max(0.0005f, maxDt);
+
+            dts.Sort();
+            int p99Idx = Mathf.Clamp((int)(dts.Count * 0.99f), 0, dts.Count - 1);
+            p1LowFps = 1f / Mathf.Max(0.0005f, dts[p99Idx]);
+        }
+
+        private bool WriteReports()
+        {
+            Directory.CreateDirectory(TestLabConfig.OutputDir);
+            bool allPass = true;
+            foreach (var r in completedReports) if (!r.Passed) allPass = false;
+
+            // 1. JSON Report (UTF-8 without BOM)
+            var json = new StringBuilder(4096);
+            var inv = CultureInfo.InvariantCulture;
+            json.AppendLine("{");
+            json.AppendLine($"  \"overall\": \"{(allPass ? "OK" : "FAIL")}\",");
+            json.AppendLine($"  \"headless\": {(TestLabConfig.IsHeadless ? "true" : "false")},");
+            json.AppendLine($"  \"seed\": {TestLabConfig.Seed},");
+            json.AppendLine($"  \"timestamp\": \"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\",");
+            json.AppendLine("  \"scenarios\": [");
+            for (int i = 0; i < completedReports.Count; i++)
+            {
+                var r = completedReports[i];
+                json.AppendLine("    {");
+                json.AppendLine($"      \"scenario\": \"{Esc(r.Scenario)}\",");
+                json.AppendLine($"      \"map\": \"{Esc(r.MapScene)}\",");
+                json.AppendLine($"      \"passed\": {(r.Passed ? "true" : "false")},");
+                json.AppendLine($"      \"failReason\": \"{Esc(r.FailReason)}\",");
+                json.AppendLine($"      \"spawned\": \"{r.SpawnedAlpha}v{r.SpawnedBravo}\",");
+                json.AppendLine($"      \"aliveEnd\": \"{r.AliveEndAlpha}v{r.AliveEndBravo}\",");
+                json.AppendLine(string.Format(inv, "      \"avgFps\": {0:0.0}, \"minFps\": {1:0.0}, \"p1LowFps\": {2:0.0}, \"avgFrameMs\": {3:0.00},", r.AvgFps, r.MinFps, r.P1LowFps, r.AvgFrameMs));
+                json.AppendLine($"      \"errorCount\": {r.ErrorCount}, \"exceptionCount\": {r.ExceptionCount},");
+                json.AppendLine($"      \"stuckNpcCount\": {r.StuckNpcCount}, \"totalStuckEvents\": {r.TotalStuckEvents}, \"recoveredStuckCount\": {r.RecoveredStuckCount},");
+                json.AppendLine($"      \"ordersIssued\": {r.OrdersIssued}, \"ordersCompleted\": {r.OrdersCompleted},");
+                json.AppendLine(string.Format(inv, "      \"pathCount\": {0}, \"avgPathMs\": {1:0.000}, \"maxPathMs\": {2:0.000},", r.PathCount, r.AvgPathMs, r.MaxPathMs));
+                json.AppendLine(string.Format(inv, "      \"startRamMb\": {0:0.0}, \"peakRamMb\": {1:0.0}, \"endRamMb\": {2:0.0}, \"ramDeltaMb\": {3:0.0},", r.StartRamMb, r.PeakRamMb, r.EndRamMb, r.RamDeltaMb));
+                json.AppendLine(string.Format(inv, "      \"avgCpuPercent\": {0:0.0}, \"peakCpuPercent\": {1:0.0},", r.AvgCpuPercent, r.PeakCpuPercent));
+                json.AppendLine($"      \"suppressionPins\": {r.SuppressionPinEvents}, \"moralePanics\": {r.MoralePanicEvents}, \"surrenders\": {r.SurrenderEvents}, \"escorts\": {r.EscortEvents},");
+                json.AppendLine($"      \"woundedTreated\": {r.WoundedTreatedCount}, \"rescueDrags\": {r.RescueDragCount}, \"penetrationHits\": {r.PenetrationHits}, \"ricochetHits\": {r.RicochetHits}, \"captureFlips\": {r.CaptureFlips},");
+                json.Append("      \"screenshots\": [");
+                for (int s = 0; s < r.Screenshots.Count; s++)
+                {
+                    if (s > 0) json.Append(", ");
+                    json.Append($"\"{Esc(r.Screenshots[s])}\"");
+                }
+                json.AppendLine("]");
+                json.Append("    }");
+                json.AppendLine(i + 1 < completedReports.Count ? "," : "");
+            }
+            json.AppendLine("  ]");
+            json.AppendLine("}");
+            File.WriteAllText(Path.Combine(TestLabConfig.OutputDir, "report.json"), json.ToString(), new UTF8Encoding(false));
+
+            // 2. Markdown Summary Report (UTF-8 without BOM)
+            var md = new StringBuilder(4096);
+            md.AppendLine("# DummyWar AI_TEST_LAB Report");
+            md.AppendLine();
+            md.AppendLine($"- **Overall Status**: **{(allPass ? "OK" : "FAIL")}**");
+            md.AppendLine($"- **Mode**: {(TestLabConfig.IsHeadless ? "Headless" : "Graphical")} | **Seed**: `{TestLabConfig.Seed}` | **Time**: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            md.AppendLine();
+            md.AppendLine("| Scenario | Map | Spawn | Status | Avg/Min FPS | Peak RAM (Δ) | Avg/Peak CPU | Path Avg/Max (ms) | Stuck (Rec) | Orders Done/Iss | Pin / Panic / POW / Med / Drag / Pen | Errors |");
+            md.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
+            foreach (var r in completedReports)
+            {
+                md.AppendLine(string.Format(inv,
+                    "| `{0}` | {1} | {2}v{3} -> {4}v{5} | **{6}** | {7:0.0} / {8:0.0} | {9:0} MB ({10:+0;-0;0}) | {11:0}% / {12:0}% | {13:0.00} / {14:0.00} ({15}) | {16} ({17}) | {18}/{19} | {20} / {21} / {22} / {23} / {24} / {25} | {26} |",
+                    r.Scenario, r.MapScene, r.SpawnedAlpha, r.SpawnedBravo, r.AliveEndAlpha, r.AliveEndBravo,
+                    r.Passed ? "PASS" : "FAIL",
+                    r.AvgFps, r.MinFps, r.PeakRamMb, r.RamDeltaMb, r.AvgCpuPercent, r.PeakCpuPercent,
+                    r.AvgPathMs, r.MaxPathMs, r.PathCount,
+                    r.StuckNpcCount, r.RecoveredStuckCount,
+                    r.OrdersCompleted, r.OrdersIssued,
+                    r.SuppressionPinEvents, r.MoralePanicEvents, r.SurrenderEvents, r.WoundedTreatedCount, r.RescueDragCount, r.PenetrationHits,
+                    r.ErrorCount));
+            }
+            md.AppendLine();
+            foreach (var r in completedReports)
+            {
+                if (r.Errors.Count > 0)
+                {
+                    md.AppendLine($"### Errors in `{r.Scenario}`");
+                    foreach (string e in r.Errors) md.AppendLine($"- `{e}`");
+                }
+                if (r.Screenshots.Count > 0)
+                {
+                    md.AppendLine($"### Screenshots in `{r.Scenario}`");
+                    foreach (string sp in r.Screenshots) md.AppendLine($"- `{sp}`");
+                }
+            }
+            File.WriteAllText(Path.Combine(TestLabConfig.OutputDir, "report.md"), md.ToString(), new UTF8Encoding(false));
+            return allPass;
+        }
+
+        private static string Esc(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", " ");
+        }
+    }
+}

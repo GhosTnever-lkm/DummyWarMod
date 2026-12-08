@@ -1,0 +1,128 @@
+using System;
+using System.IO;
+using System.Text;
+using BepInEx;
+using BepInEx.Logging;
+using DummyWarMod.Audio;
+using DummyWarMod.Autopilot;
+using DummyWarMod.CameraFx;
+using DummyWarMod.Civilians;
+using DummyWarMod.Maps;
+using DummyWarMod.Optimization;
+using DummyWarMod.Tactics;
+using DummyWarMod.TestLab;
+using DummyWarMod.UI;
+using DummyWarMod.Weapons;
+using HarmonyLib;
+using UnityEngine;
+
+namespace DummyWarMod
+{
+    [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+    public sealed class Plugin : BaseUnityPlugin
+    {
+        public const string PluginGuid = "com.dummywar.ultimatemod";
+        public const string PluginName = "DummyWar Ultimate Pack (Optimization + 31 Weapons + Bone/Organ Anatomy + Through-Holes + Real Audio + Tactical AI + TestLab)";
+        public const string PluginVersion = "2.4.0";
+
+        public static ManualLogSource Log { get; private set; }
+        private Harmony harmony;
+        private GameObject runtimeHost;
+        private TestLabErrorListener errorListener;
+
+        private void Awake()
+        {
+            Log = Logger;
+            try
+            {
+                ModConfig.Init(Config);
+
+                string gameRootDir = Paths.GameRootPath;
+                TestLabConfig.ParseCommandLine(gameRootDir);
+
+                errorListener = new TestLabErrorListener();
+                BepInEx.Logging.Logger.Listeners.Add(errorListener);
+
+                string pluginDir = Path.GetDirectoryName(Info.Location);
+                string modelsDir = Path.Combine(pluginDir, "Models");
+                Directory.CreateDirectory(modelsDir);
+                ObjMeshLoader.ModelsDir = modelsDir;
+                EnsureModelsReadme(modelsDir);
+
+                string voicesDir = Path.Combine(pluginDir, "Audio", "Voices");
+                Directory.CreateDirectory(voicesDir);
+                VoiceSoundManager.VoicesDir = voicesDir;
+
+                string weaponsAudioDir = Path.Combine(pluginDir, "Audio", "Weapons");
+                Directory.CreateDirectory(weaponsAudioDir);
+                WeaponAudioManager.WeaponsDir = weaponsAudioDir;
+                WeaponAudioManager.Initialize();
+
+                WeaponLoadoutStore.Init(Paths.ConfigPath);
+                CustomWeaponRegistry.RegisterAll();
+                TestRoomBuilder.RegisterInSceneFlowMaps();
+
+                harmony = new Harmony(PluginGuid);
+                harmony.PatchAll(typeof(Plugin).Assembly);
+
+                runtimeHost = new GameObject("DummyWarMod_Runtime");
+                DontDestroyOnLoad(runtimeHost);
+                runtimeHost.hideFlags = HideFlags.HideAndDontSave;
+
+                if (!TestLabConfig.IsHeadless)
+                {
+                    runtimeHost.AddComponent<RenderScaleSystem>();
+                    runtimeHost.AddComponent<WeaponModSystem>();
+                    runtimeHost.AddComponent<WeaponCameraController>();
+                    runtimeHost.AddComponent<AutopilotManager>();
+                    runtimeHost.AddComponent<ModUI>();
+                }
+                runtimeHost.AddComponent<OptimizationManager>();
+                runtimeHost.AddComponent<MapOptimizer>();
+                runtimeHost.AddComponent<WeaponDropPickupSystem>();
+                runtimeHost.AddComponent<BodyDeformationSystem>();
+                runtimeHost.AddComponent<VoiceSoundManager>();
+                runtimeHost.AddComponent<TacticalCombatManager>();
+                runtimeHost.AddComponent<CivilianManager>();
+                runtimeHost.AddComponent<PlayerSandboxController>();
+                runtimeHost.AddComponent<TestRoomBuilder>();
+                runtimeHost.AddComponent<TestLabRunner>();
+
+                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} | Keys: F8=Menu, K(Л)=Arsenal/Mods/Cheats, L=Autopilot, Y=Prisoners, V=GunCam, M=DropGun, E=PickupGun, J=Light, O=Laser, I=Thermal");
+            }
+            catch (Exception ex)
+            {
+                Log.LogError($"Failed to initialize {PluginName}: {ex}");
+            }
+        }
+
+        private void OnDestroy()
+        {
+            try
+            {
+                if (errorListener != null) BepInEx.Logging.Logger.Listeners.Remove(errorListener);
+                harmony?.UnpatchSelf();
+            }
+            catch { }
+        }
+
+        private static void EnsureModelsReadme(string modelsDir)
+        {
+            string readme = Path.Combine(modelsDir, "README.txt");
+            if (File.Exists(readme)) return;
+            string text =
+                "DummyWar Ultimate Mod — Custom .OBJ Attachment Models\r\n" +
+                "=====================================================\r\n" +
+                "Drop any Wavefront .obj mesh (in meters, barrel pointing along +Z, up along +Y)\r\n" +
+                "with one of the names below to override the built-in 3D attachment mesh:\r\n\r\n" +
+                "Optics:\r\n" +
+                "  optic_microt2.obj, optic_eotech.obj, optic_okp7.obj, optic_rmr.obj,\r\n" +
+                "  optic_acog.obj, optic_razor.obj, optic_pso1.obj, optic_leupold.obj,\r\n" +
+                "  optic_nightforce.obj, optic_thermal.obj, optic_nvg.obj\r\n\r\n" +
+                "Muzzles:\r\n" +
+                "  muzzle_suppressor_socom.obj, muzzle_suppressor_heavy.obj,\r\n" +
+                "  muzzle_compensator_dtk.obj, muzzle_flashhider.obj\r\n";
+            File.WriteAllText(readme, text, new UTF8Encoding(false));
+        }
+    }
+}
