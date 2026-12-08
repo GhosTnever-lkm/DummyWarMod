@@ -537,36 +537,36 @@ namespace DummyWarMod.Civilians
             //    (NO duplicate sphere eyes! Native Eyes.Build creates real blinking eyes on adults!)
             // =========================================================================
             Transform headTf = rag.Head.transform;
-            // Exact DummyWar Head dimensions (radius 0.1275 -> diameter 0.255, height 0.305 -> half 0.1525, flat=0.72)
+            // Exact DummyWar Head face-plane dimensions matching Eyes.Make (eye center z=0.109956, r=0.0172 -> socket z~0.106, nose z=0.1215)
             GameObject headSurf = AddSculpted(headTf, "Head Surface", headCap, Vector3.zero,
-                new Vector3(0.255f, 0.1525f, 0.255f) * headSc, skinMat);
+                new Vector3(0.234f, 0.148f, 0.226f) * headSc, skinMat);
             // Tag Mesh name with "Capsule" so FleshDamage.Initialize recognizes it as the capsule head!
             headSurf.GetComponent<MeshFilter>().sharedMesh.name = "Head Capsule";
 
             // Subtle sculpted ears matching DummyWar's face plane (adults get sculpted Nose from Eyes.Build; child gets ChildNose below!)
             if (isChild)
             {
-                AddSculpted(headTf, "ChildNose", softDetail, new Vector3(0f, -0.008f, 0.126f) * headSc,
-                    new Vector3(0.024f, 0.034f, 0.022f) * headSc, skinMat, new Vector3(-8f, 0f, 0f));
+                AddSculpted(headTf, "ChildNose", softDetail, new Vector3(0f, -0.010f, 0.120f) * headSc,
+                    new Vector3(0.026f, 0.038f, 0.026f) * headSc, skinMat, new Vector3(-8f, 0f, 0f));
             }
             for (int s = -1; s <= 1; s += 2)
             {
                 AddSculpted(headTf, s < 0 ? "EarL" : "EarR", softDetail,
-                    new Vector3(s * 0.126f, -0.004f, -0.008f) * headSc,
-                    new Vector3(0.016f, 0.042f, 0.026f) * headSc, skinMat);
+                    new Vector3(s * 0.118f, -0.004f, -0.008f) * headSc,
+                    new Vector3(0.018f, 0.042f, 0.026f) * headSc, skinMat);
             }
 
-            // Expressive DummyWar-matched Brows & Mouth (exact SoldierLook coordinates: BrowY=0.047, MouthY=-0.058)
+            // Expressive DummyWar-matched Brows & Mouth (cleanly proud of the z=0.113 face surface!)
             for (int s = 0; s < 2; s++)
             {
                 float sgn = s == 0 ? -1f : 1f;
                 AddSculpted(headTf, s == 0 ? "Brow left" : "Brow right", softDetail,
-                    new Vector3(sgn * 0.042f, 0.047f, 0.123f) * headSc,
-                    new Vector3(0.038f, 0.0075f, 0.009f) * headSc, browMat, new Vector3(0f, 0f, sgn * -5f));
+                    new Vector3(sgn * 0.042f, 0.046f, 0.116f) * headSc,
+                    new Vector3(0.040f, 0.009f, 0.014f) * headSc, browMat, new Vector3(0f, 0f, sgn * -5f));
             }
             AddSculpted(headTf, "Mouth", softDetail,
-                new Vector3(0f, -0.058f, 0.125f) * headSc,
-                new Vector3(0.038f, 0.007f, 0.008f) * headSc, mouthMat);
+                new Vector3(0f, -0.056f, 0.115f) * headSc,
+                new Vector3(0.040f, 0.0085f, 0.012f) * headSc, mouthMat);
 
             // For Child (where Target.enabled=false and Eyes.Build uses 1.0x unscaled offset if not built manually),
             // build clean, flat-fitted DummyWar eyes ONLY if child; adults get real blinking Eyes.Build from ReconstructionDemo.Register!
@@ -577,9 +577,9 @@ namespace DummyWarMod.Civilians
                 Material pupilMat = Mat("ChildPupil", new Color(0.05f, 0.05f, 0.06f), 0.6f);
                 for (int s = -1; s <= 1; s += 2)
                 {
-                    AddSculpted(headTf, "ChildEye_" + s, softDetail, new Vector3(s * 0.042f, 0.018f, 0.119f) * headSc, new Vector3(0.028f, 0.019f, 0.010f) * headSc, eyeWhite);
-                    AddSculpted(headTf, "ChildIris_" + s, softDetail, new Vector3(s * 0.042f, 0.018f, 0.123f) * headSc, new Vector3(0.015f, 0.015f, 0.008f) * headSc, irisMat);
-                    AddSculpted(headTf, "ChildPupil_" + s, softDetail, new Vector3(s * 0.042f, 0.018f, 0.125f) * headSc, new Vector3(0.008f, 0.008f, 0.006f) * headSc, pupilMat);
+                    AddSculpted(headTf, "ChildEye_" + s, softDetail, new Vector3(s * 0.040f, 0.018f, 0.111f) * headSc, new Vector3(0.030f, 0.021f, 0.014f) * headSc, eyeWhite);
+                    AddSculpted(headTf, "ChildIris_" + s, softDetail, new Vector3(s * 0.040f, 0.018f, 0.116f) * headSc, new Vector3(0.017f, 0.017f, 0.010f) * headSc, irisMat);
+                    AddSculpted(headTf, "ChildPupil_" + s, softDetail, new Vector3(s * 0.040f, 0.018f, 0.119f) * headSc, new Vector3(0.009f, 0.009f, 0.008f) * headSc, pupilMat);
                 }
             }
 
@@ -590,24 +590,23 @@ namespace DummyWarMod.Civilians
             {
                 if (v % 3 == 2)
                 {
-                    // Traditional folded headscarf / shawl hugging head & neck cleanly
+                    // Traditional folded headscarf / shawl hugging back & crown cleanly (strictly behind face z<=0.095 & above brows y>=0.068!)
                     Material scarfMat = Mat("WomanHeadscarf_" + v, Color.Lerp(topCol, new Color(0.88f, 0.84f, 0.78f), 0.35f), 0.08f, texKnit, 3f);
-                    AddSculpted(headTf, "ScarfCrown", headCap, new Vector3(0f, 0.032f, -0.014f) * headSc, new Vector3(0.274f, 0.138f, 0.278f) * headSc, scarfMat);
-                    AddSculpted(headTf, "ScarfNape", torsoMesh, new Vector3(0f, -0.055f, -0.065f) * headSc, new Vector3(0.258f, 0.18f, 0.165f) * headSc, scarfMat);
-                    // Front hair fringe peeking under headscarf
-                    AddSculpted(headTf, "Fringe", softDetail, new Vector3(0f, 0.088f, 0.096f) * headSc, new Vector3(0.17f, 0.035f, 0.055f) * headSc, hairMat, new Vector3(14f, 0f, 0f));
+                    AddSculpted(headTf, "ScarfCrown", headCap, new Vector3(0f, 0.078f, -0.028f) * headSc, new Vector3(0.250f, 0.074f, 0.240f) * headSc, scarfMat);
+                    AddSculpted(headTf, "ScarfNape", torsoMesh, new Vector3(0f, -0.045f, -0.078f) * headSc, new Vector3(0.248f, 0.175f, 0.145f) * headSc, scarfMat);
+                    AddSculpted(headTf, "Fringe", softDetail, new Vector3(0f, 0.096f, 0.088f) * headSc, new Vector3(0.155f, 0.024f, 0.046f) * headSc, hairMat, new Vector3(10f, 0f, 0f));
                 }
                 else
                 {
-                    // Sculpted layered hair: contoured crown + side-swept bangs + side locks + cascading back hair / low bun!
-                    AddSculpted(headTf, "HairCrown", headCap, new Vector3(0f, 0.042f, -0.016f) * headSc, new Vector3(0.268f, 0.126f, 0.274f) * headSc, hairMat);
-                    AddSculpted(headTf, "HairBangsL", softDetail, new Vector3(-0.038f, 0.086f, 0.098f) * headSc, new Vector3(0.125f, 0.038f, 0.058f) * headSc, hairMat, new Vector3(16f, -8f, 8f));
-                    AddSculpted(headTf, "HairBangsR", softDetail, new Vector3(0.055f, 0.084f, 0.095f) * headSc, new Vector3(0.095f, 0.036f, 0.055f) * headSc, hairMat, new Vector3(16f, 10f, -10f));
+                    // Sculpted layered hair: contoured crown behind face plane + high forehead bangs above eyebrows + side locks behind ears!
+                    AddSculpted(headTf, "HairCrown", headCap, new Vector3(0f, 0.078f, -0.028f) * headSc, new Vector3(0.248f, 0.074f, 0.238f) * headSc, hairMat);
+                    AddSculpted(headTf, "HairBangsL", softDetail, new Vector3(-0.036f, 0.096f, 0.088f) * headSc, new Vector3(0.115f, 0.024f, 0.046f) * headSc, hairMat, new Vector3(10f, -8f, 6f));
+                    AddSculpted(headTf, "HairBangsR", softDetail, new Vector3(0.052f, 0.095f, 0.086f) * headSc, new Vector3(0.088f, 0.022f, 0.044f) * headSc, hairMat, new Vector3(10f, 10f, -8f));
                     for (int s = -1; s <= 1; s += 2)
                     {
                         AddSculpted(headTf, s < 0 ? "SideLockL" : "SideLockR", limbCap,
-                            new Vector3(s * 0.116f, -0.035f, 0.012f) * headSc,
-                            new Vector3(0.052f, 0.135f, 0.095f) * headSc, hairMat, new Vector3(6f, 0f, s * 4f));
+                            new Vector3(s * 0.116f, -0.035f, -0.012f) * headSc,
+                            new Vector3(0.048f, 0.130f, 0.082f) * headSc, hairMat, new Vector3(6f, 0f, s * 4f));
                     }
                     AddSculpted(headTf, "HairBackDrape", torsoMesh, new Vector3(0f, -0.068f, -0.098f) * headSc,
                         new Vector3(0.238f, 0.235f, 0.095f) * headSc, hairMat, new Vector3(-6f, 0f, 0f));
@@ -633,33 +632,33 @@ namespace DummyWarMod.Civilians
             {
                 if (v % 3 == 1)
                 {
-                    // Ribbed cuffed knit beanie (crown + rolled cuff rim!)
+                    // Ribbed cuffed knit beanie sitting cleanly on upper forehead (y>=0.070, well above eyebrows y=0.046!)
                     Material beanieMat = Mat("ManBeanie_" + v, Color.Lerp(topCol, new Color(0.14f, 0.14f, 0.16f), 0.55f), 0.06f, texKnit, 4f);
-                    AddSculpted(headTf, "BeanieCrown", headCap, new Vector3(0f, 0.068f, -0.012f) * headSc, new Vector3(0.264f, 0.108f, 0.268f) * headSc, beanieMat);
-                    AddSculpted(headTf, "BeanieCuff", softDetail, new Vector3(0f, 0.055f, -0.008f) * headSc, new Vector3(0.272f, 0.046f, 0.276f) * headSc, beanieMat, new Vector3(-6f, 0f, 0f));
+                    AddSculpted(headTf, "BeanieCrown", headCap, new Vector3(0f, 0.092f, -0.022f) * headSc, new Vector3(0.244f, 0.066f, 0.236f) * headSc, beanieMat);
+                    AddSculpted(headTf, "BeanieCuff", softDetail, new Vector3(0f, 0.084f, -0.014f) * headSc, new Vector3(0.250f, 0.030f, 0.242f) * headSc, beanieMat, new Vector3(-4f, 0f, 0f));
                 }
                 else if (v % 3 == 2)
                 {
-                    // Casual baseball cap + short side hair
+                    // Casual baseball cap + short side hair (visor high above eyes!)
                     Material capMat = Mat("ManCap_" + v, topDarkMat.color, 0.10f, texTweed, 3f);
-                    AddSculpted(headTf, "CapDome", headCap, new Vector3(0f, 0.065f, -0.006f) * headSc, new Vector3(0.264f, 0.095f, 0.268f) * headSc, capMat);
-                    AddSculpted(headTf, "CapVisor", softDetail, new Vector3(0f, 0.068f, 0.148f) * headSc, new Vector3(0.175f, 0.014f, 0.115f) * headSc, capMat, new Vector3(8f, 0f, 0f));
+                    AddSculpted(headTf, "CapDome", headCap, new Vector3(0f, 0.088f, -0.020f) * headSc, new Vector3(0.244f, 0.066f, 0.238f) * headSc, capMat);
+                    AddSculpted(headTf, "CapVisor", softDetail, new Vector3(0f, 0.082f, 0.128f) * headSc, new Vector3(0.165f, 0.013f, 0.105f) * headSc, capMat, new Vector3(-3f, 0f, 0f));
                     AddSculpted(headTf, "HairNape", softDetail, new Vector3(0f, 0.005f, -0.115f) * headSc, new Vector3(0.21f, 0.085f, 0.055f) * headSc, hairMat);
                 }
                 else
                 {
                     // Sculpted parted short hair + sideburns + optional neat trimmed beard!
-                    AddSculpted(headTf, "HairTop", headCap, new Vector3(0f, 0.055f, -0.014f) * headSc, new Vector3(0.262f, 0.105f, 0.268f) * headSc, hairMat);
-                    AddSculpted(headTf, "HairQuiff", softDetail, new Vector3(0.015f, 0.098f, 0.088f) * headSc, new Vector3(0.165f, 0.036f, 0.075f) * headSc, hairMat, new Vector3(12f, 0f, -4f));
+                    AddSculpted(headTf, "HairTop", headCap, new Vector3(0f, 0.082f, -0.026f) * headSc, new Vector3(0.242f, 0.070f, 0.236f) * headSc, hairMat);
+                    AddSculpted(headTf, "HairQuiff", softDetail, new Vector3(0.015f, 0.098f, 0.084f) * headSc, new Vector3(0.155f, 0.024f, 0.058f) * headSc, hairMat, new Vector3(8f, 0f, -4f));
                     for (int s = -1; s <= 1; s += 2)
                     {
                         AddSculpted(headTf, s < 0 ? "SideburnL" : "SideburnR", softDetail,
-                            new Vector3(s * 0.121f, 0.018f, 0.015f) * headSc, new Vector3(0.022f, 0.075f, 0.068f) * headSc, hairMat);
+                            new Vector3(s * 0.118f, 0.018f, -0.005f) * headSc, new Vector3(0.020f, 0.072f, 0.058f) * headSc, hairMat);
                     }
                     if (v % 2 == 0)
                     {
-                        AddSculpted(headTf, "TrimmedBeard", headCap, new Vector3(0f, -0.066f, 0.028f) * headSc,
-                            new Vector3(0.218f, 0.068f, 0.215f) * headSc, hairMat);
+                        AddSculpted(headTf, "TrimmedBeard", headCap, new Vector3(0f, -0.078f, 0.006f) * headSc,
+                            new Vector3(0.205f, 0.054f, 0.195f) * headSc, hairMat);
                     }
                 }
 
@@ -672,9 +671,9 @@ namespace DummyWarMod.Civilians
             }
             else if (isChild)
             {
-                // Sculpted youth hair (tousled fringe or twin side buns) + rounded school backpack with shoulder straps!
-                AddSculpted(headTf, "YouthHairCrown", headCap, new Vector3(0f, 0.050f, -0.012f) * headSc, new Vector3(0.266f, 0.112f, 0.270f) * headSc, hairMat);
-                AddSculpted(headTf, "YouthFringe", softDetail, new Vector3(0f, 0.085f, 0.095f) * headSc, new Vector3(0.175f, 0.038f, 0.062f) * headSc, hairMat, new Vector3(15f, 0f, 0f));
+                // Sculpted youth hair (crown strictly behind face plane & fringe above eyebrows so ChildEye_* are 100% visible!)
+                AddSculpted(headTf, "YouthHairCrown", headCap, new Vector3(0f, 0.080f, -0.026f) * headSc, new Vector3(0.244f, 0.070f, 0.236f) * headSc, hairMat);
+                AddSculpted(headTf, "YouthFringe", softDetail, new Vector3(0f, 0.095f, 0.086f) * headSc, new Vector3(0.155f, 0.024f, 0.048f) * headSc, hairMat, new Vector3(10f, 0f, 0f));
                 if (v % 2 == 1)
                 {
                     for (int s = -1; s <= 1; s += 2)

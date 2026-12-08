@@ -91,7 +91,7 @@ namespace DummyWarMod.TestLab
                     if (float.TryParse(a.Substring("--timescale=".Length), System.Globalization.NumberStyles.Float,
                         System.Globalization.CultureInfo.InvariantCulture, out float ts))
                     {
-                        TimeScale = Mathf.Clamp(ts, 0.5f, 4.0f);
+                        TimeScale = Mathf.Clamp(ts, 0.5f, 8.0f);
                     }
                 }
                 else if (low.StartsWith("--duration="))
@@ -99,7 +99,7 @@ namespace DummyWarMod.TestLab
                     if (float.TryParse(a.Substring("--duration=".Length), System.Globalization.NumberStyles.Float,
                         System.Globalization.CultureInfo.InvariantCulture, out float dur))
                     {
-                        ScenarioDurationSec = Mathf.Clamp(dur, 8f, 300f);
+                        ScenarioDurationSec = Mathf.Clamp(dur, 8f, 2400f);
                     }
                 }
                 else if (low.StartsWith("--output="))

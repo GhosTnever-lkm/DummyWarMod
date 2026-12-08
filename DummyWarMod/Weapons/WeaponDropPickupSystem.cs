@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
@@ -326,7 +327,8 @@ namespace DummyWarMod.Weapons
                 SoldierLook look = actor.GetComponent<SoldierLook>();
                 if (look != null)
                 {
-                    try { look.FitMagazines(gun); } catch { }
+                    try { look.FitMagazines(gun); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("WeaponDropPickup.FitMagazines", ex); }
                 }
 
                 if (actor.PlayerControlled)

@@ -1,0 +1,222 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using CombatSandbox;
+using CombatSandbox.Demo;
+using HarmonyLib;
+using UnityEngine;
+
+namespace DummyWarMod.Diagnostics
+{
+    /// <summary>
+    /// Centralized diagnostic & reflection verification layer:
+    /// 1. Replaces silent empty catch blocks with rate-limited, context-tagged exception logging
+    ///    (unwraps TargetInvocationException, logs first hit immediately, and throttles repeats per site
+    ///    so 60Hz FixedUpdate/Update loops never spam LogOutput.log while NEVER hiding real bugs).
+    /// 2. Validates every private/internal game Type, FieldInfo, MethodInfo, and PropertyInfo binding
+    ///    at plugin startup (Plugin.Awake) before Harmony patches or gameplay ticks run.
+    /// </summary>
+    public static class ModDiagnostics
+    {
+        private sealed class SiteEntry
+        {
+            public int TotalCount;
+            public int SuppressedSinceLastLog;
+            public long NextLogTicks;
+        }
+
+        private static readonly object sync = new object();
+        private static readonly Dictionary<string, SiteEntry> sites = new Dictionary<string, SiteEntry>(64);
+        private static readonly long ThrottleIntervalTicks = TimeSpan.FromSeconds(15).Ticks;
+
+        public static int TotalCaughtExceptions { get; private set; }
+        public static int UniqueCaughtSites { get; private set; }
+
+        public static bool ReflectionHealthy { get; private set; }
+        public static int VerifiedBindingsCount { get; private set; }
+        public static int MissingBindingsCount { get; private set; }
+        public static readonly List<string> MissingBindings = new List<string>();
+
+        public static void LogCaught(string site, Exception ex)
+        {
+            if (ex is TargetInvocationException tie && tie.InnerException != null)
+            {
+                ex = tie.InnerException;
+            }
+
+            string key = site ?? "UnknownSite";
+            bool shouldLog = false;
+            int suppressed = 0;
+            int totalForSite = 0;
+
+            long nowTicks = DateTime.UtcNow.Ticks;
+            lock (sync)
+            {
+                TotalCaughtExceptions++;
+                if (!sites.TryGetValue(key, out SiteEntry entry))
+                {
+                    entry = new SiteEntry { TotalCount = 1, SuppressedSinceLastLog = 0, NextLogTicks = nowTicks + ThrottleIntervalTicks };
+                    sites[key] = entry;
+                    UniqueCaughtSites = sites.Count;
+                    shouldLog = true;
+                    totalForSite = 1;
+                }
+                else
+                {
+                    entry.TotalCount++;
+                    totalForSite = entry.TotalCount;
+                    if (nowTicks >= entry.NextLogTicks)
+                    {
+                        suppressed = entry.SuppressedSinceLastLog;
+                        entry.SuppressedSinceLastLog = 0;
+                        entry.NextLogTicks = nowTicks + ThrottleIntervalTicks;
+                        shouldLog = true;
+                    }
+                    else
+                    {
+                        entry.SuppressedSinceLastLog++;
+                    }
+                }
+            }
+
+            if (shouldLog)
+            {
+                string errText = ex != null ? $"{ex.GetType().Name}: {ex.Message}" : "Unknown exception";
+                string repeatSuffix = suppressed > 0 ? $" [+{suppressed} suppressed, total={totalForSite}]" : "";
+                Plugin.Log?.LogWarning($"[Diagnostics:{key}] Handled exception — {errText}{repeatSuffix}");
+            }
+        }
+
+        /// <summary>
+        /// Validates all reflection targets used across DummyWarMod at startup.
+        /// Logs an explicit error for any missing member so game updates or overload ambiguities are caught immediately.
+        /// </summary>
+        public static bool ValidateStartupReflection()
+        {
+            VerifiedBindingsCount = 0;
+            MissingBindingsCount = 0;
+            MissingBindings.Clear();
+
+            void Check(string label, object member)
+            {
+                if (member != null)
+                {
+                    VerifiedBindingsCount++;
+                }
+                else
+                {
+                    MissingBindingsCount++;
+                    MissingBindings.Add(label);
+                    Plugin.Log?.LogError($"[ReflectionCheck] MISSING REQUIRED BINDING: {label}");
+                }
+            }
+
+            void Field(Type t, string name) => Check($"{t?.Name}.{name} (Field)", t != null ? AccessTools.Field(t, name) : null);
+            void Prop(Type t, string name) => Check($"{t?.Name}.{name} (Property)", t != null ? AccessTools.Property(t, name) : null);
+            void Method(Type t, string name, Type[] args = null)
+                => Check($"{t?.Name}.{name} (Method)", t != null ? (args != null ? AccessTools.Method(t, name, args) : AccessTools.Method(t, name)) : null);
+
+            // 1. BattleDirector (Autopilot, GunCam, PlayerPossession, TestLab)
+            Type tBd = typeof(BattleDirector);
+            string[] bdFields =
+            {
+                "view", "camYaw", "camPitch", "aimBlend", "aimOn", "crouchOn", "runOn", "proneOn",
+                "leanNow", "aimPoint", "lastOwnShot", "shake", "punch", "punchVelocity",
+                "climbPending", "yawPending", "eyes", "eyesVelocity", "eyesLast", "eyesSet",
+                "cheek", "cheekSet", "shoulder", "shoulderSet", "steadyPivot", "pivotVelocity",
+                "pivotLast", "pivotSet", "helmetHead", "helmetSteadySet", "lastHealth",
+                "bandagePressedAt", "injectPressedAt", "medicPressedAt"
+            };
+            for (int i = 0; i < bdFields.Length; i++) Field(tBd, bdFields[i]);
+            Method(tBd, "ShowOwnHead", new[] { typeof(bool), typeof(bool) });
+            Method(tBd, "Pocket", new[] { typeof(RagdollBody), typeof(Vector3), typeof(bool) });
+            Method(tBd, "Possess", new[] { typeof(CombatBrain) });
+
+            // 2. ArenaTarget (Anatomy, Medical, Lethality, Civilians, Sandbox Cheats)
+            Type tAt = typeof(ArenaTarget);
+            string[] atFields = { "armourLooked", "armoured", "plate", "helmet", "trauma", "bleeding", "heartFailsAt" };
+            for (int i = 0; i < atFields.Length; i++) Field(tAt, atFields[i]);
+            Method(tAt, "LookArmour", Type.EmptyTypes);
+            Method(tAt, "UpdateHealth", Type.EmptyTypes);
+            Method(tAt, "Enter", new[] { typeof(ActiveRagdollPhase) });
+            Method(tAt, "Die", new[] { typeof(DeathCause) });
+
+            // 3. CombatBrain (Tactical AI, Pathfinding, Cover, Suppression, CASEVAC, Prisoners, Self-Aid)
+            Type tCb = typeof(CombatBrain);
+            string[] cbFields =
+            {
+                "target", "cover", "path", "corners", "cornerCount", "corner", "destination",
+                "hasDestination", "nextPath", "lastPathAt", "pathsThisStep", "pathStep",
+                "avoidPush", "nextAvoid", "nextVaultLook", "giveWay", "casualty", "dragging",
+                "rescuer", "rescuedAt", "rescueTriedAt", "heardAt", "heardTime", "enemy",
+                "enemyLastSeen", "enemySeenAt", "enemyAcquiredAt", "seenPart", "panicUntil",
+                "nextGrenadeLook", "aid", "aidTime", "aidDuration"
+            };
+            for (int i = 0; i < cbFields.Length; i++) Field(tCb, cbFields[i]);
+            Prop(tCb, "Suppression");
+            Prop(tCb, "Danger");
+            Method(tCb, "ThrowGrenade", new[] { typeof(Vector3) });
+            Method(tCb, "Release", Type.EmptyTypes);
+            Method(tCb, "CallCoveringFire", new[] { typeof(float) });
+            Method(tCb, "EndAid", Type.EmptyTypes);
+            Method(tCb, "Enter", new[] { typeof(CombatBrain.Mode) });
+            Method(tCb, "Clear", new[] { typeof(Vector3), typeof(Vector3), typeof(RagdollBody) });
+            Method(tCb, "Steer", new[] { typeof(Vector3), typeof(CombatOrders).MakeByRefType() });
+            Method(tCb, "InCoverFrom", new[] { typeof(Vector3) });
+            Method(tCb, "CanSee", new[] { typeof(Vector3), typeof(CombatBrain) });
+            Method(tCb, "SelfAid", new[] { typeof(CombatOrders).MakeByRefType() });
+            Method(tCb, "AidStep", new[] { typeof(float) });
+
+            // 4. Ballistics & Ballistics.Round
+            Type tBal = typeof(Ballistics);
+            Method(tBal, "Step");
+            Method(tBal, "Segment");
+            Type tRound = AccessTools.Inner(tBal, "Round");
+            Check("Ballistics.Round (InnerType)", tRound);
+            string[] roundFields = { "Position", "Velocity", "Drag", "Mass", "Done", "End", "Fragment", "Last" };
+            for (int i = 0; i < roundFields.Length; i++) Field(tRound, roundFields[i]);
+
+            // 5. Weapons, Optics, Uniforms, FleshDamage & UI
+            Field(typeof(CaptureMode), "stuck");
+            Field(typeof(SceneFlow), "Maps");
+            Method(typeof(SandboxEditor), "Hold", new[] { typeof(bool) });
+            Field(typeof(ShotEffects), "flashLight");
+            Field(typeof(ScopeSight), "image");
+            Field(typeof(ScopeSight), "view");
+            Field(typeof(ScopeSight), "material");
+            Field(typeof(UltraLook), "m");
+            Field(typeof(GameMenu), "settingsPanel");
+            Field(typeof(GameMenu), "settingsPages");
+            Field(typeof(GameMenu), "settingsTabButtons");
+            Method(typeof(GameMenu), "ShowSettingsTab", new[] { typeof(int), typeof(bool) });
+            Method(typeof(GameMenu), "RebuildSettings", Type.EmptyTypes);
+            Method(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) });
+
+            Type tWound = AccessTools.Inner(typeof(FleshDamage), "Wound");
+            Check("FleshDamage.Wound (InnerType)", tWound);
+            Field(tWound, "Radius");
+            Field(tWound, "Exit");
+
+            Field(typeof(WeaponCatalog), nameof(WeaponCatalog.All));
+            Field(typeof(WeaponDef), "kit");
+            Field(typeof(WeaponDef), "looked");
+            Field(typeof(CarriedRifle), "shape");
+            Field(typeof(CarriedRifle), "magazineShape");
+            Field(typeof(CarriedRifle), "def");
+            Field(typeof(CarriedRifle), "kit");
+            Field(typeof(CarriedRifle), "shapeKnown");
+            Field(typeof(CarriedRifle), "drive");
+
+            ReflectionHealthy = MissingBindingsCount == 0;
+            if (ReflectionHealthy)
+            {
+                Plugin.Log?.LogInfo($"[ReflectionCheck] PASS: {VerifiedBindingsCount}/{VerifiedBindingsCount} game reflection bindings verified (0 missing).");
+            }
+            else
+            {
+                Plugin.Log?.LogError($"[ReflectionCheck] FAIL: {MissingBindingsCount} missing binding(s) out of {VerifiedBindingsCount + MissingBindingsCount}!");
+            }
+            return ReflectionHealthy;
+        }
+    }
+}

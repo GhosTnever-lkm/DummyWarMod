@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using UnityEngine;
@@ -102,6 +103,7 @@ namespace DummyWarMod.Audio
                 slot.OwnerId = 0;
                 slot.OwnerBrain = null;
                 slot.FollowTransform = null;
+                slot.PendingPlayAt = 0f;
                 slot.EndsAt = 0f;
             }
         }
@@ -132,7 +134,8 @@ namespace DummyWarMod.Audio
                 lp.lowpassResonanceQ = 1.0f;
 
                 Behaviour steam = null;
-                try { steam = SteamSound.Attach(src, reflections: false, volumetric: false); } catch { }
+                try { steam = SteamSound.Attach(src, reflections: false, volumetric: false); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.SteamAttach", ex); }
 
                 pool.Add(new VoiceChannelSlot
                 {
@@ -425,7 +428,12 @@ namespace DummyWarMod.Audio
             VoiceAcoustics3D ac = ApplySpatialAcoustics(slot, ear, worldPos, checkWallRaycast: true);
             if (ac.DirectGain <= 0.002f)
             {
+                director.InterruptSpeaker(speakerId);
                 slot.OwnerId = 0;
+                slot.OwnerBrain = null;
+                slot.FollowTransform = null;
+                slot.PendingPlayAt = 0f;
+                slot.EndsAt = 0f;
                 return false;
             }
 
@@ -442,7 +450,8 @@ namespace DummyWarMod.Audio
 
             if (slot.Steam != null)
             {
-                try { SteamSound.Keep(slot.Steam, slot.Source); } catch { }
+                try { SteamSound.Keep(slot.Steam, slot.Source); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.SteamKeepStart", ex); }
             }
             return true;
         }
@@ -560,17 +569,19 @@ namespace DummyWarMod.Audio
                     }
                 }
 
+                // Continuous live 3D distance attenuation update BEFORE delayed Play() so 40m sounds never pop loud for 1 frame!
+                ApplySpatialAcoustics(slot, ear, slot.Go.transform.position, checkWallRaycast: checkWall);
+
                 if (slot.PendingPlayAt > 0f && Time.time >= slot.PendingPlayAt)
                 {
                     slot.PendingPlayAt = 0f;
                     slot.Source.Play();
                 }
 
-                // Continuous live 3D distance attenuation update (so walking away/toward a crying soldier scales volume smoothly!)
-                ApplySpatialAcoustics(slot, ear, slot.Go.transform.position, checkWallRaycast: checkWall);
                 if (slot.Steam != null)
                 {
-                    try { SteamSound.Keep(slot.Steam, slot.Source); } catch { }
+                    try { SteamSound.Keep(slot.Steam, slot.Source); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.SteamKeepUpdate", ex); }
                 }
             }
         }

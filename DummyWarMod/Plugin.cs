@@ -7,6 +7,7 @@ using DummyWarMod.Audio;
 using DummyWarMod.Autopilot;
 using DummyWarMod.CameraFx;
 using DummyWarMod.Civilians;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Maps;
 using DummyWarMod.Optimization;
 using DummyWarMod.Tactics;
@@ -42,6 +43,8 @@ namespace DummyWarMod
 
                 errorListener = new TestLabErrorListener();
                 BepInEx.Logging.Logger.Listeners.Add(errorListener);
+
+                ModDiagnostics.ValidateStartupReflection();
 
                 string pluginDir = Path.GetDirectoryName(Info.Location);
                 string modelsDir = Path.Combine(pluginDir, "Models");
@@ -103,7 +106,10 @@ namespace DummyWarMod
                 if (errorListener != null) BepInEx.Logging.Logger.Listeners.Remove(errorListener);
                 harmony?.UnpatchSelf();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("Plugin.OnDestroy", ex);
+            }
         }
 
         private static void EnsureModelsReadme(string modelsDir)

@@ -8,6 +8,7 @@ using System.Text;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Maps;
 using DummyWarMod.Optimization;
 using DummyWarMod.Simulation;
@@ -334,6 +335,8 @@ namespace DummyWarMod.TestLab
             float simElapsed = 0f;
             bool midShotTaken = false;
             float nextWoundedReCheck = 2.0f;
+            float nextStabilityCheck = 15.0f;
+            float nextHeartbeatLog = 300.0f;
 
             while (simElapsed < duration)
             {
@@ -351,6 +354,20 @@ namespace DummyWarMod.TestLab
                 {
                     nextWoundedReCheck += 4.0f;
                     EnsureWoundedShowcase(dir);
+                }
+                else if (scenario == "stability" && simElapsed >= nextStabilityCheck)
+                {
+                    nextStabilityCheck += 15.0f;
+                    EnsureContinuousStabilityBattle(dir, duration);
+                }
+
+                if (duration >= 600f && simElapsed >= nextHeartbeatLog)
+                {
+                    Plugin.Log.LogInfo(
+                        $"[AI_TEST_LAB] [ENDURANCE {simElapsed / 60f:0.0}m/{duration / 60f:0.0}m] Alive={dir.Alive(0)}v{dir.Alive(1)} | " +
+                        $"RAM={SampleRamMb():0}MB | Med={TacticalTelemetry.WoundedTreatedCount} Drag={TacticalTelemetry.RescueDragCount} " +
+                        $"POW={TacticalTelemetry.SurrenderEvents} Flips={TacticalTelemetry.CaptureFlips} Bones={TacticalTelemetry.BoneFracturesRecorded} Err={TestLabErrorListener.ErrorCount}");
+                    nextHeartbeatLog += 300.0f;
                 }
 
                 // Sample RAM & CPU every 0.5s wall-clock
@@ -796,10 +813,14 @@ namespace DummyWarMod.TestLab
                     break;
 
                 case "stability":
-                    // Extended CaptureMode battle with waves, points, morale, medics & prisoners
-                    CaptureMode cap = CaptureMode.Begin(dir);
+                    // Extended CaptureMode battle with waves, points, morale, medics & prisoners (supports 20-30+ min endurance!)
                     spawnedA = SpawnFormation(dir, 0, baseA, right, 15, baseB, true);
                     spawnedB = SpawnFormation(dir, 1, baseB, right, 15, baseA, true);
+                    CaptureMode cap = CaptureMode.Begin(dir);
+                    int startTickets = Mathf.Max(220, Mathf.RoundToInt(TestLabConfig.ScenarioDurationSec * 0.9f));
+                    cap.StartTickets = startTickets;
+                    cap.Tickets[0] = startTickets;
+                    cap.Tickets[1] = startTickets;
                     cap.StartRound();
                     break;
 
@@ -1005,7 +1026,8 @@ namespace DummyWarMod.TestLab
         {
             if (SandboxEditor.Instance != null)
             {
-                try { AccessTools.Method(typeof(SandboxEditor), "Hold")?.Invoke(SandboxEditor.Instance, new object[] { false }); } catch { }
+                try { AccessTools.Method(typeof(SandboxEditor), "Hold", new[] { typeof(bool) })?.Invoke(SandboxEditor.Instance, new object[] { false }); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.SandboxHoldFalse", ex); }
             }
             Time.timeScale = 1f;
 
@@ -1036,14 +1058,9 @@ namespace DummyWarMod.TestLab
                 }
             }
 
-            // Pick the guaranteed open flat plaza behind Alpha's base for controlled v2.4 live tests & visual gallery (zero walls in between)!
+            // Pick a 360-degree raycast-verified wide-open outdoor plaza on NavMesh (zero brick walls or rubble pillars blocking close-up cameras!)
             Vector3 baseA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-40f, 0f, -40f);
-            Vector3 baseB = dir.Teams[1].Base != null ? dir.Teams[1].Base.position : new Vector3(40f, 0f, 40f);
-            Vector3 axis = (baseB - baseA); axis.y = 0f;
-            if (axis.sqrMagnitude < 1f) axis = Vector3.forward;
-            axis.Normalize();
-            Vector3 stageOrigin = baseA - axis * 8f;
-            if (NavMesh.SamplePosition(stageOrigin, out NavMeshHit stHit, 20f, -1)) stageOrigin = stHit.position;
+            Vector3 stageOrigin = FindClearOpenPlazaOnNavMesh(baseA);
 
             // 2. Live Knee Bone Fracture -> Immediate Collapse + BoneShatterScream + Phased Agony!
             CombatBrain kneeVictim = dir.Spawn(1, stageOrigin + new Vector3(-6f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
@@ -1122,11 +1139,13 @@ namespace DummyWarMod.TestLab
                 SoldierTacticalState sst = TacticalCombatManager.Instance?.GetState(shieldVictim);
                 if (sst != null)
                 {
-                    // Fast-forward past initial bone scream / organ clutch into cower-ready state & drop onto ground
+                    // Fast-forward past initial bone scream / organ clutch into upright-kneeling cower state (broken left arm hangs limp, intact right arm shields face!)
                     sst.PoseArbiter.Reset();
                     sst.WoundAnim.Stabilize();
-                    var miEnterPhase = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
-                    try { miEnterPhase?.Invoke(shieldVictim.Body, new object[] { ActiveRagdollPhase.OnGround }); } catch { }
+                    var miEnterWalk = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
+                    try { miEnterWalk?.Invoke(shieldVictim.Body, new object[] { ActiveRagdollPhase.Walking }); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.ShieldEnterWalk", ex); }
+                    shieldVictim.Body.HoldKneel(true, aimerPos);
                 }
 
                 // Aim closeAimer straight at shieldVictim, rebuild spatial grid so threat scanner sees him immediately, and step frames!
@@ -1137,10 +1156,17 @@ namespace DummyWarMod.TestLab
                     if (toVic.sqrMagnitude > 0.01f)
                         closeAimer.Body.Body.Chest.transform.rotation = Quaternion.LookRotation(toVic, Vector3.up);
                 }
-                TacticalCombatManager.Instance?.RebuildSpatialGrids();
+                // Wait until closeAimer finishes drawing his rifle (Armed == true), then let StepTacticalStates (0.25s cadence)
+                // detect the close armed threat, and finally step FixedUpdate so PoseArbiter evaluates with close=True!
+                float armWaitUntil = Time.time + 1.2f;
+                while (Time.time < armWaitUntil && (closeAimer.Body == null || !closeAimer.Body.Armed)) yield return null;
 
-                float shieldWaitUntil = Time.time + 0.45f;
+                TacticalCombatManager.Instance?.RebuildSpatialGrids();
+                float shieldWaitUntil = Time.time + 0.36f;
                 while (Time.time < shieldWaitUntil) yield return null;
+
+                float fxAfter = Time.fixedTime + Time.fixedDeltaTime * 2.5f;
+                while (Time.fixedTime < fxAfter) yield return null;
 
                 if (sst == null || sst.LastPose.WinningState != ExclusivePoseState.DefensiveHandShield
                     || sst.LastPose.UseLeftArm || !sst.LastPose.UseRightArm)
@@ -1150,11 +1176,61 @@ namespace DummyWarMod.TestLab
                 else
                 {
                     Plugin.Log.LogInfo("[AI_TEST_LAB] v2.4 DEFENSIVE HAND-SHIELD PASS: Wounded soldier aimed at from 4.2m shields ONLY with intact right arm (broken left arm stays limp)!");
+
+                    // Capture close-up Defensive Hand-Shield screenshot RIGHT HERE while closeAimer is actively aiming at 3.3m
+                    // (after letting reachBlend finish blending for 0.48s and syncing dir.LookFrom so Eyes.LateUpdate shows his face!)
+                    if (!TestLabConfig.IsHeadless && TestLabConfig.CaptureScreenshots)
+                    {
+                        int prevRH = ModConfig.RenderTargetHeight.Value;
+                        ModConfig.RenderTargetHeight.Value = 0;
+                        float ikBlendUntil = Time.time + 0.50f;
+                        while (Time.time < ikBlendUntil)
+                        {
+                            // Keep closeAimer stationary & aiming straight at shieldVictim during the 0.5s IK blend!
+                            if (closeAimer != null && closeAimer.Body != null)
+                            {
+                                CombatOrders ao = closeAimer.Body.Orders;
+                                ao.Active = true;
+                                ao.Move = false;
+                                ao.Face = true;
+                                ao.FaceTo = shieldVictim.Body.Body.Pelvis.Body.position + Vector3.up * 0.35f;
+                                ao.Carry = RifleCarry.Aim;
+                                closeAimer.Body.Orders = ao;
+                            }
+                            yield return null;
+                        }
+
+                        Camera camNow = dir.View != null ? dir.View : Camera.main;
+                        if (camNow != null && shieldVictim.Body.Body.Pelvis != null)
+                        {
+                            Vector3 vPelvis = shieldVictim.Body.Body.Pelvis.Body.position;
+                            Vector3 vHead = shieldVictim.Body.Body.Head != null ? shieldVictim.Body.Body.Head.Body.position : (vPelvis + Vector3.up * 0.45f);
+                            Vector3 aPelvis = (closeAimer != null && closeAimer.Body != null && closeAimer.Body.Body != null && closeAimer.Body.Body.Pelvis != null)
+                                ? closeAimer.Body.Body.Pelvis.Body.position : (vPelvis + Vector3.back * 3f);
+                            Vector3 toAimer = (aPelvis - vPelvis); toAimer.y = 0f;
+                            if (toAimer.sqrMagnitude < 0.01f) toAimer = Vector3.back;
+                            toAimer.Normalize();
+                            Vector3 side = Vector3.Cross(Vector3.up, toAimer).normalized;
+
+                            Vector3 midPair = Vector3.Lerp(vPelvis, aPelvis, 0.36f) + Vector3.up * 0.55f;
+                            Vector3 cowerCam = midPair + side * 2.50f + toAimer * 0.45f + Vector3.up * 0.22f;
+                            dir.LookFrom(cowerCam, midPair);
+                            yield return null; // Let Detail & Eyes.LateUpdate unhide facial features (forceRenderingOff=false)!
+                            camNow.transform.position = cowerCam;
+                            camNow.transform.LookAt(midPair);
+                            PngWriter.CaptureCameraToPng(camNow, Path.Combine(activeScreenshotDir, "v24_cower_broken_arm_closeup.png"), 1280, 720);
+                        }
+                        ModConfig.RenderTargetHeight.Value = prevRH;
+                    }
                 }
             }
 
             // 5. Live Through-and-Through Body Perforation ("пробить дыру насквозь": 4 rifle hits to same chest spot!)
             CombatBrain holeVictim = dir.Spawn(1, stageOrigin + new Vector3(5.5f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
+            // Let UniformSkin.Start() build its SkinnedMeshRenderers first so PunchHoleInSkinnedMesh carves right through uniform & vest pouches!
+            yield return null;
+            yield return null;
+            if (holeVictim != null) TacticalCombatManager.DisarmCompletely(holeVictim);
             Transform spawnedTunnel = null;
             if (holeVictim != null && holeVictim.Body != null && holeVictim.Body.Body != null && holeVictim.Body.Body.Chest != null)
             {
@@ -1204,46 +1280,63 @@ namespace DummyWarMod.TestLab
 
                 if (cam != null)
                 {
-                    // (A) Close-up Chest Through-Perforation Screenshot (0.85m right in front of chest!)
+                    // (A) Close-up Chest Through-Perforation Screenshot (dead-on down the bore axis angled slightly upward toward bright sky!)
                     if (holeVictim != null && holeVictim.Body != null && holeVictim.Body.Body != null && holeVictim.Body.Body.Chest != null)
                     {
-                        Transform ctf = holeVictim.Body.Body.Chest.transform;
+                        // Strip any remaining child vest/pouch renderers created after Start() so unarmored torso perforation shows open sky straight through!
+                        HitZone chestZ = holeVictim.Body.Body.Chest;
+                        MeshRenderer[] mrsNow = chestZ.GetComponentsInChildren<MeshRenderer>(false);
+                        for (int mi = 0; mi < mrsNow.Length; mi++)
+                        {
+                            string mn = mrsNow[mi].name;
+                            if (!mn.Contains("Surface") && !mn.StartsWith("ModThroughHole"))
+                                mrsNow[mi].enabled = false;
+                        }
+                        Transform ctf = chestZ.transform;
                         Vector3 holeCenter = spawnedTunnel != null ? spawnedTunnel.position : ctf.TransformPoint(new Vector3(0.015f, 0.025f, 0f));
-                        Vector3 camPos = holeCenter + ctf.forward * 0.78f + ctf.right * 0.06f + Vector3.up * 0.04f;
+                        Vector3 boreAxis = spawnedTunnel != null ? spawnedTunnel.forward : -ctf.forward;
+                        // Camera sits dead-on along -boreAxis so the viewer looks straight through the hollow crimson/rib bore into daylight!
+                        Vector3 camPos = holeCenter - boreAxis * 0.68f;
+                        dir.LookFrom(camPos, holeCenter);
+                        yield return null; // Sync Eyes.LateUpdate facial LOD!
+                        holeCenter = spawnedTunnel != null ? spawnedTunnel.position : ctf.TransformPoint(new Vector3(0.015f, 0.025f, 0f));
+                        boreAxis = spawnedTunnel != null ? spawnedTunnel.forward : -ctf.forward;
+                        camPos = holeCenter - boreAxis * 0.74f;
                         cam.transform.position = camPos;
                         cam.transform.LookAt(holeCenter);
                         PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_perforation_chest_closeup.png"), 1280, 720);
                     }
 
-                    // (B) Close-up Defensive Hand-Shield Screenshot
-                    if (shieldVictim != null && shieldVictim.Body != null && shieldVictim.Body.Body != null)
-                    {
-                        Vector3 vPos = TacticalCombatManager.SafePos(shieldVictim);
-                        cam.transform.position = vPos + new Vector3(1.55f, 1.15f, -1.65f);
-                        cam.transform.LookAt(vPos + Vector3.up * 0.38f);
-                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_cower_broken_arm_closeup.png"), 1280, 720);
-                    }
-
-                    // (C) Close-up Upgraded Civilians Lineup (Man, Woman, Child 0.68x, Elderly facing camera in clear daylight!)
+                    // (C) Close-up Upgraded Civilians Lineup (Man, Woman, Child 0.68x, Elderly side-by-side facing camera in clear daylight!)
                     if (CivilianManager.Instance != null)
                     {
-                        Vector3 civRow = stageOrigin + new Vector3(12f, 0f, 6f);
-                        if (NavMesh.SamplePosition(civRow, out NavMeshHit ch, 15f, -1)) civRow = ch.position;
+                        // Temporarily clear combat soldiers & loose dropped rifles so the civilian portrait is 100% clean!
+                        ClearAllSoldiers(dir);
+                        CivilianManager.Instance.ClearAllCivilians();
+                        CarriedRifle[] looseGuns = FindObjectsByType<CarriedRifle>(FindObjectsSortMode.None);
+                        for (int gi = 0; gi < looseGuns.Length; gi++)
+                        {
+                            if (looseGuns[gi] != null && looseGuns[gi].Owner == null)
+                                Destroy(looseGuns[gi].gameObject);
+                        }
+                        yield return null;
 
+                        Vector3 civRow = FindClearOpenPlazaOnNavMesh(stageOrigin);
                         CivilianKind[] kinds = { CivilianKind.Man, CivilianKind.Woman, CivilianKind.Child, CivilianKind.Elderly };
                         var spawnedCivs = new List<CivilianAgent>(4);
                         for (int ci = 0; ci < kinds.Length; ci++)
                         {
-                            Vector3 cp = civRow + new Vector3((ci - 1.5f) * 0.88f, 0f, 0f);
+                            Vector3 cp = civRow + new Vector3((ci - 1.5f) * 1.02f, 0f, 0f);
                             CivilianAgent ca = CivilianManager.Instance.SpawnCivilian(kinds[ci], cp, forceYaw: 180f);
                             if (ca != null)
                             {
+                                ca.transform.position = new Vector3(cp.x, ca.transform.position.y, civRow.z);
                                 spawnedCivs.Add(ca);
                             }
                         }
 
-                        // Let adult active-ragdolls & Eyes.Build eyelids settle upright for 12 frames facing camera!
-                        Vector3 camFront = civRow + new Vector3(0f, 1.18f, -2.55f);
+                        Vector3 camFront = civRow + new Vector3(0f, 1.24f, -2.90f);
+                        dir.LookFrom(camFront, civRow + Vector3.up * 1.05f);
                         for (int ci = 0; ci < spawnedCivs.Count; ci++)
                         {
                             var ca = spawnedCivs[ci];
@@ -1253,7 +1346,7 @@ namespace DummyWarMod.TestLab
                                 ord.Active = true;
                                 ord.Move = false;
                                 ord.Face = true;
-                                ord.FaceTo = camFront;
+                                ord.FaceTo = new Vector3(ca.transform.position.x, civRow.y + 1.2f, camFront.z);
                                 ca.Target.Orders = ord;
                             }
                         }
@@ -1263,11 +1356,21 @@ namespace DummyWarMod.TestLab
                         cam.transform.position = camFront;
                         cam.transform.LookAt(civRow + Vector3.up * 1.05f);
                         PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_civilians_family_closeup.png"), 1280, 720);
+
+                        // Respawn 6v6 combat squads cleanly so the remainder of the 10s scenario battle & backbuffer shot show active outdoor combat!
+                        Vector3 bA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-40f, 0f, -40f);
+                        Vector3 bB = dir.Teams[1].Base != null ? dir.Teams[1].Base.position : new Vector3(40f, 0f, 40f);
+                        Vector3 ax = (bB - bA); ax.y = 0f; if (ax.sqrMagnitude < 1f) ax = Vector3.forward; ax.Normalize();
+                        Vector3 rt = Vector3.Cross(Vector3.up, ax).normalized;
+                        Vector3 midPt = (bA + bB) * 0.5f;
+                        SpawnFormation(dir, 0, midPt - ax * 22f, rt, 6, bB, true);
+                        SpawnFormation(dir, 1, midPt + ax * 22f, rt, 6, bA, true);
+                        dir.LookFrom(civRow + new Vector3(-14f, 12f, -14f), civRow + Vector3.up * 1.2f);
                     }
 
-                    // (D) Close-up Upgraded Custom Weapons & Attachments Showcase (AKM wood/steel, VSS wood/PSO, SCAR-H FDE + EOTech + SOCOM Suppressor!)
+                    // (D) Close-up Upgraded Custom Weapons & Attachments Showcase elevated against clean daylight sky (generous vertical spacing!)
                     {
-                        Vector3 wepStage = stageOrigin + new Vector3(12f, 1.45f, 12f);
+                        Vector3 wepStage = stageOrigin + new Vector3(0f, 14.0f, 0f);
                         string[] showIds = { "akm", "vss", "scarh", "m82" };
                         var tempGuns = new List<GameObject>(4);
                         for (int wi = 0; wi < showIds.Length; wi++)
@@ -1275,8 +1378,8 @@ namespace DummyWarMod.TestLab
                             WeaponDef wd = WeaponCatalog.Get(showIds[wi]);
                             if (wd == null || wd.Kit == null || wd.Kit.Pieces == null) continue;
                             GameObject wRoot = new GameObject("Showcase_" + showIds[wi]);
-                            wRoot.transform.position = wepStage + new Vector3(0f, (1.5f - wi) * 0.24f, 0f);
-                            wRoot.transform.rotation = Quaternion.Euler(0f, -72f, 4f);
+                            wRoot.transform.position = wepStage + new Vector3(0f, (1.5f - wi) * 0.36f, 0f);
+                            wRoot.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
                             foreach (var piece in wd.Kit.Pieces)
                             {
                                 if (piece.Mesh == null) continue;
@@ -1296,8 +1399,8 @@ namespace DummyWarMod.TestLab
                         }
 
                         yield return null;
-                        cam.transform.position = wepStage + new Vector3(-0.22f, 0.06f, -1.18f);
-                        cam.transform.LookAt(wepStage + new Vector3(0.14f, 0.0f, 0.05f));
+                        cam.transform.position = wepStage + new Vector3(-0.20f, 0.02f, -1.62f);
+                        cam.transform.LookAt(wepStage + new Vector3(-0.20f, 0.0f, 0.0f));
                         PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_custom_weapons_closeup.png"), 1280, 720);
 
                         for (int wi = 0; wi < tempGuns.Count; wi++) Destroy(tempGuns[wi]);
@@ -1332,7 +1435,10 @@ namespace DummyWarMod.TestLab
             {
                 miPossess?.Invoke(dir, new object[] { shooter });
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("TestLab.PossessShooter", ex);
+            }
 
             dir.FirstPerson = true;
             dir.HelmetCam = false;
@@ -1470,6 +1576,10 @@ namespace DummyWarMod.TestLab
                 CombatBrain b = dir.Spawn(team, candidate, role);
                 if (b != null)
                 {
+                    if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
+                    {
+                        b.RosterIndex = i;
+                    }
                     b.Attack = attack;
                     b.Objective = objective;
                     b.HasObjective = true;
@@ -1573,6 +1683,88 @@ namespace DummyWarMod.TestLab
                     b.CallMedic();
                 }
             }
+        }
+
+        private static Vector3 FindClearOpenPlazaOnNavMesh(Vector3 preferred)
+        {
+            Vector3 best = preferred;
+            if (NavMesh.SamplePosition(preferred, out NavMeshHit prefHit, 12f, -1))
+                best = prefHit.position;
+
+            float bestMinClearance = -1f;
+            for (int gx = -72; gx <= 72; gx += 12)
+            {
+                for (int gz = -72; gz <= 72; gz += 12)
+                {
+                    Vector3 probe = new Vector3(gx, preferred.y + 4f, gz);
+                    if (!NavMesh.SamplePosition(probe, out NavMeshHit nh, 10f, -1)) continue;
+                    Vector3 p = nh.position;
+
+                    // Reject indoor / covered spots (must have clear open sky straight up!)
+                    if (Physics.Raycast(p + Vector3.up * 0.8f, Vector3.up, 25f, -261, QueryTriggerInteraction.Ignore))
+                        continue;
+
+                    float minClear = 14f;
+                    for (int r = 0; r < 16; r++)
+                    {
+                        float ang = r * (6.2831853f / 16f);
+                        Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                        if (Physics.Raycast(p + Vector3.up * 0.75f, dir, out RaycastHit hLow, 14f, -261, QueryTriggerInteraction.Ignore))
+                        {
+                            if (hLow.collider != null && hLow.collider.GetComponentInParent<RagdollBody>() == null)
+                                minClear = Mathf.Min(minClear, hLow.distance);
+                        }
+                        if (Physics.Raycast(p + Vector3.up * 1.55f, dir, out RaycastHit hHigh, 14f, -261, QueryTriggerInteraction.Ignore))
+                        {
+                            if (hHigh.collider != null && hHigh.collider.GetComponentInParent<RagdollBody>() == null)
+                                minClear = Mathf.Min(minClear, hHigh.distance);
+                        }
+                        if (minClear < bestMinClearance) break;
+                    }
+
+                    if (minClear > bestMinClearance)
+                    {
+                        bestMinClearance = minClear;
+                        best = p;
+                    }
+                }
+            }
+            return best;
+        }
+
+        private void EnsureContinuousStabilityBattle(BattleDirector dir, float duration)
+        {
+            if (dir == null) return;
+            CaptureMode cap = CaptureMode.Instance;
+            if (cap != null && cap.Winner < 0 && (dir.Alive(0) > 0 || dir.Alive(1) > 0))
+            {
+                if (duration >= 300f)
+                {
+                    if (cap.Tickets[0] < 80) cap.Tickets[0] = 200;
+                    if (cap.Tickets[1] < 80) cap.Tickets[1] = 200;
+                }
+                return;
+            }
+
+            // Round concluded by total flag capture or wipeout during 20-30m endurance run -> start next Capture round cleanly!
+            Plugin.Log.LogInfo("[AI_TEST_LAB] [ENDURANCE] Capture round concluded -> launching fresh 15v15 wave round!");
+            if (cap != null) DestroyImmediate(cap);
+            ClearAllSoldiers(dir);
+
+            Vector3 baseA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-45f, 0f, -45f);
+            Vector3 baseB = dir.Teams[1].Base != null ? dir.Teams[1].Base.position : new Vector3(45f, 0f, 45f);
+            Vector3 axis = baseB - baseA; axis.y = 0f;
+            if (axis.sqrMagnitude < 1f) axis = Vector3.forward;
+            axis.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, axis).normalized;
+
+            SpawnFormation(dir, 0, baseA, right, 15, baseB, true);
+            SpawnFormation(dir, 1, baseB, right, 15, baseA, true);
+            CaptureMode nextCap = CaptureMode.Begin(dir);
+            nextCap.StartTickets = 300;
+            nextCap.Tickets[0] = 300;
+            nextCap.Tickets[1] = 300;
+            nextCap.StartRound();
         }
 
         private static Vector3 FindElevatedPoint(Vector3 around, float radius)

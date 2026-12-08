@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using HarmonyLib;
 using UnityEngine;
@@ -138,7 +139,8 @@ namespace DummyWarMod.Tactics
                 var rec = kv.Value;
                 if (rec.Filter != null && rec.OriginalMesh != null)
                 {
-                    try { rec.Filter.sharedMesh = rec.OriginalMesh; } catch { }
+                    try { rec.Filter.sharedMesh = rec.OriginalMesh; }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("BodyDeform.RestoreMeshFilter", ex); }
                 }
                 if (rec.ClonedMesh != null) Destroy(rec.ClonedMesh);
             }
@@ -149,7 +151,8 @@ namespace DummyWarMod.Tactics
                 var rec = kv.Value;
                 if (rec.Renderer != null && rec.OriginalMesh != null)
                 {
-                    try { rec.Renderer.sharedMesh = rec.OriginalMesh; } catch { }
+                    try { rec.Renderer.sharedMesh = rec.OriginalMesh; }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("BodyDeform.RestoreSkinnedMesh", ex); }
                 }
                 if (rec.ClonedMesh != null) Destroy(rec.ClonedMesh);
             }
@@ -272,7 +275,8 @@ namespace DummyWarMod.Tactics
                 {
                     Vector3 bendAxis = Vector3.Cross(dir, zone.transform.up);
                     if (bendAxis.sqrMagnitude < 0.01f) bendAxis = zone.transform.right;
-                    try { fd.Kink(zone, worldPoint, bendAxis.normalized, entrySpec.KinkAngleDeg); } catch { }
+                    try { fd.Kink(zone, worldPoint, bendAxis.normalized, entrySpec.KinkAngleDeg); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("BodyDeform.FleshKink", ex); }
                 }
 
                 if (entrySpec.Stage >= PerforationStage.DeepTornCrater && !isBluntArmorDent)
@@ -287,7 +291,7 @@ namespace DummyWarMod.Tactics
                             fd.Tear(zone, exitGuess, dir, 1.0f);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("BodyDeform.FleshTear", ex); }
                 }
             }
 
@@ -432,24 +436,29 @@ namespace DummyWarMod.Tactics
                 // Ensure near LOD is active before cloning/perforating
                 try
                 {
-                    MethodInfo miSetCoarse = AccessTools.Method(typeof(UniformSkin), "SetCoarse");
+                    MethodInfo miSetCoarse = AccessTools.Method(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) });
                     miSetCoarse?.Invoke(us, new object[] { false });
                 }
-                catch { }
-
-                HitZone[] zones = UniformSkin.Zones(rag);
-                int boneIndex = Array.IndexOf(zones, zone);
-                if (boneIndex >= 0)
+                catch (Exception ex)
                 {
-                    Vector3 boneLocalOrigin = zone.transform.InverseTransformPoint(entryWorld - dir * 0.15f);
-                    Vector3 boneLocalRay = zone.transform.InverseTransformDirection(dir).normalized;
-                    Vector3 zoneScale = zone.transform.lossyScale;
+                    ModDiagnostics.LogCaught("BodyDeform.SetCoarseNear", ex);
+                }
 
-                    for (int s = 0; s < us.Skins.Length; s++)
+                Vector3 boneLocalRay = zone.transform.InverseTransformDirection(dir).normalized;
+                Vector3 zoneScale = zone.transform.lossyScale;
+                Vector3 wideOrigin = zone.transform.InverseTransformPoint(entryWorld - dir * 0.26f);
+
+                for (int s = 0; s < us.Skins.Length; s++)
+                {
+                    SkinnedMeshRenderer smr = us.Skins[s];
+                    if (smr == null || smr.sharedMesh == null) continue;
+                    // Resolve bone index directly from each SkinnedMeshRenderer's own bones[] array so both uniform AND vest/pouches perforate!
+                    int boneIndex = (smr.bones != null && smr.bones.Length > 0)
+                        ? Array.IndexOf(smr.bones, zone.transform)
+                        : Array.IndexOf(UniformSkin.Zones(rag), zone);
+                    if (boneIndex >= 0)
                     {
-                        SkinnedMeshRenderer smr = us.Skins[s];
-                        if (smr == null || smr.sharedMesh == null) continue;
-                        PunchHoleInSkinnedMesh(bucket, smr, boneIndex, boneLocalOrigin, boneLocalRay, zoneScale, holeRadiusM);
+                        PunchHoleInSkinnedMesh(bucket, smr, boneIndex, wideOrigin, boneLocalRay, zoneScale, holeRadiusM * 1.42f);
                     }
                 }
             }
@@ -458,6 +467,14 @@ namespace DummyWarMod.Tactics
             if (bucket.SpawnedTunnels.Count < 4)
             {
                 ComputeZoneSpanWorld(zone, entryWorld, dir, out Vector3 frontWorld, out Vector3 exitWorld);
+                Vector3 spanDir = (exitWorld - frontWorld);
+                if (spanDir.sqrMagnitude > 0.0001f)
+                {
+                    spanDir.Normalize();
+                    // Extend flared crimson/rib lips 3.2cm past bare chest BoxCollider so the 3D gore cavity sits proud of outer vest fabric!
+                    frontWorld -= spanDir * 0.032f;
+                    exitWorld += spanDir * 0.024f;
+                }
 
                 float tunnelLen = Vector3.Distance(frontWorld, exitWorld);
                 if (tunnelLen >= 0.035f && tunnelLen <= 0.55f)

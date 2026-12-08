@@ -4,6 +4,7 @@ using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Audio;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Weapons;
 using HarmonyLib;
@@ -184,9 +185,9 @@ namespace DummyWarMod.Tactics
         private static readonly FieldInfo fiEnemySeenAt = AccessTools.Field(typeof(CombatBrain), "enemySeenAt");
         private static readonly FieldInfo fiHeardAt = AccessTools.Field(typeof(CombatBrain), "heardAt");
         private static readonly FieldInfo fiHeardTime = AccessTools.Field(typeof(CombatBrain), "heardTime");
-        private static readonly MethodInfo miRelease = AccessTools.Method(typeof(CombatBrain), "Release");
-        private static readonly MethodInfo miCallCoverFire = AccessTools.Method(typeof(CombatBrain), "CallCoveringFire");
-        private static readonly MethodInfo miEndAid = AccessTools.Method(typeof(CombatBrain), "EndAid");
+        private static readonly MethodInfo miRelease = AccessTools.Method(typeof(CombatBrain), "Release", Type.EmptyTypes);
+        private static readonly MethodInfo miCallCoverFire = AccessTools.Method(typeof(CombatBrain), "CallCoveringFire", new[] { typeof(float) });
+        private static readonly MethodInfo miEndAid = AccessTools.Method(typeof(CombatBrain), "EndAid", Type.EmptyTypes);
 
         public static SimVec3 ToSim(Vector3 v) => new SimVec3(v.x, v.y, v.z);
         public static Vector3 ToUnity(SimVec3 v) => new Vector3(v.X, v.Y, v.Z);
@@ -423,7 +424,10 @@ namespace DummyWarMod.Tactics
             {
                 piSuppression.SetValue(brain, Mathf.Clamp01(val), null);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("TacticalMgr.SetSuppression", ex);
+            }
         }
 
         public static void SetVanillaPanicUntil(CombatBrain brain, float until)
@@ -434,7 +438,10 @@ namespace DummyWarMod.Tactics
                 float cur = (float)fiPanicUntil.GetValue(brain);
                 if (until > cur) fiPanicUntil.SetValue(brain, until);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("TacticalMgr.SetPanicUntil", ex);
+            }
         }
 
         public static CoverPoint GetVanillaCover(CombatBrain brain)
@@ -452,7 +459,8 @@ namespace DummyWarMod.Tactics
         {
             if (brain != null && miRelease != null)
             {
-                try { miRelease.Invoke(brain, null); } catch { }
+                try { miRelease.Invoke(brain, null); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.ReleaseCover", ex); }
             }
         }
 
@@ -682,7 +690,8 @@ namespace DummyWarMod.Tactics
                 // Trigger native joint fracture & visual limb kink on limb HitZones!
                 if (zone.Joint != null && !zone.Fractured && !zone.Lost && zone.Region != BodyRegion.Head && zone.Region != BodyRegion.Chest)
                 {
-                    try { target.BreakBone(zone, worldPoint, dir, Mathf.Clamp01(energy * 0.45f)); } catch { }
+                    try { target.BreakBone(zone, worldPoint, dir, Mathf.Clamp01(energy * 0.45f)); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.BreakBone", ex); }
                 }
             }
 
@@ -698,7 +707,8 @@ namespace DummyWarMod.Tactics
                     VoiceSoundManager.Instance?.InterruptSpeaker(target.Brain.GetInstanceID());
                     if (!rag.Dead && miTargetDieCause != null)
                     {
-                        try { miTargetDieCause.Invoke(target, new object[] { DeathCause.Brain }); } catch { }
+                        try { miTargetDieCause.Invoke(target, new object[] { DeathCause.Brain }); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.DieBrain", ex); }
                     }
                     return;
                 }
@@ -744,7 +754,8 @@ namespace DummyWarMod.Tactics
 
                     if (target.Phase == ActiveRagdollPhase.Walking && miTargetEnterPhase != null)
                     {
-                        try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Collapsing }); } catch { }
+                        try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Collapsing }); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.EnterCollapsingSpine", ex); }
                     }
                     if (outcome.DropWeapon && target.Armed && target.Rifle != null && !target.Brain.PlayerControlled)
                     {
@@ -778,6 +789,12 @@ namespace DummyWarMod.Tactics
                     bool isArmBone = zone.Region == BodyRegion.UpperArm || zone.Region == BodyRegion.Forearm || zone.Region == BodyRegion.Hand
                         || (bones & (BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.RightShoulderClavicle)) != 0;
 
+                    if ((isArmBone || isLegOrPelvis) && zone != null && !zone.Fractured && zone.Joint != null)
+                    {
+                        try { target.BreakBone(zone, worldPoint, dir, 0.55f); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.BreakBone", ex); }
+                    }
+
                     if (isArmBone && side >= 0 && side <= 1)
                     {
                         if (rag.UpperArms != null && side < rag.UpperArms.Length && rag.UpperArms[side] != null)
@@ -807,7 +824,8 @@ namespace DummyWarMod.Tactics
                         }
                         if (target.Phase != ActiveRagdollPhase.OnGround && target.Phase != ActiveRagdollPhase.Falling && miTargetEnterPhase != null)
                         {
-                            try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Falling }); } catch { }
+                            try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Falling }); }
+                            catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.EnterFallingBone", ex); }
                         }
                     }
 
@@ -841,7 +859,8 @@ namespace DummyWarMod.Tactics
                     }
                     if (outcome.ImmediateCollapse && target.Phase == ActiveRagdollPhase.Walking && miTargetEnterPhase != null)
                     {
-                        try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Collapsing }); } catch { }
+                        try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Collapsing }); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.EnterCollapsingOrgan", ex); }
                     }
 
                     if (organAnim == WoundAnimKind.FemoralLegArtery)
@@ -895,7 +914,9 @@ namespace DummyWarMod.Tactics
                 bool onGround = target.Phase == ActiveRagdollPhase.OnGround || target.Phase == ActiveRagdollPhase.Falling || target.Phase == ActiveRagdollPhase.Collapsing;
                 bool kneelingOrCrippled = target.KneelingHeld || target.Prone || st.Anatomy.LeftLegOrKneeBroken || st.Anatomy.RightLegOrKneeBroken;
                 bool selfAid = b.Current == CombatBrain.Mode.Aid;
-                bool dragged = target.Orders.Active && target.Orders.Dragged;
+                // NOTE: CombatBrain.Captured sets Orders.Dragged=true on downed captives even when nobody is dragging them!
+                // Always check b.DraggedBy != null for true physical CASEVAC dragging!
+                bool dragged = b.DraggedBy != null;
                 bool captive = b.Captive != CombatBrain.Captivity.None;
 
                 var poseOut = st.PoseArbiter.Evaluate(now, new PoseArbiterInput
@@ -960,7 +981,8 @@ namespace DummyWarMod.Tactics
                 // 2. Cancel conflicting Self-Aid immediately when a higher-priority emergency/threat wins!
                 if (poseOut.CancelActiveSelfAid && selfAid && miEndAid != null)
                 {
-                    try { miEndAid.Invoke(b, null); } catch { }
+                    try { miEndAid.Invoke(b, null); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.CancelSelfAid", ex); }
                 }
 
                 if (poseOut.RequestBoneScreamVoice)
@@ -1009,7 +1031,15 @@ namespace DummyWarMod.Tactics
                 }
                 else if (isCower)
                 {
-                    // Activate native analytical 2-bone IK DriveCower when OnGround (natively checks ArmWorks(0) & ArmWorks(1)!)
+                    // Activate native analytical 2-bone IK DriveCower when OnGround (natively checks ArmsWork(0) & ArmsWork(1)!)
+                    // Clear vanilla Captured Orders.Dragged flag when not actually dragged so ArenaTarget.DriveGround runs DriveCower!
+                    if (!dragged && target.Orders.Dragged)
+                    {
+                        CombatOrders co = target.Orders;
+                        co.Dragged = false;
+                        co.StayDown = true;
+                        target.Orders = co;
+                    }
                     target.FearFrom = st.ThreatAimSourceWorld;
                     target.FearUntil = now + 0.65f;
 
@@ -1481,7 +1511,8 @@ namespace DummyWarMod.Tactics
             }
             else if (!st.CompletelyDisarmed && b.Grenades > 0 && captor != null && miThrowGrenade != null)
             {
-                try { miThrowGrenade.Invoke(b, new object[] { SafePos(captor) }); } catch { }
+                try { miThrowGrenade.Invoke(b, new object[] { SafePos(captor) }); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.PerfidyGrenade", ex); }
                 method = "выхватил спрятанную гранату!";
             }
             else if (looseGun != null)
@@ -2239,7 +2270,8 @@ namespace DummyWarMod.Tactics
                         if (CanThrowTacticalGrenade(b, enemyPos, clusterCount: 2, inCover: targetInCover, out _))
                         {
                             st.LastSituationalGrenadeAt = Time.time;
-                            try { miThrowGrenade.Invoke(b, new object[] { enemyPos }); } catch { }
+                            try { miThrowGrenade.Invoke(b, new object[] { enemyPos }); }
+                            catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.TacticalGrenade", ex); }
                         }
                     }
 
@@ -2570,7 +2602,8 @@ namespace DummyWarMod.Tactics
                     SoldierTacticalState st = GetState(b);
                     if (st.Role == FireteamRole.BaseOfFire && b.Enemy != null)
                     {
-                        try { miCallCoverFire.Invoke(b, new object[] { 6f }); } catch { }
+                        try { miCallCoverFire.Invoke(b, new object[] { 6f }); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.CallCoverFire", ex); }
                         break;
                     }
                 }

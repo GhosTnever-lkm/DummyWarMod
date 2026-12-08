@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using HarmonyLib;
 using UnityEngine;
 
@@ -263,7 +264,8 @@ namespace DummyWarMod.CameraFx
                 Eyes.Unseen = null;
                 if (miShowOwnHead != null)
                 {
-                    try { miShowOwnHead.Invoke(__instance, new object[] { true, false }); } catch { }
+                    try { miShowOwnHead.Invoke(__instance, new object[] { true, false }); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.ShowOwnHead", ex); }
                 }
             }
         }

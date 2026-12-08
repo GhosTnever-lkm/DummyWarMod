@@ -117,8 +117,12 @@ namespace DummyWarMod.Simulation
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.05f, Reason = "fanatic_refusal" };
             }
 
-            // Strong squad presence prevents premature surrender: even 1 nearby armed buddy holds morale
-            // unless critically broken & directly confronted!
+            // Strong squad presence prevents premature mass surrender: an armed soldier with ammo inside an active
+            // fireteam of 3+ armed buddies retreats/cowers instead of throwing hands up mid-firefight!
+            if (input.NearbyArmedAllies >= 3 && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted)
+            {
+                return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.08f, Reason = "squad_still_intact" };
+            }
             if (input.NearbyArmedAllies >= 2 && input.Morale > 10f && !input.Unarmed)
             {
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.10f, Reason = "allies_present" };
@@ -143,6 +147,7 @@ namespace DummyWarMod.Simulation
             }
 
             if (input.NearbyArmedAllies == 0) score += 0.32f;
+            else if (!input.DirectDemandShouted && !input.Unarmed) score -= Math.Min(2, input.NearbyArmedAllies) * 0.22f;
             if (input.NearestEnemyDist < 12f) score += 0.22f;
             if (input.NearbyVisibleEnemies >= 2) score += 0.20f;
             if (input.NearbyVisibleEnemies >= 4 && input.NearbyArmedAllies == 0) score += 0.18f;

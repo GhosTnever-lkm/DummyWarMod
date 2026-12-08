@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -78,7 +79,10 @@ namespace DummyWarMod.Optimization
                     h = Display.main.systemHeight;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("RenderScale.GetNativeDisplaySize", ex);
+            }
 
             if (w < 640 || h < 360)
             {

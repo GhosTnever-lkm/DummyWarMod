@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using DummyWarMod.Diagnostics;
 
 namespace DummyWarMod.TestLab
 {
@@ -52,7 +53,10 @@ namespace DummyWarMod.TestLab
                     return (float)(pmc.WorkingSetSize.ToUInt64() / (1024.0 * 1024.0));
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("NativeMetrics.WorkingSet", ex);
+            }
             return GC.GetTotalMemory(false) / (1024f * 1024f);
         }
 
@@ -66,7 +70,10 @@ namespace DummyWarMod.TestLab
                     return (kernel.ToUInt64() + user.ToUInt64()) * 1e-7;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("NativeMetrics.ProcessCpu", ex);
+            }
             return 0.0;
         }
 

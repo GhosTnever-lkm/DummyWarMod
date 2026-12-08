@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using DummyWarMod.Diagnostics;
 using UnityEngine;
 
 namespace DummyWarMod.TestLab
@@ -159,8 +160,9 @@ namespace DummyWarMod.TestLab
                 if (total > 0) nonBlackPct = (float)nonBlack / total;
                 return total > 0 ? (float)(sum / total) : 0f;
             }
-            catch
+            catch (Exception ex)
             {
+                ModDiagnostics.LogCaught("PngWriter.MeasureLuma", ex);
                 return -2f;
             }
             finally

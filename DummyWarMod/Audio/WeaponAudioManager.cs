@@ -210,6 +210,12 @@ namespace DummyWarMod.Audio
                 if (!initialized) Initialize();
                 if (customSets.TryGetValue(def.Id, out var set))
                 {
+                    if (set.Draw == null && WeaponSounds.Bank != null)
+                    {
+                        bool pistol = string.Equals(def.Id, "deagle", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(def.Id, "aps", StringComparison.OrdinalIgnoreCase);
+                        set.Draw = pistol ? WeaponSounds.Bank.PistolDraw : WeaponSounds.Bank.RifleDraw;
+                    }
                     __result = set;
                 }
             }

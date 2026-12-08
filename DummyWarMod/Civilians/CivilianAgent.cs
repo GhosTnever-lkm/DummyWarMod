@@ -4,6 +4,7 @@ using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Audio;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using HarmonyLib;
@@ -183,7 +184,8 @@ namespace DummyWarMod.Civilians
                 if (outc.ImmediateCollapse && Target != null && !IsChildKinematics
                     && Target.Phase != ActiveRagdollPhase.OnGround && Target.Phase != ActiveRagdollPhase.Falling)
                 {
-                    try { miTargetEnterPhase?.Invoke(Target, new object[] { ActiveRagdollPhase.Falling }); } catch { }
+                    try { miTargetEnterPhase?.Invoke(Target, new object[] { ActiveRagdollPhase.Falling }); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("CivilianAgent.EnterFalling", ex); }
                 }
 
                 if (Target != null && !IsChildKinematics)

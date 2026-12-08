@@ -7,6 +7,7 @@ using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Audio;
 using DummyWarMod.Civilians;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Optimization;
 using DummyWarMod.Simulation;
 using HarmonyLib;
@@ -59,21 +60,24 @@ namespace DummyWarMod.Tactics
         private static readonly FieldInfo fiBrainEnemySeenAt = AccessTools.Field(typeof(CombatBrain), "enemySeenAt");
         private static readonly FieldInfo fiBrainEnemyAcqAt = AccessTools.Field(typeof(CombatBrain), "enemyAcquiredAt");
         private static readonly FieldInfo fiBrainSeenPart = AccessTools.Field(typeof(CombatBrain), "seenPart");
-        private static readonly MethodInfo miBrainClear = AccessTools.Method(typeof(CombatBrain), "Clear");
-        private static readonly MethodInfo miBrainSteer = AccessTools.Method(typeof(CombatBrain), "Steer");
-        private static readonly MethodInfo miBrainInCoverFrom = AccessTools.Method(typeof(CombatBrain), "InCoverFrom");
+        private static readonly MethodInfo miBrainClear = AccessTools.Method(typeof(CombatBrain), "Clear", new[] { typeof(Vector3), typeof(Vector3), typeof(RagdollBody) });
+        private static readonly MethodInfo miBrainSteer = AccessTools.Method(typeof(CombatBrain), "Steer", new[] { typeof(Vector3), typeof(CombatOrders).MakeByRefType() });
+        private static readonly MethodInfo miBrainInCoverFrom = AccessTools.Method(typeof(CombatBrain), "InCoverFrom", new[] { typeof(Vector3) });
         private static readonly PropertyInfo piBrainDanger = AccessTools.Property(typeof(CombatBrain), "Danger");
 
         private static readonly FieldInfo fiCaptureStuck = AccessTools.Field(typeof(CaptureMode), "stuck");
         private static readonly FieldInfo fiTargetTrauma = AccessTools.Field(typeof(ArenaTarget), "trauma");
         private static readonly FieldInfo fiTargetPlate = AccessTools.Field(typeof(ArenaTarget), "plate");
         private static readonly FieldInfo fiTargetHelmet = AccessTools.Field(typeof(ArenaTarget), "helmet");
-        private static readonly MethodInfo miTargetLookArmour = AccessTools.Method(typeof(ArenaTarget), "LookArmour");
-        private static readonly MethodInfo miTargetEnter = AccessTools.Method(typeof(ArenaTarget), "Enter");
-        private static readonly MethodInfo miTargetDie = AccessTools.Method(typeof(ArenaTarget), "Die");
-        private static readonly MethodInfo miBrainEndAid = AccessTools.Method(typeof(CombatBrain), "EndAid");
-        private static readonly MethodInfo miBrainEnter = AccessTools.Method(typeof(CombatBrain), "Enter");
+        private static readonly MethodInfo miTargetLookArmour = AccessTools.Method(typeof(ArenaTarget), "LookArmour", Type.EmptyTypes);
+        private static readonly MethodInfo miTargetEnter = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
+        private static readonly MethodInfo miTargetDie = AccessTools.Method(typeof(ArenaTarget), "Die", new[] { typeof(DeathCause) });
+        private static readonly MethodInfo miBrainEndAid = AccessTools.Method(typeof(CombatBrain), "EndAid", Type.EmptyTypes);
+        private static readonly MethodInfo miBrainEnter = AccessTools.Method(typeof(CombatBrain), "Enter", new[] { typeof(CombatBrain.Mode) });
         private static readonly FieldInfo fiBrainWounds = AccessTools.Field(typeof(ArenaTarget), "bleeding");
+        private static readonly FieldInfo fiBrainAid = AccessTools.Field(typeof(CombatBrain), "aid");
+        private static readonly FieldInfo fiBrainAidTime = AccessTools.Field(typeof(CombatBrain), "aidTime");
+        private static readonly FieldInfo fiBrainAidDur = AccessTools.Field(typeof(CombatBrain), "aidDuration");
 
         private static readonly RaycastHit[] scratchFeel = new RaycastHit[1];
         private static readonly List<CombatBrain> scratchBrains = new List<CombatBrain>(64);
@@ -478,7 +482,10 @@ namespace DummyWarMod.Tactics
                             bool inCov = (bool)miBrainInCoverFrom.Invoke(c, new object[] { danger });
                             if (inCov) continue;
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            ModDiagnostics.LogCaught("TacticalPatches.InCoverFrom", ex);
+                        }
                     }
 
                     float triage = Mathf.Max(20f, mgr.GetState(c).LastMedical.TriagePriority);
@@ -546,6 +553,93 @@ namespace DummyWarMod.Tactics
             {
                 if (!__result || p == null) return;
                 TacticalCombatManager.Instance?.GetState(p)?.Medical.ApplyMedicTreatment(750f);
+                TacticalTelemetry.WoundedTreatedCount++;
+                TacticalTelemetry.OrdersCompleted++;
+            }
+        }
+
+        [HarmonyPatch(typeof(CombatBrain), nameof(CombatBrain.MedSeal))]
+        private static class Patch_CombatBrain_MedSeal
+        {
+            private static void Postfix(CombatBrain p, bool __result)
+            {
+                if (!__result || p == null) return;
+                SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(p);
+                if (st != null) { st.Medical.ApplyBandage(); st.WoundAnim.Stabilize(); }
+                TacticalTelemetry.WoundedTreatedCount++;
+                TacticalTelemetry.OrdersCompleted++;
+            }
+        }
+
+        [HarmonyPatch(typeof(CombatBrain), nameof(CombatBrain.MedNeedle))]
+        private static class Patch_CombatBrain_MedNeedle
+        {
+            private static void Postfix(CombatBrain p, bool __result)
+            {
+                if (!__result || p == null) return;
+                SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(p);
+                if (st != null) { st.Medical.ApplyMedicTreatment(250f); st.WoundAnim.Stabilize(); }
+                TacticalTelemetry.WoundedTreatedCount++;
+                TacticalTelemetry.OrdersCompleted++;
+            }
+        }
+
+        [HarmonyPatch(typeof(CombatBrain), nameof(CombatBrain.MedSplint))]
+        private static class Patch_CombatBrain_MedSplint
+        {
+            private static void Postfix(CombatBrain p, bool __result)
+            {
+                if (!__result || p == null) return;
+                SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(p);
+                if (st != null) { st.WoundAnim.Stabilize(); }
+                TacticalTelemetry.WoundedTreatedCount++;
+                TacticalTelemetry.OrdersCompleted++;
+            }
+        }
+
+        [HarmonyPatch(typeof(CombatBrain), nameof(CombatBrain.MedInject))]
+        private static class Patch_CombatBrain_MedInject
+        {
+            private static void Postfix(CombatBrain p, bool __result)
+            {
+                if (!__result || p == null) return;
+                TacticalTelemetry.WoundedTreatedCount++;
+                TacticalTelemetry.OrdersCompleted++;
+            }
+        }
+
+        // Track completed Self-Aid (bandage / tourniquet / painkiller in cover or on ground) and stabilize active wound clutch!
+        [HarmonyPatch(typeof(CombatBrain), "AidStep")]
+        private static class Patch_CombatBrain_AidStep
+        {
+            private static void Prefix(CombatBrain __instance, float dt, out bool __state)
+            {
+                __state = false;
+                if (__instance == null || fiBrainAid == null || fiBrainAidTime == null || fiBrainAidDur == null) return;
+                try
+                {
+                    int curAid = Convert.ToInt32(fiBrainAid.GetValue(__instance));
+                    if (curAid == 0) return;
+                    float t = (float)fiBrainAidTime.GetValue(__instance);
+                    float dur = (float)fiBrainAidDur.GetValue(__instance);
+                    if (t < dur && t + dt >= dur) __state = true;
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("TacticalPatches.AidStepPrefix", ex);
+                }
+            }
+
+            private static void Postfix(CombatBrain __instance, bool __state)
+            {
+                if (!__state || __instance == null) return;
+                SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(__instance);
+                if (st != null)
+                {
+                    st.Medical.ApplyBandage();
+                    st.NeckWound.Stabilize();
+                    st.WoundAnim.Stabilize();
+                }
                 TacticalTelemetry.WoundedTreatedCount++;
                 TacticalTelemetry.OrdersCompleted++;
             }
@@ -674,7 +768,11 @@ namespace DummyWarMod.Tactics
                         if (miBrainCanSee != null)
                         {
                             try { canSee = (bool)miBrainCanSee.Invoke(__instance, new object[] { headPos, o }); }
-                            catch { canSee = false; }
+                            catch (Exception ex)
+                            {
+                                ModDiagnostics.LogCaught("TacticalPatches.CanSee", ex);
+                                canSee = false;
+                            }
                         }
                         if (!canSee) continue;
 
@@ -1537,7 +1635,8 @@ namespace DummyWarMod.Tactics
                 if (st.LastPose.WinningState == ExclusivePoseState.DefensiveHandShield
                     || (st.LastPose.WinningState == ExclusivePoseState.BoneFractureAgony && st.LastPose.BonePhase == BoneAgonyPhase.CollapseAndScream))
                 {
-                    try { miBrainEndAid?.Invoke(__instance, null); } catch { }
+                    try { miBrainEndAid?.Invoke(__instance, null); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidPoseGate", ex); }
                     return false;
                 }
                 Vector3 pos = TacticalCombatManager.SafePos(__instance);
@@ -1582,7 +1681,8 @@ namespace DummyWarMod.Tactics
                 if (st.LastPose.WinningState == ExclusivePoseState.DefensiveHandShield
                     || (st.LastPose.WinningState == ExclusivePoseState.BoneFractureAgony && st.LastPose.BonePhase == BoneAgonyPhase.CollapseAndScream))
                 {
-                    try { miBrainEndAid?.Invoke(__instance, null); } catch { }
+                    try { miBrainEndAid?.Invoke(__instance, null); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidPoseGate", ex); }
                     return false;
                 }
                 Vector3 pos = TacticalCombatManager.SafePos(__instance);
@@ -1598,8 +1698,10 @@ namespace DummyWarMod.Tactics
                     0.25f, in st.Traits))
                 {
                     TacticalTelemetry.OpenFieldBandagesBlocked++;
-                    try { miBrainEndAid?.Invoke(__instance, null); } catch { }
-                    try { miBrainEnter?.Invoke(__instance, new object[] { CombatBrain.Mode.Alert }); } catch { }
+                    try { miBrainEndAid?.Invoke(__instance, null); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidOpenField", ex); }
+                    try { miBrainEnter?.Invoke(__instance, new object[] { CombatBrain.Mode.Alert }); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EnterAlertOpenField", ex); }
                     return false;
                 }
                 return true;
@@ -1738,19 +1840,39 @@ namespace DummyWarMod.Tactics
                 }
 
                 // Priority 1: Instinctive Defensive Hand-Shielding ("инстинктивно прикрывался руками если руки не перебиты")!
-                // Clearing Reach=false & Carry=Loose allows native ArenaTarget.DriveGround -> DriveCower (line 3489) to run cleanly!
+                // OnGround: Reach=false & Dragged=false lets ArenaTarget.DriveGround -> DriveCower (line 3489) run native 2-bone IK cower!
+                // Kneeling/Crouching/Standing: Reach=true drives native 2-bone IK SolveArm right in front of face using ONLY intact arm(s)!
                 if (pose.WinningState == ExclusivePoseState.DefensiveHandShield)
                 {
                     CombatOrders o = body.Orders;
                     o.Active = true;
                     o.Move = false;
-                    o.Reach = false;
-                    o.TwoHands = false;
+                    bool onGround = body.Phase == ActiveRagdollPhase.OnGround || body.Phase == ActiveRagdollPhase.Falling || body.Phase == ActiveRagdollPhase.Collapsing;
+                    if (!onGround && (pose.UseLeftArm || pose.UseRightArm) && body.Body.Head != null)
+                    {
+                        Vector3 hPos = body.Body.Head.Body != null ? body.Body.Head.Body.position : body.Body.Head.transform.position;
+                        Vector3 toThr = st.ThreatAimSourceWorld - hPos;
+                        if (toThr.sqrMagnitude < 0.01f) toThr = body.Body.Head.transform.forward;
+                        toThr.Normalize();
+                        o.Reach = true;
+                        o.TwoHands = pose.ForceTwoHands;
+                        o.ReachTo = hPos + toThr * 0.22f + Vector3.up * 0.03f;
+                    }
+                    else
+                    {
+                        o.Reach = false;
+                        o.TwoHands = false;
+                    }
                     o.HandsUp = false;
                     o.HandsBehindHead = false;
+                    if (__instance.DraggedBy == null)
+                    {
+                        o.Dragged = false;
+                        o.StayDown = onGround;
+                    }
                     o.Carry = RifleCarry.Loose;
-                    o.Crouch = 1f;
-                    o.Hunch = 0.88f;
+                    o.Crouch = 0.68f;
+                    o.Hunch = 0.26f;
                     o.Panic = true;
                     o.Face = true;
                     o.FaceTo = st.ThreatAimSourceWorld;
@@ -1765,6 +1887,11 @@ namespace DummyWarMod.Tactics
                     o.Active = true;
                     o.HandsUp = false;
                     o.HandsBehindHead = false;
+                    if (__instance.DraggedBy == null)
+                    {
+                        o.Dragged = false;
+                        o.StayDown = true;
+                    }
                     o.Carry = RifleCarry.Loose;
                     o.Crouch = 1f;
                     o.Hunch = 0.92f;
@@ -2036,6 +2163,36 @@ namespace DummyWarMod.Tactics
         private static class Patch_GodMode_PhysBleed
         {
             private static bool Prefix(Physiology __instance) => !PlayerSandboxController.IsProtectedPlayer(__instance);
+        }
+
+        // Enforce true gravity-driven limp ragdoll arms AFTER ArenaTarget.FixedUpdate (overrides vanilla 260f else-branch arm drive on broken arms!)
+        [HarmonyPatch(typeof(ArenaTarget), "FixedUpdate")]
+        private static class Patch_ArenaTarget_FixedUpdate_BrokenArmLimp
+        {
+            private static void Postfix(ArenaTarget __instance)
+            {
+                if (__instance == null || __instance.Brain == null || __instance.Body == null || __instance.Body.Dead) return;
+                TacticalCombatManager mgr = TacticalCombatManager.Instance;
+                if (mgr == null) return;
+                SoldierTacticalState st = mgr.GetState(__instance.Brain);
+                if (st == null || (!st.LastPose.LeftArmForceLimp && !st.LastPose.RightArmForceLimp)) return;
+
+                RagdollBody rag = __instance.Body;
+                if (st.LastPose.LeftArmForceLimp)
+                {
+                    if (rag.UpperArms != null && rag.UpperArms.Length > 0 && rag.UpperArms[0] != null)
+                        JointMotor.Apply(rag.UpperArms[0], rag.UpperArms[0].RestRelative, 0f, 1.2f, 1.5f, 0f, forceWrite: true);
+                    if (rag.Forearms != null && rag.Forearms.Length > 0 && rag.Forearms[0] != null)
+                        JointMotor.Apply(rag.Forearms[0], rag.Forearms[0].RestRelative, 0f, 1.0f, 1.5f, 0f, forceWrite: true);
+                }
+                if (st.LastPose.RightArmForceLimp)
+                {
+                    if (rag.UpperArms != null && rag.UpperArms.Length > 1 && rag.UpperArms[1] != null)
+                        JointMotor.Apply(rag.UpperArms[1], rag.UpperArms[1].RestRelative, 0f, 1.2f, 1.5f, 0f, forceWrite: true);
+                    if (rag.Forearms != null && rag.Forearms.Length > 1 && rag.Forearms[1] != null)
+                        JointMotor.Apply(rag.Forearms[1], rag.Forearms[1].RestRelative, 0f, 1.0f, 1.5f, 0f, forceWrite: true);
+                }
+            }
         }
 
         // Suppress vanilla 1..6 weapon/med hotkeys while the compact Y POW command HUD is open so 1..6 cleanly order the prisoner!
