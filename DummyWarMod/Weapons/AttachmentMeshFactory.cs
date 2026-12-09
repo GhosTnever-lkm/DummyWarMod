@@ -70,6 +70,10 @@ namespace DummyWarMod.Weapons
         private static Mesh sharpCubeMesh;
         private static Mesh cylMesh;
         private static Mesh quadMesh;
+        private static Mesh discMesh;
+        private static readonly Dictionary<int, Mesh> hollowRingMeshCache = new Dictionary<int, Mesh>(8);
+
+        private const float TwoPi = 6.28318530718f;
 
         private static Texture2D MakeMicroTex(string name, bool metal)
         {
@@ -134,6 +138,7 @@ namespace DummyWarMod.Weapons
 
             cylMesh = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
             quadMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
+            discMesh = CreateDiscMesh(24);
 
             texAnodized = MakeMicroTex("Anodized", metal: true);
             texPolymer = MakeMicroTex("Polymer", metal: false);
@@ -373,6 +378,33 @@ namespace DummyWarMod.Weapons
                 mr.receiveShadows = false;
             }
 
+            public void GlassDisc(string name, Vector3 pos, float diameter, Material mat)
+            {
+                GameObject go = new GameObject(name);
+                go.transform.SetParent(root, false);
+                go.transform.localPosition = pos;
+                go.transform.localRotation = Quaternion.identity;
+                go.transform.localScale = new Vector3(diameter, diameter, 1f);
+                go.AddComponent<MeshFilter>().sharedMesh = discMesh != null ? discMesh : quadMesh;
+                MeshRenderer mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+
+            public void MeshPart(string name, Vector3 pos, Vector3 scale, Mesh mesh, Material mat)
+            {
+                GameObject go = new GameObject(name);
+                go.transform.SetParent(root, false);
+                go.transform.localPosition = pos;
+                go.transform.localRotation = Quaternion.identity;
+                go.transform.localScale = scale;
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                MeshRenderer mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.On;
+            }
+
             public void ReticleQuad(string name, Vector3 pos, float size, Texture2D tex, Color color)
             {
                 GameObject go = new GameObject(name);
@@ -434,23 +466,24 @@ namespace DummyWarMod.Weapons
                     break;
 
                 case OpticType.MicroT2_RedDot:
-                    // Scalarworks/LRP skeletonized lower-1/3 riser + 12-segment Aimpoint Micro T-2 hollow body + turret caps + red dot!
+                    // Scalarworks/LRP skeletonized lower-1/3 riser + smooth 24-segment Aimpoint Micro T-2 hollow body + turret caps + red dot!
                     b.Box("RailClamp", new Vector3(0f, 0.004f, 0f), new Vector3(0.026f, 0.008f, 0.044f), matGunmetal);
                     b.QdClampDetails(new Vector3(0f, 0.004f, 0f), 0.026f, 0.040f);
-                    b.Box("RiserRear", new Vector3(0f, 0.014f, -0.012f), new Vector3(0.018f, 0.014f, 0.012f), matAnodizedBlack, new Vector3(12f, 0f, 0f));
-                    b.Box("RiserFront", new Vector3(0f, 0.014f, 0.012f), new Vector3(0.018f, 0.014f, 0.012f), matAnodizedBlack, new Vector3(-12f, 0f, 0f));
+                    b.Box("RiserRear", new Vector3(0f, 0.012f, -0.012f), new Vector3(0.018f, 0.011f, 0.012f), matAnodizedBlack, new Vector3(12f, 0f, 0f));
+                    b.Box("RiserFront", new Vector3(0f, 0.012f, 0.012f), new Vector3(0.018f, 0.011f, 0.012f), matAnodizedBlack, new Vector3(-12f, 0f, 0f));
                     BuildHollowCircularRing(b, "Tube", new Vector3(0f, cy, 0f), 0.0175f, 0.0030f, 0.062f, matAnodizedBlack);
                     b.TubeY("TopTurret", new Vector3(0f, cy + 0.023f, 0.004f), 0.011f, 0.007f, matGunmetal);
                     b.TubeX("WindTurret", new Vector3(0.022f, cy + 0.002f, 0.004f), 0.011f, 0.006f, matGunmetal);
                     b.TubeX("RotarySwitch", new Vector3(0.021f, cy + 0.011f, -0.008f), 0.013f, 0.008f, matAnodizedBlack);
-                    b.GlassQuad("LensGlass", new Vector3(0f, cy, 0.018f), 0.032f, 0.032f, matGlassBlue);
+                    b.GlassDisc("LensGlass", new Vector3(0f, cy, 0.018f), 0.0344f, matGlassBlue);
                     b.ReticleQuad("RedDot", new Vector3(0f, cy, 0.006f), 0.028f, texRedDot, spec.ReticleColor);
                     break;
 
                 case OpticType.EOTech_Holo:
-                    // Sculpted EOTech EXPS3-0: QD base, transverse CR123 battery cap, FDE protective hood, completely open wide window!
+                    // Sculpted EOTech EXPS3-0: QD base, lower receiver deck, transverse CR123 battery cap, FDE protective hood, completely open wide window!
                     b.Box("Base", new Vector3(0f, 0.005f, 0.004f), new Vector3(0.032f, 0.010f, 0.086f), matAnodizedBlack);
                     b.QdClampDetails(new Vector3(0f, 0.005f, 0.004f), 0.032f, 0.072f);
+                    b.Box("HoodDeck", new Vector3(0f, 0.0155f, -0.004f), new Vector3(0.044f, 0.0125f, 0.052f), matAnodizedBlack);
                     b.Box("BatteryFront", new Vector3(0f, 0.014f, 0.032f), new Vector3(0.032f, 0.013f, 0.036f), matFdeTan);
                     b.TubeX("CR123Cap", new Vector3(0.018f, 0.014f, 0.036f), 0.016f, 0.010f, matAnodizedBlack); // transverse CR123 cap!
                     b.Box("SideLeft", new Vector3(-0.0205f, cy, -0.004f), new Vector3(0.0034f, 0.036f, 0.052f), matFdeTan);
@@ -468,6 +501,7 @@ namespace DummyWarMod.Weapons
                     b.Box("RailMount", new Vector3(0f, 0.005f, -0.005f), new Vector3(0.026f, 0.010f, 0.068f), matAnodizedBlack);
                     b.QdClampDetails(new Vector3(0f, 0.005f, -0.005f), 0.026f, 0.056f);
                     b.Box("EmitterPod", new Vector3(-0.013f, 0.014f, -0.014f), new Vector3(0.014f, 0.013f, 0.042f), matGunmetal);
+                    b.Box("FrontNeck", new Vector3(-0.011f, 0.0135f, 0.012f), new Vector3(0.016f, 0.009f, 0.014f), matAnodizedBlack);
                     b.TubeZ("BatteryCap", new Vector3(0.008f, 0.012f, -0.016f), 0.012f, 0.032f, matGunmetal);
                     b.Box("LeftPillar", new Vector3(-0.0195f, cy - 0.002f, 0.012f), new Vector3(0.0034f, 0.028f, 0.012f), matAnodizedBlack);
                     b.Box("BottomBar", new Vector3(0f, cy - 0.0165f, 0.012f), new Vector3(0.039f, 0.0034f, 0.014f), matAnodizedBlack);
@@ -479,6 +513,7 @@ namespace DummyWarMod.Weapons
                     // Trijicon RMR Type 2 with signature "owl-ear" shock-diverting upper corners & crisp open window!
                     b.Box("Base", new Vector3(0f, 0.004f, 0f), new Vector3(0.026f, 0.008f, 0.045f), matAnodizedBlack);
                     b.QdClampDetails(new Vector3(0f, 0.004f, 0f), 0.026f, 0.036f);
+                    b.Box("Deck", new Vector3(0f, 0.0115f, 0.002f), new Vector3(0.029f, 0.009f, 0.030f), matAnodizedBlack);
                     b.Box("SideL", new Vector3(-0.014f, cy, 0.004f), new Vector3(0.0030f, 0.023f, 0.017f), matAnodizedBlack);
                     b.Box("SideR", new Vector3(0.014f, cy, 0.004f), new Vector3(0.0030f, 0.023f, 0.017f), matAnodizedBlack);
                     b.Box("ArchTop", new Vector3(0f, cy + 0.0115f, 0.004f), new Vector3(0.029f, 0.0028f, 0.017f), matAnodizedBlack);
@@ -487,8 +522,8 @@ namespace DummyWarMod.Weapons
                     break;
 
                 case OpticType.ACOG_4x:
-                    // Trijicon ACOG TA31: QD mount, solid front housing ending strictly IN FRONT of LensRear (-0.075), 12-seg hollow eyepiece, glowing fiber tube & backup iron bosses!
-                    b.Box("Mount", new Vector3(0f, 0.009f, -0.005f), new Vector3(0.026f, 0.018f, 0.074f), matGunmetal);
+                    // Trijicon ACOG TA31: QD mount, solid front housing ending strictly IN FRONT of LensRear (-0.068), smooth 24-seg hollow eyepiece, glowing fiber tube & backup iron bosses!
+                    b.Box("Mount", new Vector3(0f, 0.013f, -0.005f), new Vector3(0.026f, 0.026f, 0.074f), matGunmetal);
                     b.QdClampDetails(new Vector3(0f, 0.007f, -0.005f), 0.028f, 0.060f);
                     b.TubeZ("MainBody", new Vector3(0f, cy, 0.008f), 0.036f, 0.105f, matAnodizedBlack);
                     b.TubeZ("ObjectiveBell", new Vector3(0f, cy, 0.058f), 0.044f, 0.038f, matAnodizedBlack);
@@ -549,6 +584,7 @@ namespace DummyWarMod.Weapons
                 case OpticType.FLIR_Thermal_2_8x:
                     b.Box("RailClamp", new Vector3(0f, 0.007f, 0f), new Vector3(0.030f, 0.014f, 0.115f), matGunmetal);
                     b.QdClampDetails(new Vector3(0f, 0.006f, 0f), 0.030f, 0.090f);
+                    b.Box("MountRiser", new Vector3(0f, 0.0195f, 0f), new Vector3(0.034f, 0.013f, 0.098f), matGunmetal);
                     b.Box("MainHousing", new Vector3(0f, cy, 0.002f), new Vector3(0.048f, 0.048f, 0.140f), matAnodizedBlack);
                     b.Box("SideBattery", new Vector3(0.028f, cy - 0.004f, -0.008f), new Vector3(0.014f, 0.034f, 0.075f), matGunmetal);
                     b.Box("ControlPad", new Vector3(0f, cy + 0.026f, -0.016f), new Vector3(0.032f, 0.006f, 0.050f), matGunmetal);
@@ -560,17 +596,18 @@ namespace DummyWarMod.Weapons
                     b.TubeZ("GermaniumHousing", new Vector3(0f, cy, 0.082f), 0.050f, 0.044f, matGunmetal);
                     b.TubeZ("FocusRing", new Vector3(0f, cy, 0.076f), 0.053f, 0.014f, matAnodizedBlack);
                     b.TubeZ("GermaniumLens", new Vector3(0f, cy, 0.103f), 0.042f, 0.005f, matGlassThermal);
-                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.094f), spec.LensRadius * 1.04f, 0.0038f, 0.044f, matAnodizedBlack);
+                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.091f), spec.LensRadius * 1.04f, 0.0038f, 0.050f, matAnodizedBlack);
                     break;
 
                 case OpticType.NVG_1PN93_1_6x:
                     b.Box("Mount", new Vector3(0f, 0.008f, -0.005f), new Vector3(0.026f, 0.015f, 0.090f), matOlive);
                     b.QdClampDetails(new Vector3(0f, 0.007f, -0.005f), 0.028f, 0.070f);
+                    b.Box("MountRiser", new Vector3(0f, 0.021f, -0.004f), new Vector3(0.024f, 0.014f, 0.078f), matOlive);
                     b.TubeZ("IntensifierBody", new Vector3(0f, cy, 0.004f), 0.041f, 0.132f, matOlive);
                     b.Box("BatteryTube", new Vector3(-0.024f, cy - 0.006f, -0.006f), new Vector3(0.014f, 0.018f, 0.080f), matAnodizedBlack);
                     b.TubeZ("FrontObjective", new Vector3(0f, cy, 0.082f), 0.046f, 0.034f, matAnodizedBlack);
                     b.TubeZ("NvgLens", new Vector3(0f, cy, 0.099f), 0.040f, 0.005f, matGlassNvg);
-                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.088f), spec.LensRadius * 1.04f, 0.0034f, 0.042f, matAnodizedBlack);
+                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.085f), spec.LensRadius * 1.04f, 0.0034f, 0.048f, matAnodizedBlack);
                     b.Box("NvgLed", new Vector3(0.014f, cy + 0.020f, -0.040f), new Vector3(0.0035f, 0.0035f, 0.0035f), matGlowGreen, sharp: true);
                     break;
             }
@@ -578,19 +615,168 @@ namespace DummyWarMod.Weapons
             return root;
         }
 
-        private static void BuildHollowCircularRing(PartBuilder b, string prefix, Vector3 center, float innerRadius, float wall, float len, Material mat)
+        private static Mesh CreateDiscMesh(int segs)
         {
-            // Smooth 12-segment precision circular hollow ring so ScopeSight PiP / Reflex interior window is 100% UNOBSTRUCTED!
-            const int Segs = 12;
-            float midR = innerRadius + wall * 0.5f;
-            float segW = 2f * midR * 0.26794919f + wall * 0.42f;
+            Mesh m = new Mesh { name = "AttDisc_" + segs, hideFlags = HideFlags.HideAndDontSave };
+            Vector3[] verts = new Vector3[segs + 1];
+            Vector3[] norms = new Vector3[segs + 1];
+            Vector2[] uvs = new Vector2[segs + 1];
+            int[] tris = new int[segs * 3];
+
+            verts[0] = Vector3.zero;
+            norms[0] = Vector3.back;
+            uvs[0] = new Vector2(0.5f, 0.5f);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float a = TwoPi * i / segs;
+                float c = Mathf.Cos(a);
+                float s = Mathf.Sin(a);
+                verts[i + 1] = new Vector3(c * 0.5f, s * 0.5f, 0f);
+                norms[i + 1] = Vector3.back;
+                uvs[i + 1] = new Vector2(0.5f + c * 0.5f, 0.5f + s * 0.5f);
+
+                int next = (i + 1) % segs;
+                int t = i * 3;
+                tris[t] = 0;
+                tris[t + 1] = next + 1;
+                tris[t + 2] = i + 1;
+            }
+
+            m.vertices = verts;
+            m.normals = norms;
+            m.uv = uvs;
+            m.triangles = tris;
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private static Mesh GetOrCreateHollowCylinderMesh(float innerFrac)
+        {
+            float clampedFrac = Mathf.Clamp(innerFrac, 0.30f, 0.96f);
+            int key = Mathf.RoundToInt(clampedFrac * 200f);
+            if (hollowRingMeshCache.TryGetValue(key, out Mesh cached) && cached != null)
+            {
+                return cached;
+            }
+
+            const int Segs = 24;
+            // Compensate inscribed polygon apothem cos(pi/24) ~= 0.991445 so the flat chord NEVER intrudes inside innerRadius!
+            float rIn = Mathf.Min(0.975f, clampedFrac / 0.991445f);
+            float rOut = 1.0f;
+
+            // 4 separate vertex rings (outer wall, inner bore, rear cap, front cap) for crisp machined edges & smooth cylindrical walls
+            int ringVerts = Segs + 1;
+            int totalVerts = ringVerts * 8;
+            Vector3[] verts = new Vector3[totalVerts];
+            Vector3[] norms = new Vector3[totalVerts];
+            Vector2[] uvs = new Vector2[totalVerts];
+            int[] tris = new int[Segs * 24];
+
+            int oRear = 0;
+            int oFront = ringVerts;
+            int iRear = ringVerts * 2;
+            int iFront = ringVerts * 3;
+            int rcIn = ringVerts * 4;
+            int rcOut = ringVerts * 5;
+            int fcIn = ringVerts * 6;
+            int fcOut = ringVerts * 7;
+
+            for (int i = 0; i <= Segs; i++)
+            {
+                float u = (float)i / Segs;
+                float a = TwoPi * u;
+                float c = Mathf.Cos(a);
+                float s = Mathf.Sin(a);
+                Vector3 outN = new Vector3(c, s, 0f);
+                Vector3 inN = new Vector3(-c, -s, 0f);
+
+                verts[oRear + i] = new Vector3(c * rOut, s * rOut, -0.5f);
+                norms[oRear + i] = outN;
+                uvs[oRear + i] = new Vector2(u * 2f, 0f);
+
+                verts[oFront + i] = new Vector3(c * rOut, s * rOut, 0.5f);
+                norms[oFront + i] = outN;
+                uvs[oFront + i] = new Vector2(u * 2f, 1f);
+
+                verts[iRear + i] = new Vector3(c * rIn, s * rIn, -0.5f);
+                norms[iRear + i] = inN;
+                uvs[iRear + i] = new Vector2(u * 2f, 0f);
+
+                verts[iFront + i] = new Vector3(c * rIn, s * rIn, 0.5f);
+                norms[iFront + i] = inN;
+                uvs[iFront + i] = new Vector2(u * 2f, 1f);
+
+                verts[rcIn + i] = new Vector3(c * rIn, s * rIn, -0.5f);
+                norms[rcIn + i] = Vector3.back;
+                uvs[rcIn + i] = new Vector2(0.5f + c * rIn * 0.5f, 0.5f + s * rIn * 0.5f);
+
+                verts[rcOut + i] = new Vector3(c * rOut, s * rOut, -0.5f);
+                norms[rcOut + i] = Vector3.back;
+                uvs[rcOut + i] = new Vector2(0.5f + c * 0.5f, 0.5f + s * 0.5f);
+
+                verts[fcIn + i] = new Vector3(c * rIn, s * rIn, 0.5f);
+                norms[fcIn + i] = Vector3.forward;
+                uvs[fcIn + i] = new Vector2(0.5f + c * rIn * 0.5f, 0.5f + s * rIn * 0.5f);
+
+                verts[fcOut + i] = new Vector3(c * rOut, s * rOut, 0.5f);
+                norms[fcOut + i] = Vector3.forward;
+                uvs[fcOut + i] = new Vector2(0.5f + c * 0.5f, 0.5f + s * 0.5f);
+            }
+
+            int ti = 0;
             for (int i = 0; i < Segs; i++)
             {
-                float deg = i * (360f / Segs);
-                float rad = deg * 0.017453292f;
-                Vector3 offset = new Vector3(Mathf.Cos(rad) * midR, Mathf.Sin(rad) * midR, 0f);
-                b.Box(prefix + "_W" + i, center + offset, new Vector3(wall, segW, len), mat, new Vector3(0f, 0f, deg), sharp: true);
+                // Outer wall (normal +radial)
+                tris[ti++] = oRear + i;
+                tris[ti++] = oRear + i + 1;
+                tris[ti++] = oFront + i;
+                tris[ti++] = oRear + i + 1;
+                tris[ti++] = oFront + i + 1;
+                tris[ti++] = oFront + i;
+
+                // Inner bore wall (normal -radial)
+                tris[ti++] = iRear + i;
+                tris[ti++] = iFront + i;
+                tris[ti++] = iRear + i + 1;
+                tris[ti++] = iRear + i + 1;
+                tris[ti++] = iFront + i;
+                tris[ti++] = iFront + i + 1;
+
+                // Rear annular rim (normal -Z, facing eye)
+                tris[ti++] = rcIn + i;
+                tris[ti++] = rcIn + i + 1;
+                tris[ti++] = rcOut + i;
+                tris[ti++] = rcIn + i + 1;
+                tris[ti++] = rcOut + i + 1;
+                tris[ti++] = rcOut + i;
+
+                // Front annular rim (normal +Z)
+                tris[ti++] = fcIn + i;
+                tris[ti++] = fcOut + i;
+                tris[ti++] = fcIn + i + 1;
+                tris[ti++] = fcIn + i + 1;
+                tris[ti++] = fcOut + i;
+                tris[ti++] = fcOut + i + 1;
             }
+
+            Mesh m = new Mesh { name = "AttHollowCyl_" + key, hideFlags = HideFlags.HideAndDontSave };
+            m.vertices = verts;
+            m.normals = norms;
+            m.uv = uvs;
+            m.triangles = tris;
+            m.RecalculateBounds();
+            hollowRingMeshCache[key] = m;
+            return m;
+        }
+
+        private static void BuildHollowCircularRing(PartBuilder b, string prefix, Vector3 center, float innerRadius, float wall, float len, Material mat)
+        {
+            // Single cached 24-segment smooth hollow cylinder mesh (1 draw call vs 12 boxes, 100% unobstructed interior aperture!)
+            float outerRadius = innerRadius + wall;
+            float innerFrac = innerRadius / Mathf.Max(1e-5f, outerRadius);
+            Mesh ringMesh = GetOrCreateHollowCylinderMesh(innerFrac);
+            b.MeshPart(prefix, center, new Vector3(outerRadius, outerRadius, len), ringMesh, mat);
         }
 
         private static Texture2D GetReflexTex(OpticType t)
