@@ -104,6 +104,10 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<CombatBrain, CombatBrain> BrainCasualtyRef;
         public static AccessTools.FieldRef<CombatBrain, CombatBrain> BrainDraggingRef;
         public static AccessTools.FieldRef<CombatBrain, CombatBrain> BrainRescuerRef;
+        public static AccessTools.FieldRef<CombatBrain, float> BrainNextCasualtyLookRef;
+        public static AccessTools.FieldRef<CombatBrain, float> BrainRescueBlockUntilRef;
+        public static AccessTools.FieldRef<CombatBrain, float> BrainRescuedAtRef;
+        public static AccessTools.FieldRef<CombatBrain, float> BrainRescueTriedAtRef;
         public static AccessTools.FieldRef<CombatBrain, Vector3> BrainHeardAtRef;
         public static AccessTools.FieldRef<CombatBrain, float> BrainHeardTimeRef;
         public static AccessTools.FieldRef<CombatBrain, CombatBrain> BrainEnemyRef;
@@ -287,6 +291,10 @@ namespace DummyWarMod.Tactics
             BrainCasualtyRef = SafeFieldRef<CombatBrain, CombatBrain>("casualty");
             BrainDraggingRef = SafeFieldRef<CombatBrain, CombatBrain>("dragging");
             BrainRescuerRef = SafeFieldRef<CombatBrain, CombatBrain>("rescuer");
+            BrainNextCasualtyLookRef = SafeFieldRef<CombatBrain, float>("nextCasualtyLook");
+            BrainRescueBlockUntilRef = SafeFieldRef<CombatBrain, float>("rescueBlockUntil");
+            BrainRescuedAtRef = SafeFieldRef<CombatBrain, float>("rescuedAt");
+            BrainRescueTriedAtRef = SafeFieldRef<CombatBrain, float>("rescueTriedAt");
             BrainHeardAtRef = SafeFieldRef<CombatBrain, Vector3>("heardAt");
             BrainHeardTimeRef = SafeFieldRef<CombatBrain, float>("heardTime");
             BrainEnemyRef = SafeFieldRef<CombatBrain, CombatBrain>("enemy");

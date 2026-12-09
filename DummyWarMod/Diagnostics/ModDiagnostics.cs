@@ -395,6 +395,8 @@ namespace DummyWarMod.Diagnostics
             Field(tCb, "casualty", typeof(CombatBrain), critical: true);
             Field(tCb, "dragging", typeof(CombatBrain), critical: true);
             Field(tCb, "rescuer", typeof(CombatBrain), critical: true);
+            Field(tCb, "nextCasualtyLook", typeof(float), critical: false);
+            Field(tCb, "rescueBlockUntil", typeof(float), critical: false);
             Field(tCb, "rescuedAt", typeof(float), critical: false);
             Field(tCb, "rescueTriedAt", typeof(float), critical: false);
             Field(tCb, "heardAt", typeof(Vector3), critical: true);
@@ -680,6 +682,10 @@ namespace DummyWarMod.Diagnostics
             Check("TacticalReflectionCache.BrainCasualtyRef", TacticalReflectionCache.BrainCasualtyRef, critical: true);
             Check("TacticalReflectionCache.BrainDraggingRef", TacticalReflectionCache.BrainDraggingRef, critical: true);
             Check("TacticalReflectionCache.BrainRescuerRef", TacticalReflectionCache.BrainRescuerRef, critical: true);
+            Check("TacticalReflectionCache.BrainNextCasualtyLookRef", TacticalReflectionCache.BrainNextCasualtyLookRef, critical: false);
+            Check("TacticalReflectionCache.BrainRescueBlockUntilRef", TacticalReflectionCache.BrainRescueBlockUntilRef, critical: false);
+            Check("TacticalReflectionCache.BrainRescuedAtRef", TacticalReflectionCache.BrainRescuedAtRef, critical: false);
+            Check("TacticalReflectionCache.BrainRescueTriedAtRef", TacticalReflectionCache.BrainRescueTriedAtRef, critical: false);
             Check("TacticalReflectionCache.BrainHeardAtRef", TacticalReflectionCache.BrainHeardAtRef, critical: true);
             Check("TacticalReflectionCache.BrainHeardTimeRef", TacticalReflectionCache.BrainHeardTimeRef, critical: true);
             Check("TacticalReflectionCache.BrainEnemyRef", TacticalReflectionCache.BrainEnemyRef, critical: true);
