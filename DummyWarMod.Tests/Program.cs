@@ -102,6 +102,9 @@ namespace DummyWarMod.Tests
             Run("IDEA-006B: WeaponReliabilityModel heat dispersion bloom, dirt fouling, rare jams & AI auto-clear", TestWeaponReliabilityHeatAndJamming);
             Run("Reg[REG-004]: Runtime invariants shield (spawn, canSee, HearShot, SelfAid, BreakBone, Y-key, stripped API)", TestRegressionRuntimeSourceInvariantsAndApiGuard);
             Run("Reg[REG-008]: English zero-conflict hotkeys (no vanilla/Cyrillic overlap) & slung-rifle recovery", TestRegressionHotkeysAndSlungRifleRecovery);
+            Run("Reg[REG-009]: VoiceDirector physiology cutoff, channels/LRU, Ballistics tokens/normal, Grenade & MapOpt", TestRegressionAud002Wpn001002AndMapOptWords);
+            Run("Reg[REG-010]: TAC-001..005 & IDEA-001A SquadIntel, Personality, Coordinator, Morale & Suppression", TestRegressionTac001To005AndPlayerSquadOrders);
+            Run("Reg[REG-011]: CIV-001/005, AG-003..006 PoseArbiter/Dismember/Neck & WeaponReliability 0.90/22s", TestRegressionCiv001005Ag003006AndReliability);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2857,6 +2860,325 @@ namespace DummyWarMod.Tests
                 "DropWeaponToWorld must detach sling joint cleanly before dropping a slung rifle");
             Assert(tcmSrc.Contains("RecoverStuckSlungOrStowedWeapon(b, st, dt)") && tcmSrc.Contains("FindOwnRecoverableWeapon("),
                 "TacticalCombatManager must run RecoverStuckSlungOrStowedWeapon every tactical step");
+        }
+
+        private static void TestRegressionAud002Wpn001002AndMapOptWords()
+        {
+            // 1. AUD-002 (VoiceDirectorModel): physiology cutoff, combined trauma attenuation, PowCmd switch, channels/LRU, NaN safety
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.BoneShatterScream, false, false, true, false, false, false),
+                "Throat injury must interrupt active BoneShatterScream");
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.WoundAgonyGroan, false, false, false, true, false, false),
+                "Mouth/Jaw injury must interrupt active WoundAgonyGroan");
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.BoneShatterScream, false, false, false, false, true, false),
+                "Lung injury must interrupt loud BoneShatterScream");
+            Assert(!VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.ThroatChoke, false, false, true, false, false, false),
+                "ThroatChoke itself must NOT be interrupted by throat injury while alive");
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.ThroatChoke, true, false, true, false, false, false),
+                "Death must interrupt even ThroatChoke");
+
+            var vd = new VoiceDirectorModel();
+            var throatOnly = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 1, Category = VoiceCategory.PainHit, DistanceToListener = 5f, NowSec = 10f,
+                ThroatDamaged = true, VariantCount = 4, Seed = 1
+            });
+            var throatPlusLung = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 2, Category = VoiceCategory.PainHit, DistanceToListener = 5f, NowSec = 12f,
+                ThroatDamaged = true, LungDamaged = true, VariantCount = 4, Seed = 2
+            });
+            Assert(throatOnly.Approved && throatPlusLung.Approved && throatPlusLung.VolumeMultiplier < throatOnly.VolumeMultiplier,
+                $"Combined throat+lung trauma must attenuate further ({throatPlusLung.VolumeMultiplier:0.00} < {throatOnly.VolumeMultiplier:0.00})");
+
+            // Immediate PowCmd switching + AssignedChannelIndex / UpdateChannelEndTime / ReleaseChannel
+            var cmd1 = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PowCmdFollow, DistanceToListener = 1f, NowSec = 20f, VariantCount = 2, Seed = 10 });
+            var cmd2 = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PowCmdKneel, DistanceToListener = 1f, NowSec = 20.5f, VariantCount = 2, Seed = 11 });
+            Assert(cmd1.Approved && cmd2.Approved && cmd2.AssignedChannelIndex == cmd1.AssignedChannelIndex && cmd2.AssignedChannelIndex >= 0,
+                "Player switching between distinct PowCmd* must reuse slot immediately");
+            vd.UpdateChannelEndTime(cmd2.AssignedChannelIndex, 99, 25.0f);
+            var blockedSame = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PainHit, DistanceToListener = 1f, NowSec = 23.0f, VariantCount = 3, Seed = 12 });
+            Assert(!blockedSame.Approved, "Extended UpdateChannelEndTime must hold channel busy until 25s");
+            vd.ReleaseChannel(cmd2.AssignedChannelIndex, 99);
+            var afterRelease = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PainHit, DistanceToListener = 1f, NowSec = 23.1f, VariantCount = 3, Seed = 13 });
+            Assert(afterRelease.Approved, "ReleaseChannel must free slot immediately");
+
+            // 3-variant LRU never repeats back-to-back across speakers
+            int prev3 = -1;
+            for (int i = 0; i < 6; i++)
+            {
+                var p = vd.TryRequest(new VoiceRequest { SpeakerId = 500 + i, Category = VoiceCategory.PainHit, DistanceToListener = 6f, NowSec = 40f + i * 2f, VariantCount = 3, Seed = 77 + i });
+                Assert(p.Approved && p.VariantIndex != prev3, $"3-variant LRU repeated clip {p.VariantIndex} at step {i}");
+                prev3 = p.VariantIndex;
+            }
+            Assert(!vd.TryRequest(new VoiceRequest { SpeakerId = 600, Category = VoiceCategory.PainHit, DistanceToListener = float.NaN, NowSec = 60f, VariantCount = 3 }).Approved
+                && !vd.TryRequest(new VoiceRequest { SpeakerId = 601, Category = VoiceCategory.PainHit, DistanceToListener = 5f, NowSec = float.NaN, VariantCount = 3 }).Approved,
+                "NaN distance/time must be rejected cleanly");
+
+            // 2. WPN-001 (BallisticsModel): token-safe material classifier + inverted normal ricochet + NaN safety
+            Assert(BallisticsModel.ClassifyMaterial("Panel_Concrete_01", "Wall") == ObstacleMaterial.Concrete, "Panel must NOT misclassify as Glass");
+            Assert(BallisticsModel.ClassifyMaterial("Street_Asphalt", "Road") == ObstacleMaterial.Concrete, "Street must NOT misclassify as Wood");
+            Assert(BallisticsModel.ClassifyMaterial("Environment_Ground", "Env") == ObstacleMaterial.EarthSandbag, "Environment/Ground must NOT misclassify as SteelArmor");
+            Assert(BallisticsModel.ClassifyMaterial("WindowSill_01", "Frame") == ObstacleMaterial.Concrete, "WindowSill must NOT misclassify as Glass");
+            Assert(BallisticsModel.ClassifyMaterial("MetalDoor_Mat", "MetalDoor") == ObstacleMaterial.SheetMetal, "MetalDoor must classify as SheetMetal, not Wood");
+
+            // Inverted backface normal (same hemisphere as dir): must flip normal and ricochet AWAY from surface, not into wall!
+            SimVec3 gDir = new SimVec3(0.9945f, -0.1045f, 0f).Normalized();
+            var invRic = BallisticsModel.EvaluateObstacleImpact(gDir, -SimVec3.Up, 820f, 0.004f, 0.5f, ObstacleMaterial.Concrete, false, 0.05f, SimVec3.Zero);
+            Assert(invRic.Ricocheted && invRic.ExitDirection.Y > 0f, $"Inverted normal must still ricochet upward (y={invRic.ExitDirection.Y:0.00})");
+            var nanImp = BallisticsModel.EvaluateObstacleImpact(gDir, SimVec3.Up, float.NaN, 0.004f, 0.5f, ObstacleMaterial.Concrete, false, float.NaN, SimVec3.Zero);
+            Assert(!nanImp.Penetrated && !nanImp.Ricocheted && nanImp.ExitSpeed == 0f, "NaN impact speed must safely abort");
+
+            // 3. WPN-002 (GrenadeDisciplineModel): empty cover blocked ("no_enemies_at_target") + NaN failsafe
+            var emptyCover = new GrenadeThrowInput
+            {
+                MatchElapsedSec = 40f, SoldierInitialHoldSec = 20f, TimeSinceOwnThrowSec = 30f,
+                TimeSinceTeamThrowSec = 15f, TimeSinceSectorThrowSec = 25f, TargetDist = 18f,
+                EnemyCountAtTarget = 0, TargetInCoverOrBuilding = true,
+                NearestFriendlyToTargetDist = 25f, NearestCivilianToTargetDist = 30f, Rng01 = 0.05f
+            };
+            var rEmpty = GrenadeDisciplineModel.EvaluateThrow(in emptyCover);
+            Assert(!rEmpty.AllowThrow && rEmpty.Reason == "no_enemies_at_target", $"Empty cover must block grenade (got {rEmpty.Reason})");
+            var nanDist = emptyCover; nanDist.EnemyCountAtTarget = 3; nanDist.NearestFriendlyToTargetDist = float.NaN;
+            Assert(!GrenadeDisciplineModel.EvaluateThrow(in nanDist).AllowThrow, "NaN friendly distance must fail closed");
+
+            // 4. PERF-003 (MapOptModel): word-boundary particle classification ("flash"/"splash"/"crash"/"farm" NOT culled as "ash"/"far")
+            Assert(MapOptModel.ClassifyParticleSystem("MuzzleFlash", "Flash", false, false) == MapOptCategory.KeepTactical, "MuzzleFlash must NOT match 'ash'");
+            Assert(MapOptModel.ClassifyParticleSystem("WaterSplash", "CrashFarm", false, false) == MapOptCategory.KeepTactical, "Splash/Crash/Farm must NOT match 'ash'/'far'");
+            Assert(MapOptModel.ClassifyParticleSystem("Far Ash Cloud", "Atmosphere", false, false) == MapOptCategory.CullDistantSmoke, "Real 'Far Ash' must still cull");
+        }
+
+        private static void TestRegressionTac001To005AndPlayerSquadOrders()
+        {
+            // 1. TAC-001 (SquadIntelModel): 180-deg facing turn, Schmitt avoid + lease, finite target lock, CQB wall memory
+            var intel = new SquadIntelModel();
+            SimVec3 f0 = intel.FilterFacingDirection(new SimVec3(0f, 0f, 1f), 0.05f);
+            SimVec3 f1 = intel.FilterFacingDirection(new SimVec3(0f, 0f, -1f), 0.05f);
+            Assert(f0.Z > 0.99f && f1.Z < 0.99f, $"180-deg opposite facing must rotate smoothly instead of deadlocking (f1=({f1.X:0.00},{f1.Z:0.00}))");
+
+            int side0 = intel.StabilizeAvoidTangentSign(0.25f, nowSec: 1.0f, fallbackInstanceId: 3);
+            int sideMildFlip = intel.StabilizeAvoidTangentSign(-0.25f, nowSec: 1.8f, fallbackInstanceId: 3);
+            int sideRenewed = intel.StabilizeAvoidTangentSign(0.10f, nowSec: 2.3f, fallbackInstanceId: 3);
+            int sideStrongFlip = intel.StabilizeAvoidTangentSign(-0.45f, nowSec: 2.5f, fallbackInstanceId: 3);
+            Assert(side0 == 1 && sideMildFlip == 1 && sideRenewed == 1 && sideStrongFlip == -1,
+                $"Avoid tangent must hold +1 on mild -0.25/lease, flip to -1 on -0.45 (got {side0},{sideMildFlip},{sideRenewed},{sideStrongFlip})");
+
+            Assert(intel.ShouldAcceptNewTarget(101, 24f, 999f, false, 10.0f), "Initial lock");
+            Assert(intel.ShouldAcceptNewTarget(101, 24f, 24f, true, 11.1f), "Re-evaluating locked target valid");
+            Assert(intel.ShouldAcceptNewTarget(102, 23f, 24f, true, 11.35f),
+                "Re-evaluating same target must NOT extend targetLockedUntil forever past 1.25s");
+
+            intel.ReceiveSquadCallout(1, SimVec3.Zero, new SimVec3(5f, 0f, 0f), 2, 0.2f, 0.8f, 20.0f, 77);
+            intel.ReceiveSquadCallout(2, SimVec3.Zero, new SimVec3(55f, 0f, 0f), 1, 0.2f, 0.8f, 21.0f, 88);
+            Assert(intel.CurrentReport.ReporterId == 1, "Closer active report (<3.5s) must not be overwritten by distant callout");
+            for (int i = 0; i < 6; i++)
+                intel.StepMemory(0.5f, 21.5f + i * 0.5f, SimVec3.Zero, false, false, false, hasClearLineOfSightToReportedSpot: false);
+            Assert(intel.CurrentReport.Active, "CQB report 5m behind wall (>3.5m) without LOS must NOT be forgotten");
+
+            // 2. TAC-002 (BotPersonalityModel): Unarmed/OutOfAmmo & NearbyEnemies==0 & Breaking & CivilianHarm
+            var aggro = new BotTraits { Archetype = BotArchetype.Aggressive, Aggression = 0.9f, Caution = 0.25f, Courage = 0.75f, SelfPreservation = 0.4f, Initiative = 0.9f };
+            var mem = new WitnessMemory();
+            var unarmedSit = BotPersonalityModel.EvaluateSituation(in aggro, mem, new SituationInput
+            {
+                Morale = 80f, NearbyAllies = 2, NearbyEnemies = 1, NearestEnemyDist = 12f, HasCover = true, Unarmed = true, InCloseQuarters = true
+            });
+            Assert(unarmedSit.Intent == TacticalIntent.TacticalWithdraw, $"Unarmed aggressive bot must withdraw, not push (got {unarmedSit.Intent})");
+
+            var noEnemiesFan = BotPersonalityModel.EvaluateSituation(new BotTraits { Archetype = BotArchetype.Fanatic, Courage = 0.95f }, mem,
+                new SituationInput { Morale = 10f, NearbyEnemies = 0, OutOfAmmo = true, InCloseQuarters = true });
+            Assert(noEnemiesFan.Intent != TacticalIntent.FightToTheDeath, "Fanatic with 0 nearby enemies must not enter FightToTheDeath");
+
+            var breaking = BotPersonalityModel.EvaluateSituation(new BotTraits { Archetype = BotArchetype.Disciplined, Courage = 0.6f, Aggression = 0.5f }, mem,
+                new SituationInput { Morale = 28f, NearbyAllies = 2, NearbyEnemies = 2, NearestEnemyDist = 20f, HasCover = true });
+            Assert(breaking.Intent == TacticalIntent.TacticalWithdraw, $"Breaking morale (<34) must trigger TacticalWithdraw (got {breaking.Intent})");
+
+            mem.RecordEnemyMercy();
+            mem.RecordCivilianHarm();
+            Assert(mem.ComputeSurrenderDistrust() > 0.15f && mem.ComputeMercyTrustBonus() < 0.10f,
+                "WitnessedCivilianHarmCount must raise distrust and reduce mercy trust");
+
+            // 3. TAC-003 + IDEA-001A (TacticalCoordinatorModel): signed flanks, 3D Y flank, small capture slot, PlayerSquadOrder
+            var covers = new List<CoverCandidate>
+            {
+                new CoverCandidate { Index = 0, Position = new SimVec3(-10f, 0f, 15f), Facing = SimVec3.Forward, ArcDeg = 75f },
+                new CoverCandidate { Index = 1, Position = new SimVec3(10f, 0f, 15f), Facing = SimVec3.Forward, ArcDeg = 75f }
+            };
+            int pickL = TacticalCoordinatorModel.ChooseBestCover(SimVec3.Zero, new SimVec3(0f, 0f, 40f), new SimVec3(0f, 0f, 40f), FireteamRole.FlankLeft, 30f, covers, null, 10f);
+            int pickR = TacticalCoordinatorModel.ChooseBestCover(SimVec3.Zero, new SimVec3(0f, 0f, 40f), new SimVec3(0f, 0f, 40f), FireteamRole.FlankRight, 30f, covers, null, 10f);
+            Assert(pickL == 0 && pickR == 1, $"FlankLeft ({pickL}) & FlankRight ({pickR}) must diverge to opposite covers");
+
+            SimVec3 cqbWp = TacticalCoordinatorModel.ComputeFlankWaypoint(new SimVec3(0f, 0f, 0f), new SimVec3(0f, 10f, 8f), FireteamRole.FlankRight, 12f);
+            Assert(cqbWp.Y > 4f && Math.Abs(cqbWp.X) > 2f, $"ComputeFlankWaypoint must support 8m CQB & interpolate Y (got ({cqbWp.X:0.0},{cqbWp.Y:0.0},{cqbWp.Z:0.0}))");
+
+            SimVec3 tinySlot = TacticalCoordinatorModel.ComputeCaptureInteriorSlot(SimVec3.Zero, radius: 1.0f, soldierSlotIndex: -1);
+            Assert(SimVec3.FlatDistance(tinySlot, SimVec3.Zero) < 0.95f, "Small capture slot must stay strictly inside 1.0m radius");
+            Assert(TacticalCoordinatorModel.ChooseCapturePriority(0, SimVec3.Zero, null) == -1, "Null capture list must return -1");
+
+            var freeOrder = TacticalCoordinatorModel.CreatePlayerSquadOrder(PlayerSquadOrderKind.FreeRoam, SimVec3.Zero, SimVec3.Zero, 10f);
+            var flankOrder = TacticalCoordinatorModel.CreatePlayerSquadOrder(PlayerSquadOrderKind.FlankPoint, SimVec3.Zero, new SimVec3(0f, 0f, 30f), 10f);
+            Assert(!freeOrder.IsActive(10f) && flankOrder.IsActive(15f) && !flankOrder.IsActive(33f),
+                "FreeRoam must be inactive; FlankPoint must be active for 22s TTL");
+
+            var squadCands = new List<SquadOrderCandidate>
+            {
+                new SquadOrderCandidate { UnitId = 1, Position = new SimVec3(2f, 0f, 0f), Alive = true, IsBusyMedic = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 2, Position = new SimVec3(3f, 0f, 0f), Alive = true, IsCaptive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 3, Position = new SimVec3(4f, 0f, 0f), Alive = true, Armed = false }, // unarmed blocked for FlankPoint
+                new SquadOrderCandidate { UnitId = 4, Position = new SimVec3(8f, 0f, 0f), Alive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 5, Position = new SimVec3(6f, 0f, 0f), Alive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 6, Position = new SimVec3(10f, 0f, 0f), Alive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 7, Position = new SimVec3(35f, 0f, 0f), Alive = true, Armed = true } // >24m out of range
+            };
+            var assigned = new List<SquadOrderAssignment>(6);
+            int nAssigned = TacticalCoordinatorModel.SelectAlliesForPlayerOrder(in flankOrder, 12f, squadCands, assigned);
+            Assert(nAssigned == 3 && assigned[0].UnitId == 5 && assigned[1].UnitId == 4 && assigned[2].UnitId == 6
+                && assigned[0].AssignedRole == FireteamRole.FlankLeft && assigned[1].AssignedRole == FireteamRole.FlankRight && assigned[2].AssignedRole == FireteamRole.AssaultCap,
+                $"PlayerSquadOrder must filter medic/captive/unarmed/far and sort 3 eligible allies into FlankL/FlankR/Assault (n={nAssigned})");
+
+            // 4. TAC-004 (MoraleModel) & TAC-005 (SuppressionModel)
+            var mor = new MoraleModel(14f, 0.5f);
+            mor.Step(0.1f, new MoraleContext()); // sets PanicCooldown = 5.5f
+            mor.OnObjectiveCaptured(); // 14 + 14 = 28 >= 26 -> clears PanicCooldown!
+            var morPost = mor.Step(0.1f, new MoraleContext { InCover = true, NearbyAliveAllies = 2 });
+            Assert(mor.PanicCooldown == 0f && morPost.State != MoraleState.Panicked,
+                $"Rally past 26 morale must clear PanicCooldown (cd={mor.PanicCooldown:0.00}, state={morPost.State})");
+
+            var isoNoPull = new MoraleModel(40f, 0.5f);
+            var isoHighSquad = new MoraleModel(40f, 0.5f);
+            isoNoPull.Step(2.0f, new MoraleContext { NearbyAliveAllies = 0, CommanderAliveNearby = false, SquadAverageMorale = 40f });
+            isoHighSquad.Step(2.0f, new MoraleContext { NearbyAliveAllies = 0, CommanderAliveNearby = false, SquadAverageMorale = 95f });
+            Assert(Math.Abs(isoHighSquad.Morale - isoNoPull.Morale) < 0.01f,
+                $"Isolated soldier must not get telepathic morale boost from distant squad (40=>{isoNoPull.Morale:0.00} vs 95=>{isoHighSquad.Morale:0.00})");
+
+            var sup = new SuppressionModel();
+            float edgeGain = sup.AddExplosion(25.99f, 1.0f, false);
+            Assert(edgeGain < 0.02f && sup.FlinchTimer == 0f, $"Blast edge at 25.99m must taper smoothly without flinch jump (gain={edgeGain:0.000})");
+            sup.AddCombatShock(5.0f);
+            Assert(sup.FlinchTimer <= 1.6f, $"AddCombatShock FlinchTimer must cap <=1.6s (got {sup.FlinchTimer:0.00})");
+            Assert(sup.AddNearMiss(1.0f, 0.004f, 5f, false, 0.8f) == 0f, "Slow non-bullet (5 m/s) must add 0 near-miss suppression");
+            sup.Reset();
+            sup.SyncExternalLevel(0.60f);
+            sup.Step(0.5f, false, false, 0.8f);
+            sup.SyncExternalLevel(0.50f); // decaying external value must NOT reset TimeSinceLastIncoming
+            Assert(sup.TimeSinceLastIncoming >= 0.49f, $"Decaying SyncExternalLevel must not reset TimeSinceLastIncoming ({sup.TimeSinceLastIncoming:0.00})");
+        }
+
+        private static void TestRegressionCiv001005Ag003006AndReliability()
+        {
+            // 1. CIV-001 (CivilianModel): 24s shock cooldown (bypassed only on close heavy blast <12m, >=1.4), ChildExposedNearby, wounded cover hold
+            var frozenProf = CivilianModel.GenerateProfile(10, CivilianKind.Elderly);
+            frozenProf.Personality = CivilianPersonality.FrozenInShock;
+            var civShock = new CivilianModel(frozenProf);
+            civShock.OnGunshotOrBlast(25f, 1.2f);
+            Assert(civShock.ShockTimer > 0f && civShock.ShockCooldown >= 23f, "Initial distant shot should trigger FrozenInShock + 24s cooldown");
+            for (int i = 0; i < 65; i++) civShock.Step(new CivilianStepInput { Dt = 0.1f, NearestGunshotDist = 25f, TimeSinceGunshot = 5f, NearestSoldierDist = 30f });
+            Assert(civShock.ShockTimer == 0f && civShock.ShockCooldown > 10f, "Shock timer must expire while 24s cooldown remains");
+            civShock.OnGunshotOrBlast(25f, 1.2f);
+            Assert(civShock.ShockTimer == 0f, "24s ShockCooldown must prevent infinite re-freezing on distant shots");
+            civShock.OnGunshotOrBlast(8f, 1.5f);
+            Assert(civShock.ShockTimer > 0f, "Close heavy blast (<12m, >=1.4) must bypass ShockCooldown");
+
+            var parentProf = CivilianModel.GenerateProfile(11, CivilianKind.Woman);
+            parentProf.Personality = CivilianPersonality.ProtectiveParent;
+            var parent = new CivilianModel(parentProf);
+            parent.OnGunshotOrBlast(15f, 1.0f);
+            var leaveCover = parent.Step(new CivilianStepInput { Dt = 0.2f, InCover = true, HasChildNearby = true, ChildExposedNearby = true, NearestSoldierDist = 20f });
+            Assert(leaveCover.State == CivilianAiState.ProtectChild && leaveCover.MoveSpeed > 0f,
+                "ProtectiveParent in cover must still go protect exposed child");
+
+            var wounded = new CivilianModel(CivilianModel.GenerateProfile(12, CivilianKind.Man));
+            var wCover = wounded.Step(new CivilianStepInput { Dt = 0.2f, InjurySeverity = 0.55f, InCover = true, NearestSoldierDist = 25f });
+            Assert(wCover.State == CivilianAiState.WoundedCrawl && wCover.MoveSpeed == 0f,
+                "Wounded civilian inside cover must stay hunkered (MoveSpeed == 0) instead of crawling back into fire");
+
+            // 2. CIV-005 (PrisonerModel): anti-suicide ambush, RecentlyLiberated, Perfidy waiting, unarmed breakout block, Coward/MedicHeart no-exec
+            bool suicide2Guards = PrisonerModel.ShouldTriggerFakeSurrenderAmbush(new PerfidyAmbushInput
+            {
+                FakeDurationSec = 4.0f, CaptorAlive = false, OtherArmedCaptorAlliesWithin12m = 2,
+                HasConcealedWeapon = true, DroppedWeaponWithin5m = true
+            });
+            Assert(!suicide2Guards, "Fake POW must NOT suicide-ambush when captor is dead but >=2 armed guards are within 12m");
+
+            var postLib = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 5f, Suppression = 0.9f, Unarmed = true, NearbyVisibleEnemies = 2, NearestEnemyDist = 8f,
+                RecentlyLiberated = true, DirectDemandShouted = false
+            });
+            Assert(!postLib.ShouldSurrender && postLib.Reason == "post_liberation_resolve",
+                $"RecentlyLiberated POW must resist immediate passive re-surrender ({postLib.Reason})");
+
+            var perfidyWait = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Deceiver, Perfidy = PerfidyState.FakingSurrender,
+                CaptorAlive = true, CaptorDist = 20f, UnguardedSeconds = 5f, HasLooseWeaponWithin10m = true
+            });
+            Assert(!perfidyWait.ShouldLiberate && perfidyWait.Reason == "perfidy_waiting_ambush",
+                "FakingSurrender POW with living captor <=22m must wait for ambush window");
+
+            var unarmedBlocked = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Aggressive, CaptorAlive = false, CloseEnemiesWithin16m = 2,
+                NearbyArmedAlliesWithin24m = 0, HasLooseWeaponWithin10m = false, HasConcealedWeapon = false, UnguardedSeconds = 5f
+            });
+            Assert(!unarmedBlocked.ShouldLiberate && unarmedBlocked.Reason == "unarmed_enemies_too_close",
+                "Empty-handed POW with 0 allies & close enemies must not break out into surrender loop");
+
+            var medicExec = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.MedicHeart, Aggression = 0.9f, Empathy = 0.1f },
+                WitnessWitnessedPowExecution = true, WitnessArmedWithAmmo = true, WitnessHasLineOfSight = true,
+                DistanceMeters = 8f, SquadAliveCount = 5, TimeSinceTeamDeserterExecSec = 40f, Rng01 = 0.01f
+            });
+            Assert(medicExec.Kind != AllySurrenderReactionKind.ExecuteDeserter,
+                $"MedicHeart must NEVER execute a deserter even after WitnessWitnessedPowExecution (got {medicExec.Kind})");
+
+            // 3. AG-003..006 (PoseArbiter, Dismemberment, NeckWound): IsBeingDragged, Femoral >3.2s, tetraplegia, AG-005 curve, deadAgeSec
+            var arb = new PoseArbiterModel();
+            var dragged = arb.Evaluate(10f, new PoseArbiterInput
+            {
+                IsBeingDragged = true, IsSurrenderedOrCaptive = true, IsPerformingSelfAid = true,
+                ActiveHitReactionMove = true, InjurySeverity = 0.6f
+            });
+            Assert(dragged.WinningState != ExclusivePoseState.SurrenderCaptive
+                && dragged.WinningState != ExclusivePoseState.SelfAidBandaging
+                && dragged.WinningState != ExclusivePoseState.HitReactionRetreat,
+                $"Being dragged must suppress conflicting surrender/self-aid/retreat (got {dragged.WinningState})");
+
+            var femSelfAid = arb.Evaluate(20f, new PoseArbiterInput
+            {
+                ActiveWoundKind = WoundAnimKind.FemoralLegArtery, ActiveWoundAgeSec = 4.0f,
+                IsPerformingSelfAid = true, InjurySeverity = 0.6f, NearestEnemyDist = 40f
+            });
+            Assert(femSelfAid.WinningState == ExclusivePoseState.SelfAidBandaging && !femSelfAid.CancelActiveSelfAid,
+                $"Femoral artery after acute 3.2s window must yield to SelfAidBandaging (got {femSelfAid.WinningState})");
+
+            var tetra = arb.Evaluate(25f, new PoseArbiterInput
+            {
+                LegsParalyzed = true, ArmsParalyzed = true, EnemyAimingDirectlyAtMe = true, NearestEnemyDist = 5f
+            });
+            Assert(tetra.WinningState == ExclusivePoseState.SpinalParalysisSprawl,
+                $"Tetraplegic without working arms must stay in SpinalParalysisSprawl (got {tetra.WinningState})");
+
+            var corpseDis = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Shin, 0.5f, 1.0f, true, alreadyDead: true, rng01: 0.90f);
+            Assert(!corpseDis.ShouldSever && corpseDis.SeverChance < 0.45f,
+                $"AG-005 corpse dismemberment chance must be attenuated 0.45x (got {corpseDis.SeverChance:0.00})");
+
+            var neck = new NeckWoundModel();
+            neck.Inflict(1.0f);
+            for (int i = 0; i < 15; i++) neck.Step(1.0f, 0.25f, 0.9f, 0.9f, isDead: false); // AgeSec = 15s while alive
+            var justDied = neck.Step(0.5f, 0.25f, 0.9f, 0f, isDead: true); // deadAgeSec = 0.5s < 1.0s -> full pressure!
+            var diedLongAgo = neck.Step(8.0f, 0.25f, 0.9f, 0f, isDead: true); // deadAgeSec = 8.5s -> decayed!
+            Assert(justDied.Pressure01 > 0.85f && diedLongAgo.Pressure01 < 0.25f,
+                $"Post-mortem neck bleed decay must count from death (justDied={justDied.Pressure01:0.00}, later={diedLongAgo.Pressure01:0.00})");
+
+            // 4. d96126a (WeaponReliabilityModel): 0.90 threshold, 22s post-clear grace, NaN guards
+            Assert(WeaponReliabilityModel.ComputeJamChance(0.84f, 0.10f, WeaponJamMode.Rare, false, false, false, false) == 0f,
+                "1-mag clean heat (0.84 <= 0.90) must have strictly 0% jam chance");
+            Assert(WeaponReliabilityModel.ComputeJamChance(0.96f, 0.10f, WeaponJamMode.Rare, false, false, false, false) > 0f,
+                "Red-hot barrel (0.96 > 0.90) must allow rare jam");
+            var wState = new WeaponReliabilityState { IsJammed = true, Dirtiness01 = 0.25f };
+            WeaponReliabilityModel.ClearJam(ref wState, reduceDirt: true, nowSec: 50f, graceSec: WeaponReliabilityModel.PostClearGraceRareSec);
+            Assert(!wState.IsJammed && wState.JamGraceUntilSec >= 71.9f && wState.Dirtiness01 < WeaponReliabilityModel.CleanDirtThreshold,
+                "ClearJam must grant 22s grace window and shake dirt below CleanDirtThreshold");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
