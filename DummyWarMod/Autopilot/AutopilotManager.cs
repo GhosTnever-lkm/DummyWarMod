@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.SceneManagement;
 
 namespace DummyWarMod.Autopilot
 {
@@ -81,6 +83,8 @@ namespace DummyWarMod.Autopilot
         private Vector3 grenadeThrowTarget;
         private float nextHealCheck;
         private float nextMedicCallAt;
+        private CarriedRifle jamClearingFor;
+        private float jamClearReadyAt;
         private float nextScanYaw;
         private float scanYawOffset;
         private float smoothLean;
@@ -94,14 +98,31 @@ namespace DummyWarMod.Autopilot
 
         private static AccessTools.FieldRef<BattleDirector, T> BindFieldRef<T>(string fieldName)
         {
-            FieldInfo fi = AccessTools.Field(typeof(BattleDirector), fieldName);
-            return fi != null ? AccessTools.FieldRefAccess<BattleDirector, T>(fi) : null;
+            try
+            {
+                FieldInfo fi = AccessTools.Field(typeof(BattleDirector), fieldName);
+                if (fi == null || fi.FieldType != typeof(T)) return null;
+                return AccessTools.FieldRefAccess<BattleDirector, T>(fi);
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("Autopilot.BindFieldRef." + fieldName, ex);
+                return null;
+            }
         }
 
         private static TDel BindDelegate<TDel>(string methodName, Type[] argTypes) where TDel : Delegate
         {
-            MethodInfo mi = AccessTools.Method(typeof(BattleDirector), methodName, argTypes);
-            return mi != null ? (TDel)Delegate.CreateDelegate(typeof(TDel), mi, throwOnBindFailure: false) : null;
+            try
+            {
+                MethodInfo mi = AccessTools.Method(typeof(BattleDirector), methodName, argTypes);
+                return mi != null ? (TDel)Delegate.CreateDelegate(typeof(TDel), mi, throwOnBindFailure: false) : null;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("Autopilot.BindDelegate." + methodName, ex);
+                return null;
+            }
         }
 
         // Reflected BattleDirector camera & state field refs / delegates (zero-alloc)
@@ -137,11 +158,22 @@ namespace DummyWarMod.Autopilot
         {
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
             if (Instance == this) Instance = null;
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (mode == LoadSceneMode.Single)
+            {
+                active = false;
+                ResetState();
+            }
         }
 
         private void Update()
@@ -241,6 +273,8 @@ namespace DummyWarMod.Autopilot
             grenadeThrowTarget = Vector3.zero;
             nextHealCheck = 0f;
             nextMedicCallAt = 0f;
+            jamClearingFor = null;
+            jamClearReadyAt = 0f;
             StatusText = "ПОИСК ЦЕЛЕЙ";
             ClearTargetInfo();
         }
@@ -280,10 +314,17 @@ namespace DummyWarMod.Autopilot
             }
 
             RagdollBody myBody = me.Body.Body;
+            if (myBody.Pelvis == null || myBody.Head == null)
+            {
+                SetActive(false, silent: true);
+                return;
+            }
             Vector3 myPos = myBody.Pelvis.transform.position;
             Vector3 myEyePos = myBody.Head.transform.position + Vector3.up * 0.05f;
             CarriedRifle rifle = me.Body.Rifle;
+            WeaponDef rifleDef = rifle != null ? rifle.Def : null;
             float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.001f, 0.08f);
+            float simDt = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);
 
             // Skill parameters by preset (0 = Tactical, 1 = Pro, 2 = Ace)
             int skill = Mathf.Clamp(ModConfig.BotSkillPreset.Value, 0, 2);
@@ -304,6 +345,12 @@ namespace DummyWarMod.Autopilot
             bool injured = vitals != null && (vitals.BloodLost > 450f || vitals.Consciousness < 0.78f || me.Body.Health < 72f || hasOpenWounds);
             bool critical = vitals != null && (vitals.BloodLost > 1000f || vitals.Consciousness < 0.55f || me.Body.Health < 45f);
             bool reloading = rifle != null && rifle.ReloadProgress > 0f;
+            bool isJammed = rifle != null && Weapons.WeaponModSystem.IsWeaponJammed(rifle);
+            if (!isJammed || jamClearingFor != rifle)
+            {
+                jamClearingFor = null;
+                jamClearReadyAt = 0f;
+            }
 
             // --- 2. THREAT PERCEPTION (DRONES + HOSTILE SOLDIERS) ---
             FindBestThreats(me, myBody, myEyePos, out AirDrone bestDrone, out CombatBrain bestEnemy, out Vector3 bestHitPos, out Vector3 bestVel, out float bestDist, out bool hasDirectLos);
@@ -333,11 +380,17 @@ namespace DummyWarMod.Autopilot
             if (bestEnemy == null && me.Body.LastAttacker != null && Time.time - me.Body.LastAttackTime < 3.5f)
             {
                 CombatBrain attackerBrain = me.Body.LastAttacker.GetComponent<CombatBrain>();
-                if (attackerBrain != null && attackerBrain.Alive && attackerBrain.Team != me.Team)
+                if (attackerBrain != null && attackerBrain.Alive && attackerBrain.Team != me.Team
+                    && attackerBrain.Body != null && attackerBrain.Body.Body != null)
                 {
-                    currentTarget = attackerBrain;
-                    lastEnemyPos = attackerBrain.Body.Body.Chest.transform.position;
-                    lastEnemySeenTime = Time.time - 0.5f;
+                    RagdollBody ab = attackerBrain.Body.Body;
+                    Transform tPart = ab.Chest != null ? ab.Chest.transform : (ab.Pelvis != null ? ab.Pelvis.transform : null);
+                    if (tPart != null)
+                    {
+                        currentTarget = attackerBrain;
+                        lastEnemyPos = tPart.position;
+                        lastEnemySeenTime = Time.time - 0.5f;
+                    }
                 }
             }
 
@@ -349,7 +402,48 @@ namespace DummyWarMod.Autopilot
             float injectAt = refInjectAt != null ? refInjectAt(dir) : -10f;
             float medicAt = refMedicAt != null ? refMedicAt(dir) : -10f;
 
-            if (rifle != null)
+            if (rifle == null || !me.Body.Armed)
+            {
+                // Draw any stowed loaded weapon if primary was dropped/disarmed
+                if (me.Primary != null && !me.Primary.Empty && me.Primary.Stowed)
+                    desiredWeaponSlot = 1;
+                else if (me.Sidearm != null && !me.Sidearm.Empty && me.Sidearm.Stowed)
+                    desiredWeaponSlot = 2;
+                else if (me.Shotgun != null && me.Launcher == null && !me.Shotgun.Empty && me.Shotgun.Stowed)
+                    desiredWeaponSlot = 3;
+            }
+            else if (isJammed)
+            {
+                // Weapon jammed (IDEA-006D): draw loaded unjammed sidearm if close threat, else take cover & clear jam!
+                bool closeThreat = hasDirectLos && bestDist < 15f;
+                if (closeThreat && me.Sidearm != null && rifle != me.Sidearm && me.Sidearm.Loaded > 0 && me.Sidearm.Stowed
+                    && !Weapons.WeaponModSystem.IsWeaponJammed(me.Sidearm))
+                {
+                    desiredWeaponSlot = 2;
+                    jamClearingFor = null;
+                    jamClearReadyAt = 0f;
+                }
+                else
+                {
+                    if (jamClearingFor != rifle)
+                    {
+                        jamClearingFor = rifle;
+                        float clearDelay = skill == 2 ? 0.85f : (skill == 1 ? 1.10f : 1.35f);
+                        jamClearReadyAt = Time.time + clearDelay;
+                    }
+                    else if (Time.time >= jamClearReadyAt)
+                    {
+                        if (Weapons.WeaponModSystem.TryClearJam(rifle, showNotice: false))
+                        {
+                            TacticalTelemetry.AutopilotJamsCleared++;
+                        }
+                        jamClearingFor = null;
+                        jamClearReadyAt = 0f;
+                        isJammed = Weapons.WeaponModSystem.IsWeaponJammed(rifle);
+                    }
+                }
+            }
+            else
             {
                 // Anti-drone shotgun switch if available (SwitchWeapon(2) picks Launcher before Shotgun!)
                 if (bestDrone != null && me.Shotgun != null && me.Launcher == null && rifle != me.Shotgun && !me.Shotgun.Empty && me.Shotgun.Stowed && bestDist < 48f)
@@ -357,6 +451,12 @@ namespace DummyWarMod.Autopilot
                     desiredWeaponSlot = 3;
                 }
                 else if (bestDrone == null && rifle == me.Shotgun && me.Primary != null && !me.Primary.Empty && me.Primary.Stowed && (bestDist > 38f || bestEnemy == null))
+                {
+                    desiredWeaponSlot = 1;
+                }
+                // Return from sidearm to primary once sidearm is empty or threat is safely distant/absent (even to clear stowed jam behind cover)
+                else if (rifle == me.Sidearm && me.Primary != null && !me.Primary.Empty && me.Primary.Stowed
+                    && (rifle.Empty || !hasDirectLos || (bestDist > 22f && !Weapons.WeaponModSystem.IsWeaponJammed(me.Primary))))
                 {
                     desiredWeaponSlot = 1;
                 }
@@ -373,7 +473,7 @@ namespace DummyWarMod.Autopilot
                 // Tactical reload when magazine low & safe, or empty
                 else if (!reloading && rifle.SpareRounds > 0)
                 {
-                    int mag = Mathf.Max(1, rifle.Def.Magazine);
+                    int mag = rifleDef != null ? Mathf.Max(1, rifleDef.Magazine) : 30;
                     if (rifle.Loaded == 0 || (!hasDirectLos && rifle.Loaded <= Mathf.Max(2, mag / 4)))
                     {
                         wantReload = true;
@@ -381,7 +481,7 @@ namespace DummyWarMod.Autopilot
                 }
 
                 // Auto fire-mode selection: semi at long range (>58m), auto at close/mid range
-                if (rifle.Def.Auto && rifle.Def.Semi)
+                if (rifleDef != null && rifleDef.Auto && rifleDef.Semi)
                 {
                     me.SemiAuto = hasDirectLos && bestDist > 58f && bestDrone == null;
                 }
@@ -393,12 +493,12 @@ namespace DummyWarMod.Autopilot
                     cachedScope = rifle.GetComponentInChildren<ScopeSight>();
                 }
                 ScopeSight scope = cachedScope;
-                if (scope != null && rifle.Def.MaxZoom > rifle.Def.MinZoom + 0.1f)
+                if (scope != null && rifleDef != null && rifleDef.MaxZoom > rifleDef.MinZoom + 0.1f)
                 {
-                    float desiredZoom = bestDist < 35f ? rifle.Def.MinZoom
-                        : (bestDist < 85f ? Mathf.Lerp(rifle.Def.MinZoom, rifle.Def.MaxZoom, 0.45f)
-                        : Mathf.Lerp(rifle.Def.MinZoom, rifle.Def.MaxZoom, 0.85f));
-                    scope.Zoom = Mathf.MoveTowards(scope.Zoom, Mathf.Clamp(desiredZoom, rifle.Def.MinZoom, rifle.Def.MaxZoom), dt * 6f);
+                    float desiredZoom = bestDist < 35f ? rifleDef.MinZoom
+                        : (bestDist < 85f ? Mathf.Lerp(rifleDef.MinZoom, rifleDef.MaxZoom, 0.45f)
+                        : Mathf.Lerp(rifleDef.MinZoom, rifleDef.MaxZoom, 0.85f));
+                    scope.Zoom = Mathf.MoveTowards(scope.Zoom, Mathf.Clamp(desiredZoom, rifleDef.MinZoom, rifleDef.MaxZoom), dt * 6f);
                 }
             }
 
@@ -456,7 +556,7 @@ namespace DummyWarMod.Autopilot
                 StatusText = "УКЛОНЕНИЕ ОТ ДРОНА!";
                 SetTargetInfo(1, bestDist);
             }
-            else if (needCoverForHeal || reloading || me.Suppression > 0.55f)
+            else if (needCoverForHeal || reloading || isJammed || me.Suppression > 0.55f)
             {
                 // Seek nearest protective CoverPoint!
                 Vector3 threatPos = (Time.time - lastEnemySeenTime < 15f) ? lastEnemyPos : (myPos + view.transform.forward * 30f);
@@ -468,20 +568,20 @@ namespace DummyWarMod.Autopilot
                     {
                         moveDir = ComputeNavDirection(myPos, cp.Position);
                         wantRun = true;
-                        StatusText = needCoverForHeal ? "ОТХОД НА ЛЕЧЕНИЕ" : (reloading ? "УКРЫТИЕ (ПЕРЕЗАРЯДКА)" : "УХОД ОТ ОГНЯ");
+                        StatusText = needCoverForHeal ? "ОТХОД НА ЛЕЧЕНИЕ" : (isJammed ? "УКРЫТИЕ (КЛИН)" : (reloading ? "УКРЫТИЕ (ПЕРЕЗАРЯДКА)" : "УХОД ОТ ОГНЯ"));
                     }
                     else
                     {
                         wantCrouch = true;
                         wantProne = critical;
-                        StatusText = needCoverForHeal ? "ПЕРЕВЯЗКА В УКРЫТИИ" : (reloading ? "ПЕРЕЗАРЯДКА" : "В УКРЫТИИ");
+                        StatusText = needCoverForHeal ? "ПЕРЕВЯЗКА В УКРЫТИИ" : (isJammed ? "УСТРАНЕНИЕ КЛИНА" : (reloading ? "ПЕРЕЗАРЯДКА" : "В УКРЫТИИ"));
                     }
                 }
                 else
                 {
                     wantCrouch = true;
                     wantProne = critical;
-                    StatusText = needCoverForHeal ? "САМОПОМОЩЬ" : "ПЕРЕЗАРЯДКА";
+                    StatusText = needCoverForHeal ? "САМОПОМОЩЬ" : (isJammed ? "УСТРАНЕНИЕ КЛИНА" : "ПЕРЕЗАРЯДКА");
                 }
             }
             else if (bestDrone != null)
@@ -527,7 +627,7 @@ namespace DummyWarMod.Autopilot
                 {
                     // Long range precision: crouch or prone for rock-solid stability
                     wantCrouch = true;
-                    if (rifle != null && rifle.Def.Sight == SightKind.Scope && bestDist > 110f && me.Body.ProneRoom())
+                    if (rifleDef != null && rifleDef.Sight == SightKind.Scope && bestDist > 110f && me.Body.ProneRoom())
                     {
                         wantProne = true;
                         wantCrouch = false;
@@ -592,7 +692,7 @@ namespace DummyWarMod.Autopilot
                 }
                 else if ((myPos - stuckCheckPos).sqrMagnitude < 0.12f)
                 {
-                    stuckTimer += dt;
+                    stuckTimer += simDt;
                     if (stuckTimer > 0.85f)
                     {
                         wantJump = true;
@@ -631,7 +731,7 @@ namespace DummyWarMod.Autopilot
             float camPitch = refCamPitch != null ? refCamPitch(dir) : 0f;
 
             Vector3 desiredLookPoint;
-            bool engageTarget = (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !needCoverForHeal;
+            bool engageTarget = (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !isJammed && !needCoverForHeal;
 
             if (wantThrowGrenade || me.Body.Throwing)
             {
@@ -644,7 +744,7 @@ namespace DummyWarMod.Autopilot
             {
                 Vector3 leadPos = ComputeBallisticAimPoint(myEyePos, bestHitPos, bestVel, rifle);
                 desiredLookPoint = leadPos;
-                wantAim = rifle != null && me.Body.Armed && !reloading && (bestDist > 9f || bestDrone != null || rifle.Def.Sight != SightKind.Iron);
+                wantAim = rifle != null && me.Body.Armed && !reloading && (bestDist > 9f || bestDrone != null || (rifleDef != null && rifleDef.Sight != SightKind.Iron));
             }
             else if (Time.time - lastEnemySeenTime < 6f)
             {
@@ -698,7 +798,7 @@ namespace DummyWarMod.Autopilot
 
             // --- 7. CONTROLLED TRIGGER DISCIPLINE & RECOIL COMPENSATION ---
             bool wantFire = false;
-            if (engageTarget && rifle != null && me.Body.Armed && rifle.Loaded > 0 && angleError <= fireAngleTol)
+            if (engageTarget && rifle != null && me.Body.Armed && !isJammed && rifle.Loaded > 0 && angleError <= fireAngleTol)
             {
                 bool friendSafe = bestDrone != null || IsClearOfFriends(me, myBody, rifle.Muzzle, desiredLookPoint);
                 if (friendSafe)
@@ -707,13 +807,14 @@ namespace DummyWarMod.Autopilot
                     {
                         wantFire = true; // Immediate full engagement at close range / drones!
                     }
-                    else if (me.SemiAuto || !rifle.Def.Auto)
+                    else if (me.SemiAuto || rifleDef == null || !rifleDef.Auto)
                     {
                         // Precision rhythmic semi-auto taps
                         if (Time.time >= burstCooldownUntil)
                         {
                             wantFire = true;
-                            burstCooldownUntil = Time.time + Mathf.Max(rifle.Def.Interval * 1.15f, bestDist > 90f ? 0.28f : 0.16f);
+                            float interval = rifleDef != null ? rifleDef.Interval : 0.12f;
+                            burstCooldownUntil = Time.time + Mathf.Max(interval * 1.15f, bestDist > 90f ? 0.28f : 0.16f);
                         }
                     }
                     else
@@ -725,7 +826,7 @@ namespace DummyWarMod.Autopilot
                         }
                         else if (Time.time >= burstCooldownUntil)
                         {
-                            float burstDur = rifle.Def.Interval * UnityEngine.Random.Range(2.5f, 4.5f);
+                            float burstDur = rifleDef.Interval * UnityEngine.Random.Range(2.5f, 4.5f);
                             burstEndAt = Time.time + burstDur;
                             burstCooldownUntil = burstEndAt + UnityEngine.Random.Range(0.16f, 0.30f);
                             wantFire = true;
@@ -752,7 +853,7 @@ namespace DummyWarMod.Autopilot
                 lastOwnShot = me.LastShotTime;
                 TacticalTelemetry.AutopilotShotsFired++;
                 shake = Mathf.Min(1f, shake + 0.22f);
-                float rec = rifle != null ? rifle.Def.Recoil : 1f;
+                float rec = rifleDef != null ? rifleDef.Recoil : 1f;
                 float mult = (1f - recoilCompFactor); // Smart bot actively controls muzzle rise!
                 float climb = dir.MuzzleClimb * 1.1f * rec * mult;
                 climbPending += climb;
@@ -775,9 +876,9 @@ namespace DummyWarMod.Autopilot
             shake = Mathf.MoveTowards(shake, 0f, dt * 7f);
 
             // --- 8. UPDATE CAMERA & BATTLEDIRECTOR STATE CLEANLY ---
-            bool adsActive = wantAim && me.Body.Armed && !reloading && !me.Body.Throwing;
+            bool adsActive = wantAim && me.Body.Armed && !reloading && !isJammed && !me.Body.Throwing;
             float aimBlend = refAimBlend != null ? refAimBlend(dir) : 0f;
-            float adsSpeed = rifle != null ? Mathf.Clamp(9f / Mathf.Sqrt(Mathf.Max(0.5f, rifle.Def.Mass)), 2.8f, 7.5f) : 5f;
+            float adsSpeed = rifleDef != null ? Mathf.Clamp(9f / Mathf.Sqrt(Mathf.Max(0.5f, rifleDef.Mass)), 2.8f, 7.5f) : 5f;
             aimBlend = Mathf.MoveTowards(aimBlend, adsActive ? 1f : 0f, dt * adsSpeed);
             float smoothAim = Mathf.SmoothStep(0f, 1f, aimBlend);
 
@@ -789,8 +890,8 @@ namespace DummyWarMod.Autopilot
             if (Mathf.Abs(smoothLean) > 0.01f && dir.FirstPerson)
                 camRot *= Quaternion.Euler(0f, 0f, -smoothLean * 7f);
 
-            float fovZoom = (rifle != null && rifle.Def.Sight == SightKind.Scope) ? 0.92f
-                : ((rifle != null && rifle.Def.Sight == SightKind.Reflex) ? (dir.SightZoom * 0.95f) : dir.SightZoom);
+            float fovZoom = (rifleDef != null && rifleDef.Sight == SightKind.Scope) ? 0.92f
+                : ((rifleDef != null && rifleDef.Sight == SightKind.Reflex) ? (dir.SightZoom * 0.95f) : dir.SightZoom);
             view.fieldOfView = GameSettings.FieldOfView * Mathf.Lerp(1f, dir.FirstPerson ? fovZoom : dir.AimZoom, smoothAim);
             view.nearClipPlane = dir.FirstPerson ? Mathf.Lerp(0.025f, 0.014f, smoothAim) : 0.08f;
 
@@ -842,7 +943,8 @@ namespace DummyWarMod.Autopilot
             else
             {
                 Vector3 off = Vector3.Lerp(dir.ShoulderOffset, dir.AimOffset + Vector3.up * dir.ShoulderOffset.y, smoothAim);
-                Vector3 pivot = myBody.Chest.Body.position + Vector3.up * off.y;
+                Vector3 chestAnchor = (myBody.Chest != null && myBody.Chest.Body != null) ? myBody.Chest.Body.position : (myPos + Vector3.up * 0.45f);
+                Vector3 pivot = chestAnchor + Vector3.up * off.y;
                 Vector3 ideal = pivot + baseRot * new Vector3(off.x, 0f, off.z);
                 Vector3 ray = ideal - pivot;
                 camPos = Physics.SphereCast(pivot, 0.25f, ray.normalized, out RaycastHit h3, ray.magnitude, SolidMask, QueryTriggerInteraction.Ignore)
@@ -899,7 +1001,7 @@ namespace DummyWarMod.Autopilot
             }
 
             // Drive third-person rifle toward aim point cleanly
-            if (!dir.FirstPerson && me.Body.Armed && !reloading && (adsActive || wantFire) && rifle != null && fnPocket != null)
+            if (!dir.FirstPerson && me.Body.Armed && !reloading && !isJammed && (adsActive || wantFire) && rifle != null && fnPocket != null)
             {
                 Vector3 pocket = fnPocket(myBody, flatFwd, me.Body.Prone);
                 bool isRifle = !rifle.Pistol && !rifle.Rocket;
@@ -1194,6 +1296,8 @@ namespace DummyWarMod.Autopilot
                 if (hz == null || hz.Owner == myBody) continue;
                 CombatBrain b = hz.Owner.GetComponent<CombatBrain>();
                 if (b != null && b.Team == me.Team && b.Alive) return false;
+                // Respect civilian safety on the line of fire too
+                if (b == null && hz.Owner.GetComponent<Civilians.CivilianAgent>() != null) return false;
             }
             return true;
         }
