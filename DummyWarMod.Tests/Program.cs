@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Text.RegularExpressions;
 using DummyWarMod.Simulation;
 
 namespace DummyWarMod.Tests
@@ -97,6 +99,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-005]: MED-001 limb vs torso hemostasis, tourniquet reset, commutativity & NaN safety", TestRegressionMed001HemostasisAndSafety);
             Run("Reg[REG-006]: BAL-001..003 .338/.50 BMG AP, buckshot plate protection, SVD curve & NaN safety", TestRegressionBal001To003LethalityCurvesAndSafety);
             Run("Reg[REG-007]: MED-002..003 chest seal, tension pneumothorax, splint, analgesic, fluid & CASEVAC", TestRegressionMed002And003InterventionsAndCasevac);
+            Run("Reg[REG-004]: Runtime invariants shield (spawn, canSee, HearShot, SelfAid, BreakBone, Y-key, stripped API)", TestRegressionRuntimeSourceInvariantsAndApiGuard);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2616,6 +2619,114 @@ namespace DummyWarMod.Tests
                 && MedicalModel.EvaluateCasevacScore(in dragged) == 0f
                 && MedicalModel.EvaluateCasevacScore(in highSupp) == 0f,
                 "EvaluateCasevacScore must strictly reject captive, in-cover, already-dragged, and heavily suppressed rescuers");
+        }
+
+        private static string FindModSourceDirectory()
+        {
+            string[] startDirs = { AppContext.BaseDirectory, Directory.GetCurrentDirectory() };
+            for (int s = 0; s < startDirs.Length; s++)
+            {
+                string cur = startDirs[s];
+                for (int depth = 0; depth < 8 && !string.IsNullOrEmpty(cur); depth++)
+                {
+                    string candidate = Path.Combine(cur, "DummyWarMod");
+                    if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "DummyWarMod.csproj")))
+                        return candidate;
+                    cur = Directory.GetParent(cur)?.FullName;
+                }
+            }
+            throw new Exception("Could not locate DummyWarMod source directory for source-invariant checks");
+        }
+
+        private static string ReadCombinedMatchingFiles(string dir, string pattern)
+        {
+            string[] files = Directory.GetFiles(dir, pattern, SearchOption.TopDirectoryOnly);
+            Assert(files.Length > 0, $"No source files matched {pattern} in {dir}");
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            return string.Join("\n", Array.ConvertAll(files, File.ReadAllText));
+        }
+
+        private static void TestRegressionRuntimeSourceInvariantsAndApiGuard()
+        {
+            string modDir = FindModSourceDirectory();
+            string tacticsDir = Path.Combine(modDir, "Tactics");
+            string testLabDir = Path.Combine(modDir, "TestLab");
+
+            // Read across partial-split patterns so @refactor-core decompositions stay seamlessly covered
+            string patchesSrc = ReadCombinedMatchingFiles(tacticsDir, "TacticalPatches*.cs");
+            string tcmSrc = ReadCombinedMatchingFiles(tacticsDir, "TacticalCombatManager*.cs");
+            string testLabSrc = ReadCombinedMatchingFiles(testLabDir, "TestLab*.cs");
+
+            // 1. ConsiderSurrender: must default canSee = false (never true!) before reflection call
+            int csIdx = patchesSrc.IndexOf("Patch_CombatBrain_ConsiderSurrender", StringComparison.Ordinal);
+            Assert(csIdx >= 0, "Missing Patch_CombatBrain_ConsiderSurrender");
+            string csWindow = patchesSrc.Substring(csIdx, Math.Min(6000, patchesSrc.Length - csIdx));
+            Assert(csWindow.Contains("bool canSee = false;") && !csWindow.Contains("bool canSee = true;"),
+                "ConsiderSurrender must initialize canSee = false (reflection failure must never grant wallhack vision!)");
+
+            // 2. HearShot: must apply suppressed 0.2f range even in small battles (no CombatBrain.All.Count < 24 bypass!)
+            int hsIdx = patchesSrc.IndexOf("Patch_CombatBrain_HearShot", StringComparison.Ordinal);
+            Assert(hsIdx >= 0, "Missing Patch_CombatBrain_HearShot");
+            string hsWindow = patchesSrc.Substring(hsIdx, Math.Min(2500, patchesSrc.Length - hsIdx));
+            Assert(hsWindow.Contains("suppressed ? 0.2f : 1f") && !hsWindow.Contains("All.Count < 24"),
+                "HearShot must enforce suppressed 0.2f hearing range in small battles without < 24 bypass");
+
+            // 3. WantsSelfAid / SelfAid: must pass real ReadOpenBleeding + NextOpenFieldAidBlockUntil cooldown (never 0.25f hardcode)
+            int saIdx = patchesSrc.IndexOf("Patch_CombatBrain_SelfAid", StringComparison.Ordinal);
+            Assert(saIdx >= 0, "Missing Patch_CombatBrain_SelfAid");
+            string saWindow = patchesSrc.Substring(saIdx, Math.Min(1600, patchesSrc.Length - saIdx));
+            Assert(saWindow.Contains("ReadOpenBleeding(__instance)") && saWindow.Contains("NextOpenFieldAidBlockUntil"),
+                "SelfAid must use real ReadOpenBleeding(__instance) and NextOpenFieldAidBlockUntil cooldown");
+
+            // 4. SevereOrganClutch in Patch_CombatBrain_Tick_NeckClutch: must end with `return;` so HitReaction never overwrites body.Orders
+            int orgIdx = patchesSrc.IndexOf("ExclusivePoseState.SevereOrganClutch", StringComparison.Ordinal);
+            Assert(orgIdx >= 0, "Missing SevereOrganClutch block in TacticalPatches");
+            int prio5Idx = patchesSrc.IndexOf("// Priority 5:", orgIdx, StringComparison.Ordinal);
+            Assert(prio5Idx > orgIdx, "Missing Priority 5 boundary after SevereOrganClutch");
+            string orgBlock = patchesSrc.Substring(orgIdx, prio5Idx - orgIdx);
+            Assert(Regex.IsMatch(orgBlock, @"body\.Orders\s*=\s*o;\s*return;"),
+                "SevereOrganClutch block must end with `body.Orders = o; return;` to prevent HitReaction overwrite");
+
+            // 5. TacticalCombatManager: single BreakBone call, no raw target.Rifle.Drop, no Time.frameCount, parity alternation & full Y-key input
+            int breakBoneCount = Regex.Matches(tcmSrc, @"\btarget\.BreakBone\(").Count;
+            Assert(breakBoneCount == 1, $"Expected exactly 1 target.BreakBone call in TacticalCombatManager, found {breakBoneCount}");
+            Assert(!tcmSrc.Contains("target.Rifle.Drop("), "TacticalCombatManager must route weapon drops through WeaponDropPickupSystem.DropWeaponToWorld");
+            Assert(!Regex.IsMatch(tcmSrc, @"\bTime\.frameCount\b"), "TacticalCombatManager must not use Time.frameCount (breaks --seed determinism)");
+            Assert(tcmSrc.Contains("tacticalStepParity") && tcmSrc.Contains("coordStepParity"),
+                "TacticalCombatManager must alternate team traversal order via tacticalStepParity & coordStepParity");
+
+            int yIdx = tcmSrc.IndexOf("void HandlePlayerPrisonerInput(", StringComparison.Ordinal);
+            Assert(yIdx >= 0, "Missing void HandlePlayerPrisonerInput(");
+            string yWindow = tcmSrc.Substring(yIdx, Math.Min(8000, tcmSrc.Length - yIdx));
+            Assert(yWindow.Contains("Archetype =") && yWindow.Contains("MatchElapsedSec =")
+                && yWindow.Contains("CommanderRallyActive =") && yWindow.Contains("CommissarDeterrenceActive ="),
+                "Y-key HandlePlayerPrisonerInput must pass Archetype, MatchElapsedSec, CommanderRallyActive & CommissarDeterrenceActive");
+
+            // 6. TestLab invariants: symmetric spawner, medic at count >= 4, 14400s duration cap, loose rifle & civilian cleanup
+            Assert(testLabSrc.Contains("SpawnOpposingFormations") && testLabSrc.Contains("Vector3 rightB = -right"),
+                "TestLab must spawn opposing formations symmetrically with mirrored rightB = -right");
+            Assert(testLabSrc.Contains("count >= 4 && count < 7"),
+                "TestLab spawner must include a Medic in small 4..6 squads (fixes civilians Drag=0)");
+            Assert(testLabSrc.Contains("14400f"),
+                "TestLabConfig must allow --duration up to 14400s (4h)");
+            Assert(testLabSrc.Contains("CarriedRifle") && testLabSrc.Contains("ClearAllCivilians"),
+                "TestLab cleanup must destroy loose CarriedRifle and clear CivilianManager between runs");
+
+            // 7. Stripped Unity API guard across all DummyWarMod .cs files (strips single-line // comments first)
+            string[] allCs = Directory.GetFiles(modDir, "*.cs", SearchOption.AllDirectories);
+            var strippedRegex = new Regex(
+                @"\b(Mathf\.PI|Mathf\.Deg2Rad|Mathf\.Rad2Deg|NavMesh\.AllAreas|WaitForFixedUpdate|Resources\.UnloadUnusedAssets|AudioSource\.PlayDelayed)\b|\.transform\.root\b|\.Transform\.root\b",
+                RegexOptions.Compiled);
+            for (int i = 0; i < allCs.Length; i++)
+            {
+                string[] lines = File.ReadAllLines(allCs[i]);
+                for (int ln = 0; ln < lines.Length; ln++)
+                {
+                    string codeOnly = Regex.Replace(lines[ln], @"//.*$", string.Empty);
+                    var m = strippedRegex.Match(codeOnly);
+                    Assert(!m.Success, $"Forbidden stripped Unity API `{m.Value}` at {Path.GetFileName(allCs[i])}:{ln + 1}");
+                }
+            }
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
