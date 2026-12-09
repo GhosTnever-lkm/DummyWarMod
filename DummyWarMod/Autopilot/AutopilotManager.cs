@@ -81,6 +81,8 @@ namespace DummyWarMod.Autopilot
         private Vector3 grenadeThrowTarget;
         private float nextHealCheck;
         private float nextMedicCallAt;
+        private CarriedRifle jamClearingFor;
+        private float jamClearReadyAt;
         private float nextScanYaw;
         private float scanYawOffset;
         private float smoothLean;
@@ -241,6 +243,8 @@ namespace DummyWarMod.Autopilot
             grenadeThrowTarget = Vector3.zero;
             nextHealCheck = 0f;
             nextMedicCallAt = 0f;
+            jamClearingFor = null;
+            jamClearReadyAt = 0f;
             StatusText = "ПОИСК ЦЕЛЕЙ";
             ClearTargetInfo();
         }
@@ -304,6 +308,12 @@ namespace DummyWarMod.Autopilot
             bool injured = vitals != null && (vitals.BloodLost > 450f || vitals.Consciousness < 0.78f || me.Body.Health < 72f || hasOpenWounds);
             bool critical = vitals != null && (vitals.BloodLost > 1000f || vitals.Consciousness < 0.55f || me.Body.Health < 45f);
             bool reloading = rifle != null && rifle.ReloadProgress > 0f;
+            bool isJammed = rifle != null && Weapons.WeaponModSystem.IsWeaponJammed(rifle);
+            if (!isJammed || jamClearingFor != rifle)
+            {
+                jamClearingFor = null;
+                jamClearReadyAt = 0f;
+            }
 
             // --- 2. THREAT PERCEPTION (DRONES + HOSTILE SOLDIERS) ---
             FindBestThreats(me, myBody, myEyePos, out AirDrone bestDrone, out CombatBrain bestEnemy, out Vector3 bestHitPos, out Vector3 bestVel, out float bestDist, out bool hasDirectLos);
@@ -349,7 +359,48 @@ namespace DummyWarMod.Autopilot
             float injectAt = refInjectAt != null ? refInjectAt(dir) : -10f;
             float medicAt = refMedicAt != null ? refMedicAt(dir) : -10f;
 
-            if (rifle != null)
+            if (rifle == null || !me.Body.Armed)
+            {
+                // Draw any stowed loaded weapon if primary was dropped/disarmed
+                if (me.Primary != null && !me.Primary.Empty && me.Primary.Stowed)
+                    desiredWeaponSlot = 1;
+                else if (me.Sidearm != null && !me.Sidearm.Empty && me.Sidearm.Stowed)
+                    desiredWeaponSlot = 2;
+                else if (me.Shotgun != null && me.Launcher == null && !me.Shotgun.Empty && me.Shotgun.Stowed)
+                    desiredWeaponSlot = 3;
+            }
+            else if (isJammed)
+            {
+                // Weapon jammed (IDEA-006D): draw loaded unjammed sidearm if close threat, else take cover & clear jam!
+                bool closeThreat = hasDirectLos && bestDist < 15f;
+                if (closeThreat && me.Sidearm != null && rifle != me.Sidearm && me.Sidearm.Loaded > 0 && me.Sidearm.Stowed
+                    && !Weapons.WeaponModSystem.IsWeaponJammed(me.Sidearm))
+                {
+                    desiredWeaponSlot = 2;
+                    jamClearingFor = null;
+                    jamClearReadyAt = 0f;
+                }
+                else
+                {
+                    if (jamClearingFor != rifle)
+                    {
+                        jamClearingFor = rifle;
+                        float clearDelay = skill == 2 ? 0.85f : (skill == 1 ? 1.10f : 1.35f);
+                        jamClearReadyAt = Time.time + clearDelay;
+                    }
+                    else if (Time.time >= jamClearReadyAt)
+                    {
+                        if (Weapons.WeaponModSystem.TryClearJam(rifle, showNotice: false))
+                        {
+                            TacticalTelemetry.AutopilotJamsCleared++;
+                        }
+                        jamClearingFor = null;
+                        jamClearReadyAt = 0f;
+                        isJammed = Weapons.WeaponModSystem.IsWeaponJammed(rifle);
+                    }
+                }
+            }
+            else
             {
                 // Anti-drone shotgun switch if available (SwitchWeapon(2) picks Launcher before Shotgun!)
                 if (bestDrone != null && me.Shotgun != null && me.Launcher == null && rifle != me.Shotgun && !me.Shotgun.Empty && me.Shotgun.Stowed && bestDist < 48f)
@@ -357,6 +408,12 @@ namespace DummyWarMod.Autopilot
                     desiredWeaponSlot = 3;
                 }
                 else if (bestDrone == null && rifle == me.Shotgun && me.Primary != null && !me.Primary.Empty && me.Primary.Stowed && (bestDist > 38f || bestEnemy == null))
+                {
+                    desiredWeaponSlot = 1;
+                }
+                // Return from sidearm to primary once sidearm is empty or threat is safely distant/absent (even to clear stowed jam behind cover)
+                else if (rifle == me.Sidearm && me.Primary != null && !me.Primary.Empty && me.Primary.Stowed
+                    && (rifle.Empty || !hasDirectLos || (bestDist > 22f && !Weapons.WeaponModSystem.IsWeaponJammed(me.Primary))))
                 {
                     desiredWeaponSlot = 1;
                 }
@@ -456,7 +513,7 @@ namespace DummyWarMod.Autopilot
                 StatusText = "УКЛОНЕНИЕ ОТ ДРОНА!";
                 SetTargetInfo(1, bestDist);
             }
-            else if (needCoverForHeal || reloading || me.Suppression > 0.55f)
+            else if (needCoverForHeal || reloading || isJammed || me.Suppression > 0.55f)
             {
                 // Seek nearest protective CoverPoint!
                 Vector3 threatPos = (Time.time - lastEnemySeenTime < 15f) ? lastEnemyPos : (myPos + view.transform.forward * 30f);
@@ -468,20 +525,20 @@ namespace DummyWarMod.Autopilot
                     {
                         moveDir = ComputeNavDirection(myPos, cp.Position);
                         wantRun = true;
-                        StatusText = needCoverForHeal ? "ОТХОД НА ЛЕЧЕНИЕ" : (reloading ? "УКРЫТИЕ (ПЕРЕЗАРЯДКА)" : "УХОД ОТ ОГНЯ");
+                        StatusText = needCoverForHeal ? "ОТХОД НА ЛЕЧЕНИЕ" : (isJammed ? "УКРЫТИЕ (КЛИН)" : (reloading ? "УКРЫТИЕ (ПЕРЕЗАРЯДКА)" : "УХОД ОТ ОГНЯ"));
                     }
                     else
                     {
                         wantCrouch = true;
                         wantProne = critical;
-                        StatusText = needCoverForHeal ? "ПЕРЕВЯЗКА В УКРЫТИИ" : (reloading ? "ПЕРЕЗАРЯДКА" : "В УКРЫТИИ");
+                        StatusText = needCoverForHeal ? "ПЕРЕВЯЗКА В УКРЫТИИ" : (isJammed ? "УСТРАНЕНИЕ КЛИНА" : (reloading ? "ПЕРЕЗАРЯДКА" : "В УКРЫТИИ"));
                     }
                 }
                 else
                 {
                     wantCrouch = true;
                     wantProne = critical;
-                    StatusText = needCoverForHeal ? "САМОПОМОЩЬ" : "ПЕРЕЗАРЯДКА";
+                    StatusText = needCoverForHeal ? "САМОПОМОЩЬ" : (isJammed ? "УСТРАНЕНИЕ КЛИНА" : "ПЕРЕЗАРЯДКА");
                 }
             }
             else if (bestDrone != null)
@@ -631,7 +688,7 @@ namespace DummyWarMod.Autopilot
             float camPitch = refCamPitch != null ? refCamPitch(dir) : 0f;
 
             Vector3 desiredLookPoint;
-            bool engageTarget = (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !needCoverForHeal;
+            bool engageTarget = (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !isJammed && !needCoverForHeal;
 
             if (wantThrowGrenade || me.Body.Throwing)
             {
@@ -698,7 +755,7 @@ namespace DummyWarMod.Autopilot
 
             // --- 7. CONTROLLED TRIGGER DISCIPLINE & RECOIL COMPENSATION ---
             bool wantFire = false;
-            if (engageTarget && rifle != null && me.Body.Armed && rifle.Loaded > 0 && angleError <= fireAngleTol)
+            if (engageTarget && rifle != null && me.Body.Armed && !isJammed && rifle.Loaded > 0 && angleError <= fireAngleTol)
             {
                 bool friendSafe = bestDrone != null || IsClearOfFriends(me, myBody, rifle.Muzzle, desiredLookPoint);
                 if (friendSafe)
@@ -775,7 +832,7 @@ namespace DummyWarMod.Autopilot
             shake = Mathf.MoveTowards(shake, 0f, dt * 7f);
 
             // --- 8. UPDATE CAMERA & BATTLEDIRECTOR STATE CLEANLY ---
-            bool adsActive = wantAim && me.Body.Armed && !reloading && !me.Body.Throwing;
+            bool adsActive = wantAim && me.Body.Armed && !reloading && !isJammed && !me.Body.Throwing;
             float aimBlend = refAimBlend != null ? refAimBlend(dir) : 0f;
             float adsSpeed = rifle != null ? Mathf.Clamp(9f / Mathf.Sqrt(Mathf.Max(0.5f, rifle.Def.Mass)), 2.8f, 7.5f) : 5f;
             aimBlend = Mathf.MoveTowards(aimBlend, adsActive ? 1f : 0f, dt * adsSpeed);
@@ -899,7 +956,7 @@ namespace DummyWarMod.Autopilot
             }
 
             // Drive third-person rifle toward aim point cleanly
-            if (!dir.FirstPerson && me.Body.Armed && !reloading && (adsActive || wantFire) && rifle != null && fnPocket != null)
+            if (!dir.FirstPerson && me.Body.Armed && !reloading && !isJammed && (adsActive || wantFire) && rifle != null && fnPocket != null)
             {
                 Vector3 pocket = fnPocket(myBody, flatFwd, me.Body.Prone);
                 bool isRifle = !rifle.Pistol && !rifle.Rocket;

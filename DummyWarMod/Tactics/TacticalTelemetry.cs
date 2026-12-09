@@ -61,6 +61,7 @@ namespace DummyWarMod.Tactics
         public static int AutopilotSelfHeals;
         public static int AutopilotDronesEngaged;
         public static int AutopilotStuckRecoveries;
+        public static int AutopilotJamsCleared;
 
         public static int TotalStuckEvents;
         public static int RecoveredStuckCount;
@@ -129,6 +130,7 @@ namespace DummyWarMod.Tactics
             AutopilotSelfHeals = 0;
             AutopilotDronesEngaged = 0;
             AutopilotStuckRecoveries = 0;
+            AutopilotJamsCleared = 0;
 
             TotalStuckEvents = 0;
             RecoveredStuckCount = 0;
