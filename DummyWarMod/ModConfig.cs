@@ -1,5 +1,6 @@
 using System;
 using BepInEx.Configuration;
+using DummyWarMod.Diagnostics;
 using UnityEngine;
 
 namespace DummyWarMod
@@ -107,9 +108,11 @@ namespace DummyWarMod
         public static ConfigEntry<int> DefaultThermalPalette;  // 0 = WhiteHot, 1 = BlackHot, 2 = IronAmber
 
         public static event Action OnOptimizationChanged;
+        private static ConfigFile configFile;
 
         public static void Init(ConfigFile cfg)
         {
+            configFile = cfg;
             bool prevSave = cfg.SaveOnConfigSet;
             cfg.SaveOnConfigSet = false;
             try
@@ -119,9 +122,15 @@ namespace DummyWarMod
             finally
             {
                 cfg.SaveOnConfigSet = prevSave;
-                try { cfg.Save(); }
-                catch (Exception ex) { Plugin.Log?.LogWarning($"[Config] Deferred save skipped (file busy): {ex.Message}"); }
+                SafeSave(cfg);
             }
+        }
+
+        private static void SafeSave(ConfigFile cfg)
+        {
+            if (cfg == null) return;
+            try { cfg.Save(); }
+            catch (Exception ex) { Plugin.Log?.LogWarning($"[Config] Deferred save skipped (file busy): {ex.Message}"); }
         }
 
         private static void BindAll(ConfigFile cfg)
@@ -224,13 +233,32 @@ namespace DummyWarMod
 
         public static void NotifyOptimizationChanged()
         {
-            OnOptimizationChanged?.Invoke();
+            Action handlers = OnOptimizationChanged;
+            if (handlers == null) return;
+            Delegate[] list = handlers.GetInvocationList();
+            for (int i = 0; i < list.Length; i++)
+            {
+                try
+                {
+                    ((Action)list[i])();
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("ModConfig.NotifyOptimizationChanged", ex);
+                }
+            }
         }
 
         public static void ApplyPreset(int preset)
         {
             // 0 = Vanilla, 1 = Balanced (Beautiful + Fast), 2 = 480p Crisp UI, 3 = Ultra Performance (Max FPS)
-            switch (preset)
+            if (preset < 0 || preset > 3) return;
+
+            bool prevSave = configFile != null && configFile.SaveOnConfigSet;
+            if (configFile != null) configFile.SaveOnConfigSet = false;
+            try
+            {
+                switch (preset)
             {
                 case 0: // Vanilla
                     RenderScale.Value = 1.0f;
@@ -359,6 +387,15 @@ namespace DummyWarMod
                     DistantAiThrottle.Value = 2;
                     FastCorpseCleanup.Value = true;
                     break;
+                }
+            }
+            finally
+            {
+                if (configFile != null)
+                {
+                    configFile.SaveOnConfigSet = prevSave;
+                    SafeSave(configFile);
+                }
             }
 
             NotifyOptimizationChanged();
