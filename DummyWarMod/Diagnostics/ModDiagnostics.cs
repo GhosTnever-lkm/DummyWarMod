@@ -329,11 +329,17 @@ namespace DummyWarMod.Diagnostics
             Field(tBd, "bandagePressedAt", typeof(float), critical: false);
             Field(tBd, "injectPressedAt", typeof(float), critical: false);
             Field(tBd, "medicPressedAt", typeof(float), critical: false);
+            Field(tBd, "prisonPoint", typeof(Vector3[]), critical: false);
             Method(tBd, "ShowOwnHead", new[] { typeof(bool), typeof(bool) }, critical: false);
             Method(tBd, "Pocket", new[] { typeof(RagdollBody), typeof(Vector3), typeof(bool) }, critical: false);
             Method(tBd, "Possess", new[] { typeof(CombatBrain) }, critical: true);
             Method(tBd, "Control", Type.EmptyTypes, critical: true);
             Method(tBd, "DecideSurrender", new[] { typeof(CombatBrain) }, critical: true);
+            Method(tBd, "FindPrison", new[] { typeof(int) }, critical: false);
+            Method(tBd, "PrisonSlot", new[] { typeof(int) }, critical: false);
+            Method(tBd, "Arrive", new[] { typeof(CombatBrain) }, critical: false);
+            Method(tBd, "CaptorFor", new[] { typeof(CombatBrain), typeof(CombatBrain) }, critical: false); // overloaded (2-arg vs 3-arg)
+            Method(tBd, "CaptorFor", new[] { typeof(CombatBrain), typeof(CombatBrain), typeof(bool) }, critical: false);
 
             // =====================================================================
             // 2. ArenaTarget & Physiology (Anatomy, Medical, Lethality, Death Physics, Dismemberment)
@@ -524,6 +530,8 @@ namespace DummyWarMod.Diagnostics
             Field(typeof(UltraLook), "sunStrength", typeof(float), critical: false);
             Field(typeof(UltraLook), "ambient", typeof(float), critical: false);
             Field(typeof(UltraLook), "sunColour", typeof(Color), critical: false);
+            Field(typeof(UltraLook), "sunShadows", typeof(LightShadows), critical: false);
+            Field(typeof(UltraLook), "shadowDistance", typeof(float), critical: false);
             Field(typeof(UltraLook), "raised", typeof(bool), critical: false);
             Method(typeof(UltraLook), "Keep", new[] { typeof(Camera) }, critical: false);
             Method(typeof(UltraLook), "OnRenderImage", new[] { typeof(RenderTexture), typeof(RenderTexture) }, critical: false);
@@ -541,7 +549,13 @@ namespace DummyWarMod.Diagnostics
             Method(typeof(GameSettings), "Resolutions", Type.EmptyTypes, critical: false);
             Method(typeof(GameSettings), "ResolutionNames", Type.EmptyTypes, critical: false);
             Method(typeof(GameSettings), "Apply", new[] { typeof(bool) }, critical: false);
+            Field(typeof(CommandWheel), "director", typeof(BattleDirector), critical: false);
+            Field(typeof(CommandWheel), "chosen", typeof(int), critical: false);
+            Field(typeof(CommandWheel), "aimAtOpen", typeof(Vector3), critical: false);
             Method(typeof(CommandWheel), "Update", Type.EmptyTypes, critical: false);
+            Method(typeof(CommandWheel), "Give", new[] { typeof(CombatBrain), typeof(CommandOrders.Kind) }, critical: false);
+            Method(typeof(CommandOrders), "Give", new[] { typeof(CombatBrain), typeof(CommandOrders.Kind), typeof(Vector3) }, critical: false);
+            Method(typeof(CommandOrders), "Apply", new[] { typeof(int) }, critical: false);
 
             Method(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) }, critical: false);
             Type tWound = AccessTools.Inner(typeof(FleshDamage), "Wound");
@@ -755,6 +769,8 @@ namespace DummyWarMod.Diagnostics
             Check("TacticalReflectionCache.UltraLookSunStrengthStaticRef", TacticalReflectionCache.UltraLookSunStrengthStaticRef, critical: false);
             Check("TacticalReflectionCache.UltraLookAmbientStaticRef", TacticalReflectionCache.UltraLookAmbientStaticRef, critical: false);
             Check("TacticalReflectionCache.UltraLookSunColourStaticRef", TacticalReflectionCache.UltraLookSunColourStaticRef, critical: false);
+            Check("TacticalReflectionCache.UltraLookSunShadowsStaticRef", TacticalReflectionCache.UltraLookSunShadowsStaticRef, critical: false);
+            Check("TacticalReflectionCache.UltraLookShadowDistanceStaticRef", TacticalReflectionCache.UltraLookShadowDistanceStaticRef, critical: false);
             Check("TacticalReflectionCache.UltraLookRaisedStaticRef", TacticalReflectionCache.UltraLookRaisedStaticRef, critical: false);
             Check("TacticalReflectionCache.UltraLookSun", TacticalReflectionCache.UltraLookSun, critical: false);
             Check("TacticalReflectionCache.UltraLookRestore", TacticalReflectionCache.UltraLookRestore, critical: false);
@@ -775,6 +791,15 @@ namespace DummyWarMod.Diagnostics
             Check("TacticalReflectionCache.DirectorCamPitchRef", TacticalReflectionCache.DirectorCamPitchRef, critical: true);
             Check("TacticalReflectionCache.DirectorAimBlendRef", TacticalReflectionCache.DirectorAimBlendRef, critical: true);
             Check("TacticalReflectionCache.DirectorAimOnRef", TacticalReflectionCache.DirectorAimOnRef, critical: false);
+            Check("TacticalReflectionCache.DirectorPrisonPointRef", TacticalReflectionCache.DirectorPrisonPointRef, critical: false);
+            Check("TacticalReflectionCache.DirectorFindPrison", TacticalReflectionCache.DirectorFindPrison, critical: false);
+            Check("TacticalReflectionCache.DirectorPrisonSlot", TacticalReflectionCache.DirectorPrisonSlot, critical: false);
+            Check("TacticalReflectionCache.DirectorArrive", TacticalReflectionCache.DirectorArrive, critical: false);
+            Check("TacticalReflectionCache.DirectorCaptorFor", TacticalReflectionCache.DirectorCaptorFor, critical: false);
+            Check("TacticalReflectionCache.CommandWheelDirectorRef", TacticalReflectionCache.CommandWheelDirectorRef, critical: false);
+            Check("TacticalReflectionCache.CommandWheelChosenRef", TacticalReflectionCache.CommandWheelChosenRef, critical: false);
+            Check("TacticalReflectionCache.CommandWheelAimAtOpenRef", TacticalReflectionCache.CommandWheelAimAtOpenRef, critical: false);
+            Check("TacticalReflectionCache.CommandWheelGive", TacticalReflectionCache.CommandWheelGive, critical: false);
             Check("TacticalReflectionCache.SandboxEditorHold", TacticalReflectionCache.SandboxEditorHold, critical: false);
             CheckFlag("TacticalReflectionCache.LightingRefsReady", TacticalReflectionCache.LightingRefsReady, critical: false);
             CheckFlag("TacticalReflectionCache.AllCriticalRefsReady", TacticalReflectionCache.AllCriticalRefsReady, critical: true);

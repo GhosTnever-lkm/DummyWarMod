@@ -170,6 +170,8 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<float> UltraLookSunStrengthStaticRef;
         public static AccessTools.FieldRef<float> UltraLookAmbientStaticRef;
         public static AccessTools.FieldRef<Color> UltraLookSunColourStaticRef;
+        public static AccessTools.FieldRef<LightShadows> UltraLookSunShadowsStaticRef;
+        public static AccessTools.FieldRef<float> UltraLookShadowDistanceStaticRef;
         public static AccessTools.FieldRef<bool> UltraLookRaisedStaticRef;
         public static UltraLookSunFn UltraLookSun;
         public static Action UltraLookRestore;
@@ -187,7 +189,7 @@ namespace DummyWarMod.Tactics
         public static TargetPhaseFn TargetEnterPhase;
         public static TargetDieFn TargetDie;
 
-        // CaptureMode, BattleDirector, CarriedRifle & SandboxEditor fast field refs & delegates
+        // CaptureMode, BattleDirector, CommandWheel, CarriedRifle & SandboxEditor fast field refs & delegates
         public static AccessTools.FieldRef<CaptureMode, Dictionary<CapturePoint, float>[]> CaptureStuckRef;
         public static AccessTools.FieldRef<CarriedRifle, float> RifleDriveRef;
         public static DirectorPossessFn DirectorPossess;
@@ -197,6 +199,15 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<BattleDirector, float> DirectorCamPitchRef;
         public static AccessTools.FieldRef<BattleDirector, float> DirectorAimBlendRef;
         public static AccessTools.FieldRef<BattleDirector, bool> DirectorAimOnRef;
+        public static AccessTools.FieldRef<BattleDirector, Vector3[]> DirectorPrisonPointRef;
+        public static Func<BattleDirector, int, Vector3> DirectorFindPrison;
+        public static Func<BattleDirector, int, Vector3> DirectorPrisonSlot;
+        public static Action<BattleDirector, CombatBrain> DirectorArrive;
+        public static Func<CombatBrain, CombatBrain, bool, CombatBrain> DirectorCaptorFor;
+        public static AccessTools.FieldRef<CommandWheel, BattleDirector> CommandWheelDirectorRef;
+        public static AccessTools.FieldRef<CommandWheel, int> CommandWheelChosenRef;
+        public static AccessTools.FieldRef<CommandWheel, Vector3> CommandWheelAimAtOpenRef;
+        public static Action<CommandWheel, CombatBrain, CommandOrders.Kind> CommandWheelGive;
         public static Action<SandboxEditor, bool> SandboxEditorHold;
 
         public static bool Initialized { get; private set; }
@@ -255,6 +266,8 @@ namespace DummyWarMod.Tactics
             UltraLookSunStrengthStaticRef = SafeStaticFieldRef<float>(typeof(UltraLook), "sunStrength");
             UltraLookAmbientStaticRef = SafeStaticFieldRef<float>(typeof(UltraLook), "ambient");
             UltraLookSunColourStaticRef = SafeStaticFieldRef<Color>(typeof(UltraLook), "sunColour");
+            UltraLookSunShadowsStaticRef = SafeStaticFieldRef<LightShadows>(typeof(UltraLook), "sunShadows");
+            UltraLookShadowDistanceStaticRef = SafeStaticFieldRef<float>(typeof(UltraLook), "shadowDistance");
             UltraLookRaisedStaticRef = SafeStaticFieldRef<bool>(typeof(UltraLook), "raised");
             UltraLookSun = SafeDelegate<UltraLookSunFn>(typeof(UltraLook), "Sun", new[] { typeof(bool) });
             UltraLookRestore = SafeDelegate<Action>(typeof(UltraLook), "Restore", Type.EmptyTypes);
@@ -360,6 +373,15 @@ namespace DummyWarMod.Tactics
             DirectorCamPitchRef = SafeFieldRef<BattleDirector, float>("camPitch");
             DirectorAimBlendRef = SafeFieldRef<BattleDirector, float>("aimBlend");
             DirectorAimOnRef = SafeFieldRef<BattleDirector, bool>("aimOn");
+            DirectorPrisonPointRef = SafeFieldRef<BattleDirector, Vector3[]>("prisonPoint");
+            DirectorFindPrison = SafeDelegate<Func<BattleDirector, int, Vector3>>(typeof(BattleDirector), "FindPrison", new[] { typeof(int) });
+            DirectorPrisonSlot = SafeDelegate<Func<BattleDirector, int, Vector3>>(typeof(BattleDirector), "PrisonSlot", new[] { typeof(int) });
+            DirectorArrive = SafeDelegate<Action<BattleDirector, CombatBrain>>(typeof(BattleDirector), "Arrive", new[] { typeof(CombatBrain) });
+            DirectorCaptorFor = SafeDelegate<Func<CombatBrain, CombatBrain, bool, CombatBrain>>(typeof(BattleDirector), "CaptorFor", new[] { typeof(CombatBrain), typeof(CombatBrain), typeof(bool) });
+            CommandWheelDirectorRef = SafeFieldRef<CommandWheel, BattleDirector>("director");
+            CommandWheelChosenRef = SafeFieldRef<CommandWheel, int>("chosen");
+            CommandWheelAimAtOpenRef = SafeFieldRef<CommandWheel, Vector3>("aimAtOpen");
+            CommandWheelGive = SafeDelegate<Action<CommandWheel, CombatBrain, CommandOrders.Kind>>(typeof(CommandWheel), "Give", new[] { typeof(CombatBrain), typeof(CommandOrders.Kind) });
             SandboxEditorHold = SafeDelegate<Action<SandboxEditor, bool>>(typeof(SandboxEditor), "Hold", new[] { typeof(bool) });
 
             AllCriticalRefsReady = RoundRefsReady
