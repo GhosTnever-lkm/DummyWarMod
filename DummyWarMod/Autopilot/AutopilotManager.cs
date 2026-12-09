@@ -69,6 +69,7 @@ namespace DummyWarMod.Autopilot
         private float burstEndAt;
         private float burstCooldownUntil;
         private float nextGrenadeAt;
+        private Vector3 grenadeThrowTarget;
         private float nextHealCheck;
         private float nextMedicCallAt;
         private float nextScanYaw;
@@ -225,6 +226,7 @@ namespace DummyWarMod.Autopilot
             wantAim = wantCrouch = wantProne = wantRun = false;
             burstEndAt = 0f;
             burstCooldownUntil = 0f;
+            grenadeThrowTarget = Vector3.zero;
             nextHealCheck = 0f;
             nextMedicCallAt = 0f;
             StatusText = "ПОИСК ЦЕЛЕЙ";
@@ -513,15 +515,27 @@ namespace DummyWarMod.Autopilot
             {
                 // No direct LOS right now -> Throw grenade if enemy hiding behind cover, else flank / capture!
                 if (ModConfig.BotAutoGrenades.Value && bestEnemy == null && currentTarget != null && currentTarget.Alive
-                    && Time.time - lastEnemySeenTime < 4.5f && Time.time >= nextGrenadeAt && me.Grenades > 0)
+                    && Time.time - lastEnemySeenTime < 4.5f && Time.time >= nextGrenadeAt && me.Grenades > 0
+                    && me.Body.Phase == ActiveRagdollPhase.Walking && !me.Body.Throwing && !me.Body.Prone)
                 {
                     float gDist = Flat(lastEnemyPos - myPos).magnitude;
-                    if (gDist >= 11f && gDist <= 30f && !FriendlyNear(me, lastEnemyPos, 10f))
+                    if (gDist >= 11f && gDist <= 30f
+                        && !FriendlyNear(me, lastEnemyPos, 12f)
+                        && !CivilianNear(lastEnemyPos, 14f))
                     {
-                        wantThrowGrenade = true;
-                        nextGrenadeAt = Time.time + 9f;
-                        StatusText = "БРОСОК ГРАНАТЫ!";
-                        TargetInfo = $"Цель за укрытием ({Mathf.RoundToInt(gDist)}м)";
+                        Vector3 throwAim = lastEnemyPos + Vector3.up * Mathf.Clamp(gDist * 0.22f, 2f, 7f);
+                        Vector3 toThrow = throwAim - myEyePos;
+                        float tLen = toThrow.magnitude;
+                        bool clearLaunch = tLen > 0.5f && !Physics.SphereCast(
+                            myEyePos, 0.18f, toThrow / tLen, out _, Mathf.Min(3.5f, tLen - 0.3f), SolidMask, QueryTriggerInteraction.Ignore);
+                        if (clearLaunch)
+                        {
+                            grenadeThrowTarget = throwAim;
+                            wantThrowGrenade = true;
+                            nextGrenadeAt = Time.time + 9f;
+                            StatusText = "БРОСОК ГРАНАТЫ!";
+                            TargetInfo = $"Цель за укрытием ({Mathf.RoundToInt(gDist)}м)";
+                        }
                     }
                 }
 
@@ -579,9 +593,11 @@ namespace DummyWarMod.Autopilot
             Vector3 desiredLookPoint;
             bool engageTarget = (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !needCoverForHeal;
 
-            if (wantThrowGrenade)
+            if (wantThrowGrenade || me.Body.Throwing)
             {
-                desiredLookPoint = lastEnemyPos + Vector3.up * Mathf.Clamp(Flat(lastEnemyPos - myPos).magnitude * 0.22f, 2f, 7f);
+                desiredLookPoint = grenadeThrowTarget != Vector3.zero
+                    ? grenadeThrowTarget
+                    : (lastEnemyPos + Vector3.up * Mathf.Clamp(Flat(lastEnemyPos - myPos).magnitude * 0.22f, 2f, 7f));
                 wantAim = false;
             }
             else if (engageTarget)
@@ -1141,6 +1157,13 @@ namespace DummyWarMod.Autopilot
             return true;
         }
 
+        private static Vector3 SoldierPosition(CombatBrain b)
+        {
+            return (b.Body != null && b.Body.Body != null && b.Body.Body.Pelvis != null && b.Body.Body.Pelvis.Body != null)
+                ? b.Here
+                : b.transform.position;
+        }
+
         private bool FriendlyNear(CombatBrain me, Vector3 pos, float radius)
         {
             var all = CombatBrain.All;
@@ -1149,7 +1172,21 @@ namespace DummyWarMod.Autopilot
             for (int i = 0; i < all.Count; i++)
             {
                 CombatBrain b = all[i];
-                if (b != null && b.Alive && b.Team == me.Team && (b.transform.position - pos).sqrMagnitude < r2)
+                if (b != null && b.Alive && b.Team == me.Team && (SoldierPosition(b) - pos).sqrMagnitude < r2)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool CivilianNear(Vector3 pos, float radius)
+        {
+            var civs = Civilians.CivilianManager.All;
+            if (civs == null || civs.Count == 0) return false;
+            float r2 = radius * radius;
+            for (int i = 0; i < civs.Count; i++)
+            {
+                Civilians.CivilianAgent c = civs[i];
+                if (c != null && c.Alive && (c.Position - pos).sqrMagnitude < r2)
                     return true;
             }
             return false;
@@ -1256,6 +1293,7 @@ namespace DummyWarMod.Autopilot
 
             // 3. Move toward nearest living enemy on the map
             CombatBrain nearest = null;
+            Vector3 nearestPos = Vector3.zero;
             float bestD = float.MaxValue;
             var all = CombatBrain.All;
             if (all != null)
@@ -1263,12 +1301,14 @@ namespace DummyWarMod.Autopilot
                 for (int i = 0; i < all.Count; i++)
                 {
                     CombatBrain b = all[i];
-                    if (b == null || !b.Alive || b.Team == me.Team || b.Captive != 0) continue;
-                    float d = (b.transform.position - myPos).sqrMagnitude;
+                    if (b == null || !b.Alive || b.Team == me.Team || b.Captive != 0 || b.Current == CombatBrain.Mode.Captive) continue;
+                    Vector3 bPos = SoldierPosition(b);
+                    float d = (bPos - myPos).sqrMagnitude;
                     if (d < bestD)
                     {
                         bestD = d;
                         nearest = b;
+                        nearestPos = bPos;
                     }
                 }
             }
@@ -1276,7 +1316,7 @@ namespace DummyWarMod.Autopilot
             {
                 label = "ПОИСК ПРОТИВНИКА";
                 hasGoal = true;
-                return nearest.transform.position;
+                return nearestPos;
             }
 
             return Vector3.zero;
