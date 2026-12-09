@@ -54,6 +54,7 @@ namespace DummyWarMod.Simulation
         public int LimbSide { get; private set; } = -1; // 0 = left, 1 = right
         public int Variant { get; private set; }
         public bool Stabilized { get; private set; }
+        private float deadAgeSec;
 
         public bool Active => ActiveKind != WoundAnimKind.None && !Stabilized;
 
@@ -154,8 +155,9 @@ namespace DummyWarMod.Simulation
             ActiveKind = kind;
             Stabilized = false;
             LimbSide = limbSide;
-            Variant = Math.Abs(variant) % 3;
+            Variant = (int)((uint)variant % 3u);
             AgeSec = 0f;
+            deadAgeSec = 0f;
             Severity = SimMath.Clamp(0.65f + energy * 0.35f, 0.60f, 2.0f);
 
             switch (kind)
@@ -200,7 +202,9 @@ namespace DummyWarMod.Simulation
             ActiveKind = WoundAnimKind.HelmetConcussion;
             Stabilized = false;
             LimbSide = -1;
+            Variant = 0;
             AgeSec = 0f;
+            deadAgeSec = 0f;
             Severity = SimMath.Clamp(intensity01 * 1.4f, 0.5f, 1.8f);
             DurationSec = SimMath.Clamp(1.6f + intensity01 * 2.2f, 1.6f, 3.8f);
         }
@@ -210,6 +214,7 @@ namespace DummyWarMod.Simulation
             Stabilized = true;
             ActiveKind = WoundAnimKind.None;
             AgeSec = 0f;
+            deadAgeSec = 0f;
             Severity = 0f;
         }
 
@@ -217,6 +222,7 @@ namespace DummyWarMod.Simulation
         {
             ActiveKind = WoundAnimKind.None;
             AgeSec = 0f;
+            deadAgeSec = 0f;
             DurationSec = 0f;
             Severity = 0f;
             LimbSide = -1;
@@ -226,7 +232,12 @@ namespace DummyWarMod.Simulation
         public WoundAnimSnapshot Step(float dt, float heartPhase, float bloodPressure01, float consciousness01, bool isDead)
         {
             if (!Active) return default;
-            if (dt > 0f) AgeSec += dt;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) dt = 0f;
+            if (dt > 0f)
+            {
+                AgeSec += dt;
+                if (isDead) deadAgeSec += dt;
+            }
 
             // Non-persistent transient animations expire gracefully once duration passes
             bool persistent = ActiveKind == WoundAnimKind.NeckArtery
@@ -242,14 +253,14 @@ namespace DummyWarMod.Simulation
                     return default;
                 }
             }
-            else if (isDead && AgeSec > 10f)
+            else if (isDead && deadAgeSec > 10f)
             {
                 Reset();
                 return default;
             }
 
             float pressure = SimMath.Clamp01(bloodPressure01);
-            if (isDead) pressure *= (float)Math.Exp(-Math.Max(0f, AgeSec - 1f) * 0.25f);
+            if (isDead) pressure *= (float)Math.Exp(-Math.Max(0f, deadAgeSec - 1f) * 0.25f);
 
             double s = Math.Sin(heartPhase * Math.PI * 2.0);
             float pulse = (!isDead && s > 0.0) ? (float)(s * s * s * s) : 0f;

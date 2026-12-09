@@ -25,6 +25,7 @@ namespace DummyWarMod.Simulation
         public float AgeSec { get; private set; }
         public float Severity { get; private set; }
         public bool Bandaged { get; private set; }
+        private float deadAgeSec;
 
         /// <summary>
         /// Geometric check matching DummyWar RagdollBody proportions:
@@ -42,9 +43,11 @@ namespace DummyWarMod.Simulation
 
         public void Inflict(float energy)
         {
+            float safeEnergy = (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f) ? 1.0f : energy;
             Active = true;
             Bandaged = false;
-            Severity = SimMath.Clamp(Severity + SimMath.Clamp(0.65f + energy * 0.35f, 0.65f, 1.6f), 0.65f, 2.0f);
+            deadAgeSec = 0f;
+            Severity = SimMath.Clamp(Severity + SimMath.Clamp(0.65f + safeEnergy * 0.35f, 0.65f, 1.6f), 0.65f, 2.0f);
             if (AgeSec > 10f) AgeSec = 0f;
         }
 
@@ -54,6 +57,7 @@ namespace DummyWarMod.Simulation
             Active = false;
             Severity = 0f;
             AgeSec = 0f;
+            deadAgeSec = 0f;
         }
 
         public void Reset()
@@ -62,6 +66,7 @@ namespace DummyWarMod.Simulation
             Bandaged = false;
             Severity = 0f;
             AgeSec = 0f;
+            deadAgeSec = 0f;
         }
 
         public NeckWoundSnapshot Step(float dt, float heartPhase, float bloodPressure01, float consciousness01, bool isDead)
@@ -71,23 +76,32 @@ namespace DummyWarMod.Simulation
                 return default;
             }
 
-            if (dt > 0f) AgeSec += dt;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) dt = 0f;
+            if (dt > 0f)
+            {
+                AgeSec += dt;
+                if (isDead) deadAgeSec += dt;
+            }
 
-            float pressure = SimMath.Clamp01(bloodPressure01);
+            float safeBp = (float.IsNaN(bloodPressure01) || float.IsInfinity(bloodPressure01)) ? 0.5f : bloodPressure01;
+            float safeCons = (float.IsNaN(consciousness01) || float.IsInfinity(consciousness01)) ? 0f : consciousness01;
+            float safePhase = (float.IsNaN(heartPhase) || float.IsInfinity(heartPhase)) ? 0f : heartPhase;
+
+            float pressure = SimMath.Clamp01(safeBp);
             if (isDead)
             {
-                // Post-mortem pressure falls off smoothly over ~8 seconds
-                pressure *= (float)Math.Exp(-Math.Max(0f, AgeSec - 1f) * 0.25f);
+                // Post-mortem pressure falls off smoothly over ~8 seconds from time of death
+                pressure *= (float)Math.Exp(-Math.Max(0f, deadAgeSec - 1f) * 0.25f);
             }
 
             // Sharp systolic heartbeat wave: sin^4(2*pi*heartPhase)
-            double s = Math.Sin(heartPhase * Math.PI * 2.0);
+            double s = Math.Sin(safePhase * Math.PI * 2.0);
             float pulse = s > 0.0 ? (float)(s * s * s * s) : 0f;
             if (isDead) pulse = 0f;
 
-            bool conscious = !isDead && consciousness01 >= 0.20f;
+            bool conscious = !isDead && safeCons >= 0.20f;
             bool clutching = conscious;
-            bool kneel = conscious && (AgeSec >= 1.35f || pressure < 0.72f || consciousness01 < 0.65f);
+            bool kneel = conscious && (AgeSec >= 1.35f || pressure < 0.72f || safeCons < 0.65f);
 
             // Pressing hands to neck reduces bleeding by ~28%, but arterial pressure still spurts between fingers
             float compressionMult = clutching ? 0.72f : 1.0f;

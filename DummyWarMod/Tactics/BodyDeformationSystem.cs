@@ -8,6 +8,7 @@ using DummyWarMod.Simulation;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace DummyWarMod.Tactics
 {
@@ -51,19 +52,24 @@ namespace DummyWarMod.Tactics
         private sealed class SoldierDeformBucket
         {
             public int TargetId;
+            public int TargetGoId;
+            public int BodyGoId;
             public ArenaTarget Target;
             public float LastHitTime;
             public bool HasThroughPerforation;
+            public bool HasDismemberment;
             public readonly WoundClusterTracker ClusterTracker = new WoundClusterTracker();
             public readonly Dictionary<int, ClonedMeshRecord> Meshes = new Dictionary<int, ClonedMeshRecord>(8);
             public readonly Dictionary<int, ClonedSkinnedRecord> SkinnedMeshes = new Dictionary<int, ClonedSkinnedRecord>(4);
             public readonly List<GameObject> SpawnedTunnels = new List<GameObject>(4);
+            public readonly List<Mesh> SpawnedTunnelMeshes = new List<Mesh>(4);
             public readonly List<GameObject> SpawnedWounds = new List<GameObject>(MaxWoundsPerSoldier);
         }
 
         private readonly Dictionary<int, SoldierDeformBucket> buckets = new Dictionary<int, SoldierDeformBucket>(64);
         private static readonly HashSet<int> perforatedGameObjectIds = new HashSet<int>();
         private readonly List<MeshFilter> filterScratch = new List<MeshFilter>(16);
+        private readonly List<int> deadBucketIdsScratch = new List<int>(16);
         private static readonly MethodInfo miUniformSetCoarse = AccessTools.Method(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) });
 
         private static Material matTornFlesh;
@@ -83,99 +89,144 @@ namespace DummyWarMod.Tactics
         {
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAllClones();
+            BlastDismembermentPatches.ResetSceneState();
+            DeathPhysicsPatches.ResetSceneState();
             if (Instance == this) Instance = null;
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            ClearAllClones();
+            BlastDismembermentPatches.ResetSceneState();
+            DeathPhysicsPatches.ResetSceneState();
         }
 
         private static void EnsureGoreMaterials()
         {
-            if (matTornFlesh != null) return;
+            if (matTornFlesh != null && matExposedBone != null && matCharredRim != null
+                && matWoundCore != null && matWoundRim != null && matExitCavity != null && matArmorScorch != null)
+            {
+                EnsureWoundMeshes();
+                return;
+            }
             Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse");
+            if (std == null) return;
 
-            matTornFlesh = new Material(std)
+            if (matTornFlesh == null)
             {
-                name = "Mod_TornFleshTunnel",
-                color = new Color(0.28f, 0.025f, 0.028f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matTornFlesh.HasProperty("_Glossiness")) matTornFlesh.SetFloat("_Glossiness", 0.68f);
-            if (matTornFlesh.HasProperty("_Metallic")) matTornFlesh.SetFloat("_Metallic", 0.04f);
+                matTornFlesh = new Material(std)
+                {
+                    name = "Mod_TornFleshTunnel",
+                    color = new Color(0.28f, 0.025f, 0.028f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matTornFlesh.HasProperty("_Glossiness")) matTornFlesh.SetFloat("_Glossiness", 0.68f);
+                if (matTornFlesh.HasProperty("_Metallic")) matTornFlesh.SetFloat("_Metallic", 0.04f);
+            }
 
-            matExposedBone = new Material(std)
+            if (matExposedBone == null)
             {
-                name = "Mod_BrokenRibBone",
-                color = new Color(0.84f, 0.79f, 0.72f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matExposedBone.HasProperty("_Glossiness")) matExposedBone.SetFloat("_Glossiness", 0.32f);
-            if (matExposedBone.HasProperty("_Metallic")) matExposedBone.SetFloat("_Metallic", 0.0f);
+                matExposedBone = new Material(std)
+                {
+                    name = "Mod_BrokenRibBone",
+                    color = new Color(0.84f, 0.79f, 0.72f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matExposedBone.HasProperty("_Glossiness")) matExposedBone.SetFloat("_Glossiness", 0.32f);
+                if (matExposedBone.HasProperty("_Metallic")) matExposedBone.SetFloat("_Metallic", 0.0f);
+            }
 
-            matCharredRim = new Material(std)
+            if (matCharredRim == null)
             {
-                name = "Mod_BloodSoakedRim",
-                color = new Color(0.14f, 0.015f, 0.016f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matCharredRim.HasProperty("_Glossiness")) matCharredRim.SetFloat("_Glossiness", 0.52f);
+                matCharredRim = new Material(std)
+                {
+                    name = "Mod_BloodSoakedRim",
+                    color = new Color(0.14f, 0.015f, 0.016f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matCharredRim.HasProperty("_Glossiness")) matCharredRim.SetFloat("_Glossiness", 0.52f);
+            }
 
-            matWoundCore = new Material(std)
+            if (matWoundCore == null)
             {
-                name = "Mod_BulletWoundCore",
-                color = new Color(0.055f, 0.006f, 0.007f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matWoundCore.HasProperty("_Glossiness")) matWoundCore.SetFloat("_Glossiness", 0.58f);
-            if (matWoundCore.HasProperty("_Metallic")) matWoundCore.SetFloat("_Metallic", 0.02f);
+                matWoundCore = new Material(std)
+                {
+                    name = "Mod_BulletWoundCore",
+                    color = new Color(0.055f, 0.006f, 0.007f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matWoundCore.HasProperty("_Glossiness")) matWoundCore.SetFloat("_Glossiness", 0.58f);
+                if (matWoundCore.HasProperty("_Metallic")) matWoundCore.SetFloat("_Metallic", 0.02f);
+            }
 
-            matWoundRim = new Material(std)
+            if (matWoundRim == null)
             {
-                name = "Mod_BulletWoundRim",
-                color = new Color(0.32f, 0.018f, 0.022f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matWoundRim.HasProperty("_Glossiness")) matWoundRim.SetFloat("_Glossiness", 0.74f);
-            if (matWoundRim.HasProperty("_Metallic")) matWoundRim.SetFloat("_Metallic", 0.02f);
+                matWoundRim = new Material(std)
+                {
+                    name = "Mod_BulletWoundRim",
+                    color = new Color(0.32f, 0.018f, 0.022f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matWoundRim.HasProperty("_Glossiness")) matWoundRim.SetFloat("_Glossiness", 0.74f);
+                if (matWoundRim.HasProperty("_Metallic")) matWoundRim.SetFloat("_Metallic", 0.02f);
+            }
 
-            matExitCavity = new Material(std)
+            if (matExitCavity == null)
             {
-                name = "Mod_ExitWoundCavity",
-                color = new Color(0.24f, 0.012f, 0.015f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matExitCavity.HasProperty("_Glossiness")) matExitCavity.SetFloat("_Glossiness", 0.78f);
-            if (matExitCavity.HasProperty("_Metallic")) matExitCavity.SetFloat("_Metallic", 0.03f);
+                matExitCavity = new Material(std)
+                {
+                    name = "Mod_ExitWoundCavity",
+                    color = new Color(0.24f, 0.012f, 0.015f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matExitCavity.HasProperty("_Glossiness")) matExitCavity.SetFloat("_Glossiness", 0.78f);
+                if (matExitCavity.HasProperty("_Metallic")) matExitCavity.SetFloat("_Metallic", 0.03f);
+            }
 
-            matArmorScorch = new Material(std)
+            if (matArmorScorch == null)
             {
-                name = "Mod_ArmorScorchDent",
-                color = new Color(0.09f, 0.095f, 0.105f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matArmorScorch.HasProperty("_Glossiness")) matArmorScorch.SetFloat("_Glossiness", 0.40f);
-            if (matArmorScorch.HasProperty("_Metallic")) matArmorScorch.SetFloat("_Metallic", 0.62f);
+                matArmorScorch = new Material(std)
+                {
+                    name = "Mod_ArmorScorchDent",
+                    color = new Color(0.09f, 0.095f, 0.105f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matArmorScorch.HasProperty("_Glossiness")) matArmorScorch.SetFloat("_Glossiness", 0.40f);
+                if (matArmorScorch.HasProperty("_Metallic")) matArmorScorch.SetFloat("_Metallic", 0.62f);
+            }
 
             EnsureWoundMeshes();
         }
 
         private static void EnsureWoundMeshes()
         {
-            if (meshWoundCore != null) return;
-
-            // 1. Concave dark bullet puncture core (unit radius = 1.0, scaled per wound)
-            meshWoundCore = BuildUnitWoundDisc("ModWoundCoreMesh", segs: 12, innerZ: -0.0012f, edgeZ: 0.0005f, jaggedAmp: 0.09f, seed: 1.7f);
-
-            // 2. Thin lacerated dark-crimson margin ring around entry hole (inner 0.66 -> outer ~1.18)
-            meshWoundRing = BuildUnitWoundRing("ModWoundRingMesh", segs: 12, innerR: 0.66f, outerR: 1.16f, innerZ: 0.0010f, outerZ: 0.0001f, jaggedAmp: 0.16f, seed: 4.3f);
-
-            // 3. Larger jagged exit flesh aperture (irregular lacerated star-polygon ring + recessed core)
-            meshExitAperture = BuildUnitWoundRing("ModExitApertureMesh", segs: 14, innerR: 0.56f, outerR: 1.24f, innerZ: 0.0016f, outerZ: 0.0002f, jaggedAmp: 0.28f, seed: 9.1f);
-
-            // 4. Compact metallic armor / helmet scorch dent disc (clean circular impact, zero crimson)
-            meshArmorDentDisc = BuildUnitWoundDisc("ModArmorDentMesh", segs: 12, innerZ: -0.0014f, edgeZ: 0.0006f, jaggedAmp: 0.04f, seed: 2.3f);
+            if (meshWoundCore == null)
+            {
+                // 1. Concave dark bullet puncture core (unit radius = 1.0, scaled per wound)
+                meshWoundCore = BuildUnitWoundDisc("ModWoundCoreMesh", segs: 12, innerZ: -0.0012f, edgeZ: 0.0005f, jaggedAmp: 0.09f, seed: 1.7f);
+            }
+            if (meshWoundRing == null)
+            {
+                // 2. Thin lacerated dark-crimson margin ring around entry hole (inner 0.66 -> outer ~1.18)
+                meshWoundRing = BuildUnitWoundRing("ModWoundRingMesh", segs: 12, innerR: 0.66f, outerR: 1.16f, innerZ: 0.0010f, outerZ: 0.0001f, jaggedAmp: 0.16f, seed: 4.3f);
+            }
+            if (meshExitAperture == null)
+            {
+                // 3. Larger jagged exit flesh aperture (irregular lacerated star-polygon ring + recessed core)
+                meshExitAperture = BuildUnitWoundRing("ModExitApertureMesh", segs: 14, innerR: 0.56f, outerR: 1.24f, innerZ: 0.0016f, outerZ: 0.0002f, jaggedAmp: 0.28f, seed: 9.1f);
+            }
+            if (meshArmorDentDisc == null)
+            {
+                // 4. Compact metallic armor / helmet scorch dent disc (clean circular impact, zero crimson)
+                meshArmorDentDisc = BuildUnitWoundDisc("ModArmorDentMesh", segs: 12, innerZ: -0.0014f, edgeZ: 0.0006f, jaggedAmp: 0.04f, seed: 2.3f);
+            }
         }
 
         private static Mesh BuildUnitWoundDisc(string name, int segs, float innerZ, float edgeZ, float jaggedAmp, float seed)
@@ -269,6 +320,8 @@ namespace DummyWarMod.Tactics
         private static void ReleaseBucket(SoldierDeformBucket b)
         {
             if (b == null) return;
+            if (b.TargetGoId != 0) perforatedGameObjectIds.Remove(b.TargetGoId);
+            if (b.BodyGoId != 0) perforatedGameObjectIds.Remove(b.BodyGoId);
             if (b.Target != null)
             {
                 perforatedGameObjectIds.Remove(b.Target.gameObject.GetInstanceID());
@@ -290,12 +343,21 @@ namespace DummyWarMod.Tactics
             foreach (var kv in b.SkinnedMeshes)
             {
                 var rec = kv.Value;
-                if (rec.Renderer != null && rec.OriginalMesh != null)
+                if (rec.Renderer != null)
                 {
                     try
                     {
-                        rec.Renderer.sharedMesh = rec.OriginalMesh;
-                        rec.Renderer.enabled = rec.OriginalEnabled;
+                        if (b.HasDismemberment)
+                        {
+                            // NEVER restore un-clipped OriginalMesh onto a dismembered ragdoll (would re-create rubber-taffy stretching!)
+                            rec.Renderer.enabled = false;
+                            rec.Renderer.sharedMesh = null;
+                        }
+                        else if (rec.OriginalMesh != null)
+                        {
+                            rec.Renderer.sharedMesh = rec.OriginalMesh;
+                            rec.Renderer.enabled = rec.OriginalEnabled;
+                        }
                     }
                     catch (Exception ex) { ModDiagnostics.LogCaught("BodyDeform.RestoreSkinnedMesh", ex); }
                 }
@@ -303,11 +365,38 @@ namespace DummyWarMod.Tactics
             }
             b.SkinnedMeshes.Clear();
 
+            // If we evicted a still-present dismembered soldier, ensure underlying Surface renderers stay visible
+            if (b.HasDismemberment && b.Target != null && b.Target.Body != null && b.Target.Body.Parts != null)
+            {
+                var parts = b.Target.Body.Parts;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    HitZone hz = parts[i];
+                    if (hz == null) continue;
+                    Transform surf = hz.transform.Find("Surface");
+                    if (surf != null)
+                    {
+                        MeshRenderer mr = surf.GetComponent<MeshRenderer>();
+                        if (mr != null)
+                        {
+                            mr.forceRenderingOff = false;
+                            mr.enabled = true;
+                        }
+                    }
+                }
+            }
+
             for (int i = 0; i < b.SpawnedTunnels.Count; i++)
             {
                 if (b.SpawnedTunnels[i] != null) Destroy(b.SpawnedTunnels[i]);
             }
             b.SpawnedTunnels.Clear();
+
+            for (int i = 0; i < b.SpawnedTunnelMeshes.Count; i++)
+            {
+                if (b.SpawnedTunnelMeshes[i] != null) Destroy(b.SpawnedTunnelMeshes[i]);
+            }
+            b.SpawnedTunnelMeshes.Clear();
 
             for (int i = 0; i < b.SpawnedWounds.Count; i++)
             {
@@ -320,24 +409,44 @@ namespace DummyWarMod.Tactics
         {
             if (buckets.Count < MaxDeformedSoldiers) return;
 
+            // First prune ALL buckets whose ArenaTarget has already been destroyed
+            deadBucketIdsScratch.Clear();
+            foreach (var kv in buckets)
+            {
+                if (kv.Value.Target == null)
+                {
+                    deadBucketIdsScratch.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < deadBucketIdsScratch.Count; i++)
+            {
+                int deadId = deadBucketIdsScratch[i];
+                if (buckets.TryGetValue(deadId, out var deadBucket))
+                {
+                    ReleaseBucket(deadBucket);
+                    buckets.Remove(deadId);
+                }
+            }
+            if (buckets.Count < MaxDeformedSoldiers) return;
+
             int oldestId = 0;
+            bool found = false;
             float oldestTime = float.MaxValue;
             foreach (var kv in buckets)
             {
                 var b = kv.Value;
-                if (b.Target == null)
-                {
-                    oldestId = kv.Key;
-                    break;
-                }
-                float score = b.LastHitTime - ((b.Target.Body != null && b.Target.Body.Dead) ? 60f : 0f);
-                if (score < oldestTime)
+                float score = b.LastHitTime
+                    - ((b.Target.Body != null && b.Target.Body.Dead) ? 60f : 0f)
+                    + (b.HasDismemberment ? 120f : 0f)
+                    + (b.HasThroughPerforation ? 25f : 0f);
+                if (!found || score < oldestTime)
                 {
                     oldestTime = score;
                     oldestId = kv.Key;
+                    found = true;
                 }
             }
-            if (oldestId != 0 && buckets.TryGetValue(oldestId, out var old))
+            if (found && buckets.TryGetValue(oldestId, out var old))
             {
                 ReleaseBucket(old);
                 buckets.Remove(oldestId);
@@ -378,7 +487,14 @@ namespace DummyWarMod.Tactics
             if (!buckets.TryGetValue(tid, out SoldierDeformBucket bucket))
             {
                 EnforceMemoryBudget();
-                bucket = new SoldierDeformBucket { TargetId = tid, Target = target, LastHitTime = Time.time };
+                bucket = new SoldierDeformBucket
+                {
+                    TargetId = tid,
+                    TargetGoId = target.gameObject.GetInstanceID(),
+                    BodyGoId = target.Body != null ? target.Body.gameObject.GetInstanceID() : 0,
+                    Target = target,
+                    LastHitTime = Time.time
+                };
                 buckets[tid] = bucket;
             }
             bucket.LastHitTime = Time.time;
@@ -677,10 +793,15 @@ namespace DummyWarMod.Tactics
                 if (tunnelLen >= 0.035f && tunnelLen <= 0.55f)
                 {
                     GameObject tunnelGo = BuildHollowGoreTunnel(zone.transform, frontWorld, exitWorld, holeRadiusM,
-                        addRibShards: region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis);
+                        addRibShards: region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis,
+                        out Mesh tunnelMesh);
                     if (tunnelGo != null)
                     {
                         bucket.SpawnedTunnels.Add(tunnelGo);
+                    }
+                    if (tunnelMesh != null)
+                    {
+                        bucket.SpawnedTunnelMeshes.Add(tunnelMesh);
                     }
                 }
             }
@@ -1029,8 +1150,25 @@ namespace DummyWarMod.Tactics
         /// Builds a lightweight hollow, open-ended 3D anatomical flesh tunnel (NO end caps -> 100% see-through!)
         /// lined with ragged crimson tissue and broken white rib-bone splinters!
         /// </summary>
-        private static GameObject BuildHollowGoreTunnel(Transform zoneTf, Vector3 frontWorld, Vector3 exitWorld, float radiusM, bool addRibShards)
+        private static Quaternion SafeLookRotation(Vector3 forward, Vector3 preferredUp, Vector3 fallbackUp)
         {
+            Vector3 fwd = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
+            Vector3 up = preferredUp.sqrMagnitude > 1e-6f ? preferredUp.normalized : Vector3.up;
+            if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+            {
+                up = fallbackUp.sqrMagnitude > 1e-6f ? fallbackUp.normalized : Vector3.right;
+                if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+                {
+                    up = Mathf.Abs(fwd.y) < 0.9f ? Vector3.up : Vector3.right;
+                }
+            }
+            return Quaternion.LookRotation(fwd, up);
+        }
+
+        private static GameObject BuildHollowGoreTunnel(Transform zoneTf, Vector3 frontWorld, Vector3 exitWorld, float radiusM, bool addRibShards, out Mesh createdTunnelMesh)
+        {
+            createdTunnelMesh = null;
+            if (matTornFlesh == null) return null;
             Vector3 axis = exitWorld - frontWorld;
             float len = axis.magnitude;
             if (len < 0.03f) return null;
@@ -1038,7 +1176,7 @@ namespace DummyWarMod.Tactics
             GameObject root = new GameObject("ModThroughHoleTunnel");
             root.transform.SetParent(zoneTf, worldPositionStays: true);
             root.transform.position = (frontWorld + exitWorld) * 0.5f;
-            root.transform.rotation = Quaternion.LookRotation(axis / len, zoneTf.up);
+            root.transform.rotation = SafeLookRotation(axis / len, zoneTf.up, zoneTf.right);
 
             const int segs = 14;
             const int rings = 4;
@@ -1089,6 +1227,7 @@ namespace DummyWarMod.Tactics
             tunnelMesh.SetNormals(norms);
             tunnelMesh.SetTriangles(tris, 0);
             tunnelMesh.RecalculateBounds();
+            createdTunnelMesh = tunnelMesh;
 
             MeshFilter mf = root.AddComponent<MeshFilter>();
             mf.sharedMesh = tunnelMesh;
@@ -1098,23 +1237,26 @@ namespace DummyWarMod.Tactics
 
             // Add 4 small broken white rib-bone tips protruding slightly from the left/right walls of a chest/pelvis hole
             // (strictly hugging the outer perimeter > 72% radius so the central see-through bore remains wide open!)
-            if (addRibShards)
+            if (addRibShards && matExposedBone != null)
             {
                 Mesh shardMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
-                float[] ribAngles = { 0.25f, 2.85f, -0.35f, -2.75f };
-                for (int k = 0; k < ribAngles.Length; k++)
+                if (shardMesh != null)
                 {
-                    float ang = ribAngles[k];
-                    GameObject rib = new GameObject("ModThroughHoleRib_" + k);
-                    rib.transform.SetParent(root.transform, false);
-                    float rz = (k < 2 ? -0.18f : 0.16f) * len;
-                    rib.transform.localPosition = new Vector3(Mathf.Cos(ang) * (radiusM * 0.92f), Mathf.Sin(ang) * (radiusM * 0.88f), rz);
-                    rib.transform.localRotation = Quaternion.Euler(k * 17f, 0f, ang * 57.29578f);
-                    rib.transform.localScale = new Vector3(radiusM * 0.36f, 0.0065f, 0.011f);
-                    rib.AddComponent<MeshFilter>().sharedMesh = shardMesh;
-                    MeshRenderer rmr = rib.AddComponent<MeshRenderer>();
-                    rmr.sharedMaterial = matExposedBone;
-                    rmr.shadowCastingMode = ShadowCastingMode.Off;
+                    float[] ribAngles = { 0.25f, 2.85f, -0.35f, -2.75f };
+                    for (int k = 0; k < ribAngles.Length; k++)
+                    {
+                        float ang = ribAngles[k];
+                        GameObject rib = new GameObject("ModThroughHoleRib_" + k);
+                        rib.transform.SetParent(root.transform, false);
+                        float rz = (k < 2 ? -0.18f : 0.16f) * len;
+                        rib.transform.localPosition = new Vector3(Mathf.Cos(ang) * (radiusM * 0.92f), Mathf.Sin(ang) * (radiusM * 0.88f), rz);
+                        rib.transform.localRotation = Quaternion.Euler(k * 17f, 0f, ang * 57.29578f);
+                        rib.transform.localScale = new Vector3(radiusM * 0.36f, 0.0065f, 0.011f);
+                        rib.AddComponent<MeshFilter>().sharedMesh = shardMesh;
+                        MeshRenderer rmr = rib.AddComponent<MeshRenderer>();
+                        rmr.sharedMaterial = matExposedBone;
+                        rmr.shadowCastingMode = ShadowCastingMode.Off;
+                    }
                 }
             }
 
@@ -1271,7 +1413,9 @@ namespace DummyWarMod.Tactics
         {
             if (bucket == null || zone == null || radiusM <= 0.001f) return;
             EnsureGoreMaterials();
-            if (meshWoundCore == null) return;
+            if (meshWoundCore == null || meshWoundRing == null || meshExitAperture == null || meshArmorDentDisc == null
+                || matWoundCore == null || matWoundRim == null || matExitCavity == null || matArmorScorch == null)
+                return;
 
             // Prune destroyed references and enforce per-soldier cap (max 8)
             for (int i = bucket.SpawnedWounds.Count - 1; i >= 0; i--)
@@ -1291,7 +1435,7 @@ namespace DummyWarMod.Tactics
             Vector3 finalPos = surfWorld + nrm * lift;
 
             float rollDeg = ((worldPoint.x * 137.5f + worldPoint.y * 271.3f + worldPoint.z * 91.7f) % 360f);
-            Quaternion rot = Quaternion.LookRotation(nrm, zone.transform.up) * Quaternion.Euler(0f, 0f, rollDeg);
+            Quaternion rot = SafeLookRotation(nrm, zone.transform.up, zone.transform.right) * Quaternion.Euler(0f, 0f, rollDeg);
 
             string tagName = isArmorDent ? "ModBulletWound_Armor" : (isExit ? "ModBulletWound_Exit" : "ModBulletWound_Entry");
             GameObject root = new GameObject(tagName);
@@ -1412,11 +1556,19 @@ namespace DummyWarMod.Tactics
             if (!buckets.TryGetValue(tid, out SoldierDeformBucket bucket))
             {
                 EnforceMemoryBudget();
-                bucket = new SoldierDeformBucket { TargetId = tid, Target = target, LastHitTime = Time.time };
+                bucket = new SoldierDeformBucket
+                {
+                    TargetId = tid,
+                    TargetGoId = target.gameObject.GetInstanceID(),
+                    BodyGoId = rag.gameObject.GetInstanceID(),
+                    Target = target,
+                    LastHitTime = Time.time
+                };
                 buckets[tid] = bucket;
             }
             bucket.LastHitTime = Time.time;
             bucket.HasThroughPerforation = true;
+            bucket.HasDismemberment = true;
             perforatedGameObjectIds.Add(target.gameObject.GetInstanceID());
             perforatedGameObjectIds.Add(rag.gameObject.GetInstanceID());
 
@@ -1547,11 +1699,49 @@ namespace DummyWarMod.Tactics
                     totalKeptTris += kept.Count / 3;
                 }
 
-                if (removedTris <= 0) continue;
-
-                for (int sub = 0; sub < subCount; sub++)
+                // Scrub residual severed-bone weights (<= 0.2f) on all surviving seam vertices and re-normalize remaining weights
+                // so shoulder/hip/sleeve hems NEVER stretch into 1-2m spikes toward flying severed limbs!
+                bool weightsDirty = false;
+                for (int vi = 0; vi < bws.Length; vi++)
                 {
-                    m.SetTriangles(keptSubs[sub], sub, calculateBounds: false);
+                    BoneWeight bw = bws[vi];
+                    bool hit0 = bw.weight0 > 0f && bw.boneIndex0 >= 0 && bw.boneIndex0 < boneCount && isSeveredBone[bw.boneIndex0];
+                    bool hit1 = bw.weight1 > 0f && bw.boneIndex1 >= 0 && bw.boneIndex1 < boneCount && isSeveredBone[bw.boneIndex1];
+                    bool hit2 = bw.weight2 > 0f && bw.boneIndex2 >= 0 && bw.boneIndex2 < boneCount && isSeveredBone[bw.boneIndex2];
+                    bool hit3 = bw.weight3 > 0f && bw.boneIndex3 >= 0 && bw.boneIndex3 < boneCount && isSeveredBone[bw.boneIndex3];
+                    if (!hit0 && !hit1 && !hit2 && !hit3) continue;
+
+                    if (hit0) bw.weight0 = 0f;
+                    if (hit1) bw.weight1 = 0f;
+                    if (hit2) bw.weight2 = 0f;
+                    if (hit3) bw.weight3 = 0f;
+
+                    float sum = bw.weight0 + bw.weight1 + bw.weight2 + bw.weight3;
+                    if (sum > 1e-4f)
+                    {
+                        float inv = 1f / sum;
+                        bw.weight0 *= inv;
+                        bw.weight1 *= inv;
+                        bw.weight2 *= inv;
+                        bw.weight3 *= inv;
+                        bws[vi] = bw;
+                        weightsDirty = true;
+                    }
+                }
+
+                if (removedTris <= 0 && !weightsDirty) continue;
+
+                if (weightsDirty)
+                {
+                    m.boneWeights = bws;
+                }
+
+                if (removedTris > 0)
+                {
+                    for (int sub = 0; sub < subCount; sub++)
+                    {
+                        m.SetTriangles(keptSubs[sub], sub, calculateBounds: false);
+                    }
                 }
 
                 if (totalKeptTris == 0)

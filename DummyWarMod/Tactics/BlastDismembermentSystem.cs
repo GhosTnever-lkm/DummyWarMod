@@ -22,8 +22,10 @@ namespace DummyWarMod.Tactics
     /// </summary>
     public static class BlastDismembermentPatches
     {
-        private const int MaxSeverPerBlast = 4;
-        private const int MaxSeverPerVictim = 2;
+        private const int MaxSeverPerStandardBlast = 2;
+        private const int MaxSeverPerHeavyBlast = 3;
+        private const int MaxSeverPerVictimStandard = 1;
+        private const int MaxSeverPerVictimHeavy = 2;
         private const int MaxGlobalStumps = 24;
 
         // Matches vanilla ReconstructionDemo.Detonate LOS mask: ignores IgnoreRaycast (layer 2) & Ragdoll parts (layer 8)
@@ -42,11 +44,14 @@ namespace DummyWarMod.Tactics
             public bool WasAlive;
             public bool WasHead;
             public Vector3 CutPoint;
+            public Vector3 PartCenter;
             public HitZone Proximal;
         }
 
         private static readonly List<LimbCandidate> candidateScratch = new List<LimbCandidate>(16);
         private static readonly List<HitZone> descScratch = new List<HitZone>(6);
+        private static readonly List<HitZone> loseLimbDescScratch = new List<HitZone>(6);
+        private static readonly HashSet<int> preLostDescScratch = new HashSet<int>();
         private static readonly List<GameObject> activeStumps = new List<GameObject>(MaxGlobalStumps + 4);
 
         private static Material matStumpFlesh;
@@ -55,36 +60,77 @@ namespace DummyWarMod.Tactics
         private static Mesh meshStumpCap;
         private static Mesh meshBrokenBone;
 
+        public static void ResetSceneState()
+        {
+            for (int i = 0; i < activeStumps.Count; i++)
+            {
+                if (activeStumps[i] != null) UnityEngine.Object.Destroy(activeStumps[i]);
+            }
+            activeStumps.Clear();
+            candidateScratch.Clear();
+            descScratch.Clear();
+            loseLimbDescScratch.Clear();
+            preLostDescScratch.Clear();
+        }
+
+        private static Quaternion SafeLookRotation(Vector3 forward, Vector3 preferredUp, Vector3 fallbackUp)
+        {
+            Vector3 fwd = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.up;
+            Vector3 up = preferredUp.sqrMagnitude > 1e-6f ? preferredUp.normalized : Vector3.forward;
+            if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+            {
+                up = fallbackUp.sqrMagnitude > 1e-6f ? fallbackUp.normalized : Vector3.right;
+                if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+                {
+                    up = Mathf.Abs(fwd.y) < 0.9f ? Vector3.up : Vector3.right;
+                }
+            }
+            return Quaternion.LookRotation(fwd, up);
+        }
+
         private static void EnsureStumpAssets()
         {
-            if (matStumpFlesh != null && meshStumpCap != null) return;
+            if (matStumpFlesh != null && matStumpCore != null && matStumpBone != null
+                && meshStumpCap != null && meshBrokenBone != null)
+                return;
 
             Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse");
-            matStumpFlesh = new Material(std)
-            {
-                name = "Mod_SeveredStumpFlesh",
-                color = new Color(0.28f, 0.016f, 0.020f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matStumpFlesh.HasProperty("_Glossiness")) matStumpFlesh.SetFloat("_Glossiness", 0.76f);
-            if (matStumpFlesh.HasProperty("_Metallic")) matStumpFlesh.SetFloat("_Metallic", 0.02f);
+            if (std == null) return;
 
-            matStumpCore = new Material(std)
+            if (matStumpFlesh == null)
             {
-                name = "Mod_SeveredStumpMarrow",
-                color = new Color(0.11f, 0.008f, 0.010f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matStumpCore.HasProperty("_Glossiness")) matStumpCore.SetFloat("_Glossiness", 0.65f);
+                matStumpFlesh = new Material(std)
+                {
+                    name = "Mod_SeveredStumpFlesh",
+                    color = new Color(0.28f, 0.016f, 0.020f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matStumpFlesh.HasProperty("_Glossiness")) matStumpFlesh.SetFloat("_Glossiness", 0.76f);
+                if (matStumpFlesh.HasProperty("_Metallic")) matStumpFlesh.SetFloat("_Metallic", 0.02f);
+            }
 
-            matStumpBone = new Material(std)
+            if (matStumpCore == null)
             {
-                name = "Mod_SeveredBrokenBone",
-                color = new Color(0.88f, 0.84f, 0.76f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matStumpBone.HasProperty("_Glossiness")) matStumpBone.SetFloat("_Glossiness", 0.34f);
-            if (matStumpBone.HasProperty("_Metallic")) matStumpBone.SetFloat("_Metallic", 0.0f);
+                matStumpCore = new Material(std)
+                {
+                    name = "Mod_SeveredStumpMarrow",
+                    color = new Color(0.11f, 0.008f, 0.010f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matStumpCore.HasProperty("_Glossiness")) matStumpCore.SetFloat("_Glossiness", 0.65f);
+            }
+
+            if (matStumpBone == null)
+            {
+                matStumpBone = new Material(std)
+                {
+                    name = "Mod_SeveredBrokenBone",
+                    color = new Color(0.88f, 0.84f, 0.76f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matStumpBone.HasProperty("_Glossiness")) matStumpBone.SetFloat("_Glossiness", 0.34f);
+                if (matStumpBone.HasProperty("_Metallic")) matStumpBone.SetFloat("_Metallic", 0.0f);
+            }
 
             if (meshStumpCap == null)
             {
@@ -221,7 +267,8 @@ namespace DummyWarMod.Tactics
         {
             if (hostZone == null) return;
             EnsureStumpAssets();
-            if (meshStumpCap == null || meshBrokenBone == null) return;
+            if (matStumpFlesh == null || matStumpCore == null || matStumpBone == null
+                || meshStumpCap == null || meshBrokenBone == null) return;
 
             // Prune destroyed stumps (e.g. from scene transitions) and enforce global budget (max 24)
             for (int i = activeStumps.Count - 1; i >= 0; i--)
@@ -236,7 +283,7 @@ namespace DummyWarMod.Tactics
             }
 
             Vector3 dir = outwardDir.sqrMagnitude > 1e-6f ? outwardDir.normalized : hostZone.transform.up;
-            Quaternion rot = Quaternion.LookRotation(dir, hostZone.transform.forward);
+            Quaternion rot = SafeLookRotation(dir, hostZone.transform.forward, hostZone.transform.right);
 
             float stumpRadius;
             float boneRadius;
@@ -438,22 +485,29 @@ namespace DummyWarMod.Tactics
         {
             private static void Prefix()
             {
-                ReconstructionDemo.Dismemberment = ModConfig.EnableBlastDismemberment.Value;
+                // Suppress vanilla uncapped Detonate dismemberment so ONLY our calibrated, LOS-checked, capped
+                // DismembermentModel runs (fixes double-dipping dismemberment causing 7-8 severs per 7-8 deaths!)
+                ReconstructionDemo.Dismemberment = false;
             }
 
             private static void Postfix(ReconstructionDemo __instance, Vector3 centre, float power)
             {
-                if (!ModConfig.EnableBlastDismemberment.Value || __instance == null || __instance.Targets == null)
+                bool enabled = ModConfig.EnableBlastDismemberment.Value;
+                ReconstructionDemo.Dismemberment = enabled;
+                if (!enabled || __instance == null || __instance.Targets == null)
                     return;
 
                 float clampedPower = Mathf.Clamp(power, 0.5f, 3.0f);
-                float scanRadius = 4.2f * Mathf.Sqrt(clampedPower);
+                bool heavyBlast = clampedPower >= 1.8f;
+                int maxBlastSevers = heavyBlast ? MaxSeverPerHeavyBlast : MaxSeverPerStandardBlast;
+                int maxVictimSevers = heavyBlast ? MaxSeverPerVictimHeavy : MaxSeverPerVictimStandard;
+                float scanRadius = 3.6f * Mathf.Sqrt(clampedPower);
                 float coarseRadiusSq = (scanRadius + 1.35f) * (scanRadius + 1.35f);
 
                 IReadOnlyList<ArenaTarget> targets = __instance.Targets;
                 int blastSeverCount = 0;
 
-                for (int ti = 0; ti < targets.Count && blastSeverCount < MaxSeverPerBlast; ti++)
+                for (int ti = 0; ti < targets.Count && blastSeverCount < maxBlastSevers; ti++)
                 {
                     ArenaTarget target = targets[ti];
                     if (target == null || target.Body == null || target.Body.Chest == null || target.Body.Chest.Body == null)
@@ -488,7 +542,7 @@ namespace DummyWarMod.Tactics
                     int victimSeverCount = 0;
                     Vector3 losOrigin = centre + Vector3.up * 0.12f;
 
-                    for (int ci = 0; ci < candidateScratch.Count && victimSeverCount < MaxSeverPerVictim && blastSeverCount < MaxSeverPerBlast; ci++)
+                    for (int ci = 0; ci < candidateScratch.Count && victimSeverCount < maxVictimSevers && blastSeverCount < maxBlastSevers; ci++)
                     {
                         LimbCandidate cand = candidateScratch[ci];
                         HitZone zone = cand.Zone;
@@ -510,6 +564,19 @@ namespace DummyWarMod.Tactics
                         Vector3 away = zone.Body.worldCenterOfMass - centre;
                         if (away.sqrMagnitude < 1e-4f) away = Vector3.up + UnityEngine.Random.insideUnitSphere * 0.25f;
                         away.Normalize();
+
+                        // Record descendants already detached BEFORE this sever so chain cuts (e.g. Hand then Forearm) never double-launch them
+                        preLostDescScratch.Clear();
+                        descScratch.Clear();
+                        rag.Descendants(zone, descScratch);
+                        for (int d = 0; d < descScratch.Count; d++)
+                        {
+                            HitZone dz = descScratch[d];
+                            if (dz != null && (dz.Lost || dz.Severed))
+                            {
+                                preLostDescScratch.Add(dz.GetInstanceID());
+                            }
+                        }
 
                         // Tag blast/dismember context BEFORE LoseLimb so any death inside LoseLimb gets BlastTraumaCollapse
                         DeathPhysicsPatches.RecordBlastOrDismemberContext(target, reg);
@@ -562,7 +629,9 @@ namespace DummyWarMod.Tactics
                         rag.Descendants(zone, descScratch);
                         for (int d = 0; d < descScratch.Count; d++)
                         {
-                            ApplySeveredVelocity(descScratch[d], launchVel * 0.92f, angVel * 0.85f);
+                            HitZone dz = descScratch[d];
+                            if (dz == null || dz.Severed || preLostDescScratch.Contains(dz.GetInstanceID())) continue;
+                            ApplySeveredVelocity(dz, launchVel * 0.92f, angVel * 0.85f);
                         }
 
                         victimSeverCount++;
@@ -582,6 +651,7 @@ namespace DummyWarMod.Tactics
                 if (PlayerSandboxController.IsProtectedPlayer(__instance)) return;
 
                 Vector3 cutPt = part.Joint != null ? part.transform.TransformPoint(part.Joint.anchor) : part.transform.position;
+                Vector3 partCenter = part.Body != null ? part.Body.worldCenterOfMass : part.transform.position;
                 HitZone prox = (part.Joint != null && part.Joint.connectedBody != null)
                     ? part.Joint.connectedBody.GetComponent<HitZone>()
                     : null;
@@ -592,6 +662,7 @@ namespace DummyWarMod.Tactics
                     WasAlive = !__instance.Body.Dead,
                     WasHead = part == __instance.Body.Head,
                     CutPoint = cutPt,
+                    PartCenter = partCenter,
                     Proximal = prox
                 };
 
@@ -606,26 +677,30 @@ namespace DummyWarMod.Tactics
                 RagdollBody rag = __instance.Body;
                 TacticalTelemetry.LimbsDismembered++;
 
-                // Gather all detached descendants along this limb chain
-                var detached = new List<HitZone>(4);
-                rag.Descendants(part, detached);
+                // Gather all detached descendants along this limb chain (zero-alloc scratch list)
+                loseLimbDescScratch.Clear();
+                rag.Descendants(part, loseLimbDescScratch);
 
                 // 1. Strip severed limb triangles from UniformSkin.Skins[] so severed uniformed limbs NEVER stretch like rubber taffy!
-                BodyDeformationSystem.Instance?.DetachLimbFromUniformSkin(__instance, part, detached);
+                BodyDeformationSystem.Instance?.DetachLimbFromUniformSkin(__instance, part, loseLimbDescScratch);
 
                 // 2. Re-enable underlying Surface MeshRenderer on severed HitZone + descendants so flying limbs render cleanly!
                 RestoreLimbSurfaceRenderer(part);
-                for (int i = 0; i < detached.Count; i++)
+                for (int i = 0; i < loseLimbDescScratch.Count; i++)
                 {
-                    RestoreLimbSurfaceRenderer(detached[i]);
+                    RestoreLimbSurfaceRenderer(loseLimbDescScratch[i]);
                 }
 
                 // 3. Spawn crisp 3D torn crimson stumps + protruding white bone caps on BOTH cut faces + arterial spray!
                 if (!DummyWarMod.TestLab.TestLabConfig.IsHeadless && !Application.isBatchMode)
                 {
-                    Vector3 outProx = __state.Proximal != null
-                        ? (__state.CutPoint - __state.Proximal.transform.position)
-                        : (part.transform.position - __state.CutPoint);
+                    // Point strictly along the severed limb's bone axis (CutPoint -> PartCenter), so Pelvis->Thigh points
+                    // downward along the femur and Chest->UpperArm points along the humerus instead of sideways!
+                    Vector3 outProx = __state.PartCenter - __state.CutPoint;
+                    if (outProx.sqrMagnitude < 1e-5f && __state.Proximal != null)
+                    {
+                        outProx = __state.CutPoint - __state.Proximal.transform.position;
+                    }
                     if (outProx.sqrMagnitude < 1e-5f) outProx = Vector3.up;
                     outProx.Normalize();
 

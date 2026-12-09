@@ -174,7 +174,8 @@ namespace DummyWarMod.Simulation
 
         public void Step(float dt)
         {
-            if (dt > 0f && WindKnockedOutSec > 0f)
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return;
+            if (WindKnockedOutSec > 0f)
             {
                 WindKnockedOutSec = SimMath.Max(0f, WindKnockedOutSec - dt);
             }
@@ -187,7 +188,7 @@ namespace DummyWarMod.Simulation
         public static BoneFractureFlags TraceBones(AnatomicalRegion region, SimVec3 localA, SimVec3 localB, int sideIndex = 0, float impactEnergy = 1.0f)
         {
             BoneFractureFlags bones = BoneFractureFlags.None;
-            if (impactEnergy < 0.35f) return bones;
+            if (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy < 0.35f) return bones;
 
             switch (region)
             {
@@ -405,7 +406,8 @@ namespace DummyWarMod.Simulation
             BoneFractureFlags newlyBroken = bones & ~Fractures;
             Injuries |= hit;
             Fractures |= bones;
-            float eScale = SimMath.Clamp(0.65f + impactEnergy * 0.22f, 0.6f, 2.2f);
+            float safeEnergy = (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy < 0f) ? 1.0f : impactEnergy;
+            float eScale = SimMath.Clamp(0.65f + safeEnergy * 0.22f, 0.6f, 2.2f);
 
             if ((hit & AnatomicalOrgan.Brain) != 0)
             {
@@ -614,14 +616,15 @@ namespace DummyWarMod.Simulation
                 || (bones & (BoneFractureFlags.LeftFemurShaft | BoneFractureFlags.RightFemurShaft | BoneFractureFlags.LeftTibiaShin | BoneFractureFlags.RightTibiaShin)) != 0)
             {
                 bool isFemur = (bones & (BoneFractureFlags.LeftFemurShaft | BoneFractureFlags.RightFemurShaft)) != 0;
+                bool isTibia = (bones & (BoneFractureFlags.LeftTibiaShin | BoneFractureFlags.RightTibiaShin)) != 0;
                 res.BoneShatteredNow = true;
-                res.ImmediateCollapse = isFemur || impactEnergy >= 1.15f;
+                res.ImmediateCollapse = isFemur || safeEnergy >= 1.15f;
                 res.TriggerLimbBoneKink = true;
                 res.ExtraInternalBleedMlPerSec += (isFemur ? 12f : 6f) * eScale;
                 res.ShockBurst = SimMath.Max(res.ShockBurst, isFemur ? 0.70f : 0.56f);
                 res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, isFemur ? 0.22f : 0.32f);
                 if (res.PrimaryOrganRu.Length == 0)
-                    res.PrimaryOrganRu = isFemur ? "Перелом бедренной кости" : "Перелом голени";
+                    res.PrimaryOrganRu = isFemur ? "Перелом бедренной кости" : (isTibia ? "Перелом голени" : "Перелом кости ноги");
             }
 
             if ((hit & AnatomicalOrgan.BrachialArtery) != 0)
@@ -636,13 +639,14 @@ namespace DummyWarMod.Simulation
                 || (bones & (BoneFractureFlags.LeftHumerusForearm | BoneFractureFlags.RightHumerusForearm | BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.RightShoulderClavicle)) != 0)
             {
                 bool rightArmHit = (bones & (BoneFractureFlags.RightHumerusForearm | BoneFractureFlags.RightShoulderClavicle)) != 0;
+                bool leftArmHit = (bones & (BoneFractureFlags.LeftHumerusForearm | BoneFractureFlags.LeftShoulderClavicle)) != 0;
                 res.BoneShatteredNow = true;
                 // Right arm broken always drops held weapon; left arm broken drops heavy 2H rifles (handled in runtime if !Pistol)
                 res.DropWeapon = rightArmHit || (hit & AnatomicalOrgan.ArmShoulderBone) != 0;
                 res.TriggerLimbBoneKink = true;
                 res.ShockBurst = SimMath.Max(res.ShockBurst, 0.54f);
                 if (res.PrimaryOrganRu.Length == 0)
-                    res.PrimaryOrganRu = rightArmHit ? "Перелом правой руки" : "Перелом левой руки";
+                    res.PrimaryOrganRu = rightArmHit ? "Перелом правой руки" : (leftArmHit ? "Перелом левой руки" : "Перелом кости руки");
             }
 
             if (newlyBroken != BoneFractureFlags.None)

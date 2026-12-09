@@ -60,6 +60,7 @@ namespace DummyWarMod.Simulation
             float impactEnergy,
             bool stoppedByArmor)
         {
+            float safeEnergy = (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy < 0f) ? 0.5f : impactEnergy;
             if (stoppedByArmor)
             {
                 return new ClusterPerforationState
@@ -69,7 +70,7 @@ namespace DummyWarMod.Simulation
                     LocalCenter = localPoint,
                     LocalRayDir = localDir.Normalized(),
                     HitCount = 1,
-                    CumulativeEnergy = impactEnergy * 0.35f,
+                    CumulativeEnergy = safeEnergy * 0.35f,
                     Stage = PerforationStage.SurfaceEntry,
                     HoleRadiusMeters = 0f
                 };
@@ -99,9 +100,10 @@ namespace DummyWarMod.Simulation
             {
                 st = clusters[foundIdx];
                 st.HitCount++;
-                st.CumulativeEnergy += SimMath.Max(0.2f, impactEnergy);
+                st.CumulativeEnergy += SimMath.Max(0.2f, safeEnergy);
                 st.LocalCenter = SimVec3.Lerp(st.LocalCenter, localPoint, 0.28f);
-                st.LocalRayDir = (st.LocalRayDir * 0.7f + dirNorm * 0.3f).Normalized();
+                SimVec3 blendedDir = st.LocalRayDir * 0.7f + dirNorm * 0.3f;
+                st.LocalRayDir = blendedDir.SqrMagnitude > 1e-6f ? blendedDir.Normalized() : dirNorm;
             }
             else
             {
@@ -113,7 +115,7 @@ namespace DummyWarMod.Simulation
                     LocalCenter = localPoint,
                     LocalRayDir = dirNorm,
                     HitCount = 1,
-                    CumulativeEnergy = SimMath.Max(0.2f, impactEnergy)
+                    CumulativeEnergy = SimMath.Max(0.2f, safeEnergy)
                 };
                 foundIdx = clusters.Count;
                 clusters.Add(st);
@@ -128,7 +130,7 @@ namespace DummyWarMod.Simulation
             float throughEnergyThreshold = (region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis) ? 3.25f
                 : (region == AnatomicalRegion.Head ? 3.80f : 3.40f);
 
-            bool instantHeavyBlowthrough = impactEnergy >= 5.5f; // .50 BMG / 4-gauge KS-23 close blast / .338 point-blank
+            bool instantHeavyBlowthrough = safeEnergy >= 5.5f; // .50 BMG / 4-gauge KS-23 close blast / .338 point-blank
             bool multiShotPerforation = (st.HitCount >= 3 && st.CumulativeEnergy >= throughEnergyThreshold)
                 || (st.HitCount >= 2 && st.CumulativeEnergy >= throughEnergyThreshold * 1.38f);
 
@@ -169,9 +171,11 @@ namespace DummyWarMod.Simulation
             bool boneFractured,
             in ClusterPerforationState cluster = default)
         {
-            float e = SimMath.Clamp(impactEnergy, 0.25f, 18.0f);
+            float safeEnergy = (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy < 0f) ? 0.5f : impactEnergy;
+            float e = SimMath.Clamp(safeEnergy, 0.25f, 18.0f);
             int hits = SimMath.Max(1, cluster.HitCount);
-            float cumE = SimMath.Max(e, cluster.CumulativeEnergy);
+            float safeCum = (float.IsNaN(cluster.CumulativeEnergy) || float.IsInfinity(cluster.CumulativeEnergy)) ? e : cluster.CumulativeEnergy;
+            float cumE = SimMath.Max(e, safeCum);
             float eNorm = SimMath.Pow(e, 0.45f);
             float eFactor = SimMath.Clamp01((eNorm - 0.55f) / 1.85f);
             float depthFactor = SimMath.Clamp01((eNorm - 0.50f) / 1.40f);
@@ -296,8 +300,10 @@ namespace DummyWarMod.Simulation
 
         public static float EvaluateRadialProfile(float dist, in DeformationSpec spec, float angularJitter01)
         {
+            if (float.IsNaN(dist) || float.IsInfinity(dist)) return 0f;
             if (dist < 0f) dist = 0f;
-            float r = spec.CraterRadiusMeters * (0.88f + SimMath.Clamp01(angularJitter01) * 0.24f);
+            float safeJitter = (float.IsNaN(angularJitter01) || float.IsInfinity(angularJitter01)) ? 0.5f : SimMath.Clamp01(angularJitter01);
+            float r = spec.CraterRadiusMeters * (0.88f + safeJitter * 0.24f);
             float outerR = r * 1.38f;
             if (dist >= outerR) return 0f;
 
