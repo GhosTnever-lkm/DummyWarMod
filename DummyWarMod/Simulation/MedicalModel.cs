@@ -45,13 +45,34 @@ namespace DummyWarMod.Simulation
         public bool HasUncontrolledArterialBleed;
         public bool HasLegFracture;
         public bool HasChestTrauma;
+        public bool HasTensionPneumothorax;
         public bool TourniquetApplied;
         public bool Bandaged;
+        public bool ChestSealApplied;
+        public bool SplintApplied;
+        public float Analgesia;            // 0..1 active analgesic effect
+        public float EffectivePain;        // 0..1 felt pain after analgesia
         public bool Stabilized;
+        public bool NeedsCasevacDrag;      // True if exposed casualty cannot self-evac (includes exposed CriticalUnconscious)
+        public float EstimatedSecondsToDeath; // Finite upper-bounded estimate (9999f when not actively bleeding)
         public float MobilityMultiplier;   // 0..1
         public float AimPenaltyDeg;
-        public float TriagePriority;       // Higher = more urgent for medic/CASEVAC
+        public float TriagePriority;       // 0..100, higher = more urgent for medic/CASEVAC
         public EvacStatus Status;
+    }
+
+    public struct CasevacEvalInput
+    {
+        public MedicalSnapshot CasualtyMedical;
+        public bool VanillaNeedsRescue;
+        public bool CasualtyInCover;
+        public bool CasualtyIsCaptive;
+        public bool CasualtyAlreadyDragged;
+        public float DistanceM;
+        public float BaseRescueRadiusM;
+        public bool RescuerIsMedic;
+        public float RescuerSuppression;
+        public float RescuerSeverity;
     }
 
     /// <summary>
@@ -63,6 +84,8 @@ namespace DummyWarMod.Simulation
     {
         public const float TotalBloodMl = 5000f;
         public const float FatalBloodLossMl = 2700f;
+        public const float LegFractureThreshold = 0.60f;
+        public const float ArmFractureThreshold = 0.65f;
 
         public float BloodLostMl { get; private set; }
         public float ExtremityArterialRate { get; private set; }
@@ -78,8 +101,13 @@ namespace DummyWarMod.Simulation
         public float LegDamage { get; private set; }
         public float ArmDamage { get; private set; }
         public bool HasChestTrauma { get; private set; }
+        public bool HasTensionPneumothorax { get; private set; }
+        public float ChestTraumaSeverity { get; private set; }
         public bool TourniquetApplied { get; private set; }
         public bool Bandaged { get; private set; }
+        public bool ChestSealApplied { get; private set; }
+        public bool SplintApplied { get; private set; }
+        public float Analgesia { get; private set; }
         public bool Stabilized { get; private set; }
         public bool IsDead { get; private set; }
 
@@ -88,6 +116,9 @@ namespace DummyWarMod.Simulation
 
         private static float SanitizePositive(float v) =>
             (float.IsNaN(v) || float.IsInfinity(v) || v < 0f) ? 0f : v;
+
+        private static float SanitizeUnit(float v, float fallback) =>
+            (float.IsNaN(v) || float.IsInfinity(v)) ? fallback : SimMath.Clamp01(v);
 
         private static float SanitizeEnergy(float energy) =>
             (float.IsNaN(energy) || float.IsInfinity(energy)) ? 0.5f : SimMath.Clamp(energy, 0.15f, 3.0f);
@@ -106,8 +137,13 @@ namespace DummyWarMod.Simulation
             LegDamage = 0f;
             ArmDamage = 0f;
             HasChestTrauma = false;
+            HasTensionPneumothorax = false;
+            ChestTraumaSeverity = 0f;
             TourniquetApplied = false;
             Bandaged = false;
+            ChestSealApplied = false;
+            SplintApplied = false;
+            Analgesia = 0f;
             Stabilized = false;
             IsDead = false;
         }
@@ -159,7 +195,12 @@ namespace DummyWarMod.Simulation
                     break;
 
                 case WoundZoneKind.Chest:
-                    HasChestTrauma |= e > 0.55f;
+                    if (e > 0.55f)
+                    {
+                        HasChestTrauma = true;
+                        ChestSealApplied = false;
+                        ChestTraumaSeverity = SimMath.Clamp01(SimMath.Max(ChestTraumaSeverity, 0.50f) + 0.15f * e);
+                    }
                     Pain = SimMath.Clamp01(Pain + 0.45f * e);
                     Shock = SimMath.Clamp01(Shock + 0.30f * e);
                     if (!arterial && HasChestTrauma) primary = WoundType.ChestTrauma;
@@ -174,13 +215,21 @@ namespace DummyWarMod.Simulation
                 case WoundZoneKind.Leg:
                     LegDamage = SimMath.Clamp01(LegDamage + 0.48f * e);
                     Pain = SimMath.Clamp01(Pain + 0.38f * e);
-                    if (!arterial && LegDamage >= 0.60f) primary = WoundType.LimbFracture;
+                    if (LegDamage >= LegFractureThreshold)
+                    {
+                        SplintApplied = false;
+                        if (!arterial) primary = WoundType.LimbFracture;
+                    }
                     break;
 
                 case WoundZoneKind.Arm:
                     ArmDamage = SimMath.Clamp01(ArmDamage + 0.52f * e);
                     Pain = SimMath.Clamp01(Pain + 0.30f * e);
-                    if (!arterial && ArmDamage >= 0.65f) primary = WoundType.LimbFracture;
+                    if (ArmDamage >= ArmFractureThreshold)
+                    {
+                        SplintApplied = false;
+                        if (!arterial) primary = WoundType.LimbFracture;
+                    }
                     break;
             }
 
@@ -192,6 +241,16 @@ namespace DummyWarMod.Simulation
             float safeExt = SanitizePositive(externalBloodLostMl);
             if (safeExt > BloodLostMl) BloodLostMl = SimMath.Min(TotalBloodMl, safeExt);
             if (dead || BloodLostMl >= FatalBloodLossMl) IsDead = true;
+        }
+
+        private void TryAutoStabilize()
+        {
+            if (IsDead) return;
+            if (ArterialRate <= 2.0f && VenousRate <= 2.5f && !HasChestTrauma && !HasTensionPneumothorax
+                && BloodLostMl < 1400f && Shock < 0.55f)
+            {
+                Stabilized = true;
+            }
         }
 
         public void ApplyTourniquet()
@@ -228,6 +287,97 @@ namespace DummyWarMod.Simulation
             TorsoArterialRate = TorsoArterialRate <= 2.0f ? 0f : TorsoArterialRate * 0.40f;
         }
 
+        /// <summary>
+        /// Vented occlusive chest seal for open sucking chest wounds (MedSeal).
+        /// Stops open pneumothorax progression; already-developed tension pneumothorax still requires needle decompression.
+        /// </summary>
+        public void ApplyChestSeal()
+        {
+            if (IsDead) return;
+            ChestSealApplied = true;
+            MinorRate = 0f;
+            TorsoVenousRate *= 0.45f;
+            Pain *= 0.80f;
+
+            if (!HasTensionPneumothorax)
+            {
+                HasChestTrauma = false;
+                ChestTraumaSeverity = 0f;
+            }
+            else
+            {
+                ChestTraumaSeverity = SimMath.Min(ChestTraumaSeverity, 0.70f);
+            }
+            TryAutoStabilize();
+        }
+
+        /// <summary>
+        /// Thoracic needle decompression for tension pneumothorax (MedNeedle).
+        /// Relieves intrathoracic pressure and shock without transfusing fluid or treating limb wounds.
+        /// </summary>
+        public void ApplyNeedleDecompression()
+        {
+            if (IsDead) return;
+            HasTensionPneumothorax = false;
+            HasChestTrauma = false;
+            ChestTraumaSeverity = 0f;
+            Shock *= 0.60f;
+            Pain *= 0.78f;
+            TryAutoStabilize();
+        }
+
+        /// <summary>
+        /// Immobilizes fractured leg/arm with a field splint (MedSplint).
+        /// Clears acute fracture crisis while preserving realistic post-splint limp/imprecision.
+        /// </summary>
+        public void ApplySplint()
+        {
+            if (IsDead) return;
+            SplintApplied = true;
+            if (LegDamage > 0f)
+                LegDamage = SimMath.Min(LegDamage * 0.55f, 0.48f);
+            if (ArmDamage > 0f)
+                ArmDamage = SimMath.Min(ArmDamage * 0.55f, 0.45f);
+            Pain *= 0.72f;
+            TryAutoStabilize();
+        }
+
+        /// <summary>
+        /// Administers battlefield analgesic/morphine auto-injector (MedInject / self-aid injector).
+        /// Reduces felt pain, aim tremor, and pain-driven shock without stopping bleeding or healing fractures.
+        /// </summary>
+        public void ApplyAnalgesic(float potency = 0.70f)
+        {
+            if (IsDead) return;
+            float p = SanitizeUnit(potency, 0.70f);
+            Analgesia = SimMath.Max(Analgesia, p);
+            Pain *= (1f - 0.55f * p);
+        }
+
+        /// <summary>
+        /// Restores intravascular blood/fluid volume (MedTransfusion) without magically sealing chest wounds or splinting limbs.
+        /// </summary>
+        public void ApplyFluidResuscitation(float volumeMl = 750f)
+        {
+            if (IsDead) return;
+            float restore = SanitizePositive(volumeMl);
+            BloodLostMl = SimMath.Max(0f, BloodLostMl - restore);
+            Shock *= HasUncontrolledArterialBleed ? 0.75f : 0.45f;
+            TryAutoStabilize();
+        }
+
+        /// <summary>
+        /// Registers blunt helmet-deflection or blast-overpressure concussion into the medical model.
+        /// </summary>
+        public void ApplyConcussion(float intensity01)
+        {
+            if (IsDead) return;
+            float amt = SanitizeUnit(intensity01, 0f);
+            if (amt <= 0f) return;
+            Concussion = SimMath.Clamp01(Concussion + amt * 0.75f);
+            Pain = SimMath.Clamp01(Pain + amt * 0.18f);
+        }
+
         public void ApplyMedicTreatment(float fluidRestoreMl = 700f)
         {
             if (IsDead) return;
@@ -240,6 +390,10 @@ namespace DummyWarMod.Simulation
             TorsoVenousRate = 0f;
             MinorRate = 0f;
             HasChestTrauma = false;
+            HasTensionPneumothorax = false;
+            ChestTraumaSeverity = 0f;
+            ChestSealApplied = true;
+            SplintApplied = true;
             BloodLostMl = SimMath.Max(0f, BloodLostMl - restore);
             Pain *= 0.25f;
             Shock *= 0.20f;
@@ -274,19 +428,32 @@ namespace DummyWarMod.Simulation
                     ExtremityArterialRate = SimMath.MoveTowards(ExtremityArterialRate, 0f, 0.06f * safeDt);
                 }
 
+                // Unsealed open chest trauma progressively builds intrathoracic pressure toward tension pneumothorax
+                if (HasChestTrauma && !ChestSealApplied)
+                {
+                    ChestTraumaSeverity = SimMath.MoveTowards(ChestTraumaSeverity, 1.0f, 0.006f * safeDt);
+                    if (ChestTraumaSeverity >= 0.85f)
+                        HasTensionPneumothorax = true;
+                }
+
                 Concussion = SimMath.MoveTowards(Concussion, 0f, 0.05f * safeDt);
+                Analgesia = SimMath.MoveTowards(Analgesia, 0f, 0.005f * safeDt);
 
                 arterialTotal = ArterialRate;
+                float feltPainStep = Pain * (1f - 0.50f * Analgesia);
                 float bloodShock = SimMath.Clamp01((BloodLostMl - 650f) / 1700f);
+                float chestShock = HasTensionPneumothorax
+                    ? 0.36f
+                    : (HasChestTrauma ? 0.25f : 0f);
                 float acuteArterialShock = (HasUncontrolledArterialBleed && arterialTotal > 25f) ? 0.08f : 0f;
-                float targetShock = SimMath.Clamp01(bloodShock + (HasChestTrauma ? 0.25f : 0f) + acuteArterialShock + Pain * 0.22f);
+                float targetShock = SimMath.Clamp01(bloodShock + chestShock + acuteArterialShock + feltPainStep * 0.22f);
                 Shock = SimMath.MoveTowards(Shock, targetShock, (targetShock > Shock ? 0.12f : 0.06f) * safeDt);
 
                 if (Stabilized)
                 {
                     Pain = SimMath.MoveTowards(Pain, 0f, 0.04f * safeDt);
                 }
-                else if (bleedRate < 0.5f && !HasChestTrauma && LegDamage < 0.60f && ArmDamage < 0.65f)
+                else if (bleedRate < 0.5f && !HasChestTrauma && LegDamage < LegFractureThreshold && ArmDamage < ArmFractureThreshold)
                 {
                     // Controlled minor wounds gradually subside instead of trapping soldiers in SelfAidNeeded forever
                     float painFloor = SimMath.Max(TourniquetApplied ? 0.16f : 0f, SimMath.Max(LegDamage, ArmDamage) * 0.20f);
@@ -301,6 +468,7 @@ namespace DummyWarMod.Simulation
             }
 
             arterialTotal = ArterialRate;
+            venousTotal = VenousRate;
             if (IsDead)
             {
                 bleedRate = 0f;
@@ -308,64 +476,151 @@ namespace DummyWarMod.Simulation
             else
             {
                 pressure = SimMath.Clamp01(1f - BloodLostMl / 3500f);
-                bleedRate = (arterialTotal + VenousRate + MinorRate) * SimMath.Max(0.25f, pressure);
+                bleedRate = (arterialTotal + venousTotal + MinorRate) * SimMath.Max(0.25f, pressure);
             }
 
-            float mobility = 1f;
-            if (IsDead || Shock > 0.85f) mobility = 0f;
-            else
-            {
-                mobility *= SimMath.Lerp(1f, 0.35f, LegDamage);
-                mobility *= SimMath.Lerp(1f, 0.55f, Shock);
-                mobility *= SimMath.Lerp(1f, 0.72f, Pain);
-            }
+            float effectivePain = Pain * (1f - 0.50f * Analgesia);
+            bool hasLegFracture = LegDamage >= LegFractureThreshold;
+            bool exposedOrOpen = exposedToEnemy || !inCover;
 
             EvacStatus status;
             if (IsDead)
                 status = EvacStatus.Deceased;
             else if (Shock >= 0.72f || BloodLostMl >= 1750f)
                 status = EvacStatus.CriticalUnconscious;
-            else if ((LegDamage >= 0.65f || Shock >= 0.45f || arterialTotal > 8f) && (exposedToEnemy || !inCover))
+            else if ((hasLegFracture || Shock >= 0.45f || arterialTotal > 8f || HasChestTrauma || (!Stabilized && BloodLostMl >= 1100f)) && exposedOrOpen)
                 status = EvacStatus.NeedsCasevacDrag;
-            else if (arterialTotal > 4f || HasChestTrauma || BloodLostMl >= 950f || LegDamage >= 0.65f)
+            else if (arterialTotal > 4f || HasChestTrauma || (!Stabilized && BloodLostMl >= 950f) || (Stabilized && BloodLostMl >= 1350f) || hasLegFracture || venousTotal >= 10f)
                 status = EvacStatus.NeedsMedicInCover;
-            else if (bleedRate > 2.5f || Pain > 0.35f)
+            else if (bleedRate > 2.5f || effectivePain > 0.35f)
                 status = EvacStatus.SelfAidNeeded;
             else
                 status = EvacStatus.Fit;
 
-            // Triage priority (0 = healthy, 100 = urgent salvageable arterial bleed / CASEVAC)
+            bool needsCasevacDrag = !IsDead
+                && (status == EvacStatus.NeedsCasevacDrag
+                    || (status == EvacStatus.CriticalUnconscious && exposedOrOpen));
+
+            float mobility = 1f;
+            if (IsDead || status == EvacStatus.CriticalUnconscious || Shock > 0.85f)
+            {
+                mobility = 0f;
+            }
+            else
+            {
+                mobility *= SimMath.Lerp(1f, 0.35f, LegDamage);
+                mobility *= SimMath.Lerp(1f, 0.55f, Shock);
+                mobility *= SimMath.Lerp(1f, 0.72f, effectivePain);
+            }
+
+            // Triage priority (0 = healthy/dead, 100 = urgent salvageable arterial bleed / exposed critical CASEVAC)
             float triage = 0f;
             if (!IsDead && status != EvacStatus.Fit)
             {
-                triage += arterialTotal > 5f ? 45f : 0f;
-                triage += HasChestTrauma ? 25f : 0f;
-                triage += SimMath.Clamp01(BloodLostMl / 2000f) * 30f;
-                triage += status == EvacStatus.NeedsCasevacDrag ? 22f : 0f;
-                triage += status == EvacStatus.CriticalUnconscious ? 18f : 0f;
+                if (arterialTotal > 4f)
+                    triage += HasUncontrolledArterialBleed ? 48f : 32f;
+                if (venousTotal > 3f)
+                    triage += SimMath.Clamp(venousTotal * 1.1f, 0f, 24f);
+                if (HasTensionPneumothorax)
+                    triage += 34f;
+                else if (HasChestTrauma)
+                    triage += 24f;
+
+                bool stableLowBleed = Stabilized && bleedRate < 0.5f;
+                triage += SimMath.Clamp01(BloodLostMl / 2000f) * (stableLowBleed ? 10f : 26f);
+                triage += hasLegFracture ? 16f : 0f;
+                triage += needsCasevacDrag ? 18f : 0f;
+                triage += status == EvacStatus.CriticalUnconscious ? 16f : 0f;
+
+                if (status == EvacStatus.SelfAidNeeded && triage < 6f)
+                    triage = 6f;
+
+                if (stableLowBleed && !HasChestTrauma && !HasTensionPneumothorax && !hasLegFracture && !needsCasevacDrag)
+                    triage = SimMath.Min(triage, 18f);
+
+                triage = SimMath.Clamp(triage, 0f, 100f);
             }
+
+            float estTimeToDeath = IsDead
+                ? 0f
+                : (bleedRate > 0.05f
+                    ? SimMath.Clamp((FatalBloodLossMl - BloodLostMl) / bleedRate, 0f, 9999f)
+                    : 9999f);
 
             return new MedicalSnapshot
             {
                 BloodLostMl = BloodLostMl,
                 BleedRateMlPerSec = bleedRate,
                 Pain = Pain,
+                EffectivePain = effectivePain,
                 Shock = Shock,
                 Concussion = Concussion,
                 LegDamage = LegDamage,
                 ArmDamage = ArmDamage,
                 HasArterialBleed = arterialTotal > 4f,
                 HasUncontrolledArterialBleed = HasUncontrolledArterialBleed,
-                HasLegFracture = LegDamage >= 0.60f,
+                HasLegFracture = hasLegFracture,
                 HasChestTrauma = HasChestTrauma,
+                HasTensionPneumothorax = HasTensionPneumothorax,
                 TourniquetApplied = TourniquetApplied,
                 Bandaged = Bandaged,
+                ChestSealApplied = ChestSealApplied,
+                SplintApplied = SplintApplied,
+                Analgesia = Analgesia,
                 Stabilized = Stabilized,
+                NeedsCasevacDrag = needsCasevacDrag,
+                EstimatedSecondsToDeath = estTimeToDeath,
                 MobilityMultiplier = mobility,
-                AimPenaltyDeg = ArmDamage * 3.5f + Concussion * 4.0f + Pain * 2.2f,
+                AimPenaltyDeg = ArmDamage * 3.5f + Concussion * 4.0f + effectivePain * 2.2f + Shock * 1.8f,
                 TriagePriority = triage,
                 Status = status
             };
+        }
+
+        /// <summary>
+        /// Pure-simulation CASEVAC rescue candidate scorer for Patch_CombatBrain_FindCasualty.
+        /// Returns 0 if the candidate should not be dragged; otherwise returns a positive priority score.
+        /// Accounts for exposed CriticalUnconscious casualties, medic vs rifleman range/suppression tolerance,
+        /// and avoids dropping valid urgent rescues beyond 18m.
+        /// </summary>
+        public static float EvaluateCasevacScore(in CasevacEvalInput inp)
+        {
+            if (inp.CasualtyMedical.Status == EvacStatus.Deceased
+                || inp.CasualtyInCover
+                || inp.CasualtyIsCaptive
+                || inp.CasualtyAlreadyDragged)
+            {
+                return 0f;
+            }
+
+            if (!inp.VanillaNeedsRescue && !inp.CasualtyMedical.NeedsCasevacDrag)
+                return 0f;
+
+            float dist = SanitizePositive(inp.DistanceM);
+            float baseRad = SanitizePositive(inp.BaseRescueRadiusM);
+            float supp = SanitizeUnit(inp.RescuerSuppression, 0f);
+            float sev = SanitizeUnit(inp.RescuerSeverity, 0f);
+
+            if (sev > (inp.RescuerIsMedic ? 0.42f : 0.35f))
+                return 0f;
+
+            float triage = SanitizePositive(inp.CasualtyMedical.TriagePriority);
+            float maxSupp = (inp.RescuerIsMedic ? 0.78f : 0.68f) + (triage >= 75f ? 0.08f : 0f);
+            if (supp > maxSupp)
+                return 0f;
+
+            float maxRadius = inp.RescuerIsMedic ? SimMath.Max(baseRad, 38f) : SimMath.Max(baseRad, 30f);
+            if (dist > maxRadius)
+                return 0f;
+
+            float effectiveTriage = SimMath.Max(32f, triage);
+            float roleBonus = inp.RescuerIsMedic ? 12f : 0f;
+            float unconsciousBonus = inp.CasualtyMedical.Status == EvacStatus.CriticalUnconscious ? 8f : 0f;
+            float distPenalty = dist * (inp.RescuerIsMedic ? 0.65f : 0.85f);
+            float suppPenalty = supp * 14f;
+
+            float score = effectiveTriage + roleBonus + unconsciousBonus - distPenalty - suppPenalty;
+            return score > 0f ? score : 0f;
         }
     }
 }
