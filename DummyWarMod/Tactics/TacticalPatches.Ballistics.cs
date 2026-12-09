@@ -262,6 +262,10 @@ namespace DummyWarMod.Tactics
                     {
                         st.WoundAnim.TriggerBlastConcussion(1f - d / 14f);
                     }
+                    if (ModConfig.EnableMedicalOverhaul.Value && d < 14f && !b.PlayerControlled)
+                    {
+                        st.Medical.ApplyConcussion(Mathf.Clamp01((1f - d / 14f) * Mathf.Clamp(power, 0.6f, 2.0f)));
+                    }
                 }
             }
         }

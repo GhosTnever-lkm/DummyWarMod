@@ -778,7 +778,7 @@ namespace DummyWarMod.Tactics
                     bool exposed = !inCover && nearbyEnemies > 0;
                     st.LastMedical = st.Medical.Step(dt, exposed, inCover);
                     // Propagate extra severe shock gently into physiology if unstabilized
-                    if (st.LastMedical.HasArterialBleed && !st.LastMedical.TourniquetApplied && b.Body.Vitals.BloodLost < st.LastMedical.BloodLostMl)
+                    if (st.LastMedical.HasUncontrolledArterialBleed && b.Body.Vitals.BloodLost < st.LastMedical.BloodLostMl)
                     {
                         b.Body.Vitals.Bleed(Mathf.Min(18f * dt, st.LastMedical.BloodLostMl - b.Body.Vitals.BloodLost));
                     }

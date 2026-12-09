@@ -247,7 +247,7 @@ namespace DummyWarMod.Tactics
 
                 SoldierTacticalState st = mgr.GetState(__instance);
                 // Apply medical & skeletal bone-fracture mobility penalty + sprint prohibition on shattered knee/lung!
-                if (ModConfig.EnableMedicalOverhaul.Value && st.LastMedical.MobilityMultiplier > 0.01f && st.LastMedical.MobilityMultiplier < 0.99f)
+                if (ModConfig.EnableMedicalOverhaul.Value && st.LastMedical.MobilityMultiplier < 0.99f)
                 {
                     orders.Speed *= st.LastMedical.MobilityMultiplier;
                 }

@@ -78,17 +78,36 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch(typeof(CombatBrain), "FindCasualty")]
         private static class Patch_CombatBrain_FindCasualty
         {
+            private static readonly AccessTools.FieldRef<CombatBrain, float> brainNextCasualtyLookRef =
+                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("nextCasualtyLook");
+            private static readonly AccessTools.FieldRef<CombatBrain, float> brainRescueBlockUntilRef =
+                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("rescueBlockUntil");
+            private static readonly AccessTools.FieldRef<CombatBrain, float> brainRescuedAtRef =
+                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("rescuedAt");
+            private static readonly AccessTools.FieldRef<CombatBrain, float> brainRescueTriedAtRef =
+                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("rescueTriedAt");
+
             private static void Postfix(CombatBrain __instance, ref CombatBrain __result)
             {
                 if (__result != null || !ModConfig.EnableMedicalOverhaul.Value || __instance == null) return;
-                if (!__instance.RescueWounded || __instance.PlayerControlled || __instance.Severity > 0.35f) return;
-                if (__instance.Suppression > 0.72f) return;
+                if (!__instance.RescueWounded || __instance.PlayerControlled) return;
+                ArenaTarget body = __instance.Body;
+                if (body == null || !body.IsBalanced) return;
+
+                float now = Time.time;
+                // Respect vanilla cooldowns so completed/aborted rescues never loop into a Drag carousel!
+                if (brainNextCasualtyLookRef != null && now < brainNextCasualtyLookRef(__instance)) return;
+                if (brainRescueBlockUntilRef != null && now < brainRescueBlockUntilRef(__instance)) return;
 
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
 
+                bool isMedic = __instance.Duty == CombatBrain.Role.Medic;
+                if (__instance.Severity > (isMedic ? 0.42f : 0.35f)) return;
+                if (__instance.Suppression > (isMedic ? 0.86f : 0.76f)) return;
+
                 Vector3 here = TacticalCombatManager.SafePos(__instance);
-                float radius = Mathf.Max(__instance.RescueRadius, 32f);
+                float radius = isMedic ? Mathf.Max(__instance.RescueRadius, 38f) : Mathf.Max(__instance.RescueRadius, 30f);
                 mgr.SoldierGrid.QueryRadius(here.x, here.z, radius, scratchBrains);
 
                 CombatBrain best = null;
@@ -97,7 +116,14 @@ namespace DummyWarMod.Tactics
                 {
                     CombatBrain c = scratchBrains[i];
                     if (c == null || c == __instance || c.Team != __instance.Team || !c.Alive) continue;
-                    if (!c.NeedsRescue && mgr.GetState(c).LastMedical.Status != EvacStatus.NeedsCasevacDrag) continue;
+                    if (c.Captive != CombatBrain.Captivity.None || c.DraggedBy != null) continue;
+                    if (brainRescuedAtRef != null && now - brainRescuedAtRef(c) < 12f) continue;
+                    if (brainRescueTriedAtRef != null && now - brainRescueTriedAtRef(c) < 6f) continue;
+
+                    SoldierTacticalState cSt = mgr.GetState(c);
+                    if (cSt == null) continue;
+                    if (!c.NeedsRescue && !cSt.LastMedical.NeedsCasevacDrag) continue;
+
                     CombatBrain existingRescuer = TacticalReflectionCache.BrainRescuerRef != null ? TacticalReflectionCache.BrainRescuerRef(c) : null;
                     if (existingRescuer != null && existingRescuer != __instance && existingRescuer.Alive) continue;
 
@@ -105,13 +131,13 @@ namespace DummyWarMod.Tactics
                     if (d > radius) continue;
 
                     // Check if casualty is already in cover
+                    bool inCov = false;
                     if (TacticalReflectionCache.BrainInCoverFrom != null && TacticalReflectionCache.BrainGetDanger != null)
                     {
                         try
                         {
                             Vector3 danger = TacticalReflectionCache.BrainGetDanger(c);
-                            bool inCov = TacticalReflectionCache.BrainInCoverFrom(c, danger);
-                            if (inCov) continue;
+                            inCov = TacticalReflectionCache.BrainInCoverFrom(c, danger);
                         }
                         catch (Exception ex)
                         {
@@ -119,8 +145,19 @@ namespace DummyWarMod.Tactics
                         }
                     }
 
-                    float triage = Mathf.Max(20f, mgr.GetState(c).LastMedical.TriagePriority);
-                    float score = triage - d * 1.1f;
+                    float score = MedicalModel.EvaluateCasevacScore(new CasevacEvalInput
+                    {
+                        CasualtyMedical = cSt.LastMedical,
+                        VanillaNeedsRescue = c.NeedsRescue,
+                        CasualtyInCover = inCov,
+                        CasualtyIsCaptive = c.Captive != CombatBrain.Captivity.None,
+                        CasualtyAlreadyDragged = c.DraggedBy != null,
+                        DistanceM = d,
+                        BaseRescueRadiusM = __instance.RescueRadius,
+                        RescuerIsMedic = isMedic,
+                        RescuerSuppression = __instance.Suppression,
+                        RescuerSeverity = __instance.Severity
+                    });
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -134,8 +171,11 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch(typeof(CombatBrain), "StartDrag")]
         private static class Patch_CombatBrain_StartDrag
         {
-            private static void Postfix()
+            private static void Postfix(CombatBrain __instance)
             {
+                if (__instance == null) return;
+                if (TacticalReflectionCache.BrainDraggingRef != null && TacticalReflectionCache.BrainDraggingRef(__instance) == null)
+                    return;
                 TacticalTelemetry.RescueDragCount++;
                 TacticalTelemetry.OrdersIssued++;
             }
@@ -183,7 +223,7 @@ namespace DummyWarMod.Tactics
             private static void Postfix(CombatBrain p, bool __result)
             {
                 if (!__result || p == null) return;
-                TacticalCombatManager.Instance?.GetState(p)?.Medical.ApplyMedicTreatment(750f);
+                TacticalCombatManager.Instance?.GetState(p)?.Medical.ApplyFluidResuscitation(750f);
                 TacticalTelemetry.WoundedTreatedCount++;
                 TacticalTelemetry.OrdersCompleted++;
             }
@@ -196,7 +236,7 @@ namespace DummyWarMod.Tactics
             {
                 if (!__result || p == null) return;
                 SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(p);
-                if (st != null) { st.Medical.ApplyBandage(); st.WoundAnim.Stabilize(); }
+                if (st != null) { st.Medical.ApplyChestSeal(); st.WoundAnim.Stabilize(); }
                 TacticalTelemetry.WoundedTreatedCount++;
                 TacticalTelemetry.OrdersCompleted++;
             }
@@ -209,7 +249,7 @@ namespace DummyWarMod.Tactics
             {
                 if (!__result || p == null) return;
                 SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(p);
-                if (st != null) { st.Medical.ApplyMedicTreatment(250f); st.WoundAnim.Stabilize(); }
+                if (st != null) { st.Medical.ApplyNeedleDecompression(); st.WoundAnim.Stabilize(); }
                 TacticalTelemetry.WoundedTreatedCount++;
                 TacticalTelemetry.OrdersCompleted++;
             }
@@ -222,7 +262,7 @@ namespace DummyWarMod.Tactics
             {
                 if (!__result || p == null) return;
                 SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(p);
-                if (st != null) { st.WoundAnim.Stabilize(); }
+                if (st != null) { st.Medical.ApplySplint(); st.WoundAnim.Stabilize(); }
                 TacticalTelemetry.WoundedTreatedCount++;
                 TacticalTelemetry.OrdersCompleted++;
             }
@@ -234,6 +274,7 @@ namespace DummyWarMod.Tactics
             private static void Postfix(CombatBrain p, bool __result)
             {
                 if (!__result || p == null) return;
+                TacticalCombatManager.Instance?.GetState(p)?.Medical.ApplyAnalgesic();
                 TacticalTelemetry.WoundedTreatedCount++;
                 TacticalTelemetry.OrdersCompleted++;
             }
@@ -370,6 +411,10 @@ namespace DummyWarMod.Tactics
                     BodyDeformationSystem.Instance?.DeformAtImpact(__instance, zone, point, direction, energy, isBluntArmorDent: true, boneFractured: false);
                     if (eval.HelmetConcussion)
                     {
+                        if (st != null && ModConfig.EnableMedicalOverhaul.Value)
+                        {
+                            st.Medical.ApplyConcussion(Mathf.Clamp(energy * 0.28f, 0.25f, 0.85f));
+                        }
                         TacticalCombatManager.Instance?.TriggerWoundAnimation(__instance, zone, point, -direction.normalized, direction, energy, helmetStopped: true);
                         if (__instance.Brain != null)
                             VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance.Brain, VoiceCategory.PainHit);
