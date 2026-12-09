@@ -15,15 +15,28 @@ namespace DummyWarMod.Optimization
         private static int bloodSheetTick;
         private static int footprintTick;
         private static int fleshTick;
-        private static int casingCounter;
-        private static int dropletCounter;
-        private static int impactCounter;
+        private static float casingAccum;
+        private static float dropletAccum;
+        private static float impactAccum;
+        private static float lastTickFixedTime = -1f;
+        private static int fixedTickStep;
 
         private static readonly FieldInfo fiFlashLight = AccessTools.Field(typeof(ShotEffects), "flashLight");
         private static readonly FieldInfo fiScopeImage = AccessTools.Field(typeof(ScopeSight), "image");
         private static readonly FieldInfo fiScopeView = AccessTools.Field(typeof(ScopeSight), "view");
         private static readonly FieldInfo fiScopeMat = AccessTools.Field(typeof(ScopeSight), "material");
         private static readonly FieldInfo fiUltraMat = AccessTools.Field(typeof(UltraLook), "m");
+
+        private static readonly AccessTools.FieldRef<ShotEffects, Light> refFlashLight = TacticalReflectionCache.SafeFieldRef<ShotEffects, Light>("flashLight");
+        private static readonly AccessTools.FieldRef<UltraLook, Material> refUltraMat = TacticalReflectionCache.SafeFieldRef<UltraLook, Material>("m");
+        private static readonly AccessTools.FieldRef<ScopeSight, Material> refScopeMat = TacticalReflectionCache.SafeFieldRef<ScopeSight, Material>("material");
+        private static readonly AccessTools.FieldRef<NearLamp, Light> refNearLampLight = TacticalReflectionCache.SafeFieldRef<NearLamp, Light>("lamp");
+        private static readonly AccessTools.FieldRef<RenderTexture> refScopeImage = TacticalReflectionCache.SafeStaticFieldRef<RenderTexture>(typeof(ScopeSight), "image");
+        private static readonly AccessTools.FieldRef<Camera> refScopeView = TacticalReflectionCache.SafeStaticFieldRef<Camera>(typeof(ScopeSight), "view");
+
+        private static readonly int PropBodyCam = Shader.PropertyToID("_BodyCam");
+        private static readonly int PropAO = Shader.PropertyToID("_AO");
+        private static readonly int PropScopeTex = Shader.PropertyToID("_ScopeTex");
 
         // 1. Detail distance scaling (scales Eyes, KitSwing, SoldierLook, CarriedRifle, ShotEffects LOD globally!)
         [HarmonyPatch(typeof(Detail), nameof(Detail.Near))]
@@ -103,13 +116,13 @@ namespace DummyWarMod.Optimization
                     rate *= OptimizationManager.Instance.CurrentBudget.DropletRateMult;
                 if (rate >= 0.999f) return true;
                 if (rate <= 0.001f) { __result = false; return false; }
-                dropletCounter++;
-                int keepEvery = Mathf.Max(1, Mathf.RoundToInt(1f / rate));
-                if ((dropletCounter % keepEvery) != 0)
+                dropletAccum += rate;
+                if (dropletAccum < 1f)
                 {
                     __result = false;
                     return false;
                 }
+                dropletAccum -= 1f;
                 return true;
             }
         }
@@ -153,9 +166,10 @@ namespace DummyWarMod.Optimization
                     rate *= OptimizationManager.Instance.CurrentBudget.CasingRateMult;
                 if (rate >= 0.999f) return true;
                 if (rate <= 0.001f) return false;
-                casingCounter++;
-                int keepEvery = Mathf.Max(1, Mathf.RoundToInt(1f / rate));
-                return (casingCounter % keepEvery) == 0;
+                casingAccum += rate;
+                if (casingAccum < 1f) return false;
+                casingAccum -= 1f;
+                return true;
             }
         }
 
@@ -167,15 +181,17 @@ namespace DummyWarMod.Optimization
             {
                 float rate = ModConfig.ImpactEffectsRate.Value;
                 if (rate >= 0.999f) return true;
+                if (rate <= 0.001f) return false;
                 // Always render close impacts (< 36m from camera) so bullet hits remain immediately readable!
                 Camera cam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : Camera.main;
                 if (cam != null && (hit.point - cam.transform.position).sqrMagnitude <= 36f * 36f)
                 {
                     return true;
                 }
-                impactCounter++;
-                int keepEvery = Mathf.Max(1, Mathf.RoundToInt(1f / Mathf.Max(0.1f, rate)));
-                return (impactCounter % keepEvery) == 0;
+                impactAccum += rate;
+                if (impactAccum < 1f) return false;
+                impactAccum -= 1f;
+                return true;
             }
         }
 
@@ -184,9 +200,9 @@ namespace DummyWarMod.Optimization
         {
             private static void Postfix(ShotEffects __instance)
             {
-                if (ModConfig.DisableDynamicLights.Value && fiFlashLight != null)
+                if (ModConfig.DisableDynamicLights.Value)
                 {
-                    Light l = fiFlashLight.GetValue(__instance) as Light;
+                    Light l = refFlashLight != null ? refFlashLight(__instance) : (fiFlashLight?.GetValue(__instance) as Light);
                     if (l != null && l.enabled) l.enabled = false;
                 }
             }
@@ -209,7 +225,7 @@ namespace DummyWarMod.Optimization
             private static bool Prefix(NearLamp __instance)
             {
                 if (!ModConfig.DisableDynamicLights.Value) return true;
-                Light l = __instance.GetComponent<Light>();
+                Light l = refNearLampLight != null ? refNearLampLight(__instance) : __instance.GetComponent<Light>();
                 if (l != null && l.enabled) l.enabled = false;
                 return false;
             }
@@ -248,14 +264,15 @@ namespace DummyWarMod.Optimization
                 if (mode == 1)
                 {
                     // Fast mode: apply color grading only, skip SSAO + 5-pass HDR Bloom pyramid!
-                    Material m = fiUltraMat?.GetValue(__instance) as Material;
+                    Material m = refUltraMat != null ? refUltraMat(__instance) : (fiUltraMat?.GetValue(__instance) as Material);
                     if (m == null)
                     {
                         Shader s = Shader.Find("Hidden/CombatSandbox/Ultra look");
                         if (s != null)
                         {
                             m = new Material(s) { hideFlags = HideFlags.HideAndDontSave };
-                            fiUltraMat?.SetValue(__instance, m);
+                            if (refUltraMat != null) refUltraMat(__instance) = m;
+                            else fiUltraMat?.SetValue(__instance, m);
                         }
                     }
                     if (m != null)
@@ -264,8 +281,8 @@ namespace DummyWarMod.Optimization
                         m.SetVector("_BloomParams", Vector4.zero);
                         m.SetVector("_Grade", new Vector4(1.35f, 0.97f, 0.95f, 0.1f));
                         m.SetVector("_WhiteBalance", new Vector4(1.01f, 1f, 0.975f, 1f));
-                        m.SetFloat("_BodyCam", 1f); // skips bloom read in composite pass
-                        m.SetTexture("_AO", Texture2D.whiteTexture);
+                        m.SetFloat(PropBodyCam, 1f); // skips bloom read in composite pass
+                        m.SetTexture(PropAO, Texture2D.whiteTexture);
                         Graphics.Blit(src, dst, m, 5);
                         return false;
                     }
@@ -292,10 +309,10 @@ namespace DummyWarMod.Optimization
 
                 // Ensure forgiving, crystal-clear eyebox for all optics so slight head/cheek sway NEVER blacks out the lens!
                 // Note: Material.GetVector is stripped in Unity 2022.3.22 -> recompute _Eye directly from camera & LensRear!
-                Material scopeMat = fiScopeMat?.GetValue(__instance) as Material;
+                Material scopeMat = refScopeMat != null ? refScopeMat(__instance) : (fiScopeMat?.GetValue(__instance) as Material);
                 if (scopeMat != null && __instance.Live && __instance.Rifle != null && __instance.Rifle.Kit != null && __instance.Rifle.Def != null)
                 {
-                    Camera mainCam = BattleDirector.Instance != null ? BattleDirector.Instance.View : Camera.main;
+                    Camera mainCam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : Camera.main;
                     if (mainCam != null)
                     {
                         RifleKit kit = __instance.Rifle.Kit;
@@ -311,22 +328,23 @@ namespace DummyWarMod.Optimization
                     }
                 }
 
-                if (!ModConfig.ScopeMsaa.Value && fiScopeImage != null)
+                if (!ModConfig.ScopeMsaa.Value && (refScopeImage != null || fiScopeImage != null))
                 {
-                    RenderTexture img = fiScopeImage.GetValue(null) as RenderTexture;
+                    RenderTexture img = refScopeImage != null ? refScopeImage() : (fiScopeImage.GetValue(null) as RenderTexture);
                     if (img != null && img.name != "Scope image (Fast)")
                     {
                         int w = img.width;
                         int h = img.height;
-                        Camera scopeCam = fiScopeView?.GetValue(null) as Camera;
+                        Camera scopeCam = refScopeView != null ? refScopeView() : (fiScopeView?.GetValue(null) as Camera);
                         RenderTexture fresh = new RenderTexture(w, h, 24)
                         {
                             name = "Scope image (Fast)",
                             antiAliasing = 1
                         };
                         if (scopeCam != null) scopeCam.targetTexture = fresh;
-                        if (scopeMat != null) scopeMat.SetTexture("_ScopeTex", fresh);
-                        fiScopeImage.SetValue(null, fresh);
+                        if (scopeMat != null) scopeMat.SetTexture(PropScopeTex, fresh);
+                        if (refScopeImage != null) refScopeImage() = fresh;
+                        else fiScopeImage.SetValue(null, fresh);
                         img.Release();
                         UnityEngine.Object.Destroy(img);
                     }
@@ -357,7 +375,7 @@ namespace DummyWarMod.Optimization
                 {
                     int mode = ModConfig.DistantAiThrottle.Value;
                     if (mode <= 0) return true;
-                    Camera main = Camera.main;
+                    Camera main = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : Camera.main;
                     if (main == null) return true;
                     float sqrDist = (__instance.transform.position - main.transform.position).sqrMagnitude;
                     float thresh = mode == 1 ? 65f * 65f : 42f * 42f;
@@ -366,8 +384,13 @@ namespace DummyWarMod.Optimization
                 }
 
                 if (div <= 1) return true;
-                int frame = Mathf.RoundToInt(Time.fixedTime / Mathf.Max(0.005f, Time.fixedDeltaTime));
-                return ((frame + (__instance.GetInstanceID() & 0xFFFF)) % div) == 0;
+                float ft = Time.fixedTime;
+                if (ft != lastTickFixedTime)
+                {
+                    lastTickFixedTime = ft;
+                    fixedTickStep++;
+                }
+                return ((fixedTickStep + (__instance.GetInstanceID() & 0xFFFF)) % div) == 0;
             }
         }
 
@@ -471,11 +494,18 @@ namespace DummyWarMod.Optimization
         [HarmonyPatch(typeof(GameSettings), nameof(GameSettings.Apply))]
         private static class Patch_GameSettings_Apply
         {
+            private struct ApplyState
+            {
+                public int OrigRes;
+                public bool Intercepted;
+                public bool NotifyOpt;
+            }
+
             private static int lastAppliedResIndex = -1;
 
-            private static void Prefix(bool save, out int __state)
+            private static void Prefix(bool save, out ApplyState __state)
             {
-                __state = GameSettings.Resolution;
+                __state = new ApplyState { OrigRes = GameSettings.Resolution, Intercepted = false, NotifyOpt = false };
                 if (DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled || DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode)
                     return;
                 if (!ModConfig.KeepNativeUiResolution.Value || !GameSettings.Fullscreen)
@@ -502,7 +532,7 @@ namespace DummyWarMod.Optimization
                         ModConfig.RenderTargetHeight.Value = 0;
                         ModConfig.RenderScale.Value = 1.0f;
                     }
-                    ModConfig.NotifyOptimizationChanged();
+                    __state.NotifyOpt = true;
                 }
                 else if (lastAppliedResIndex < 0)
                 {
@@ -524,18 +554,21 @@ namespace DummyWarMod.Optimization
                     }
                 }
                 GameSettings.Resolution = nativeIdx;
+                __state.Intercepted = true;
             }
 
-            private static void Postfix(int __state)
+            private static void Postfix(ApplyState __state)
             {
-                if (DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled || DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode)
-                    return;
-                if (!ModConfig.KeepNativeUiResolution.Value || !GameSettings.Fullscreen)
+                if (!__state.Intercepted)
                     return;
 
                 // Restore user's displayed resolution choice in Graphics menu selector & PlayerPrefs
-                GameSettings.Resolution = __state;
-                PlayerPrefs.SetInt("cs.resolution", __state);
+                GameSettings.Resolution = __state.OrigRes;
+                PlayerPrefs.SetInt("cs.resolution", __state.OrigRes);
+                if (__state.NotifyOpt)
+                {
+                    ModConfig.NotifyOptimizationChanged();
+                }
                 RenderScaleSystem.Instance?.EnforceNativeResolutionForCrispUi(syncFromVanillaSelection: false);
             }
         }

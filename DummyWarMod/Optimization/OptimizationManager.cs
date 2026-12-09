@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Simulation;
@@ -21,19 +20,30 @@ namespace DummyWarMod.Optimization
             public float Distance;
         }
 
+        private static readonly Comparison<RankedTarget> CompareByDistance = (a, b) => a.Distance.CompareTo(b.Distance);
+
         private float nextSolverSweep;
         private float nextSceneSweep;
         private float nextRamSweep;
+        private float nextEmergencyGcAt;
         private float smoothDt = 1f / 60f;
         private float lastApplyTime = -10f;
+        private float vanillaFarClip = -1f;
 
-        private readonly List<MeshRenderer> cachedFoliage = new List<MeshRenderer>();
-        private readonly List<Light> cachedDynamicLights = new List<Light>();
-        private readonly List<Behaviour> cachedDecorBehaviours = new List<Behaviour>();
-        private readonly List<ParticleSystem> cachedDecorParticles = new List<ParticleSystem>();
+        private Camera cachedMainCam;
+        private UltraLook cachedUltraLook;
+        private int lastAppliedCameraMsaa = -1;
+
+        private readonly List<Light> cachedDynamicLights = new List<Light>(32);
+        private readonly List<Light> cachedDirectionalLights = new List<Light>(8);
         private readonly List<RankedTarget> aliveRanked = new List<RankedTarget>(256);
         private readonly List<RankedTarget> deadRanked = new List<RankedTarget>(128);
+        private readonly HashSet<int> verifiedFlatCorpses = new HashSet<int>();
+        private readonly Dictionary<int, PhysicsLodTier> appliedCorpseLod = new Dictionary<int, PhysicsLodTier>(64);
+
         private bool sceneScanned;
+        private int lastAppliedSolverPreset = -1;
+        private bool lastAppliedLodEnabled;
 
         public float CurrentFps => 1f / Mathf.Max(0.0001f, smoothDt);
         public float FrameMs => smoothDt * 1000f;
@@ -72,10 +82,15 @@ namespace DummyWarMod.Optimization
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             sceneScanned = false;
-            cachedFoliage.Clear();
+            vanillaFarClip = -1f;
+            cachedMainCam = null;
+            cachedUltraLook = null;
+            lastAppliedCameraMsaa = -1;
             cachedDynamicLights.Clear();
-            cachedDecorBehaviours.Clear();
-            cachedDecorParticles.Clear();
+            cachedDirectionalLights.Clear();
+            verifiedFlatCorpses.Clear();
+            appliedCorpseLod.Clear();
+            lastAppliedSolverPreset = -1;
             nextSceneSweep = Time.unscaledTime + 1.0f;
             ApplyAllSettings();
         }
@@ -116,11 +131,16 @@ namespace DummyWarMod.Optimization
             // 3. Camera Far Clip Plane & MSAA
             ApplyCameraSettings();
 
-            // 4. Physics Tick Rate (only adjust at normal 1x timescale when not paused)
-            if (Mathf.Abs(Time.timeScale - 1f) < 0.02f && !GameMenu.Blocking)
+            // 4. Physics Tick Rate (when LOD is off or outside active battle; active battle adaptive Hz is applied in UpdatePhysicsAndAiLod)
+            bool hasBattle = ReconstructionDemo.Instance != null && ReconstructionDemo.Instance.Targets != null;
+            if ((!ModConfig.EnablePhysicsAiLod.Value || !hasBattle) && Mathf.Abs(Time.timeScale - 1f) < 0.02f && !GameMenu.Blocking)
             {
                 int hz = Mathf.Clamp(ModConfig.PhysicsTickHz.Value, 30, 60);
-                Time.fixedDeltaTime = 1f / hz;
+                float targetFixed = 1f / hz;
+                if (Mathf.Abs(Time.fixedDeltaTime - targetFixed) > 0.0005f)
+                {
+                    Time.fixedDeltaTime = targetFixed;
+                }
             }
 
             // 5. Fast corpse settings
@@ -137,7 +157,7 @@ namespace DummyWarMod.Optimization
 
             if (sceneScanned)
             {
-                ApplySceneToggles();
+                ApplySceneLightToggles();
             }
 
             UpdatePhysicsAndAiLod();
@@ -148,143 +168,95 @@ namespace DummyWarMod.Optimization
             int sm = ModConfig.ShadowMode.Value;
             if (sm < 0 || sm > 2) return;
             LightShadows ls = sm == 0 ? LightShadows.None : (sm == 1 ? LightShadows.Hard : LightShadows.Soft);
-            if (RenderSettings.sun != null) RenderSettings.sun.shadows = ls;
-            Light[] lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
-            for (int i = 0; i < lights.Length; i++)
+            if (RenderSettings.sun != null && RenderSettings.sun.shadows != ls)
             {
-                if (lights[i] != null && lights[i].type == LightType.Directional)
-                {
-                    lights[i].shadows = ls;
-                }
+                RenderSettings.sun.shadows = ls;
+            }
+
+            for (int i = cachedDirectionalLights.Count - 1; i >= 0; i--)
+            {
+                Light l = cachedDirectionalLights[i];
+                if (l == null) { cachedDirectionalLights.RemoveAt(i); continue; }
+                if (l.shadows != ls) l.shadows = ls;
             }
         }
 
         private void ApplyCameraSettings()
         {
-            float farClip = MapOptModel.RecommendedFarClip(ModConfig.MapOptimizationLevel.Value, ModConfig.FarClipPlane.Value);
+            int level = ModConfig.MapOptimizationLevel.Value;
+            int effLevel = ModConfig.DisableDecorVfx.Value ? Mathf.Max(level, 1) : level;
+            float farClip = MapOptModel.RecommendedFarClip(effLevel, ModConfig.FarClipPlane.Value);
+
             Camera main = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
                 : Camera.main;
 
-            if (main != null)
+            if (main == null) return;
+
+            if (main != cachedMainCam)
             {
-                if (farClip >= 150f) main.farClipPlane = farClip;
-                main.allowMSAA = ModConfig.MsaaLevel.Value > 0;
-                if (ModConfig.UltraLookMode.Value == 2)
-                {
-                    UltraLook ul = main.GetComponent<UltraLook>();
-                    if (ul != null && ul.enabled) ul.enabled = false;
-                }
+                cachedMainCam = main;
+                cachedUltraLook = main.GetComponent<UltraLook>();
+                lastAppliedCameraMsaa = -1;
+                if (vanillaFarClip < 0f) vanillaFarClip = main.farClipPlane;
+            }
+
+            float targetFar = farClip >= 150f ? farClip : vanillaFarClip;
+            if (targetFar >= 150f && Mathf.Abs(main.farClipPlane - targetFar) > 0.5f)
+            {
+                main.farClipPlane = targetFar;
+            }
+
+            int wantMsaaFlag = ModConfig.MsaaLevel.Value > 0 ? 1 : 0;
+            if (lastAppliedCameraMsaa != wantMsaaFlag)
+            {
+                lastAppliedCameraMsaa = wantMsaaFlag;
+                main.allowMSAA = wantMsaaFlag != 0;
+            }
+
+            if (ModConfig.UltraLookMode.Value == 2 && cachedUltraLook != null && cachedUltraLook.enabled)
+            {
+                cachedUltraLook.enabled = false;
             }
         }
 
         private void ScanSceneObjects()
         {
             sceneScanned = true;
-            cachedFoliage.Clear();
             cachedDynamicLights.Clear();
-            cachedDecorBehaviours.Clear();
-            cachedDecorParticles.Clear();
+            cachedDirectionalLights.Clear();
 
-            MeshRenderer[] renderers = FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
-            foreach (MeshRenderer r in renderers)
-            {
-                if (r == null) continue;
-                string n = r.name;
-                if (n.StartsWith("Dry grass") || n.StartsWith("Dry weeds") || n.StartsWith("Dead leaves")
-                    || n.StartsWith("Grass") || n.StartsWith("Weeds") || n.StartsWith("Reeds"))
-                {
-                    r.shadowCastingMode = ShadowCastingMode.Off;
-                    cachedFoliage.Add(r);
-                }
-            }
-
+            // Foliage, decor behaviours (FlyingBird/RoomDust/DistantWar), and ambient particles
+            // are managed exclusively by MapOptimizer so there is zero duplicate scene scanning or toggle conflict.
             Light[] lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
-            foreach (Light l in lights)
+            for (int i = 0; i < lights.Length; i++)
             {
+                Light l = lights[i];
                 if (l == null) continue;
                 if (l.type == LightType.Point && (l.GetComponent<Flicker>() != null || l.GetComponent<NearLamp>() != null))
                 {
                     cachedDynamicLights.Add(l);
                 }
-                else if (l.type == LightType.Directional && ModConfig.ShadowMode.Value == 0)
+                else if (l.type == LightType.Directional)
                 {
-                    l.shadows = LightShadows.None;
+                    cachedDirectionalLights.Add(l);
                 }
             }
 
-            foreach (FlyingBird b in FindObjectsByType<FlyingBird>(FindObjectsSortMode.None))
-                if (b != null) cachedDecorBehaviours.Add(b);
-            foreach (RoomDust rd in FindObjectsByType<RoomDust>(FindObjectsSortMode.None))
-                if (rd != null) cachedDecorBehaviours.Add(rd);
-            foreach (DistantWar dw in FindObjectsByType<DistantWar>(FindObjectsSortMode.None))
-                if (dw != null) cachedDecorBehaviours.Add(dw);
-
-            foreach (ParticleSystem ps in FindObjectsByType<ParticleSystem>(FindObjectsSortMode.None))
-            {
-                if (ps == null) continue;
-                if (ps.GetComponentInParent<ShotEffects>() != null) continue;
-                if (ps.GetComponentInParent<RocketEffects>() != null) continue;
-                if (ps.GetComponentInParent<SmokeScreen>() != null) continue;
-                if (ps.name.Contains("Smoke") || ps.name.Contains("Ash") || ps.name.Contains("Dust") || ps.name.Contains("Plume"))
-                {
-                    cachedDecorParticles.Add(ps);
-                }
-            }
-
-            ApplySceneToggles();
+            ApplySceneLightToggles();
         }
 
-        private void ApplySceneToggles()
+        private void ApplySceneLightToggles()
         {
-            bool hideGrass = ModConfig.HideGrassAndWeeds.Value;
-            for (int i = cachedFoliage.Count - 1; i >= 0; i--)
-            {
-                MeshRenderer r = cachedFoliage[i];
-                if (r == null) { cachedFoliage.RemoveAt(i); continue; }
-                r.enabled = !hideGrass;
-            }
-
             bool noDynLights = ModConfig.DisableDynamicLights.Value;
             for (int i = cachedDynamicLights.Count - 1; i >= 0; i--)
             {
                 Light l = cachedDynamicLights[i];
                 if (l == null) { cachedDynamicLights.RemoveAt(i); continue; }
-                if (noDynLights) l.enabled = false;
+                if (noDynLights && l.enabled) l.enabled = false;
             }
 
-            bool noDecor = ModConfig.DisableDecorVfx.Value;
-            for (int i = cachedDecorBehaviours.Count - 1; i >= 0; i--)
-            {
-                Behaviour b = cachedDecorBehaviours[i];
-                if (b == null) { cachedDecorBehaviours.RemoveAt(i); continue; }
-                b.enabled = !noDecor;
-            }
-
-            for (int i = cachedDecorParticles.Count - 1; i >= 0; i--)
-            {
-                ParticleSystem ps = cachedDecorParticles[i];
-                if (ps == null) { cachedDecorParticles.RemoveAt(i); continue; }
-                var em = ps.emission;
-                var pr = ps.GetComponent<ParticleSystemRenderer>();
-                bool disable = noDecor || ModConfig.MapOptimizationLevel.Value >= 1;
-                em.enabled = !disable;
-                if (disable)
-                {
-                    ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                    if (pr != null) pr.enabled = false;
-                }
-                else
-                {
-                    if (pr != null) pr.enabled = true;
-                }
-            }
-
-            int sm = ModConfig.ShadowMode.Value;
-            if (sm >= 0 && sm <= 2 && RenderSettings.sun != null)
-            {
-                RenderSettings.sun.shadows = sm == 0 ? LightShadows.None : (sm == 1 ? LightShadows.Hard : LightShadows.Soft);
-            }
+            ApplyLightShadows();
         }
 
         private void Update()
@@ -322,8 +294,27 @@ namespace DummyWarMod.Optimization
             float limit = Mathf.Max(800f, ModConfig.RamLimitMb.Value);
             RamPressure01 = Mathf.Clamp01((CurrentRamMb - limit * 0.55f) / (limit * 0.45f));
 
-            // If RAM exceeds 85% of budget, actively relieve debris, casings, and dry blood!
-            if (CurrentRamMb >= limit * 0.85f)
+            // Graduated 3-tier RAM watchdog (72% soft pre-trim, 85% strong trim, 95% emergency relief)
+            // keeps memory flat on 8 GB RAM machines in 100v100 without frame-stuttering GC spam!
+            if (CurrentRamMb >= limit * 0.95f)
+            {
+                if (ShotEffects.Instance != null) ShotEffects.Instance.Trim(0.8f);
+                if (CasingSystem.Instance != null) CasingSystem.Instance.Trim(0.9f);
+                if (ReconstructionDemo.Instance != null)
+                {
+                    ReconstructionDemo.Instance.TrimDebris(0.85f);
+                    if (ReconstructionDemo.Instance.SurfaceBlood != null)
+                    {
+                        ReconstructionDemo.Instance.SurfaceBlood.TrimDry(250);
+                    }
+                }
+                if (Time.unscaledTime >= nextEmergencyGcAt)
+                {
+                    nextEmergencyGcAt = Time.unscaledTime + 30f;
+                    GC.Collect(0, GCCollectionMode.Optimized);
+                }
+            }
+            else if (CurrentRamMb >= limit * 0.85f)
             {
                 if (ShotEffects.Instance != null) ShotEffects.Instance.Trim(0.6f);
                 if (CasingSystem.Instance != null) CasingSystem.Instance.Trim(0.75f);
@@ -333,6 +324,18 @@ namespace DummyWarMod.Optimization
                     if (ReconstructionDemo.Instance.SurfaceBlood != null)
                     {
                         ReconstructionDemo.Instance.SurfaceBlood.TrimDry(800);
+                    }
+                }
+            }
+            else if (CurrentRamMb >= limit * 0.72f)
+            {
+                if (CasingSystem.Instance != null) CasingSystem.Instance.Trim(0.35f);
+                if (ReconstructionDemo.Instance != null)
+                {
+                    ReconstructionDemo.Instance.TrimDebris(0.35f);
+                    if (ReconstructionDemo.Instance.SurfaceBlood != null)
+                    {
+                        ReconstructionDemo.Instance.SurfaceBlood.TrimDry(1500);
                     }
                 }
             }
@@ -367,12 +370,13 @@ namespace DummyWarMod.Optimization
                     aliveRanked.Add(new RankedTarget { Target = t, Distance = dist });
             }
 
-            aliveRanked.Sort((a, b) => a.Distance.CompareTo(b.Distance));
-            deadRanked.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+            aliveRanked.Sort(CompareByDistance);
+            deadRanked.Sort(CompareByDistance);
 
             int solverPreset = ModConfig.RagdollSolverPreset.Value;
             int aiThrottle = ModConfig.DistantAiThrottle.Value;
             bool lodEnabled = ModConfig.EnablePhysicsAiLod.Value;
+            bool forceReapplyPhysics = (solverPreset != lastAppliedSolverPreset || lodEnabled != lastAppliedLodEnabled);
 
             ActiveObjectBudget budget = PhysicsAiLodModel.ComputeBudget(aliveRanked.Count, solverPreset, RamPressure01);
             if (ModConfig.MaxActiveRagdolls.Value > 0)
@@ -413,11 +417,12 @@ namespace DummyWarMod.Optimization
                 if (!t.Frozen && !t.Static)
                 {
                     if (lod.Tier <= PhysicsLodTier.MidReduced) activeDynCount++;
-                    ApplyPartPhysicsLod(t, st, in lod, budget.DisableWoundDecals);
+                    ApplyPartPhysicsLod(t, st, in lod, budget.DisableWoundDecals, forceReapplyPhysics);
                 }
             }
 
             // 2. Dead corpses: NEVER freeze/static until fully fallen & settled on the ground!
+            //    Eliminates duplicate raycasts by reusing upright result & caching verified-flat kinematic corpses.
             int keptCorpses = 0;
             for (int rank = 0; rank < deadRanked.Count; rank++)
             {
@@ -427,35 +432,72 @@ namespace DummyWarMod.Optimization
 
                 if (!isPlayerCorpse)
                 {
-                    bool upright = IsCorpseStuckUpright(t);
-                    if (upright && (t.Frozen || t.Static))
-                    {
-                        if (t.Static) t.Unstatic();
-                        if (t.Frozen) t.Unfreeze();
-                    }
+                    int targetId = t.GetInstanceID();
 
-                    if (upright && t.DeadFor >= 0.8f && !t.Frozen && !t.Static)
+                    if (t.Frozen || t.Static)
                     {
-                        NudgeStuckUprightCorpse(t);
-                    }
-
-                    if (lodEnabled)
-                    {
-                        bool settled = IsCorpseSettledOnGround(t);
-                        LodAssignment lod = PhysicsAiLodModel.EvaluateSoldier(
-                            dist, rank, aliveRanked.Count, false, true, t.DeadFor, settled, false, solverPreset, aiThrottle, in budget);
-
-                        if (lod.Tier == PhysicsLodTier.StaticCorpse && !t.Static && settled)
+                        bool alreadyFlat = verifiedFlatCorpses.Contains(targetId);
+                        if (!alreadyFlat)
                         {
-                            t.MakeStatic();
+                            if (IsCorpseStuckUpright(t))
+                            {
+                                if (t.Static) t.Unstatic();
+                                if (t.Frozen) t.Unfreeze();
+                                appliedCorpseLod.Remove(targetId);
+                                if (t.DeadFor >= 0.8f)
+                                {
+                                    NudgeStuckUprightCorpse(t);
+                                }
+                            }
+                            else
+                            {
+                                verifiedFlatCorpses.Add(targetId);
+                                alreadyFlat = true;
+                            }
                         }
-                        else if (lod.Tier == PhysicsLodTier.FrozenCorpse && !t.Frozen && !t.Static && settled)
+
+                        // Settled Frozen corpse far enough from camera can still upgrade to StaticCorpse
+                        if (alreadyFlat && lodEnabled && !t.Static && dist >= 16f)
                         {
-                            t.Freeze();
+                            LodAssignment lod = PhysicsAiLodModel.EvaluateSoldier(
+                                dist, rank, aliveRanked.Count, false, true, t.DeadFor, true, false, solverPreset, aiThrottle, in budget);
+                            if (lod.Tier == PhysicsLodTier.StaticCorpse)
+                            {
+                                t.MakeStatic();
+                            }
                         }
-                        else if (!t.Frozen && !t.Static)
+                    }
+                    else
+                    {
+                        verifiedFlatCorpses.Remove(targetId);
+                        bool upright = IsCorpseStuckUpright(t);
+                        if (upright && t.DeadFor >= 0.8f)
                         {
-                            ApplyPartPhysicsLod(t, null, in lod, true);
+                            NudgeStuckUprightCorpse(t);
+                        }
+
+                        if (lodEnabled)
+                        {
+                            bool settled = !upright && IsCorpseVelocitiesSettled(t);
+                            LodAssignment lod = PhysicsAiLodModel.EvaluateSoldier(
+                                dist, rank, aliveRanked.Count, false, true, t.DeadFor, settled, false, solverPreset, aiThrottle, in budget);
+
+                            if (lod.Tier == PhysicsLodTier.StaticCorpse && settled)
+                            {
+                                t.MakeStatic();
+                                verifiedFlatCorpses.Add(targetId);
+                                appliedCorpseLod.Remove(targetId);
+                            }
+                            else if (lod.Tier == PhysicsLodTier.FrozenCorpse && settled)
+                            {
+                                t.Freeze();
+                                verifiedFlatCorpses.Add(targetId);
+                                appliedCorpseLod.Remove(targetId);
+                            }
+                            else
+                            {
+                                ApplyCorpsePhysicsLod(t, targetId, in lod, forceReapplyPhysics);
+                            }
                         }
                     }
                 }
@@ -463,15 +505,21 @@ namespace DummyWarMod.Optimization
                 keptCorpses++;
             }
 
-            // Trim excess farthest static corpses when over MaxTotalCorpses in big battles (>40 soldiers or high RAM)
-            if (lodEnabled && deadRanked.Count > budget.MaxTotalCorpses && (aliveRanked.Count >= 36 || RamPressure01 > 0.5f))
+            // Trim excess farthest corpses in large battles (total >= 40 so late-battle attrition doesn't halt cleanup!)
+            // Cap destroys per sweep to prevent single-frame PhysX/GC hitches.
+            if (lodEnabled && deadRanked.Count > budget.MaxTotalCorpses && (aliveRanked.Count + deadRanked.Count >= 40 || RamPressure01 > 0.5f))
             {
-                int toRemove = deadRanked.Count - budget.MaxTotalCorpses;
+                int maxDestroyThisSweep = RamPressure01 > 0.85f ? 12 : 6;
+                int toRemove = Mathf.Min(deadRanked.Count - budget.MaxTotalCorpses, maxDestroyThisSweep);
                 for (int i = deadRanked.Count - 1; i >= 0 && toRemove > 0; i--)
                 {
                     ArenaTarget t = deadRanked[i].Target;
                     if (t == null || (possessed != null && t.Brain == possessed)) continue;
                     if (t.DeadFor < 6f) continue;
+
+                    int id = t.GetInstanceID();
+                    verifiedFlatCorpses.Remove(id);
+                    appliedCorpseLod.Remove(id);
 
                     if (t.Brain != null) CombatBrain.All.Remove(t.Brain);
                     demo.Unregister(t);
@@ -481,6 +529,8 @@ namespace DummyWarMod.Optimization
                 }
             }
 
+            lastAppliedSolverPreset = solverPreset;
+            lastAppliedLodEnabled = lodEnabled;
             ActiveDynamicRagdolls = activeDynCount;
             ActiveCorpsesCount = keptCorpses;
 
@@ -543,6 +593,13 @@ namespace DummyWarMod.Optimization
             if (t == null || t.Body == null || !t.Body.Dead) return false;
             if (t.DeadFor < 3.5f) return false;
             if (IsCorpseStuckUpright(t)) return false;
+            return IsCorpseVelocitiesSettled(t);
+        }
+
+        private static bool IsCorpseVelocitiesSettled(ArenaTarget t)
+        {
+            if (t == null || t.Body == null || !t.Body.Dead) return false;
+            if (t.DeadFor < 3.5f) return false;
 
             HitZone chest = t.Body.Chest;
             HitZone pelvis = t.Body.Pelvis;
@@ -601,10 +658,20 @@ namespace DummyWarMod.Optimization
             }
         }
 
-        private static void ApplyPartPhysicsLod(ArenaTarget t, SoldierTacticalState st, in LodAssignment lod, bool disableWoundDecals)
+        private void ApplyCorpsePhysicsLod(ArenaTarget t, int targetId, in LodAssignment lod, bool forceReapply)
+        {
+            if (!forceReapply && appliedCorpseLod.TryGetValue(targetId, out PhysicsLodTier prev) && prev == lod.Tier)
+            {
+                return;
+            }
+            ApplyPartPhysicsLod(t, null, in lod, disableWoundDecals: true, forceReapplyPhysics: true);
+            appliedCorpseLod[targetId] = lod.Tier;
+        }
+
+        private static void ApplyPartPhysicsLod(ArenaTarget t, SoldierTacticalState st, in LodAssignment lod, bool disableWoundDecals, bool forceReapplyPhysics)
         {
             if (t.Body == null || t.Body.Parts == null) return;
-            bool skipPhysics = st != null && st.AppliedLodTier == lod.Tier;
+            bool skipPhysics = !forceReapplyPhysics && st != null && st.AppliedLodTier == lod.Tier;
             bool skipDecals = !disableWoundDecals || (st != null && st.AppliedWoundDecalsDisabled);
             if (skipPhysics && skipDecals) return;
 

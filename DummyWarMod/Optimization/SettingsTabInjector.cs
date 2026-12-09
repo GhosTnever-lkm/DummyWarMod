@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
@@ -18,8 +19,8 @@ namespace DummyWarMod.Optimization
         private static readonly FieldInfo fiPanel = AccessTools.Field(typeof(GameMenu), "settingsPanel");
         private static readonly FieldInfo fiPages = AccessTools.Field(typeof(GameMenu), "settingsPages");
         private static readonly FieldInfo fiTabBtns = AccessTools.Field(typeof(GameMenu), "settingsTabButtons");
-        private static readonly MethodInfo miShowTab = AccessTools.Method(typeof(GameMenu), "ShowSettingsTab");
-        private static readonly MethodInfo miRebuild = AccessTools.Method(typeof(GameMenu), "RebuildSettings");
+        private static readonly MethodInfo miShowTab = AccessTools.Method(typeof(GameMenu), "ShowSettingsTab", new[] { typeof(int), typeof(bool) });
+        private static readonly MethodInfo miRebuild = AccessTools.Method(typeof(GameMenu), "RebuildSettings", Type.EmptyTypes);
 
         private static readonly int[] TargetHeights = { 0, 360, 480, 540, 720, 900 };
         private static readonly string[] TargetHeightLabels = { "By % Scale", "360p (3D only)", "480p (3D only)", "540p (3D only)", "720p (3D only)", "900p (3D only)" };
@@ -138,15 +139,19 @@ namespace DummyWarMod.Optimization
                     return r.rectTransform;
                 }
 
-                void AddSlider(string label, string desc, float min, float max, float val, Func<float, string> fmt, Action<float> setter)
+                void AddSlider(string label, string desc, float min, float max, float val, Func<float, float> quantize, Func<float, string> fmt, Action<float> setter)
                 {
+                    float lastApplied = quantize != null ? quantize(val) : val;
                     RectTransform row = MakeRow(label, desc);
-                    Text vt = UIKit.Label(row, fmt(val), 15, UIKit.Accent, TextAnchor.MiddleRight, true);
+                    Text vt = UIKit.Label(row, fmt(lastApplied), 15, UIKit.Accent, TextAnchor.MiddleRight, true);
                     PlaceDirect(vt.rectTransform, new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(110f, 28f));
                     Slider s = UIKit.MakeSlider(row, min, max, val, f =>
                     {
-                        setter(f);
-                        vt.text = fmt(f);
+                        float q = quantize != null ? quantize(f) : f;
+                        if (Mathf.Approximately(q, lastApplied)) return;
+                        lastApplied = q;
+                        setter(q);
+                        vt.text = fmt(q);
                         ModConfig.NotifyOptimizationChanged();
                     }, UIKit.Good);
                     PlaceDirect((RectTransform)s.transform, new Vector2(1f, 0.5f), new Vector2(-132f, 0f), new Vector2(280f, 28f));
@@ -186,8 +191,9 @@ namespace DummyWarMod.Optimization
                     ru ? "Масштаб 3D рендера (%)" : "3D Render Scale (%)",
                     ru ? "Работает при выборе 'By % Scale'. Снижает нагрузку на видеокарту без мыльного текста." : "Active when preset is 'By % Scale'. Boosts GPU FPS with razor-sharp UI.",
                     0.25f, 1.0f, ModConfig.RenderScale.Value,
+                    f => Mathf.Round(f * 20f) / 20f,
                     f => $"{Mathf.RoundToInt(f * 100f)}% ({Mathf.RoundToInt(Screen.height * f)}p)",
-                    f => { ModConfig.RenderTargetHeight.Value = 0; ModConfig.RenderScale.Value = Mathf.Round(f * 20f) / 20f; });
+                    f => { ModConfig.RenderTargetHeight.Value = 0; ModConfig.RenderScale.Value = f; });
 
                 AddSelect(
                     ru ? "Фильтрация апскейла 3D" : "3D Upscale Filter",
@@ -229,8 +235,9 @@ namespace DummyWarMod.Optimization
                     ru ? "Дальность теней" : "Shadow Distance",
                     ru ? "0 = без теней, 40-70м — оптимум по красоте и FPS." : "0 = off, 40-70m is the sweet spot.",
                     0f, 180f, ModConfig.ShadowDistance.Value < 0f ? 90f : ModConfig.ShadowDistance.Value,
+                    f => Mathf.Round(f / 5f) * 5f,
                     f => Mathf.RoundToInt(f) + " m",
-                    f => ModConfig.ShadowDistance.Value = Mathf.Round(f));
+                    f => ModConfig.ShadowDistance.Value = f);
 
                 AddSelect(
                     ru ? "Каскады теней" : "Shadow Cascades",
@@ -271,22 +278,25 @@ namespace DummyWarMod.Optimization
                     ru ? "Смещение LOD моделей (LOD Bias)" : "Mesh LOD Bias",
                     ru ? "Меньше значение — раньше упрощаются дальние 3D-модели." : "Lower values switch distant meshes to lighter LOD sooner.",
                     0.35f, 1.5f, ModConfig.LodBias.Value,
+                    f => Mathf.Round(f * 20f) / 20f,
                     f => f.ToString("0.00") + "×",
-                    f => ModConfig.LodBias.Value = Mathf.Round(f * 20f) / 20f);
+                    f => ModConfig.LodBias.Value = f);
 
                 AddSlider(
                     ru ? "Дальность прорисовки (Far Clip)" : "Camera Far Clip Plane",
-                    ru ? "Ограничивает отрисовку далёкого фона (0 = Ваниль)." : "Limits distant draw calls (0 = Vanilla).",
-                    200f, 1500f, ModConfig.FarClipPlane.Value < 150f ? 1000f : ModConfig.FarClipPlane.Value,
-                    f => Mathf.RoundToInt(f) + " m",
-                    f => ModConfig.FarClipPlane.Value = Mathf.Round(f));
+                    ru ? "Ограничивает отрисовку далёкого фона (влево = Авто/Ваниль)." : "Limits distant draw calls (left = Auto/Vanilla).",
+                    100f, 1500f, ModConfig.FarClipPlane.Value < 150f ? 100f : ModConfig.FarClipPlane.Value,
+                    f => f < 150f ? 0f : Mathf.Round(f / 25f) * 25f,
+                    f => f < 150f ? (ru ? "Авто/Ваниль" : "Auto/Vanilla") : (Mathf.RoundToInt(f) + " m"),
+                    f => ModConfig.FarClipPlane.Value = f);
 
                 AddSlider(
                     ru ? "Дальность мелких деталей (LOD)" : "Micro-Detail Distance Scale",
                     ru ? "Масштабирует дистанцию прорисовки лиц, глаз, ремней и мелких деталей бойцов." : "Scales face/eyes/kit/effect culling distances.",
                     0.25f, 1.25f, ModConfig.DetailDistanceScale.Value,
+                    f => Mathf.Round(f * 20f) / 20f,
                     f => Mathf.RoundToInt(f * 100f) + "%",
-                    f => ModConfig.DetailDistanceScale.Value = Mathf.Round(f * 20f) / 20f);
+                    f => ModConfig.DetailDistanceScale.Value = f);
 
                 AddSwitch(
                     ru ? "Скрыть мелкую траву и сорняки" : "Hide Small Grass & Weeds",
@@ -298,7 +308,7 @@ namespace DummyWarMod.Optimization
                 AddSelect(
                     ru ? "Оптимизация физики рэгдоллов (CPU!)" : "Dynamic Ragdoll Physics Solver (CPU!)",
                     ru ? "В оригинале у всех 48 итераций! Динамически снижает итерации у дальних/мёртвых бойцов." : "Vanilla runs 48 iterations on every limb! Dynamically scales solver by distance.",
-                    new[] { "Vanilla (48/12)", "Balanced (28->10)", "Performance (18->7)", "Ultra FPS (12->5)" },
+                    new[] { "Vanilla (48->8)", "Balanced (24->5)", "Performance (16->4)", "Ultra FPS (12->4)" },
                     ModConfig.RagdollSolverPreset.Value,
                     i => ModConfig.RagdollSolverPreset.Value = i);
 
@@ -341,6 +351,7 @@ namespace DummyWarMod.Optimization
                     ru ? "Капли и брызги крови" : "Blood Droplet Density",
                     ru ? "Снижает число физических капель крови." : "Scales physical blood droplet emission.",
                     0f, 1f, ModConfig.BloodDropletScale.Value,
+                    f => Mathf.Round(f * 20f) / 20f,
                     f => Mathf.RoundToInt(f * 100f) + "%",
                     f => ModConfig.BloodDropletScale.Value = f);
 
@@ -355,6 +366,7 @@ namespace DummyWarMod.Optimization
                     ru ? "Гильзы (CasingSystem)" : "Shell Casing Rate",
                     ru ? "Количество физических вылетающих гильз." : "Percentage of ejected physical casings.",
                     0f, 1f, ModConfig.ShellCasingRate.Value,
+                    f => Mathf.Round(f * 20f) / 20f,
                     f => Mathf.RoundToInt(f * 100f) + "%",
                     f => ModConfig.ShellCasingRate.Value = f);
 
@@ -376,7 +388,7 @@ namespace DummyWarMod.Optimization
             }
             catch (Exception ex)
             {
-                Plugin.Log.LogWarning($"SettingsTabInjector error: {ex}");
+                ModDiagnostics.LogCaught("SettingsTabInjector.BuildSettings", ex);
             }
         }
 
