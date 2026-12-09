@@ -84,22 +84,51 @@ namespace DummyWarMod.Weapons
         public bool FlashlightOn = false;
         public int ThermalPalette = 0;
 
-        public OpticType OpticEnum { get => (OpticType)Optic; set => Optic = (int)value; }
-        public MuzzleType MuzzleEnum { get => (MuzzleType)Muzzle; set => Muzzle = (int)value; }
-        public LaserType LaserEnum { get => (LaserType)Laser; set => Laser = (int)value; }
-        public FlashlightType FlashlightEnum { get => (FlashlightType)Flashlight; set => Flashlight = (int)value; }
-        public GripType GripEnum { get => (GripType)Grip; set => Grip = (int)value; }
-        public MagAmmoType MagAmmoEnum { get => (MagAmmoType)MagAmmo; set => MagAmmo = (int)value; }
-        public ThermalPalette ThermalPaletteEnum { get => (ThermalPalette)ThermalPalette; set => ThermalPalette = (int)value; }
+        private const int MaxOpticIndex = (int)OpticType.NVG_1PN93_1_6x;
+        private const int MaxMuzzleIndex = (int)MuzzleType.FlashHider;
+        private const int MaxLaserIndex = (int)LaserType.IR_Tactical;
+        private const int MaxFlashlightIndex = (int)FlashlightType.HighPower_Flood;
+        private const int MaxGripIndex = (int)GripType.Bipod;
+        private const int MaxMagAmmoIndex = (int)MagAmmoType.Subsonic_Stealth;
+        private const int MaxThermalPaletteIndex = (int)Weapons.ThermalPalette.IronAmber;
+
+        private static int SafeEnumIndex(int raw, int max) => (raw >= 0 && raw <= max) ? raw : 0;
+
+        public OpticType OpticEnum { get => (OpticType)SafeEnumIndex(Optic, MaxOpticIndex); set => Optic = SafeEnumIndex((int)value, MaxOpticIndex); }
+        public MuzzleType MuzzleEnum { get => (MuzzleType)SafeEnumIndex(Muzzle, MaxMuzzleIndex); set => Muzzle = SafeEnumIndex((int)value, MaxMuzzleIndex); }
+        public LaserType LaserEnum { get => (LaserType)SafeEnumIndex(Laser, MaxLaserIndex); set => Laser = SafeEnumIndex((int)value, MaxLaserIndex); }
+        public FlashlightType FlashlightEnum { get => (FlashlightType)SafeEnumIndex(Flashlight, MaxFlashlightIndex); set => Flashlight = SafeEnumIndex((int)value, MaxFlashlightIndex); }
+        public GripType GripEnum { get => (GripType)SafeEnumIndex(Grip, MaxGripIndex); set => Grip = SafeEnumIndex((int)value, MaxGripIndex); }
+        public MagAmmoType MagAmmoEnum { get => (MagAmmoType)SafeEnumIndex(MagAmmo, MaxMagAmmoIndex); set => MagAmmo = SafeEnumIndex((int)value, MaxMagAmmoIndex); }
+        public ThermalPalette ThermalPaletteEnum { get => (ThermalPalette)SafeEnumIndex(ThermalPalette, MaxThermalPaletteIndex); set => ThermalPalette = SafeEnumIndex((int)value, MaxThermalPaletteIndex); }
+
+        public void Sanitize()
+        {
+            if (WeaponId == null) WeaponId = "";
+            Optic = SafeEnumIndex(Optic, MaxOpticIndex);
+            Muzzle = SafeEnumIndex(Muzzle, MaxMuzzleIndex);
+            Laser = SafeEnumIndex(Laser, MaxLaserIndex);
+            Flashlight = SafeEnumIndex(Flashlight, MaxFlashlightIndex);
+            Grip = SafeEnumIndex(Grip, MaxGripIndex);
+            MagAmmo = SafeEnumIndex(MagAmmo, MaxMagAmmoIndex);
+            ThermalPalette = SafeEnumIndex(ThermalPalette, MaxThermalPaletteIndex);
+        }
 
         public bool IsStock()
         {
-            return Optic == 0 && Muzzle == 0 && Laser == 0 && Flashlight == 0 && Grip == 0 && MagAmmo == 0;
+            return OpticEnum == OpticType.Stock
+                && MuzzleEnum == MuzzleType.Stock
+                && LaserEnum == LaserType.None
+                && FlashlightEnum == FlashlightType.None
+                && GripEnum == GripType.None
+                && MagAmmoEnum == MagAmmoType.Stock;
         }
 
         public WeaponAttachmentConfig Clone()
         {
-            return (WeaponAttachmentConfig)MemberwiseClone();
+            var copy = (WeaponAttachmentConfig)MemberwiseClone();
+            copy.Sanitize();
+            return copy;
         }
     }
 
@@ -145,7 +174,11 @@ namespace DummyWarMod.Weapons
         public static OpticSpec GetOptic(OpticType t)
         {
             int idx = (int)t;
-            if (idx >= 0 && idx < Optics.Length) return Optics[idx];
+            if (idx >= 0 && idx < Optics.Length && Optics[idx].Type == t) return Optics[idx];
+            for (int i = 0; i < Optics.Length; i++)
+            {
+                if (Optics[i].Type == t) return Optics[i];
+            }
             return Optics[0];
         }
 
