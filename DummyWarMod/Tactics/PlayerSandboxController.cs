@@ -4,7 +4,6 @@ using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
 using DummyWarMod.Simulation;
 using DummyWarMod.Weapons;
-using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -25,11 +24,6 @@ namespace DummyWarMod.Tactics
         public static bool GodModeEnabled;
         public static bool InfiniteAmmoEnabled;
         public static string SelectedGrenadeId = "f1";
-
-        private static readonly AccessTools.FieldRef<ArenaTarget, float> heartFailsAtRef =
-            TacticalReflectionCache.SafeFieldRef<ArenaTarget, float>("heartFailsAt");
-        private static readonly TacticalReflectionCache.TargetActionFn updateHealthFn =
-            TacticalReflectionCache.SafeDelegate<TacticalReflectionCache.TargetActionFn>(typeof(ArenaTarget), "UpdateHealth", Type.EmptyTypes);
 
         private void Awake()
         {
@@ -105,9 +99,9 @@ namespace DummyWarMod.Tactics
             {
                 TacticalReflectionCache.TargetTraumaRef(body) = 0f;
             }
-            if (heartFailsAtRef != null && heartFailsAtRef(body) >= 0f)
+            if (TacticalReflectionCache.TargetHeartFailsAtRef != null && TacticalReflectionCache.TargetHeartFailsAtRef(body) >= 0f)
             {
-                heartFailsAtRef(body) = -1f;
+                TacticalReflectionCache.TargetHeartFailsAtRef(body) = -1f;
             }
             if (body.Health < 100f)
             {
@@ -151,7 +145,7 @@ namespace DummyWarMod.Tactics
                 body.Vitals?.Reset();
                 body.Response?.Reset();
                 if (TacticalReflectionCache.TargetTraumaRef != null) TacticalReflectionCache.TargetTraumaRef(body) = 0f;
-                if (heartFailsAtRef != null) heartFailsAtRef(body) = -1f;
+                if (TacticalReflectionCache.TargetHeartFailsAtRef != null) TacticalReflectionCache.TargetHeartFailsAtRef(body) = -1f;
                 if (TacticalReflectionCache.TargetBleedingRef != null)
                 {
                     WoundBleeding wb = TacticalReflectionCache.TargetBleedingRef(body);
@@ -171,7 +165,7 @@ namespace DummyWarMod.Tactics
                 body.Health = 100f;
                 body.Inject(1f);
                 body.Rally();
-                updateHealthFn?.Invoke(body);
+                TacticalReflectionCache.TargetUpdateHealth?.Invoke(body);
 
                 SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(player);
                 if (st != null)

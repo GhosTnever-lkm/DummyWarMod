@@ -78,15 +78,6 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch(typeof(CombatBrain), "FindCasualty")]
         private static class Patch_CombatBrain_FindCasualty
         {
-            private static readonly AccessTools.FieldRef<CombatBrain, float> brainNextCasualtyLookRef =
-                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("nextCasualtyLook");
-            private static readonly AccessTools.FieldRef<CombatBrain, float> brainRescueBlockUntilRef =
-                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("rescueBlockUntil");
-            private static readonly AccessTools.FieldRef<CombatBrain, float> brainRescuedAtRef =
-                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("rescuedAt");
-            private static readonly AccessTools.FieldRef<CombatBrain, float> brainRescueTriedAtRef =
-                TacticalReflectionCache.SafeFieldRef<CombatBrain, float>("rescueTriedAt");
-
             private static void Postfix(CombatBrain __instance, ref CombatBrain __result)
             {
                 if (__result != null || !ModConfig.EnableMedicalOverhaul.Value || __instance == null) return;
@@ -96,8 +87,8 @@ namespace DummyWarMod.Tactics
 
                 float now = Time.time;
                 // Respect vanilla cooldowns so completed/aborted rescues never loop into a Drag carousel!
-                if (brainNextCasualtyLookRef != null && now < brainNextCasualtyLookRef(__instance)) return;
-                if (brainRescueBlockUntilRef != null && now < brainRescueBlockUntilRef(__instance)) return;
+                if (TacticalReflectionCache.BrainNextCasualtyLookRef != null && now < TacticalReflectionCache.BrainNextCasualtyLookRef(__instance)) return;
+                if (TacticalReflectionCache.BrainRescueBlockUntilRef != null && now < TacticalReflectionCache.BrainRescueBlockUntilRef(__instance)) return;
 
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
@@ -117,8 +108,8 @@ namespace DummyWarMod.Tactics
                     CombatBrain c = scratchBrains[i];
                     if (c == null || c == __instance || c.Team != __instance.Team || !c.Alive) continue;
                     if (c.Captive != CombatBrain.Captivity.None || c.DraggedBy != null) continue;
-                    if (brainRescuedAtRef != null && now - brainRescuedAtRef(c) < 12f) continue;
-                    if (brainRescueTriedAtRef != null && now - brainRescueTriedAtRef(c) < 6f) continue;
+                    if (TacticalReflectionCache.BrainRescuedAtRef != null && now - TacticalReflectionCache.BrainRescuedAtRef(c) < 12f) continue;
+                    if (TacticalReflectionCache.BrainRescueTriedAtRef != null && now - TacticalReflectionCache.BrainRescueTriedAtRef(c) < 6f) continue;
 
                     SoldierTacticalState cSt = mgr.GetState(c);
                     if (cSt == null) continue;
@@ -287,11 +278,11 @@ namespace DummyWarMod.Tactics
             private static void Prefix(CombatBrain __instance, float dt, out bool __state)
             {
                 __state = false;
-                if (__instance == null || TacticalReflectionCache.fiBrainAid == null
+                if (__instance == null
                     || TacticalReflectionCache.BrainAidTimeRef == null || TacticalReflectionCache.BrainAidDurRef == null) return;
                 try
                 {
-                    int curAid = Convert.ToInt32(TacticalReflectionCache.fiBrainAid.GetValue(__instance));
+                    int curAid = TacticalReflectionCache.GetBrainAidInt(__instance);
                     if (curAid == 0) return;
                     float t = TacticalReflectionCache.BrainAidTimeRef(__instance);
                     float dur = TacticalReflectionCache.BrainAidDurRef(__instance);
