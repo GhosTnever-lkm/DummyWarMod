@@ -77,6 +77,7 @@ namespace DummyWarMod.Missions
             }
 
             PendingMissionId = def.Id;
+            BattleSetup.Mode = GameMode.Sandbox;
 
             if (ModConfig.LightingMode != null)
             {
