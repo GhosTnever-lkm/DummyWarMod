@@ -11,9 +11,47 @@ namespace DummyWarMod.Simulation
         StripShadowsOnly = 4    // Small/medium props (< 1.8m) whose shadows hurt GPU without gameplay value
     }
 
+    public enum BattlefieldLightingMode
+    {
+        Day = 0,
+        Dusk = 1,
+        Night = 2
+    }
+
+    public struct LightingProfile
+    {
+        public BattlefieldLightingMode Mode;
+        public float SunIntensityMult;
+        public float SunIntensityMin;
+        public float SunIntensityMax;
+        public float SunR;
+        public float SunG;
+        public float SunB;
+        public float AmbientIntensity;
+        public float AmbientR;
+        public float AmbientG;
+        public float AmbientB;
+        public float FogR;
+        public float FogG;
+        public float FogB;
+        public float SkyZenithR;
+        public float SkyZenithG;
+        public float SkyZenithB;
+        public float SkyHorizonR;
+        public float SkyHorizonG;
+        public float SkyHorizonB;
+        public float SkyDustR;
+        public float SkyDustG;
+        public float SkyDustB;
+        public float SkyExposureMult;
+        public int MinPixelLightCount;
+        public float AiSightRangeMult;
+    }
+
     /// <summary>
     /// Pure simulation classifier for Map Optimization (removing distant smoke, unneeded decor/clutter,
-    /// and stripping shadows from small props while strictly preserving all tactical geometry & map borders).
+    /// and stripping shadows from small props while strictly preserving all tactical geometry & map borders)
+    /// plus deterministic Day/Dusk/Night lighting profiles (IDEA-002).
     /// </summary>
     public static class MapOptModel
     {
@@ -136,6 +174,130 @@ namespace DummyWarMod.Simulation
             if (mapOptLevel >= 2) return 380f;
             if (mapOptLevel == 1) return 650f;
             return 0f; // Vanilla
+        }
+
+        public static LightingProfile GetLightingProfile(int lightingMode)
+        {
+            int m = SimMath.Clamp(lightingMode, 0, 2);
+            if (m == 1) // Dusk / Twilight
+            {
+                return new LightingProfile
+                {
+                    Mode = BattlefieldLightingMode.Dusk,
+                    SunIntensityMult = 0.42f,
+                    SunIntensityMin = 0.34f,
+                    SunIntensityMax = 0.65f,
+                    SunR = 1.00f,
+                    SunG = 0.56f,
+                    SunB = 0.34f,
+                    AmbientIntensity = 0.45f,
+                    AmbientR = 0.22f,
+                    AmbientG = 0.19f,
+                    AmbientB = 0.28f,
+                    FogR = 0.32f,
+                    FogG = 0.24f,
+                    FogB = 0.30f,
+                    SkyZenithR = 0.10f,
+                    SkyZenithG = 0.12f,
+                    SkyZenithB = 0.26f,
+                    SkyHorizonR = 0.72f,
+                    SkyHorizonG = 0.34f,
+                    SkyHorizonB = 0.22f,
+                    SkyDustR = 0.36f,
+                    SkyDustG = 0.24f,
+                    SkyDustB = 0.28f,
+                    SkyExposureMult = 0.58f,
+                    MinPixelLightCount = 2,
+                    AiSightRangeMult = 0.68f
+                };
+            }
+            if (m == 2) // Moonlit Night
+            {
+                return new LightingProfile
+                {
+                    Mode = BattlefieldLightingMode.Night,
+                    SunIntensityMult = 0.14f,
+                    SunIntensityMin = 0.10f,
+                    SunIntensityMax = 0.22f,
+                    SunR = 0.42f,
+                    SunG = 0.54f,
+                    SunB = 0.78f,
+                    AmbientIntensity = 0.18f,
+                    AmbientR = 0.055f,
+                    AmbientG = 0.070f,
+                    AmbientB = 0.115f,
+                    FogR = 0.035f,
+                    FogG = 0.045f,
+                    FogB = 0.075f,
+                    SkyZenithR = 0.015f,
+                    SkyZenithG = 0.022f,
+                    SkyZenithB = 0.055f,
+                    SkyHorizonR = 0.055f,
+                    SkyHorizonG = 0.075f,
+                    SkyHorizonB = 0.135f,
+                    SkyDustR = 0.035f,
+                    SkyDustG = 0.045f,
+                    SkyDustB = 0.080f,
+                    SkyExposureMult = 0.22f,
+                    MinPixelLightCount = 2,
+                    AiSightRangeMult = 0.36f
+                };
+            }
+
+            return new LightingProfile
+            {
+                Mode = BattlefieldLightingMode.Day,
+                SunIntensityMult = 1.0f,
+                SunIntensityMin = 0.0f,
+                SunIntensityMax = 10.0f,
+                SunR = 1.0f,
+                SunG = 1.0f,
+                SunB = 1.0f,
+                AmbientIntensity = 1.0f,
+                AmbientR = 1.0f,
+                AmbientG = 1.0f,
+                AmbientB = 1.0f,
+                FogR = 1.0f,
+                FogG = 1.0f,
+                FogB = 1.0f,
+                SkyZenithR = 1.0f,
+                SkyZenithG = 1.0f,
+                SkyZenithB = 1.0f,
+                SkyHorizonR = 1.0f,
+                SkyHorizonG = 1.0f,
+                SkyHorizonB = 1.0f,
+                SkyDustR = 1.0f,
+                SkyDustG = 1.0f,
+                SkyDustB = 1.0f,
+                SkyExposureMult = 1.0f,
+                MinPixelLightCount = 0,
+                AiSightRangeMult = 1.0f
+            };
+        }
+
+        /// <summary>
+        /// Computes effective visual detection range multiplier for Dusk/Night taking into account
+        /// target flashlight / muzzle flash unmasking and viewer NVG/Thermal optics.
+        /// </summary>
+        public static float EvaluateLightingVisibilityMultiplier(
+            int lightingMode,
+            bool targetHasFlashlight,
+            bool targetMuzzleFlash,
+            bool viewerHasNvgOrThermal)
+        {
+            LightingProfile p = GetLightingProfile(lightingMode);
+            if (p.Mode == BattlefieldLightingMode.Day)
+                return 1.0f;
+
+            float mult = p.AiSightRangeMult;
+            if (viewerHasNvgOrThermal)
+                mult = SimMath.Max(mult, p.Mode == BattlefieldLightingMode.Night ? 0.90f : 0.96f);
+            if (targetHasFlashlight)
+                mult = SimMath.Max(mult, 1.0f);
+            if (targetMuzzleFlash)
+                mult = SimMath.Max(mult, p.Mode == BattlefieldLightingMode.Night ? 0.85f : 0.95f);
+
+            return SimMath.Clamp(mult, 0.25f, 1.0f);
         }
     }
 }
