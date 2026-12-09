@@ -102,6 +102,7 @@ namespace DummyWarMod.Tests
             Run("IDEA-006B: WeaponReliabilityModel heat dispersion bloom, dirt fouling, rare jams & AI auto-clear", TestWeaponReliabilityHeatAndJamming);
             Run("Reg[REG-004]: Runtime invariants shield (spawn, canSee, HearShot, SelfAid, BreakBone, Y-key, stripped API)", TestRegressionRuntimeSourceInvariantsAndApiGuard);
             Run("Reg[REG-008]: English zero-conflict hotkeys (no vanilla/Cyrillic overlap) & slung-rifle recovery", TestRegressionHotkeysAndSlungRifleRecovery);
+            Run("Reg[REG-009]: VoiceDirector physiology cutoff, channels/LRU, Ballistics tokens/normal, Grenade & MapOpt", TestRegressionAud002Wpn001002AndMapOptWords);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2857,6 +2858,91 @@ namespace DummyWarMod.Tests
                 "DropWeaponToWorld must detach sling joint cleanly before dropping a slung rifle");
             Assert(tcmSrc.Contains("RecoverStuckSlungOrStowedWeapon(b, st, dt)") && tcmSrc.Contains("FindOwnRecoverableWeapon("),
                 "TacticalCombatManager must run RecoverStuckSlungOrStowedWeapon every tactical step");
+        }
+
+        private static void TestRegressionAud002Wpn001002AndMapOptWords()
+        {
+            // 1. AUD-002 (VoiceDirectorModel): physiology cutoff, combined trauma attenuation, PowCmd switch, channels/LRU, NaN safety
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.BoneShatterScream, false, false, true, false, false, false),
+                "Throat injury must interrupt active BoneShatterScream");
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.WoundAgonyGroan, false, false, false, true, false, false),
+                "Mouth/Jaw injury must interrupt active WoundAgonyGroan");
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.BoneShatterScream, false, false, false, false, true, false),
+                "Lung injury must interrupt loud BoneShatterScream");
+            Assert(!VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.ThroatChoke, false, false, true, false, false, false),
+                "ThroatChoke itself must NOT be interrupted by throat injury while alive");
+            Assert(VoiceDirectorModel.ShouldInterruptForPhysiology(VoiceCategory.ThroatChoke, true, false, true, false, false, false),
+                "Death must interrupt even ThroatChoke");
+
+            var vd = new VoiceDirectorModel();
+            var throatOnly = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 1, Category = VoiceCategory.PainHit, DistanceToListener = 5f, NowSec = 10f,
+                ThroatDamaged = true, VariantCount = 4, Seed = 1
+            });
+            var throatPlusLung = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 2, Category = VoiceCategory.PainHit, DistanceToListener = 5f, NowSec = 12f,
+                ThroatDamaged = true, LungDamaged = true, VariantCount = 4, Seed = 2
+            });
+            Assert(throatOnly.Approved && throatPlusLung.Approved && throatPlusLung.VolumeMultiplier < throatOnly.VolumeMultiplier,
+                $"Combined throat+lung trauma must attenuate further ({throatPlusLung.VolumeMultiplier:0.00} < {throatOnly.VolumeMultiplier:0.00})");
+
+            // Immediate PowCmd switching + AssignedChannelIndex / UpdateChannelEndTime / ReleaseChannel
+            var cmd1 = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PowCmdFollow, DistanceToListener = 1f, NowSec = 20f, VariantCount = 2, Seed = 10 });
+            var cmd2 = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PowCmdKneel, DistanceToListener = 1f, NowSec = 20.5f, VariantCount = 2, Seed = 11 });
+            Assert(cmd1.Approved && cmd2.Approved && cmd2.AssignedChannelIndex == cmd1.AssignedChannelIndex && cmd2.AssignedChannelIndex >= 0,
+                "Player switching between distinct PowCmd* must reuse slot immediately");
+            vd.UpdateChannelEndTime(cmd2.AssignedChannelIndex, 99, 25.0f);
+            var blockedSame = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PainHit, DistanceToListener = 1f, NowSec = 23.0f, VariantCount = 3, Seed = 12 });
+            Assert(!blockedSame.Approved, "Extended UpdateChannelEndTime must hold channel busy until 25s");
+            vd.ReleaseChannel(cmd2.AssignedChannelIndex, 99);
+            var afterRelease = vd.TryRequest(new VoiceRequest { SpeakerId = 99, Category = VoiceCategory.PainHit, DistanceToListener = 1f, NowSec = 23.1f, VariantCount = 3, Seed = 13 });
+            Assert(afterRelease.Approved, "ReleaseChannel must free slot immediately");
+
+            // 3-variant LRU never repeats back-to-back across speakers
+            int prev3 = -1;
+            for (int i = 0; i < 6; i++)
+            {
+                var p = vd.TryRequest(new VoiceRequest { SpeakerId = 500 + i, Category = VoiceCategory.PainHit, DistanceToListener = 6f, NowSec = 40f + i * 2f, VariantCount = 3, Seed = 77 + i });
+                Assert(p.Approved && p.VariantIndex != prev3, $"3-variant LRU repeated clip {p.VariantIndex} at step {i}");
+                prev3 = p.VariantIndex;
+            }
+            Assert(!vd.TryRequest(new VoiceRequest { SpeakerId = 600, Category = VoiceCategory.PainHit, DistanceToListener = float.NaN, NowSec = 60f, VariantCount = 3 }).Approved
+                && !vd.TryRequest(new VoiceRequest { SpeakerId = 601, Category = VoiceCategory.PainHit, DistanceToListener = 5f, NowSec = float.NaN, VariantCount = 3 }).Approved,
+                "NaN distance/time must be rejected cleanly");
+
+            // 2. WPN-001 (BallisticsModel): token-safe material classifier + inverted normal ricochet + NaN safety
+            Assert(BallisticsModel.ClassifyMaterial("Panel_Concrete_01", "Wall") == ObstacleMaterial.Concrete, "Panel must NOT misclassify as Glass");
+            Assert(BallisticsModel.ClassifyMaterial("Street_Asphalt", "Road") == ObstacleMaterial.Concrete, "Street must NOT misclassify as Wood");
+            Assert(BallisticsModel.ClassifyMaterial("Environment_Ground", "Env") == ObstacleMaterial.EarthSandbag, "Environment/Ground must NOT misclassify as SteelArmor");
+            Assert(BallisticsModel.ClassifyMaterial("WindowSill_01", "Frame") == ObstacleMaterial.Concrete, "WindowSill must NOT misclassify as Glass");
+            Assert(BallisticsModel.ClassifyMaterial("MetalDoor_Mat", "MetalDoor") == ObstacleMaterial.SheetMetal, "MetalDoor must classify as SheetMetal, not Wood");
+
+            // Inverted backface normal (same hemisphere as dir): must flip normal and ricochet AWAY from surface, not into wall!
+            SimVec3 gDir = new SimVec3(0.9945f, -0.1045f, 0f).Normalized();
+            var invRic = BallisticsModel.EvaluateObstacleImpact(gDir, -SimVec3.Up, 820f, 0.004f, 0.5f, ObstacleMaterial.Concrete, false, 0.05f, SimVec3.Zero);
+            Assert(invRic.Ricocheted && invRic.ExitDirection.Y > 0f, $"Inverted normal must still ricochet upward (y={invRic.ExitDirection.Y:0.00})");
+            var nanImp = BallisticsModel.EvaluateObstacleImpact(gDir, SimVec3.Up, float.NaN, 0.004f, 0.5f, ObstacleMaterial.Concrete, false, float.NaN, SimVec3.Zero);
+            Assert(!nanImp.Penetrated && !nanImp.Ricocheted && nanImp.ExitSpeed == 0f, "NaN impact speed must safely abort");
+
+            // 3. WPN-002 (GrenadeDisciplineModel): empty cover blocked ("no_enemies_at_target") + NaN failsafe
+            var emptyCover = new GrenadeThrowInput
+            {
+                MatchElapsedSec = 40f, SoldierInitialHoldSec = 20f, TimeSinceOwnThrowSec = 30f,
+                TimeSinceTeamThrowSec = 15f, TimeSinceSectorThrowSec = 25f, TargetDist = 18f,
+                EnemyCountAtTarget = 0, TargetInCoverOrBuilding = true,
+                NearestFriendlyToTargetDist = 25f, NearestCivilianToTargetDist = 30f, Rng01 = 0.05f
+            };
+            var rEmpty = GrenadeDisciplineModel.EvaluateThrow(in emptyCover);
+            Assert(!rEmpty.AllowThrow && rEmpty.Reason == "no_enemies_at_target", $"Empty cover must block grenade (got {rEmpty.Reason})");
+            var nanDist = emptyCover; nanDist.EnemyCountAtTarget = 3; nanDist.NearestFriendlyToTargetDist = float.NaN;
+            Assert(!GrenadeDisciplineModel.EvaluateThrow(in nanDist).AllowThrow, "NaN friendly distance must fail closed");
+
+            // 4. PERF-003 (MapOptModel): word-boundary particle classification ("flash"/"splash"/"crash"/"farm" NOT culled as "ash"/"far")
+            Assert(MapOptModel.ClassifyParticleSystem("MuzzleFlash", "Flash", false, false) == MapOptCategory.KeepTactical, "MuzzleFlash must NOT match 'ash'");
+            Assert(MapOptModel.ClassifyParticleSystem("WaterSplash", "CrashFarm", false, false) == MapOptCategory.KeepTactical, "Splash/Crash/Farm must NOT match 'ash'/'far'");
+            Assert(MapOptModel.ClassifyParticleSystem("Far Ash Cloud", "Atmosphere", false, false) == MapOptCategory.CullDistantSmoke, "Real 'Far Ash' must still cull");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
