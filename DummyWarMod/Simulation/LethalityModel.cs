@@ -87,9 +87,12 @@ namespace DummyWarMod.Simulation
                 // Heavy rifle / sniper rounds (7.62x54R SVD / PKM / UAR-10: energy 3.10..5.19)
                 if (impactEnergy >= 3.1f)
                 {
-                    // Direct center-mass SVD/heavy hit: 68% instant AP penetration on Hit 1 (close/mid),
-                    // GUARANTEED penetration on Hit 2 (never absorbs 3 SVD rounds!).
-                    bool penetrates = plateHits >= 1 || (impactEnergy >= 3.85f && dot >= 0.72f && u < 0.68f);
+                    // Direct center-mass SVD/heavy hit: smooth AP probability from 45% at E=3.50 (SVD ~200m)
+                    // up to 68% at E>=3.85 (close/mid), GUARANTEED penetration on Hit 2 (never absorbs 3 SVD rounds!).
+                    float apChance = impactEnergy >= 3.50f
+                        ? SimMath.Lerp(0.45f, 0.68f, SimMath.Clamp01((impactEnergy - 3.50f) / 0.35f))
+                        : 0f;
+                    bool penetrates = plateHits >= 1 || (apChance > 0f && dot >= 0.72f && u < apChance);
                     if (penetrates)
                     {
                         float retained = plateHits >= 1 ? 0.88f : 0.76f;
