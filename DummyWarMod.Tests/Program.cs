@@ -88,6 +88,9 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-001]: mid-range 5.45/5.56 lethality thresholds (1.32 plate / 1.28 helmet & torso vs 9mm)", TestRegressionMidRangeRifleLethalityThresholds);
             Run("Reg[REG-001]: SpatialGrid AnyWithin<TState> exact match, negative coords, edge cases & Clear", TestRegressionSpatialGridAnyWithinStatefulAndClear);
             Run("Reg[REG-001]: CanSafelySelfBandage reacts to real openBleedingRate (no 0.25f hardcode)", TestRegressionOpenBleedingSelfBandageSensitivity);
+            Run("Reg[REG-002]: Y-key surrender respects Archetype/Deterrence & blocks small-squad deadlock", TestRegressionYKeyTraitsAndSmallGroupSurrender);
+            Run("Reg[REG-002]: Prisoner liberation unguarded >18m, all archetypes & ally reaction edge cases", TestRegressionPrisonerLiberationAndCommissarEdgeCases);
+            Run("Reg[REG-002]: GrenadeDiscipline enforces all 7 cooldown, range, friendly & civilian safety gates", TestRegressionGrenadeDisciplineAllSafetyGates);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2013,6 +2016,293 @@ namespace DummyWarMod.Tests
                 isOnGroundCrippled: false, openBleedingRate: 0.30f, in fanatic);
             Assert(!fanScratch && fanSerious,
                 $"Fanatic in cover must skip minor scratch (0.12=>{fanScratch}) but treat real bleeding (0.30=>{fanSerious})");
+        }
+
+        private static void TestRegressionYKeyTraitsAndSmallGroupSurrender()
+        {
+            // 1. Phase-A bug (611df58): Y-key demand previously omitted Archetype, MatchElapsedSec, CommanderRallyActive.
+            // Borderline direct demand (base score ~1.14): Coward & Disciplined surrender, while Stoic/Vengeful/Fanatic refuse!
+            var baseY = new SurrenderInput
+            {
+                Morale = 29f,
+                Suppression = 0.10f,
+                InjurySeverity = 0.10f,
+                OutOfAmmo = false,
+                Unarmed = false,
+                NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 1,
+                NearestEnemyDist = 14f,
+                DirectDemandShouted = true,
+                AimedAtByEnemy = true,
+                MatchElapsedSec = 45f
+            };
+
+            var yCoward = baseY; yCoward.Archetype = BotArchetype.Coward;
+            var yDisc = baseY; yDisc.Archetype = BotArchetype.Disciplined;
+            var yStoic = baseY; yStoic.Archetype = BotArchetype.Stoic;
+            var yVenge = baseY; yVenge.Archetype = BotArchetype.Vengeful;
+            var yFan = baseY; yFan.Archetype = BotArchetype.Fanatic;
+
+            var rCow = PrisonerModel.EvaluateSurrender(in yCoward);
+            var rDisc = PrisonerModel.EvaluateSurrender(in yDisc);
+            var rSto = PrisonerModel.EvaluateSurrender(in yStoic);
+            var rVen = PrisonerModel.EvaluateSurrender(in yVenge);
+            var rFan = PrisonerModel.EvaluateSurrender(in yFan);
+
+            Assert(rCow.ShouldSurrender && rDisc.ShouldSurrender,
+                $"Borderline Y demand must break Coward ({rCow.SurrenderScore:0.00}) & Disciplined ({rDisc.SurrenderScore:0.00})");
+            Assert(!rSto.ShouldSurrender && !rVen.ShouldSurrender && !rFan.ShouldSurrender,
+                $"Borderline Y demand must NOT break Stoic ({rSto.SurrenderScore:0.00}), Vengeful ({rVen.SurrenderScore:0.00}) or Fanatic ({rFan.SurrenderScore:0.00})");
+            Assert(rCow.SurrenderScore > rDisc.SurrenderScore && rDisc.SurrenderScore > rSto.SurrenderScore && rSto.SurrenderScore > rFan.SurrenderScore,
+                "Y-demand surrender score must strictly rank Coward > Disciplined > Stoic > Fanatic");
+
+            // 2. Small-group deadlock prevention (5v5/6v6): armed soldier with 1+ buddy refuses passive surrender,
+            //    and Fanatic/Vengeful with ammo refuse passive surrender even when isolated!
+            var smallSquadBuddy = new SurrenderInput
+            {
+                Morale = 19f,
+                Suppression = 0.95f,
+                NearbyArmedAllies = 1,
+                NearbyVisibleEnemies = 3,
+                NearestEnemyDist = 8f,
+                AimedAtByEnemy = true,
+                MatchElapsedSec = 60f,
+                Archetype = BotArchetype.Coward
+            };
+            var rBuddy = PrisonerModel.EvaluateSurrender(in smallSquadBuddy);
+            Assert(!rBuddy.ShouldSurrender && rBuddy.Reason == "buddy_still_fighting",
+                $"Armed soldier with 1 fighting buddy (Morale=19) must not passively surrender (got {rBuddy.ShouldSurrender}/{rBuddy.Reason})");
+
+            var twoAllies = smallSquadBuddy;
+            twoAllies.NearbyArmedAllies = 2;
+            twoAllies.Morale = 12f;
+            twoAllies.DirectDemandShouted = true;
+            var rTwo = PrisonerModel.EvaluateSurrender(in twoAllies);
+            Assert(!rTwo.ShouldSurrender && rTwo.Reason == "allies_present",
+                $"Armed soldier with 2 allies (Morale=12) must resist surrender (got {rTwo.ShouldSurrender}/{rTwo.Reason})");
+
+            var isolatedFanatic = smallSquadBuddy;
+            isolatedFanatic.NearbyArmedAllies = 0;
+            isolatedFanatic.Morale = 5f;
+            isolatedFanatic.Archetype = BotArchetype.Fanatic;
+            var rIsoFan = PrisonerModel.EvaluateSurrender(in isolatedFanatic);
+            Assert(!rIsoFan.ShouldSurrender && rIsoFan.Reason == "fanatic_refusal",
+                $"Armed Fanatic with ammo must refuse passive surrender (got {rIsoFan.ShouldSurrender}/{rIsoFan.Reason})");
+        }
+
+        private static void TestRegressionPrisonerLiberationAndCommissarEdgeCases()
+        {
+            // 1. Alive captor wandered > 18m away -> unguarded liberation for Stoic & Deceiver
+            var stoicFarCaptor = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Stoic,
+                CaptorAlive = true,
+                CaptorIncapacitated = false,
+                CaptorDist = 19.5f,
+                ActiveGuardsWithin10mWithLos = 0,
+                CloseEnemiesWithin16m = 1,
+                UnguardedSeconds = 1.40f,
+                HasLooseWeaponWithin10m = true
+            });
+            var deceiverFarCaptor = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Deceiver,
+                CaptorAlive = true,
+                CaptorDist = 19.5f,
+                UnguardedSeconds = 1.10f,
+                HasLooseWeaponWithin10m = true
+            });
+            Assert(stoicFarCaptor.ShouldLiberate && stoicFarCaptor.Reason == "unguarded_bold_breakout",
+                $"Stoic with captor at 19.5m (>18m) must break free (got {stoicFarCaptor.ShouldLiberate}/{stoicFarCaptor.Reason})");
+            Assert(deceiverFarCaptor.ShouldLiberate && deceiverFarCaptor.ScrambleForWeapon,
+                "Deceiver with captor >18m and loose rifle must break free");
+
+            // 2. MedicHeart & Rookie timings + WitnessedPowExecution overriding Coward into Vengeful breakout
+            var medBlocked = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.MedicHeart,
+                CaptorAlive = false,
+                CloseEnemiesWithin16m = 1,
+                NearestEnemyDist = 11.0f,
+                NearbyArmedAlliesWithin24m = 0,
+                UnguardedSeconds = 3.0f
+            });
+            var medSafeDist = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.MedicHeart,
+                CaptorAlive = false,
+                CloseEnemiesWithin16m = 1,
+                NearestEnemyDist = 15.5f,
+                NearbyArmedAlliesWithin24m = 0,
+                UnguardedSeconds = 2.20f,
+                HasLooseWeaponWithin10m = true
+            });
+            Assert(!medBlocked.ShouldLiberate && medSafeDist.ShouldLiberate,
+                $"MedicHeart must hold at 11m w/o allies ({medBlocked.ShouldLiberate}) and rejoin when enemy >14m ({medSafeDist.ShouldLiberate})");
+
+            var rookieEarly = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Rookie,
+                CaptorAlive = false,
+                CloseEnemiesWithin16m = 1,
+                NearbyArmedAlliesWithin24m = 1,
+                UnguardedSeconds = 2.20f
+            });
+            var rookieReady = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Rookie,
+                CaptorAlive = false,
+                CloseEnemiesWithin16m = 1,
+                NearbyArmedAlliesWithin24m = 1,
+                UnguardedSeconds = 2.60f
+            });
+            Assert(!rookieEarly.ShouldLiberate && rookieReady.ShouldLiberate,
+                "Rookie must hesitate at 2.2s and rejoin at 2.6s when allies >= close enemies");
+
+            var cowardVengeful = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Coward,
+                CaptorAlive = false,
+                CloseEnemiesWithin16m = 2,
+                UnguardedSeconds = 0.80f,
+                HasLooseWeaponWithin10m = true,
+                WitnessedPowExecution = true
+            });
+            Assert(cowardVengeful.ShouldLiberate && cowardVengeful.RestoredMorale >= 79f,
+                "POW execution witness must turn even Coward into rapid Vengeful breakout");
+
+            // 3. EvaluateAllySurrenderReaction edge cases: unarmed, >24m, 16m Fanatic vs 18m Vengeful, ruthless Aggressive
+            var unarmedFan = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.Fanatic, Aggression = 0.95f, Empathy = 0.1f },
+                WitnessArmedWithAmmo = false,
+                WitnessHasLineOfSight = true,
+                DistanceMeters = 8f,
+                SquadAliveCount = 5,
+                TimeSinceTeamDeserterExecSec = 40f,
+                Rng01 = 0.01f
+            });
+            Assert(unarmedFan.Kind == AllySurrenderReactionKind.ShoutStop,
+                $"Unarmed Fanatic must ShoutStop instead of ExecuteDeserter (got {unarmedFan.Kind})");
+
+            var tooFar = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.Vengeful, Aggression = 0.95f, Empathy = 0.1f },
+                WitnessArmedWithAmmo = true,
+                WitnessHasLineOfSight = true,
+                DistanceMeters = 25f,
+                SquadAliveCount = 5,
+                TimeSinceTeamDeserterExecSec = 40f,
+                Rng01 = 0.01f
+            });
+            Assert(tooFar.Kind == AllySurrenderReactionKind.None, "Witness >24m away must return None");
+
+            var fan17m = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.Fanatic, Aggression = 0.90f, Empathy = 0.2f },
+                WitnessArmedWithAmmo = true,
+                WitnessHasLineOfSight = true,
+                DistanceMeters = 17.0f,
+                SquadAliveCount = 5,
+                TimeSinceTeamDeserterExecSec = 40f,
+                Rng01 = 0.05f
+            });
+            var ven17m = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.Vengeful, Aggression = 0.90f, Empathy = 0.2f },
+                WitnessArmedWithAmmo = true,
+                WitnessHasLineOfSight = true,
+                DistanceMeters = 17.0f,
+                SquadAliveCount = 5,
+                TimeSinceTeamDeserterExecSec = 40f,
+                Rng01 = 0.05f
+            });
+            Assert(fan17m.Kind == AllySurrenderReactionKind.ShoutStop && ven17m.Kind == AllySurrenderReactionKind.ExecuteDeserter,
+                $"At 17m, Fanatic (>16m) must ShoutStop ({fan17m.Kind}) while Vengeful (<=18m) executes ({ven17m.Kind})");
+
+            var ruthlessAggr = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.Aggressive, Aggression = 0.80f, Empathy = 0.30f },
+                WitnessArmedWithAmmo = true,
+                WitnessHasLineOfSight = true,
+                DistanceMeters = 15f,
+                SquadAliveCount = 4,
+                TimeSinceTeamDeserterExecSec = 30f,
+                Rng01 = 0.10f
+            });
+            var empatheticAggr = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.Aggressive, Aggression = 0.80f, Empathy = 0.60f },
+                WitnessArmedWithAmmo = true,
+                WitnessHasLineOfSight = true,
+                DistanceMeters = 15f,
+                SquadAliveCount = 4,
+                TimeSinceTeamDeserterExecSec = 30f,
+                Rng01 = 0.01f
+            });
+            Assert(ruthlessAggr.Kind == AllySurrenderReactionKind.ExecuteDeserter && empatheticAggr.Kind == AllySurrenderReactionKind.None,
+                $"Ruthless Aggressive (Empathy<0.45, Aggr>=0.74) executes ({ruthlessAggr.Kind}), empathetic does not ({empatheticAggr.Kind})");
+        }
+
+        private static void TestRegressionGrenadeDisciplineAllSafetyGates()
+        {
+            var valid = new GrenadeThrowInput
+            {
+                MatchElapsedSec = 40f,
+                SoldierInitialHoldSec = 20f,
+                TimeSinceOwnThrowSec = 30f,
+                TimeSinceTeamThrowSec = 15f,
+                TimeSinceSectorThrowSec = 25f,
+                FriendlyGrenadeInFlightNearTarget = false,
+                TargetDist = 18f,
+                EnemyCountAtTarget = 2,
+                TargetInCoverOrBuilding = true,
+                NearestFriendlyToTargetDist = 25f,
+                NearestCivilianToTargetDist = 30f,
+                Archetype = BotArchetype.Disciplined,
+                Rng01 = 0.10f
+            };
+            var baseline = GrenadeDisciplineModel.EvaluateThrow(in valid);
+            Assert(baseline.AllowThrow && baseline.Reason == "tactical_throw_approved",
+                $"Baseline valid grenade throw must approve (got {baseline.AllowThrow}/{baseline.Reason})");
+
+            // 1. Personal cooldown (<18s)
+            var ownCd = valid; ownCd.TimeSinceOwnThrowSec = 10f;
+            var rOwn = GrenadeDisciplineModel.EvaluateThrow(in ownCd);
+            Assert(!rOwn.AllowThrow && rOwn.Reason == "personal_cooldown", $"Expected personal_cooldown, got {rOwn.Reason}");
+
+            // 2. Friendly grenade already in flight near target
+            var inFlight = valid; inFlight.FriendlyGrenadeInFlightNearTarget = true;
+            var rFlight = GrenadeDisciplineModel.EvaluateThrow(in inFlight);
+            Assert(!rFlight.AllowThrow && rFlight.Reason == "grenade_already_in_flight", $"Expected grenade_already_in_flight, got {rFlight.Reason}");
+
+            // 3. Sector cooldown (<14s)
+            var secCd = valid; secCd.TimeSinceSectorThrowSec = 8f;
+            var rSec = GrenadeDisciplineModel.EvaluateThrow(in secCd);
+            Assert(!rSec.AllowThrow && rSec.Reason == "sector_grenade_cooldown", $"Expected sector_grenade_cooldown, got {rSec.Reason}");
+
+            // 4. Range bounds (<10.5m or >29m)
+            var tooClose = valid; tooClose.TargetDist = 9.0f;
+            var tooFar = valid; tooFar.TargetDist = 32.0f;
+            Assert(!GrenadeDisciplineModel.EvaluateThrow(in tooClose).AllowThrow && GrenadeDisciplineModel.EvaluateThrow(in tooClose).Reason == "bad_range", "Too-close throw must be blocked");
+            Assert(!GrenadeDisciplineModel.EvaluateThrow(in tooFar).AllowThrow && GrenadeDisciplineModel.EvaluateThrow(in tooFar).Reason == "bad_range", "Too-far throw must be blocked");
+
+            // 5. Friendly blast safety (<12m)
+            var friendlyClose = valid; friendlyClose.NearestFriendlyToTargetDist = 9.5f;
+            var rFriend = GrenadeDisciplineModel.EvaluateThrow(in friendlyClose);
+            Assert(!rFriend.AllowThrow && rFriend.Reason == "friendly_danger_close", $"Expected friendly_danger_close, got {rFriend.Reason}");
+
+            // 6. Civilian blast safety (<14m) blocks Disciplined, ignored by Fanatic
+            var civClose = valid; civClose.NearestCivilianToTargetDist = 10.0f;
+            var rCiv = GrenadeDisciplineModel.EvaluateThrow(in civClose);
+            Assert(!rCiv.AllowThrow && rCiv.Reason == "civilian_danger_close", $"Expected civilian_danger_close, got {rCiv.Reason}");
+            var civFanatic = civClose; civFanatic.Archetype = BotArchetype.Fanatic;
+            Assert(GrenadeDisciplineModel.EvaluateThrow(in civFanatic).AllowThrow, "Fanatic ignores civilian blast safety");
+
+            // 7. Tactical justification: single exposed enemy in open -> blocked
+            var singleOpen = valid; singleOpen.EnemyCountAtTarget = 1; singleOpen.TargetInCoverOrBuilding = false;
+            var rJust = GrenadeDisciplineModel.EvaluateThrow(in singleOpen);
+            Assert(!rJust.AllowThrow && rJust.Reason == "no_cluster_or_cover_target", $"Expected no_cluster_or_cover_target, got {rJust.Reason}");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
