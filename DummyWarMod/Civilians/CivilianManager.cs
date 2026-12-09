@@ -39,13 +39,18 @@ namespace DummyWarMod.Civilians
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
         {
-            All.Clear();
-            spawnCounter = 0;
-        }
-
-        private void OnShotFired(Vector3 muzzle, ArenaTarget shooter)
-        {
-            BroadcastDanger(muzzle, 1.0f);
+            if (m == LoadSceneMode.Single)
+            {
+                All.Clear();
+                spawnCounter = 0;
+            }
+            else
+            {
+                for (int i = All.Count - 1; i >= 0; i--)
+                {
+                    if (All[i] == null) All.RemoveAt(i);
+                }
+            }
         }
 
         public void BroadcastDanger(Vector3 origin, float intensity)
@@ -58,7 +63,7 @@ namespace DummyWarMod.Civilians
             }
         }
 
-        public CivilianAgent SpawnCivilian(CivilianKind kind, Vector3 at, float? forceYaw = null)
+        public CivilianAgent SpawnCivilian(CivilianKind kind, Vector3 at, float? forceYaw = null, CivilianPersonality? forcePersonality = null)
         {
             try
             {
@@ -69,6 +74,18 @@ namespace DummyWarMod.Civilians
 
                 int seed = (++spawnCounter * 9973) ^ ((int)kind * 3571) ^ (int)(Time.time * 100f);
                 CivilianProfile profile = CivilianModel.GenerateProfile(seed, kind);
+                if (forcePersonality.HasValue)
+                {
+                    profile.Personality = forcePersonality.Value;
+                    if (profile.Personality == CivilianPersonality.ProtectiveParent || profile.Personality == CivilianPersonality.BraveHelper)
+                    {
+                        profile.Empathy = Mathf.Max(profile.Empathy, 0.90f);
+                    }
+                    else if (profile.Personality == CivilianPersonality.Panicked)
+                    {
+                        profile.PanicSensitivity = Mathf.Max(profile.PanicSensitivity, 1.15f);
+                    }
+                }
 
                 bool isChild = kind == CivilianKind.Child;
                 float ragScale = isChild ? profile.BodyScale : 1.0f;
@@ -146,7 +163,8 @@ namespace DummyWarMod.Civilians
             };
             for (int i = 0; i < family.Length; i++)
             {
-                if (SpawnCivilian(family[i], center + offsets[i]) != null) count++;
+                CivilianPersonality? forced = (i == 0) ? CivilianPersonality.ProtectiveParent : (CivilianPersonality?)null;
+                if (SpawnCivilian(family[i], center + offsets[i], forcePersonality: forced) != null) count++;
             }
             BattleDirector.Instance?.Notice?.Invoke($"Заспавнена семья гражданских ({count}: Женщина, Мужчина, Ребёнок, Старик)");
             return count;
@@ -168,10 +186,18 @@ namespace DummyWarMod.Civilians
 
         public void ClearAllCivilians()
         {
+            ReconstructionDemo demo = ReconstructionDemo.Instance;
             for (int i = All.Count - 1; i >= 0; i--)
             {
                 CivilianAgent c = All[i];
-                if (c != null) Destroy(c.gameObject);
+                if (c != null)
+                {
+                    if (demo != null && c.Target != null)
+                    {
+                        demo.Unregister(c.Target);
+                    }
+                    Destroy(c.gameObject);
+                }
             }
             All.Clear();
         }
