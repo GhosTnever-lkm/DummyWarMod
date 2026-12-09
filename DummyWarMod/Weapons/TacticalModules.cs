@@ -13,6 +13,8 @@ namespace DummyWarMod.Weapons
     public sealed class TacticalModules : MonoBehaviour
     {
         private static readonly List<TacticalModules> AllInstances = new List<TacticalModules>();
+        private static readonly List<TacticalModules> ActiveFlashlights = new List<TacticalModules>(16);
+        private static readonly HashSet<int> ActiveFlashlightOwnerIds = new HashSet<int>();
         private static readonly RaycastHit[] rayBuffer = new RaycastHit[24];
         private static Shader cachedSpriteShader;
         private static bool irVisOverride;
@@ -31,21 +33,152 @@ namespace DummyWarMod.Weapons
         private Material beamMat;
         private Material dotMat;
         private Light spotLight;
+        private bool registeredAsActiveFlashlight;
+        private int trackedFlashlightOwnerId;
 
         private const int SolidMask = -5; // Everything except IgnoreRaycast
+
+        public static bool HasAnyActiveFlashlight => ActiveFlashlights.Count > 0;
+        public static bool IrLasersVisible => irVisOverride;
+
+        /// <summary>
+        /// Zero-GC O(1) query for night/dusk AI vision (CanSee): true if target currently holds a lit tactical flashlight.
+        /// </summary>
+        public static bool IsFlashlightOn(ArenaTarget target)
+        {
+            if (target == null || ActiveFlashlightOwnerIds.Count == 0) return false;
+            return ActiveFlashlightOwnerIds.Contains(target.GetInstanceID());
+        }
+
+        /// <summary>
+        /// Zero-GC query for night/dusk AI glare (AimWithError): true if viewerEye looking toward targetPos
+        /// is inside an active tactical flashlight cone within maxDist meters.
+        /// </summary>
+        public static bool IsBlindedByFlashlight(Vector3 viewerEye, Vector3 targetPos, float maxDist = 16f)
+        {
+            return GetFlashlightBlindFactor(viewerEye, targetPos - viewerEye, maxDist) > 0.05f;
+        }
+
+        /// <summary>
+        /// Returns smooth [0..1] glare intensity when viewerEye looking along viewerLookDir is blinded by an active flashlight.
+        /// </summary>
+        public static float GetFlashlightBlindFactor(Vector3 viewerEye, Vector3 viewerLookDir, float maxDist = 16f)
+        {
+            int count = ActiveFlashlights.Count;
+            if (count == 0 || !(maxDist > 0.01f) || float.IsInfinity(maxDist)) return 0f;
+
+            float lookSq = viewerLookDir.sqrMagnitude;
+            bool hasLook = lookSq > 1e-6f;
+            Vector3 lookNorm = hasLook ? (viewerLookDir / Mathf.Sqrt(lookSq)) : Vector3.zero;
+            float maxDistSq = maxDist * maxDist;
+            float best = 0f;
+
+            for (int i = count - 1; i >= 0; i--)
+            {
+                TacticalModules tm = ActiveFlashlights[i];
+                if (tm == null)
+                {
+                    ActiveFlashlights.RemoveAt(i);
+                    continue;
+                }
+                if (tm.Rifle == null || !tm.Rifle.Held || tm.FlashlightOrigin == null || tm.spotLight == null || !tm.spotLight.enabled)
+                    continue;
+
+                Vector3 lightPos = tm.FlashlightOrigin.position;
+                Vector3 toViewer = viewerEye - lightPos;
+                float distSq = toViewer.sqrMagnitude;
+                if (distSq < 0.04f || distSq > maxDistSq) continue;
+
+                float dist = Mathf.Sqrt(distSq);
+                Vector3 toViewerNorm = toViewer / dist;
+
+                Vector3 beamDir = tm.Rifle.Bore;
+                float beamSq = beamDir.sqrMagnitude;
+                beamDir = beamSq > 1e-6f ? (beamDir / Mathf.Sqrt(beamSq)) : tm.FlashlightOrigin.forward;
+
+                float halfConeRad = Mathf.Clamp(tm.spotLight.spotAngle * 0.5f, 5f, 70f) * 0.017453292f;
+                float cosHalf = Mathf.Cos(halfConeRad);
+                float beamDot = Vector3.Dot(beamDir, toViewerNorm);
+                if (beamDot < cosHalf) continue;
+
+                if (hasLook)
+                {
+                    float lookDot = Vector3.Dot(lookNorm, -toViewerNorm);
+                    if (lookDot < 0.40f) continue;
+                }
+
+                float distFactor = Mathf.Clamp01(1f - dist / maxDist);
+                float coneFocus = Mathf.Clamp01((beamDot - cosHalf) / Mathf.Max(0.05f, 1f - cosHalf));
+                float powerMult = tm.FlashlightKind == FlashlightType.HighPower_Flood ? 1.22f : 1.0f;
+                float glare = Mathf.Clamp01(distFactor * (0.45f + 0.55f * coneFocus) * powerMult);
+                if (glare > best) best = glare;
+            }
+            return best;
+        }
 
         public static void SetIrLasersVisible(bool visible)
         {
             irVisOverride = visible;
-            for (int i = 0; i < AllInstances.Count; i++)
+            for (int i = AllInstances.Count - 1; i >= 0; i--)
             {
-                if (AllInstances[i] != null) AllInstances[i].UpdateLaserVisibility();
+                if (AllInstances[i] == null) { AllInstances.RemoveAt(i); continue; }
+                AllInstances[i].UpdateLaserVisibility();
             }
+        }
+
+        private void SyncActiveFlashlightRegistry(bool isLit)
+        {
+            if (isLit)
+            {
+                int ownerId = (Rifle != null && Rifle.Owner != null) ? Rifle.Owner.GetInstanceID() : 0;
+                if (registeredAsActiveFlashlight && trackedFlashlightOwnerId == ownerId) return;
+
+                if (!registeredAsActiveFlashlight)
+                {
+                    ActiveFlashlights.Add(this);
+                    registeredAsActiveFlashlight = true;
+                }
+                if (trackedFlashlightOwnerId != ownerId)
+                {
+                    RemoveOwnerIdIfUnused(trackedFlashlightOwnerId);
+                    trackedFlashlightOwnerId = ownerId;
+                    if (ownerId != 0) ActiveFlashlightOwnerIds.Add(ownerId);
+                }
+            }
+            else
+            {
+                if (!registeredAsActiveFlashlight && trackedFlashlightOwnerId == 0) return;
+                if (registeredAsActiveFlashlight)
+                {
+                    ActiveFlashlights.Remove(this);
+                    registeredAsActiveFlashlight = false;
+                }
+                if (trackedFlashlightOwnerId != 0)
+                {
+                    int oldId = trackedFlashlightOwnerId;
+                    trackedFlashlightOwnerId = 0;
+                    RemoveOwnerIdIfUnused(oldId);
+                }
+            }
+        }
+
+        private static void RemoveOwnerIdIfUnused(int ownerId)
+        {
+            if (ownerId == 0) return;
+            for (int i = 0; i < ActiveFlashlights.Count; i++)
+            {
+                TacticalModules other = ActiveFlashlights[i];
+                if (other != null && other.trackedFlashlightOwnerId == ownerId) return;
+            }
+            ActiveFlashlightOwnerIds.Remove(ownerId);
         }
 
         private void OnEnable()
         {
             if (!AllInstances.Contains(this)) AllInstances.Add(this);
+            bool lightShow = spotLight != null && FlashlightEnabled && Rifle != null && Rifle.Held;
+            if (spotLight != null) spotLight.enabled = lightShow;
+            SyncActiveFlashlightRegistry(lightShow);
         }
 
         private void OnDisable()
@@ -54,11 +187,13 @@ namespace DummyWarMod.Weapons
             if (beam != null) beam.enabled = false;
             if (dotObj != null) dotObj.SetActive(false);
             if (spotLight != null) spotLight.enabled = false;
+            SyncActiveFlashlightRegistry(false);
         }
 
         private void OnDestroy()
         {
             AllInstances.Remove(this);
+            SyncActiveFlashlightRegistry(false);
             CleanupLaser();
             CleanupFlashlight();
         }
@@ -85,6 +220,7 @@ namespace DummyWarMod.Weapons
 
         private void CleanupFlashlight()
         {
+            SyncActiveFlashlightRegistry(false);
             if (spotLight != null) { Destroy(spotLight.gameObject); spotLight = null; }
         }
 
@@ -172,7 +308,9 @@ namespace DummyWarMod.Weapons
             spotLight.intensity = flood ? 4.2f : 3.1f;
             spotLight.color = flood ? new Color(1f, 0.98f, 0.93f) : new Color(1f, 0.95f, 0.86f);
             spotLight.shadows = LightShadows.None; // Fast, zero shadow pass spike!
-            spotLight.enabled = FlashlightEnabled && Rifle != null && Rifle.Held;
+            bool lit = isActiveAndEnabled && FlashlightEnabled && Rifle != null && Rifle.Held;
+            spotLight.enabled = lit;
+            SyncActiveFlashlightRegistry(lit);
         }
 
         public void SetLaser(bool on)
@@ -184,7 +322,9 @@ namespace DummyWarMod.Weapons
         public void SetFlashlight(bool on)
         {
             FlashlightEnabled = on;
-            if (spotLight != null) spotLight.enabled = on && Rifle != null && Rifle.Held;
+            bool lit = spotLight != null && isActiveAndEnabled && on && Rifle != null && Rifle.Held;
+            if (spotLight != null) spotLight.enabled = lit;
+            SyncActiveFlashlightRegistry(lit);
         }
 
         private bool ShouldRenderLaser()
@@ -203,12 +343,21 @@ namespace DummyWarMod.Weapons
 
         private void LateUpdate()
         {
-            if (Rifle == null) return;
+            if (Rifle == null)
+            {
+                SyncActiveFlashlightRegistry(false);
+                return;
+            }
 
             if (spotLight != null)
             {
                 bool lightShow = FlashlightEnabled && Rifle.Held;
                 if (spotLight.enabled != lightShow) spotLight.enabled = lightShow;
+                SyncActiveFlashlightRegistry(lightShow);
+            }
+            else
+            {
+                SyncActiveFlashlightRegistry(false);
             }
 
             if (beam == null || LaserEmitter == null) return;
