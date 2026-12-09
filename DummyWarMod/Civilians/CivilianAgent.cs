@@ -1,13 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Audio;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
-using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -61,11 +59,6 @@ namespace DummyWarMod.Civilians
         private float browBaseY;
         private float mouthBaseScaleY;
 
-        private static readonly FieldInfo fiArmourLooked = AccessTools.Field(typeof(ArenaTarget), "armourLooked");
-        private static readonly FieldInfo fiArmoured = AccessTools.Field(typeof(ArenaTarget), "armoured");
-        private static readonly FieldInfo fiPlate = AccessTools.Field(typeof(ArenaTarget), "plate");
-        private static readonly FieldInfo fiHelmet = AccessTools.Field(typeof(ArenaTarget), "helmet");
-        private static readonly MethodInfo miTargetEnterPhase = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
         private static readonly List<CoverPoint> coverScratch = new List<CoverPoint>(32);
 
         public void Initialize(CivilianProfile profile, RagdollBody rag, ArenaTarget target, bool childKinematicMode)
@@ -93,11 +86,11 @@ namespace DummyWarMod.Civilians
                 // CRITICAL: Leave Target.Driver = null so ArenaTarget runs its full native active-ragdoll standing/walking balance!
                 Target.Driver = null;
 
-                // Explicitly unarmored civilian (no plate, no helmet!)
-                fiArmourLooked?.SetValue(Target, true);
-                fiArmoured?.SetValue(Target, false);
-                fiPlate?.SetValue(Target, false);
-                fiHelmet?.SetValue(Target, false);
+                // Explicitly unarmored civilian (no plate, no helmet!) via shared zero-alloc TacticalReflectionCache
+                if (TacticalReflectionCache.TargetArmourLookedRef != null) TacticalReflectionCache.TargetArmourLookedRef(Target) = true;
+                if (TacticalReflectionCache.TargetArmouredRef != null) TacticalReflectionCache.TargetArmouredRef(Target) = false;
+                if (TacticalReflectionCache.TargetPlateRef != null) TacticalReflectionCache.TargetPlateRef(Target) = false;
+                if (TacticalReflectionCache.TargetHelmetRef != null) TacticalReflectionCache.TargetHelmetRef(Target) = false;
 
                 if (childKinematicMode)
                 {
@@ -188,7 +181,7 @@ namespace DummyWarMod.Civilians
                 if (outc.ImmediateCollapse && Target != null && !IsChildKinematics
                     && Target.Phase != ActiveRagdollPhase.OnGround && Target.Phase != ActiveRagdollPhase.Falling)
                 {
-                    try { miTargetEnterPhase?.Invoke(Target, new object[] { ActiveRagdollPhase.Falling }); }
+                    try { TacticalReflectionCache.TargetEnterPhase?.Invoke(Target, ActiveRagdollPhase.Falling); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("CivilianAgent.EnterFalling", ex); }
                 }
 
