@@ -9,6 +9,25 @@ using UnityEngine.Rendering;
 namespace DummyWarMod.Weapons
 {
     /// <summary>
+    /// Lightweight zero-allocation static query facade for Thermal/NVG PiP optics state
+    /// (used by TacticalModules for IR laser visibility & raycast gating during Twilight/Night modes).
+    /// </summary>
+    public static class ThermalScopeEffect
+    {
+        /// <summary>True strictly during Thermal or NVG PiP camera rendering (OnPreRender..OnPostRender).</summary>
+        public static bool IsNvgOrThermalRendering => ThermalScopeCameraHook.IsNvgOrThermalRendering;
+
+        /// <summary>True while an active Thermal/NVG scope hook is armed (for LateUpdate IR laser raycast prep).</summary>
+        public static bool IsNvgOrThermalArmed => ThermalScopeCameraHook.IsNvgOrThermalArmed;
+
+        /// <summary>Convenience alias: true while Thermal/NVG optics are rendering or armed.</summary>
+        public static bool IsNightVisionOrThermalActive => ThermalScopeCameraHook.IsNvgOrThermalRendering || ThermalScopeCameraHook.IsNvgOrThermalArmed;
+
+        public static bool IsThermalRendering => ThermalScopeCameraHook.IsThermalRendering;
+        public static bool IsNvgRendering => ThermalScopeCameraHook.IsNvgRendering;
+    }
+
+    /// <summary>
     /// Attaches to ScopeSight's PiP camera (ScopeSight.view) to deliver GENUINE Thermal (FLIR)
     /// and Night Vision (NVG) imaging inside the 3D scope lens while keeping the outside world normal!
     ///
@@ -20,6 +39,13 @@ namespace DummyWarMod.Weapons
     /// </summary>
     public sealed class ThermalScopeCameraHook : MonoBehaviour
     {
+        private static ThermalScopeCameraHook activeInstance;
+
+        public static bool IsNvgOrThermalRendering { get; private set; }
+        public static bool IsThermalRendering { get; private set; }
+        public static bool IsNvgRendering { get; private set; }
+        public static bool IsNvgOrThermalArmed => activeInstance != null && activeInstance.isActiveAndEnabled && (activeInstance.ThermalActive || activeInstance.NvgActive);
+
         public bool ThermalActive;
         public bool NvgActive;
         public ThermalPalette Palette = ThermalPalette.WhiteHot;
@@ -59,8 +85,14 @@ namespace DummyWarMod.Weapons
         private bool savedFog;
         private Color savedFogColor;
         private Light savedSun;
+        private bool savedSunEnabled;
         private float savedSunIntensity;
         private Color savedSunColor;
+
+        private void OnEnable()
+        {
+            activeInstance = this;
+        }
 
         private void EnsureMaterials()
         {
@@ -177,8 +209,14 @@ namespace DummyWarMod.Weapons
                 swapped.Clear();
                 visitedRenderers.Clear();
 
+                IsNvgOrThermalRendering = true;
+                IsThermalRendering = ThermalActive;
+                IsNvgRendering = NvgActive;
+
                 // Reveal IR lasers inside thermal/NVG camera
                 TacticalModules.SetIrLasersVisible(true);
+
+                bool darkScene = savedSun == null || !savedSunEnabled || savedSunIntensity < 0.45f;
 
                 if (ThermalActive)
                 {
@@ -191,7 +229,7 @@ namespace DummyWarMod.Weapons
                     RenderSettings.ambientLight = blackHot
                         ? new Color(0.76f, 0.79f, 0.84f)
                         : (amber ? new Color(0.16f, 0.12f, 0.30f) : new Color(0.20f, 0.23f, 0.27f));
-                    RenderSettings.ambientIntensity = blackHot ? 1.2f : 0.72f;
+                    RenderSettings.ambientIntensity = blackHot ? 1.2f : (darkScene ? 0.85f : 0.72f);
                     RenderSettings.fog = true;
                     RenderSettings.fogColor = blackHot
                         ? new Color(0.70f, 0.74f, 0.78f)
@@ -199,6 +237,7 @@ namespace DummyWarMod.Weapons
 
                     if (savedSun != null)
                     {
+                        savedSun.enabled = true;
                         savedSun.intensity = blackHot ? 0.65f : 0.38f;
                         savedSun.color = blackHot
                             ? new Color(0.88f, 0.90f, 0.94f)
@@ -270,16 +309,24 @@ namespace DummyWarMod.Weapons
                 else if (NvgActive)
                 {
                     // Gen-3 Night Vision light amplification: lift dark shadows cleanly (neutral light before P43 monochrome green phosphor pass!)
+                    // In Twilight/Night mode, temporarily re-enable & boost sun + ambient so pitch-black maps remain crystal-clear inside 1PN93.
                     RenderSettings.ambientMode = AmbientMode.Flat;
-                    RenderSettings.ambientLight = new Color(0.62f, 0.68f, 0.64f);
-                    RenderSettings.ambientIntensity = 1.65f;
+                    RenderSettings.ambientLight = darkScene
+                        ? new Color(0.76f, 0.84f, 0.78f)
+                        : new Color(0.62f, 0.68f, 0.64f);
+                    RenderSettings.ambientIntensity = darkScene ? 1.95f : 1.65f;
                     RenderSettings.fog = true;
-                    RenderSettings.fogColor = new Color(0.24f, 0.30f, 0.26f);
+                    RenderSettings.fogColor = darkScene
+                        ? new Color(0.28f, 0.36f, 0.30f)
+                        : new Color(0.24f, 0.30f, 0.26f);
 
                     if (savedSun != null)
                     {
-                        savedSun.intensity = Mathf.Max(savedSunIntensity, 1.15f);
-                        savedSun.color = new Color(0.88f, 0.96f, 0.90f);
+                        savedSun.enabled = true;
+                        savedSun.intensity = Mathf.Max(savedSunIntensity, darkScene ? 1.25f : 1.15f);
+                        savedSun.color = darkScene
+                            ? new Color(0.90f, 0.98f, 0.92f)
+                            : new Color(0.88f, 0.96f, 0.90f);
                     }
                 }
             }
@@ -383,12 +430,14 @@ namespace DummyWarMod.Weapons
 
         private void OnDisable()
         {
+            if (activeInstance == this) activeInstance = null;
             RestoreAll();
             ReleaseNvgTmpRt();
         }
 
         private void OnDestroy()
         {
+            if (activeInstance == this) activeInstance = null;
             RestoreAll();
             ReleaseNvgTmpRt();
             if (gunnerPostMat != null) { Destroy(gunnerPostMat); gunnerPostMat = null; }
@@ -412,6 +461,7 @@ namespace DummyWarMod.Weapons
             savedSun = RenderSettings.sun;
             if (savedSun != null)
             {
+                savedSunEnabled = savedSun.enabled;
                 savedSunIntensity = savedSun.intensity;
                 savedSunColor = savedSun.color;
             }
@@ -419,6 +469,9 @@ namespace DummyWarMod.Weapons
 
         private void RestoreAll()
         {
+            IsNvgOrThermalRendering = false;
+            IsThermalRendering = false;
+            IsNvgRendering = false;
             TacticalModules.SetIrLasersVisible(false);
 
             for (int i = swapped.Count - 1; i >= 0; i--)
@@ -440,6 +493,7 @@ namespace DummyWarMod.Weapons
                 RenderSettings.fogColor = savedFogColor;
                 if (savedSun != null)
                 {
+                    savedSun.enabled = savedSunEnabled;
                     savedSun.intensity = savedSunIntensity;
                     savedSun.color = savedSunColor;
                 }
