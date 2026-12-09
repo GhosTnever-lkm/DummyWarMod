@@ -99,7 +99,7 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<TestRoomBuilder>();
                 runtimeHost.AddComponent<TestLabRunner>();
 
-                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} | Keys: F8=Menu, K(Л)=Arsenal/Mods/Cheats, L=Autopilot, Y=Prisoners, V=GunCam, M=DropGun, E=PickupGun, J=Light, O=Laser, I=Thermal");
+                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} | Keys: {ModConfig.MenuKey.Value}=Menu, {ModConfig.WorkbenchKey.Value}=Arsenal/Mods/Cheats, {ModConfig.AutopilotKey.Value}=Autopilot, {ModConfig.PrisonerCommandKey.Value}=Prisoners, V=GunCam, {ModConfig.DropWeaponKey.Value}=DropGun, E=PickupGun, {ModConfig.FlashlightKey.Value}=Light, {ModConfig.LaserKey.Value}=Laser, {ModConfig.ThermalModeKey.Value}=Thermal");
             }
             catch (Exception ex)
             {

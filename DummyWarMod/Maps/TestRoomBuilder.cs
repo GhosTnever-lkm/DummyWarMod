@@ -24,7 +24,7 @@ namespace DummyWarMod.Maps
     /// 1. "Комната CQB (Тест)" (44x32m Multi-Room CQB Killhouse, 13 rooms, 45 CoverPoints, 7v7)
     /// 2. "Окопный редут (Тест)" (56x36m Mirrored Trench Redoubt with central elevated plateau & >=3.4m trenches, 10v10)
     /// - Real runtime-baked NavMesh via NavMeshBuilder.UpdateNavMeshDataAsync
-    /// - Registered directly into SceneFlow.Maps AND launchable in 1 click from F8 / Л (K) menus!
+    /// - Registered directly into SceneFlow.Maps AND launchable in 1 click from F8 / F7 menus!
     /// </summary>
     public sealed class TestRoomBuilder : MonoBehaviour
     {
@@ -497,12 +497,12 @@ namespace DummyWarMod.Maps
                 if (kind == PendingArenaKind.TrenchRedoubt)
                 {
                     dir.LookFrom(RoomOrigin + new Vector3(0f, 26f, -32f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
-                    dir.Notice?.Invoke("Окопный редут 56x36м готов! F — вселиться, Л (K) — арсенал/лечение/спавн, Y — команды пленным");
+                    dir.Notice?.Invoke($"Окопный редут 56x36м готов! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал/лечение/спавн, {ModConfig.PrisonerCommandKey.Value} — команды пленным");
                 }
                 else
                 {
                     dir.LookFrom(RoomOrigin + new Vector3(0f, 24f, -28f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
-                    dir.Notice?.Invoke("CQB-комплекс 44x32м готов! F — вселиться, Л (K) — арсенал/лечение/спавн, Y — команды пленным");
+                    dir.Notice?.Invoke($"CQB-комплекс 44x32м готов! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал/лечение/спавн, {ModConfig.PrisonerCommandKey.Value} — команды пленным");
                 }
             }
 

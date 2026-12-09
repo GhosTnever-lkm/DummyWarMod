@@ -101,6 +101,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-007]: MED-002..003 chest seal, tension pneumothorax, splint, analgesic, fluid & CASEVAC", TestRegressionMed002And003InterventionsAndCasevac);
             Run("IDEA-006B: WeaponReliabilityModel heat dispersion bloom, dirt fouling, rare jams & AI auto-clear", TestWeaponReliabilityHeatAndJamming);
             Run("Reg[REG-004]: Runtime invariants shield (spawn, canSee, HearShot, SelfAid, BreakBone, Y-key, stripped API)", TestRegressionRuntimeSourceInvariantsAndApiGuard);
+            Run("Reg[REG-008]: English zero-conflict hotkeys (no vanilla/Cyrillic overlap) & slung-rifle recovery", TestRegressionHotkeysAndSlungRifleRecovery);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2775,6 +2776,69 @@ namespace DummyWarMod.Tests
                     Assert(!m.Success, $"Forbidden stripped Unity API `{m.Value}` at {Path.GetFileName(allCs[i])}:{ln + 1}");
                 }
             }
+        }
+
+        private static void TestRegressionHotkeysAndSlungRifleRecovery()
+        {
+            string modDir = FindModSourceDirectory();
+            string configSrc = File.ReadAllText(Path.Combine(modDir, "ModConfig.cs"));
+            string uiSrc = File.ReadAllText(Path.Combine(modDir, "UI", "ModUI.cs"));
+            string pluginSrc = File.ReadAllText(Path.Combine(modDir, "Plugin.cs"));
+            string autopilotSrc = File.ReadAllText(Path.Combine(modDir, "Autopilot", "AutopilotManager.cs"));
+            string testRoomSrc = File.ReadAllText(Path.Combine(modDir, "Maps", "TestRoomBuilder.cs"));
+            string dropSrc = File.ReadAllText(Path.Combine(modDir, "Weapons", "WeaponDropPickupSystem.cs"));
+            string tcmSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalCombatManager.cs"));
+
+            // 1. Parse every default KeyCode bound under [Hotkeys] in ModConfig.cs and verify:
+            //    - zero duplicate mod hotkeys
+            //    - zero overlap with all vanilla CombatSandbox.Demo.Keys.Defaults (including T = SlowMotion!)
+            var vanillaOccupied = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "W", "S", "A", "D", "LeftShift", "LeftControl", "Z", "Space",
+                "R", "E", "H", "G", "B", "C",
+                "Alpha1", "Alpha2", "Alpha3", "Alpha4", "Alpha5", "Alpha6",
+                "Q", "X", "N", "V", "F", "T", "Tab",
+                "Mouse0", "Mouse1", "Mouse2"
+            };
+
+            var matches = Regex.Matches(configSrc, @"cfg\.Bind\(\s*""Hotkeys""\s*,\s*""([^""]+)""\s*,\s*KeyCode\.([A-Za-z0-9_]+)");
+            Assert(matches.Count == 9, $"Expected 9 KeyCode bindings in [Hotkeys], found {matches.Count}");
+
+            var seenModKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < matches.Count; i++)
+            {
+                string entryName = matches[i].Groups[1].Value;
+                string keyName = matches[i].Groups[2].Value;
+                Assert(seenModKeys.Add(keyName), $"Duplicate mod hotkey KeyCode.{keyName} on {entryName}");
+                Assert(!vanillaOccupied.Contains(keyName), $"Mod hotkey {entryName}=KeyCode.{keyName} collides with vanilla Keys.Defaults!");
+            }
+
+            Assert(configSrc.Contains("KeybindLayoutVersion.Value < 2") && configSrc.Contains("KeybindLayoutVersion.Value = 2;"),
+                "ModConfig must include one-time KeybindLayoutVersion v2 migration");
+
+            // 2. Zero Cyrillic hotkey labels or hidden K->U alias anywhere in UI / notices / startup log
+            string[] forbiddenLabels = { "F8 Л", "Л (K)", "(Л)", "Л / K", "K(Л)" };
+            string[] checkedFiles = { configSrc, uiSrc, pluginSrc, autopilotSrc, testRoomSrc };
+            for (int f = 0; f < checkedFiles.Length; f++)
+            {
+                for (int k = 0; k < forbiddenLabels.Length; k++)
+                {
+                    Assert(!checkedFiles[f].Contains(forbiddenLabels[k]),
+                        $"Found forbidden legacy Cyrillic/mixed hotkey label '{forbiddenLabels[k]}'");
+                }
+            }
+            Assert(!uiSrc.Contains("Input.GetKeyDown(KeyCode.U)"),
+                "ModUI must not keep hidden KeyCode.U alias for Workbench");
+
+            // 3. Slung-rifle recovery & living-owner slung exclusion invariants
+            Assert(dropSrc.Contains("public static bool IsSlungOnLivingOwner("),
+                "WeaponDropPickupSystem must expose IsSlungOnLivingOwner guard");
+            Assert(Regex.Matches(dropSrc, @"IsSlungOnLivingOwner\(").Count >= 6,
+                "WeaponDropPickupSystem must guard RegisterDropped, PruneDroppedList, UpdateHoveredWeapon, PickupWorldWeapon, FindNearestLooseWeapon & Patch_CarriedRifle_Drop");
+            Assert(dropSrc.Contains("bool wasSlung = rifle.Slung;") && dropSrc.Contains("else if (wasSlung) rifle.Restore(smooth: false);"),
+                "DropWeaponToWorld must detach sling joint cleanly before dropping a slung rifle");
+            Assert(tcmSrc.Contains("RecoverStuckSlungOrStowedWeapon(b, st, dt)") && tcmSrc.Contains("FindOwnRecoverableWeapon("),
+                "TacticalCombatManager must run RecoverStuckSlungOrStowedWeapon every tactical step");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------

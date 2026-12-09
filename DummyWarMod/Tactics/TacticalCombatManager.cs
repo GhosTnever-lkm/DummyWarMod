@@ -126,8 +126,9 @@ namespace DummyWarMod.Tactics
         public Vector3 TrackedOrderGoal;
         public bool HasTrackedOrder;
 
-        // Anti-spam cooldown for open-field bandaging check + cached visual look
+        // Anti-spam cooldown for open-field bandaging check + cached visual look + stuck slung/stowed weapon recovery
         public float NextOpenFieldAidBlockUntil;
+        public float WeaponRecoverTimer;
         public SoldierLook CachedLook;
 
         // Lifecycle tracking
@@ -511,6 +512,11 @@ namespace DummyWarMod.Tactics
                 if (st.WasAlive && !b.Alive)
                 {
                     st.WasAlive = false;
+                    st.WeaponRecoverTimer = 0f;
+                    if (b.Body != null && b.Body.Rifle != null && !b.Body.Rifle.Held && !b.Body.Rifle.Stowed)
+                    {
+                        WeaponDropPickupSystem.RegisterDropped(b.Body.Rifle);
+                    }
                     RecordKillzone(t, pos, b.Duty == CombatBrain.Role.Commander ? 2.0f : 1.0f);
 
                     bool killedByFriendlyCommissar = st.TargetedByFriendlyCommissar
@@ -551,6 +557,10 @@ namespace DummyWarMod.Tactics
                 st.Anatomy.Step(dt);
                 st.LastAnatomy = st.Anatomy.GetSnapshot();
 
+                // Auto-recover own slung or unstow-orphaned rifle for healthy standing soldiers
+                // (fixes vanilla ArenaTarget.regrab stalling on balance flicker / >=1.4m sling snag / EndRescue without Unstow)
+                bool hasOwnStuckWeapon = RecoverStuckSlungOrStowedWeapon(b, st, dt);
+
                 // Fake surrender / perfidy check + weapon scramble for ambushing bots
                 if (b.Captive != CombatBrain.Captivity.None)
                 {
@@ -558,7 +568,9 @@ namespace DummyWarMod.Tactics
                 }
                 else if (st.AmbushScrambleWeapon != null && b.Body != null && !b.Body.Armed)
                 {
-                    if (st.AmbushScrambleWeapon.Held || st.AmbushScrambleWeapon.Stowed)
+                    if (st.AmbushScrambleWeapon.Held
+                        || st.AmbushScrambleWeapon.Stowed
+                        || WeaponDropPickupSystem.IsSlungOnLivingOwner(st.AmbushScrambleWeapon))
                     {
                         st.AmbushScrambleWeapon = null;
                     }
@@ -568,7 +580,7 @@ namespace DummyWarMod.Tactics
                         st.AmbushScrambleWeapon = null;
                     }
                 }
-                else if (!b.PlayerControlled && b.Body != null && !b.Body.Armed && !st.NeckWound.Active && st.WoundAnim.ActiveKind != WoundAnimKind.FemoralLegArtery)
+                else if (!hasOwnStuckWeapon && !b.PlayerControlled && b.Body != null && !b.Body.Armed && !st.NeckWound.Active && st.WoundAnim.ActiveKind != WoundAnimKind.FemoralLegArtery)
                 {
                     // Unarmed living bot opportunistically grabs a nearby dropped gun!
                     CarriedRifle nearGun = WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 4.5f);
@@ -1040,6 +1052,133 @@ namespace DummyWarMod.Tactics
                 foreach (int key in states.Keys) if (!aliveIdsScratch.Contains(key)) pruneIds.Add(key);
                 for (int i = 0; i < pruneIds.Count; i++) states.Remove(pruneIds[i]);
             }
+        }
+
+        private static CarriedRifle FindOwnRecoverableWeapon(CombatBrain b, out bool isSlung)
+        {
+            isSlung = false;
+            ArenaTarget body = b.Body;
+            if (body == null) return null;
+
+            CarriedRifle cur = body.Rifle;
+            if (cur != null && cur.Owner == body && cur.gameObject.activeInHierarchy)
+            {
+                if (cur.Slung) { isSlung = true; return cur; }
+                if (cur.Stowed && !cur.Holstered) return cur;
+            }
+
+            CarriedRifle c = b.Primary;
+            if (c != null && c != cur && c.Owner == body && c.gameObject.activeInHierarchy)
+            {
+                if (c.Slung) { isSlung = true; return c; }
+                if (c.Stowed && !c.Holstered) return c;
+            }
+
+            c = b.Shotgun;
+            if (c != null && c != cur && c.Owner == body && c.gameObject.activeInHierarchy)
+            {
+                if (c.Slung) { isSlung = true; return c; }
+                if (c.Stowed && !c.Holstered) return c;
+            }
+
+            c = b.Sidearm;
+            if (c != null && c != cur && c.Owner == body && c.gameObject.activeInHierarchy)
+            {
+                if (c.Slung) { isSlung = true; return c; }
+                if (c.Stowed && !c.Holstered) return c;
+            }
+
+            return null;
+        }
+
+        private static bool RecoverStuckSlungOrStowedWeapon(CombatBrain b, SoldierTacticalState st, float dt)
+        {
+            ArenaTarget body = b.Body;
+            if (body == null || (body.Body != null && body.Body.Dead))
+            {
+                st.WeaponRecoverTimer = 0f;
+                return false;
+            }
+
+            CarriedRifle cur = body.Rifle;
+            if (cur != null && cur.Held)
+            {
+                st.WeaponRecoverTimer = 0f;
+                return false;
+            }
+
+            // Never force-grab while downed, captive, busy with aid/drag/grenade/drone, or in a hand-blocking wound/pose state
+            if (!body.CanHoldRifle
+                || body.Vehicle != null
+                || b.Captive != CombatBrain.Captivity.None
+                || body.Phase != ActiveRagdollPhase.Walking
+                || body.Throwing
+                || body.PickingUp
+                || body.HoldingWound
+                || b.Aiding
+                || b.Treating
+                || b.Piloting
+                || b.Dragging != null
+                || b.Patient != null
+                || b.Bomber != null
+                || b.Drone != null
+                || st.NeckWound.Active
+                || st.Anatomy.ArmsParalyzed
+                || st.Anatomy.RightArmBroken
+                || st.LastPose.WinningState >= ExclusivePoseState.SelfAidBandaging)
+            {
+                st.WeaponRecoverTimer = 0f;
+                return false;
+            }
+
+            CarriedRifle own = FindOwnRecoverableWeapon(b, out bool isSlung);
+            if (own == null)
+            {
+                st.WeaponRecoverTimer = 0f;
+                return false;
+            }
+
+            // For player-controlled soldiers, only auto-recover rifles stuck dangling on the shoulder sling;
+            // never override deliberate empty-handed stowing.
+            if (b.PlayerControlled && !isSlung)
+            {
+                st.WeaponRecoverTimer = 0f;
+                return false;
+            }
+
+            // Give vanilla's smooth 0.6s regrab / transition first chance, then reliably recover even if
+            // IsBalanced flickers, the sling snags >=1.4m on a CQB wall, or EndRescue left the gun Stowed.
+            st.WeaponRecoverTimer += dt;
+            float threshold = isSlung ? 1.15f : 1.60f;
+            if (st.WeaponRecoverTimer < threshold)
+                return true;
+
+            st.WeaponRecoverTimer = 0f;
+            try
+            {
+                WeaponDropPickupSystem.UnregisterDropped(own);
+                own.Owner = body;
+                own.Holstered = false;
+                body.Rifle = own;
+                if (isSlung)
+                {
+                    own.Restore(smooth: true);
+                }
+                else if (own.Stowed)
+                {
+                    own.Unstow();
+                }
+
+                if (b.PlayerControlled)
+                {
+                    WeaponModSystem.Instance?.OnWeaponSwapped(own);
+                }
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("TacticalCombatManager.RecoverStuckWeapon", ex);
+            }
+            return true;
         }
     }
 }

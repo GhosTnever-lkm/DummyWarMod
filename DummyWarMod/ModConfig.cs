@@ -7,7 +7,8 @@ namespace DummyWarMod
 {
     public static class ModConfig
     {
-        // --- Hotkeys ---
+        // --- Hotkeys (100% English, zero conflicts with vanilla Keys.Defaults) ---
+        public static ConfigEntry<int> KeybindLayoutVersion;
         public static ConfigEntry<KeyCode> MenuKey;
         public static ConfigEntry<KeyCode> WorkbenchKey;
         public static ConfigEntry<KeyCode> AutopilotKey;
@@ -139,21 +140,30 @@ namespace DummyWarMod
 
         private static void BindAll(ConfigFile cfg)
         {
-            MenuKey = cfg.Bind("Hotkeys", "ModMenuKey", KeyCode.F8, "Open Optimization & Mod Menu");
-            WorkbenchKey = cfg.Bind("Hotkeys", "WeaponWorkbenchKey", KeyCode.K, "Open Arsenal, Weapon Modding & Player Sandbox Menu (K = Russian Л)");
-            AutopilotKey = cfg.Bind("Hotkeys", "AutopilotToggleKey", KeyCode.L, "Toggle Smart Autopilot Bot ON/OFF");
-            FlashlightKey = cfg.Bind("Hotkeys", "FlashlightToggleKey", KeyCode.J, "Toggle attached Tactical Flashlight");
-            LaserKey = cfg.Bind("Hotkeys", "LaserToggleKey", KeyCode.O, "Toggle attached Tactical Laser");
-            ThermalModeKey = cfg.Bind("Hotkeys", "ThermalPaletteKey", KeyCode.I, "Cycle Thermal Scope palette (White-Hot / Black-Hot / Amber)");
+            KeybindLayoutVersion = cfg.Bind("Hotkeys", "KeybindLayoutVersion", 0, "Internal hotkey layout migration version (2 = conflict-free English layout)");
+            MenuKey = cfg.Bind("Hotkeys", "ModMenuKey", KeyCode.F8, "Open Mod Menu: Optimization, Combat, Test Lab & Hotkeys (F8)");
+            WorkbenchKey = cfg.Bind("Hotkeys", "WeaponWorkbenchKey", KeyCode.F7, "Open Arsenal, Weapon Modding, Healing & Spawn Menu (F7)");
+            AutopilotKey = cfg.Bind("Hotkeys", "AutopilotToggleKey", KeyCode.F6, "Toggle Smart Autopilot Bot ON/OFF (F6)");
+            FlashlightKey = cfg.Bind("Hotkeys", "FlashlightToggleKey", KeyCode.J, "Toggle attached Tactical Flashlight (J)");
+            LaserKey = cfg.Bind("Hotkeys", "LaserToggleKey", KeyCode.K, "Toggle attached Tactical Laser / IR (K)");
+            ThermalModeKey = cfg.Bind("Hotkeys", "ThermalPaletteKey", KeyCode.I, "Cycle Thermal Scope palette: White-Hot / Black-Hot / Amber (I)");
             PrisonerCommandKey = cfg.Bind("Hotkeys", "PrisonerCommandKey", KeyCode.Y, "Demand enemy surrender / open prisoner command menu (Y)");
-            SquadCommandKey = cfg.Bind("Hotkeys", "SquadCommandKey", KeyCode.T, "Open player squad tactical command menu (T)");
+            SquadCommandKey = cfg.Bind("Hotkeys", "SquadCommandKey", KeyCode.U, "Open player squad tactical command menu (U — free, no conflict with T SlowMotion)");
             DropWeaponKey = cfg.Bind("Hotkeys", "DropWeaponKey", KeyCode.M, "Drop / throw currently held weapon onto the ground (M)");
 
-            // Auto-migrate legacy v2.0 defaults (U=Workbench, K=Laser) -> v2.1 (K/Л=Arsenal+Mods, O=Laser)
-            if (WorkbenchKey.Value == KeyCode.U && LaserKey.Value == KeyCode.K)
+            // One-time migration from legacy mixed RU/EN & colliding layouts (K/Л+U, L, O, T=SlowMotion) -> v2 clean English zero-conflict layout
+            if (KeybindLayoutVersion.Value < 2)
             {
-                WorkbenchKey.Value = KeyCode.K;
-                LaserKey.Value = KeyCode.O;
+                MenuKey.Value = KeyCode.F8;
+                WorkbenchKey.Value = KeyCode.F7;
+                AutopilotKey.Value = KeyCode.F6;
+                FlashlightKey.Value = KeyCode.J;
+                LaserKey.Value = KeyCode.K;
+                ThermalModeKey.Value = KeyCode.I;
+                PrisonerCommandKey.Value = KeyCode.Y;
+                SquadCommandKey.Value = KeyCode.U;
+                DropWeaponKey.Value = KeyCode.M;
+                KeybindLayoutVersion.Value = 2;
             }
 
             EnableSuppressionOverhaul = cfg.Bind("Tactics", "EnableSuppressionOverhaul", true, "Realistic suppression: soldiers fear incoming fire, flinch, seek cover and pin prone");

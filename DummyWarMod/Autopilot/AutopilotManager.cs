@@ -172,7 +172,7 @@ namespace DummyWarMod.Autopilot
             {
                 if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
                 {
-                    dir?.Notice?.Invoke("Сначала возьмите управление солдатом (F), затем нажмите L");
+                    dir?.Notice?.Invoke($"Сначала возьмите управление солдатом (F), затем нажмите {ModConfig.AutopilotKey.Value}");
                     return;
                 }
             }
@@ -204,7 +204,7 @@ namespace DummyWarMod.Autopilot
             {
                 UISound.Toggle(on);
                 dir?.Notice?.Invoke(on
-                    ? "АВТОПИЛОТ-БОТ ВКЛЮЧЁН (управление заблокировано • L — выкл.)"
+                    ? $"АВТОПИЛОТ-БОТ ВКЛЮЧЁН (управление заблокировано • {ModConfig.AutopilotKey.Value} — выкл.)"
                     : "АВТОПИЛОТ-БОТ ВЫКЛЮЧЕН — управление возвращено вам");
             }
         }

@@ -69,12 +69,20 @@ namespace DummyWarMod.Weapons
             PickupPromptText = null;
         }
 
+        public static bool IsSlungOnLivingOwner(CarriedRifle r)
+        {
+            if (r == null || !r.Slung || r.Owner == null) return false;
+            if (r.Owner.Body != null && r.Owner.Body.Dead) return false;
+            if (r.Owner.Brain != null && !r.Owner.Brain.Alive) return false;
+            return true;
+        }
+
         private static void PruneDroppedList()
         {
             for (int i = WorldDroppedWeapons.Count - 1; i >= 0; i--)
             {
                 CarriedRifle r = WorldDroppedWeapons[i];
-                if (r == null || r.Held || r.Stowed || !r.gameObject.activeInHierarchy)
+                if (r == null || r.Held || r.Stowed || IsSlungOnLivingOwner(r) || !r.gameObject.activeInHierarchy)
                 {
                     WorldDroppedWeapons.RemoveAt(i);
                 }
@@ -83,7 +91,7 @@ namespace DummyWarMod.Weapons
 
         public static void RegisterDropped(CarriedRifle rifle)
         {
-            if (rifle == null) return;
+            if (rifle == null || IsSlungOnLivingOwner(rifle)) return;
             if (WorldDroppedWeapons.Count >= 64)
             {
                 PruneDroppedList();
@@ -189,7 +197,7 @@ namespace DummyWarMod.Weapons
             {
                 CarriedRifle r = WorldDroppedWeapons[i];
                 if (r == null) { WorldDroppedWeapons.RemoveAt(i); continue; }
-                if (r.Held || r.Stowed) { WorldDroppedWeapons.RemoveAt(i); continue; }
+                if (r.Held || r.Stowed || IsSlungOnLivingOwner(r)) { WorldDroppedWeapons.RemoveAt(i); continue; }
                 if (!r.gameObject.activeInHierarchy) continue;
 
                 Vector3 wPos = r.transform.position;
@@ -265,12 +273,14 @@ namespace DummyWarMod.Weapons
             {
                 ArenaTarget prevOwner = rifle.Owner ?? (actor != null ? actor.Body : null);
                 bool wasStowed = rifle.Stowed;
+                bool wasSlung = rifle.Slung;
                 if (wasStowed) rifle.Unstow();
+                else if (wasSlung) rifle.Restore(smooth: false);
 
                 // Detach from soldier hierarchy so weapon persists independently even if soldier moves/despawns
                 rifle.transform.SetParent(null, true);
 
-                if (rifle.Held || rifle.Stowed || wasStowed)
+                if (rifle.Held || rifle.Stowed || wasStowed || wasSlung)
                 {
                     rifle.Drop(toss, false);
                 }
@@ -328,7 +338,7 @@ namespace DummyWarMod.Weapons
         {
             if (actor == null || !actor.Alive || actor.Body == null || !actor.Body.CanHoldRifle || actor.Body.Vehicle != null)
                 return false;
-            if (gun == null || gun.Held || gun.Stowed || !gun.gameObject.activeInHierarchy)
+            if (gun == null || gun.Held || gun.Stowed || IsSlungOnLivingOwner(gun) || !gun.gameObject.activeInHierarchy)
                 return false;
 
             try
@@ -438,7 +448,7 @@ namespace DummyWarMod.Weapons
             {
                 CarriedRifle r = WorldDroppedWeapons[i];
                 if (r == null) { WorldDroppedWeapons.RemoveAt(i); continue; }
-                if (r.Held || r.Stowed || !r.gameObject.activeInHierarchy)
+                if (r.Held || r.Stowed || IsSlungOnLivingOwner(r) || !r.gameObject.activeInHierarchy)
                 {
                     WorldDroppedWeapons.RemoveAt(i);
                     continue;
@@ -460,7 +470,7 @@ namespace DummyWarMod.Weapons
         {
             private static void Postfix(CarriedRifle __instance)
             {
-                if (__instance != null && !__instance.Held && !__instance.Stowed)
+                if (__instance != null && !__instance.Held && !__instance.Stowed && !IsSlungOnLivingOwner(__instance))
                 {
                     RegisterDropped(__instance);
                 }

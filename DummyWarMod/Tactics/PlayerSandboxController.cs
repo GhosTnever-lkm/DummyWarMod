@@ -11,7 +11,7 @@ using UnityEngine.AI;
 namespace DummyWarMod.Tactics
 {
     /// <summary>
-    /// Player Sandbox & Cheat/Arsenal Controller accessed from the 'Л' (KeyCode.K) Menu:
+    /// Player Sandbox & Cheat/Arsenal Controller accessed from the F7 (ModConfig.WorkbenchKey) Menu:
     /// - God Mode (invincibility for the player-controlled soldier)
     /// - Infinite Ammo (auto-refills magazine & reserve)
     /// - Full Heal (resets Physiology, WoundBleeding, trauma, broken bones, pain, suppression, neck wounds)

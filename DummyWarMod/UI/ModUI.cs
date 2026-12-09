@@ -155,9 +155,7 @@ namespace DummyWarMod.UI
                 SetWindows(!showMenu, false);
             }
 
-            bool openArsenal = Input.GetKeyDown(ModConfig.WorkbenchKey.Value)
-                || (ModConfig.WorkbenchKey.Value == KeyCode.K && Input.GetKeyDown(KeyCode.U));
-            if (openArsenal)
+            if (Input.GetKeyDown(ModConfig.WorkbenchKey.Value))
             {
                 if (!GameMenu.Blocking && !AutopilotManager.IsActive)
                 {
@@ -205,7 +203,7 @@ namespace DummyWarMod.UI
                     float ramMb = OptimizationManager.Instance.CurrentRamMb;
                     string god = PlayerSandboxController.GodModeEnabled ? " | GOD" : "";
                     string inf = PlayerSandboxController.InfiniteAmmoEnabled ? " | ∞" : "";
-                    perfHudText.text = $"FPS: {Mathf.RoundToInt(fps)} ({ms:0.0}ms) | RAM:{ramMb:0}MB | 3D:{w3d}×{h3d} UI:{Screen.width}×{Screen.height}{god}{inf} | F8 Л L V M E";
+                    perfHudText.text = $"FPS: {Mathf.RoundToInt(fps)} ({ms:0.0}ms) | RAM:{ramMb:0}MB | 3D:{w3d}×{h3d} UI:{Screen.width}×{Screen.height}{god}{inf} | {ModConfig.AutopilotKey.Value} {ModConfig.WorkbenchKey.Value} {ModConfig.MenuKey.Value} | V {ModConfig.DropWeaponKey.Value}/E {ModConfig.PrisonerCommandKey.Value}";
                 }
             }
 
@@ -352,7 +350,7 @@ namespace DummyWarMod.UI
             Place((RectTransform)closeBtn.Button.transform, new Vector2(1f, 1f), new Vector2(-16f, -14f), new Vector2(130f, 36f));
 
             // Tab buttons (4 tabs!)
-            string[] tabNames = { "Оптимизация+LOD", "Бой / AI Test Lab", "Автопилот (L)", "Оружие / Клавиши" };
+            string[] tabNames = { "Оптимизация+LOD", "Бой / AI Test Lab", $"Автопилот ({ModConfig.AutopilotKey.Value})", "Оружие / Клавиши" };
             for (int t = 0; t < 4; t++)
             {
                 int idx = t;
@@ -524,7 +522,7 @@ namespace DummyWarMod.UI
             y = AddSwitchRow(content, y, "Система подавления (страх огня, прижимание к земле / лёжа)", ModConfig.EnableSuppressionOverhaul.Value, b => ModConfig.EnableSuppressionOverhaul.Value = b);
             y = AddSwitchRow(content, y, "Мораль подразделений (паника, отступление, потеря боеспособности)", ModConfig.EnableMoraleSystem.Value, b => ModConfig.EnableMoraleSystem.Value = b);
             y = AddSwitchRow(content, y, "Медицинская система (ранения, кровотечение, сортировка, эвакуация)", ModConfig.EnableMedicalOverhaul.Value, b => ModConfig.EnableMedicalOverhaul.Value = b);
-            y = AddSwitchRow(content, y, "Захват пленных (сдача при сломе морали + конвой на клавише Y)", ModConfig.EnablePrisonerOverhaul.Value, b => ModConfig.EnablePrisonerOverhaul.Value = b);
+            y = AddSwitchRow(content, y, $"Захват пленных (сдача при сломе морали + конвой на клавише {ModConfig.PrisonerCommandKey.Value})", ModConfig.EnablePrisonerOverhaul.Value, b => ModConfig.EnablePrisonerOverhaul.Value = b);
             y = AddSwitchRow(content, y, "Гуманный конвой пленных (отводить в тыл вместо расстрела)", ModConfig.HumanePrisonerEscort.Value, b => ModConfig.HumanePrisonerEscort.Value = b);
             y = AddSwitchRow(content, y, "Тактический ИИ (фланги, подавление + обход, захват точек)", ModConfig.EnableTacticalCoordination.Value, b => ModConfig.EnableTacticalCoordination.Value = b);
             y = AddSwitchRow(content, y, "Детальная баллистика (дистанция, пробитие преград, рикошет)", ModConfig.EnableBallisticsOverhaul.Value, b => ModConfig.EnableBallisticsOverhaul.Value = b);
@@ -634,16 +632,17 @@ namespace DummyWarMod.UI
 
         private float BuildAutopilotMenuContent(RectTransform content, float y)
         {
-            y = AddSection(content, y, "УМНЫЙ АВТОПИЛОТ-БОТ (КЛАВИША L)");
+            string botKey = ModConfig.AutopilotKey.Value.ToString();
+            y = AddSection(content, y, $"УМНЫЙ АВТОПИЛОТ-БОТ (КЛАВИША {botKey})");
             Text info = UIKit.Label(content,
-                "Нажмите L во время игры за солдата: умный бот полностью заберёт управление (ваша мышь и клавиатура блокируются до повторного нажатия L) и будет сам двигаться по укрытиям, фланговать, сбивать дроны, лечиться, кидать гранаты и вести точный огонь с упреждением.",
+                $"Нажмите {botKey} во время игры за солдата: умный бот полностью заберёт управление (ваша мышь и клавиатура блокируются до повторного нажатия {botKey}) и будет сам двигаться по укрытиям, фланговать, сбивать дроны, лечиться, кидать гранаты и вести точный огонь с упреждением.",
                 14, UIKit.Muted, TextAnchor.UpperLeft);
             info.horizontalOverflow = HorizontalWrapMode.Wrap;
             Place(info.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 64f));
             y -= 72f;
 
             bool on = AutopilotManager.IsActive;
-            var toggleBtn = UIKit.MakeButton(content, on ? "● АВТОПИЛОТ АКТИВЕН — ВЫКЛЮЧИТЬ (L)" : "○ ВКЛЮЧИТЬ АВТОПИЛОТ-БОТА (L)", "", on ? UIKit.Bad : UIKit.Good, () =>
+            var toggleBtn = UIKit.MakeButton(content, on ? $"● АВТОПИЛОТ АКТИВЕН — ВЫКЛЮЧИТЬ ({botKey})" : $"○ ВКЛЮЧИТЬ АВТОПИЛОТ-БОТА ({botKey})", "", on ? UIKit.Bad : UIKit.Good, () =>
             {
                 AutopilotManager.Instance?.Toggle();
                 RebuildMenu();
@@ -663,18 +662,28 @@ namespace DummyWarMod.UI
 
         private float BuildKeysMenuContent(RectTransform content, float y)
         {
-            y = AddSection(content, y, "ГОРЯЧИЕ КЛАВИШИ МОДА");
+            string kMenu = ModConfig.MenuKey.Value.ToString();
+            string kWb = ModConfig.WorkbenchKey.Value.ToString();
+            string kBot = ModConfig.AutopilotKey.Value.ToString();
+            string kDrop = ModConfig.DropWeaponKey.Value.ToString();
+            string kPow = ModConfig.PrisonerCommandKey.Value.ToString();
+            string kLight = ModConfig.FlashlightKey.Value.ToString();
+            string kLaser = ModConfig.LaserKey.Value.ToString();
+            string kTherm = ModConfig.ThermalModeKey.Value.ToString();
+
+            y = AddSection(content, y, "ГОРЯЧИЕ КЛАВИШИ МОДА (ENGLISH / БЕЗ КОНФЛИКТОВ)");
             string[] lines =
             {
-                $"F8     —  Меню оптимизации, физики, ИИ и AI Test Lab (+ вкладка «Оптимизация+» в Настройках)",
-                $"Л (K)  —  Арсенал, выбор любого оружия, модернизация (обвесы/тепловизор), лечение, гранаты, God Mode и спавн (также U)",
-                $"L      —  Включить / Выключить Умного Автопилот-Бота (полная блокировка ввода игрока)",
-                $"V      —  Переключить вид камеры: 3-е лицо → 1-е лицо → Шлем → КАМЕРА ОТ АВТОМАТА (Alt+V меняет крепление!)",
-                $"M / E  —  Выбросить текущее оружие на землю (M) / Подобрать ЛЮБОЕ оружие с земли (E)",
-                $"Y      —  Сдаться врагу (<24м) / Меню приказов пленному ([1-6], [4] обыск/разоружение от ложной сдачи!)",
-                $"J      —  Включить / Выключить тактический фонарик на оружии",
-                $"O      —  Включить / Выключить лазерный целеуказатель (ЛЦУ)",
-                $"I      —  Переключить палитру тепловизора (Белый горячий / Чёрный горячий / Янтарный)"
+                $"{kMenu,-6} —  Меню мода: оптимизация, физика, ИИ, арены и настройки (+ «Оптимизация+» в Настройках)",
+                $"{kWb,-6} —  Арсенал, выбор любого оружия, обвесы/тепловизор, лечение, гранаты, God Mode и спавн",
+                $"{kBot,-6} —  Включить / Выключить Умного Автопилот-Бота (блокировка ввода до повторного нажатия)",
+                $"V      —  Переключить вид камеры: 3-е лицо → 1-е лицо → Шлем → КАМЕРА ОТ АВТОМАТА (Alt+V — крепление)",
+                $"{kDrop} / E  —  Выбросить текущее оружие на землю ({kDrop}) / Подобрать ЛЮБОЕ оружие с земли (E)",
+                $"R      —  Перезарядка оружия / Устранить механический клин (при перегреве и заклинивании)",
+                $"{kPow,-6} —  Сдаться врагу (<24м) / Меню приказов пленному ([1-6], [4] обыск от ложной сдачи)",
+                $"{kLight,-6} —  Включить / Выключить тактический фонарик на оружии",
+                $"{kLaser,-6} —  Включить / Выключить лазерный целеуказатель (ЛЦУ / ИК-ЛЦУ с ПНВ)",
+                $"{kTherm,-6} —  Переключить палитру тепловизора (Белый горячий / Чёрный горячий / Янтарный)"
             };
             foreach (string l in lines)
             {
@@ -685,7 +694,7 @@ namespace DummyWarMod.UI
             }
 
             y -= 10f;
-            var wbBtn = UIKit.MakeButton(content, "Открыть Меню Арсенала, Оружия и Читов прямо сейчас (Л / K)", "", UIKit.Accent, () =>
+            var wbBtn = UIKit.MakeButton(content, $"Открыть Меню Арсенала, Оружия и Читов прямо сейчас ({kWb})", "", UIKit.Accent, () =>
             {
                 SetWindows(false, true);
             }, 16, true);
@@ -704,21 +713,22 @@ namespace DummyWarMod.UI
         }
 
         // =========================================================================
-        //  Л (K) ARSENAL, WEAPON CUSTOMIZATION & PLAYER SANDBOX MENU (Native UIKit!)
+        //  F7 ARSENAL, WEAPON CUSTOMIZATION & PLAYER SANDBOX MENU (Native UIKit!)
         // =========================================================================
         private void RebuildWorkbench()
         {
             if (workbenchPanelObj != null) Destroy(workbenchPanelObj);
+            string kWb = ModConfig.WorkbenchKey.Value.ToString();
 
             Image panel = UIKit.Box(root, "ModWorkbenchPanel", new Color(0.05f, 0.058f, 0.07f, 0.95f));
             panel.raycastTarget = true;
             Place(panel.rectTransform, new Vector2(1f, 0.5f), new Vector2(-24f, 0f), new Vector2(640f, 900f));
             workbenchPanelObj = panel.gameObject;
 
-            Place(UIKit.Label(panel.transform, "АРСЕНАЛ / МОДЕРНИЗАЦИЯ / ИГРОК (Л)", 22, UIKit.Accent, TextAnchor.MiddleLeft, true).rectTransform,
+            Place(UIKit.Label(panel.transform, $"АРСЕНАЛ / МОДЕРНИЗАЦИЯ / ИГРОК ({kWb})", 22, UIKit.Accent, TextAnchor.MiddleLeft, true).rectTransform,
                 new Vector2(0f, 1f), new Vector2(20f, -14f), new Vector2(460f, 32f));
 
-            var closeBtn = UIKit.MakeButton(panel.transform, "Закрыть (Л)", "close", UIKit.Good, () => SetWindows(false, false), 14);
+            var closeBtn = UIKit.MakeButton(panel.transform, $"Закрыть ({kWb})", "close", UIKit.Good, () => SetWindows(false, false), 14);
             Place((RectTransform)closeBtn.Button.transform, new Vector2(1f, 1f), new Vector2(-14f, -12f), new Vector2(142f, 34f));
 
             // 3 top tabs!
@@ -772,7 +782,7 @@ namespace DummyWarMod.UI
             }, 14, true);
             Place((RectTransform)godBtn.Button.transform, new Vector2(0.5f, 0f), new Vector2(0f, 16f), new Vector2(226f, 42f));
 
-            var doneBtn = UIKit.MakeButton(panel.transform, "Готово (Л)", "check", UIKit.Good, () => SetWindows(false, false), 14, true);
+            var doneBtn = UIKit.MakeButton(panel.transform, $"Готово ({kWb})", "check", UIKit.Good, () => SetWindows(false, false), 14, true);
             Place((RectTransform)doneBtn.Button.transform, new Vector2(1f, 0f), new Vector2(-16f, 16f), new Vector2(170f, 42f));
 
             UIKit.ApplyFont(panel.transform);

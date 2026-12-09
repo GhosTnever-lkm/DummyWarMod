@@ -38,7 +38,7 @@ namespace DummyWarMod.Weapons
             {
                 BuildDefinitions();
 
-                // Inject into WeaponCatalog.All so vanilla SandboxEditor, TeamMenus, Loadouts & our Л (K) Arsenal see all 31 weapons!
+                // Inject into WeaponCatalog.All so vanilla SandboxEditor, TeamMenus, Loadouts & our F7 Arsenal see all 31 weapons!
                 WeaponDef[] existing = WeaponCatalog.All;
                 if (existing != null && fiCatalogAll != null)
                 {
