@@ -24,6 +24,11 @@ namespace DummyWarMod.Audio
         private const float BoneSnapMaxDistanceSq = 36f * 36f;
         private const float BoneSnapLocalCooldownSec = 0.08f;
         private const float BoneSnapGlobalCooldownSec = 0.03f;
+        private const float DryFireMaxDistanceSq = 18f * 18f;
+        private const float DryFireGlobalCooldownSec = 0.08f;
+        private const float DryFireLocalCooldownSec = 0.22f;
+        private const float JamClearCooldownSec = 0.20f;
+        private const float TwoPi = 6.2831853f;
 
         private static readonly Dictionary<string, List<AudioClip>> customShots = new Dictionary<string, List<AudioClip>>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, WeaponSounds.Set> customSets = new Dictionary<string, WeaponSounds.Set>(StringComparer.OrdinalIgnoreCase);
@@ -36,11 +41,16 @@ namespace DummyWarMod.Audio
         private static AudioClip reloadSniperClip;
         private static AudioClip reloadShotgunClip;
         private static AudioClip reloadPistolClip;
+        private static AudioClip dryFireClickClip;
+        private static AudioClip jamClearSlideClip;
 
         private static bool initialized;
         private static int boneVariant;
         private static float lastBoneSnapAt = -10f;
         private static Vector3 lastBoneSnapPos;
+        private static float lastDryFireAt = -10f;
+        private static Vector3 lastDryFirePos;
+        private static float lastJamClearAt = -10f;
 
         public static int LoadedWeaponClipCount { get; private set; }
 
@@ -236,6 +246,172 @@ namespace DummyWarMod.Audio
                 lastBoneSnapPos = worldPos;
                 ac.Foley(worldPos, clip, Mathf.Clamp(0.85f + severity * 0.35f, 0.75f, 1.35f), 26f);
             }
+        }
+
+        private static void EnsureMechanicalClickClips()
+        {
+            if (dryFireClickClip == null)
+            {
+                dryFireClickClip = BuildDryFireClickClip();
+            }
+            if (jamClearSlideClip == null)
+            {
+                jamClearSlideClip = BuildJamClearClickClip();
+            }
+        }
+
+        private static AudioClip FinalizeProceduralClip(string name, float[] data, int sampleRate, float targetPeak, double dcSum, float maxAbs)
+        {
+            float dcMean = (float)(dcSum / data.Length);
+            float norm = targetPeak / Mathf.Max(0.0001f, maxAbs);
+            for (int i = 0; i < data.Length; i++)
+            {
+                data[i] = Mathf.Clamp((data[i] - dcMean) * norm, -1f, 1f);
+            }
+
+            AudioClip clip = AudioClip.Create(name, data.Length, 1, sampleRate, stream: false);
+            if (clip != null)
+            {
+                clip.hideFlags = HideFlags.HideAndDontSave;
+                clip.SetData(data, 0);
+            }
+            return clip;
+        }
+
+        private static AudioClip BuildDryFireClickClip()
+        {
+            const int sr = 22050;
+            const int len = 1323; // 60 ms crisp metallic firing-pin strike
+            float[] data = new float[len];
+            uint rng = 0x5A17C3E1u;
+            float peak = 0.0001f;
+            double dc = 0.0;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float noise = ((rng >> 9) / 4194304f) - 1f;
+
+                // Sharp 2.5ms firing-pin transient + damped steel receiver ping (~1850 Hz & 4250 Hz)
+                float pinEnv = Mathf.Exp(-t * 680f);
+                float bodyEnv = Mathf.Exp(-t * 145f);
+                float s = pinEnv * (noise * 0.55f + Mathf.Sin(TwoPi * 4250f * t) * 0.60f + Mathf.Sin(TwoPi * 6800f * t) * 0.35f)
+                    + bodyEnv * (Mathf.Sin(TwoPi * 1850f * t) * 0.42f + Mathf.Sin(TwoPi * 2920f * t) * 0.22f);
+
+                if (i < 12) s *= (float)i / 12f;
+                int tail = len - 1 - i;
+                if (tail < 44) s *= (float)tail / 44f;
+
+                data[i] = s;
+                dc += s;
+                float a = Mathf.Abs(s);
+                if (a > peak) peak = a;
+            }
+
+            return FinalizeProceduralClip("ModDryFireJamClick", data, sr, 0.90f, dc, peak);
+        }
+
+        private static AudioClip BuildJamClearClickClip()
+        {
+            const int sr = 22050;
+            const int len = 2646; // 120 ms two-stage bolt pull + seat snap
+            float[] data = new float[len];
+            uint rng = 0x2F91B4A7u;
+            float peak = 0.0001f;
+            double dc = 0.0;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float noise = ((rng >> 9) / 4194304f) - 1f;
+
+                float s = 0f;
+                // Stage 1: bolt pull scrape & click (0..40ms)
+                float e1 = Mathf.Exp(-t * 110f);
+                s += e1 * (noise * 0.32f + Mathf.Sin(TwoPi * 1420f * t) * 0.38f + Mathf.Sin(TwoPi * 3100f * t) * 0.24f);
+
+                // Stage 2: bolt carrier slams home (58..120ms)
+                float t2 = t - 0.058f;
+                if (t2 > 0f)
+                {
+                    float e2 = Mathf.Exp(-t2 * 165f);
+                    float snap2 = Mathf.Exp(-t2 * 540f);
+                    s += e2 * (Mathf.Sin(TwoPi * 2150f * t2) * 0.55f + Mathf.Sin(TwoPi * 3800f * t2) * 0.30f)
+                        + snap2 * noise * 0.48f;
+                }
+
+                if (i < 16) s *= (float)i / 16f;
+                int tail = len - 1 - i;
+                if (tail < 64) s *= (float)tail / 64f;
+
+                data[i] = s;
+                dc += s;
+                float a = Mathf.Abs(s);
+                if (a > peak) peak = a;
+            }
+
+            return FinalizeProceduralClip("ModJamClearBoltClick", data, sr, 0.88f, dc, peak);
+        }
+
+        private static bool TryPrepareSpatialAudio(Vector3 worldPos, float maxDistSq, ref float volume, out Acoustics ac)
+        {
+            ac = null;
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return false;
+            ac = Acoustics.Instance;
+            if (ac == null) return false;
+            if (float.IsNaN(worldPos.x) || float.IsNaN(worldPos.y) || float.IsNaN(worldPos.z)) return false;
+            if (float.IsNaN(volume) || float.IsInfinity(volume)) volume = 1f;
+
+            Camera viewCam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
+                ? BattleDirector.Instance.View
+                : Camera.main;
+            if (viewCam != null && (viewCam.transform.position - worldPos).sqrMagnitude > maxDistSq) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Plays a crisp cached 3D metallic dry-fire click when a jammed weapon fails to fire (IDEA-006C).
+        /// Strictly disabled in headless mode, distance-culled beyond 18m, and throttled against spam.
+        /// </summary>
+        public static void PlayDryFireJamClick(Vector3 worldPos, float volume = 1f)
+        {
+            if (!TryPrepareSpatialAudio(worldPos, DryFireMaxDistanceSq, ref volume, out Acoustics ac)) return;
+
+            float now = Time.unscaledTime;
+            float dt = now - lastDryFireAt;
+            if (dt >= 0f)
+            {
+                if (dt < DryFireGlobalCooldownSec) return;
+                if (dt < DryFireLocalCooldownSec && (worldPos - lastDryFirePos).sqrMagnitude < 1.0f) return;
+            }
+
+            EnsureMechanicalClickClips();
+            if (dryFireClickClip == null) return;
+
+            lastDryFireAt = now;
+            lastDryFirePos = worldPos;
+            ac.Foley(worldPos, dryFireClickClip, Mathf.Clamp(volume * 0.92f, 0.20f, 1.25f), 14f);
+        }
+
+        /// <summary>
+        /// Plays a crisp cached 3D metallic bolt-rack sound when clearing a weapon jam with R (IDEA-006C).
+        /// Strictly disabled in headless mode, distance-culled beyond 18m, and throttled.
+        /// </summary>
+        public static void PlayJamClearClick(Vector3 worldPos, float volume = 1f)
+        {
+            if (!TryPrepareSpatialAudio(worldPos, DryFireMaxDistanceSq, ref volume, out Acoustics ac)) return;
+
+            float now = Time.unscaledTime;
+            float dt = now - lastJamClearAt;
+            if (dt >= 0f && dt < JamClearCooldownSec) return;
+
+            EnsureMechanicalClickClips();
+            if (jamClearSlideClip == null) return;
+
+            lastJamClearAt = now;
+            ac.Foley(worldPos, jamClearSlideClip, Mathf.Clamp(volume * 0.95f, 0.25f, 1.25f), 16f);
         }
 
         private static bool IsIntegrallySuppressedId(string id)
