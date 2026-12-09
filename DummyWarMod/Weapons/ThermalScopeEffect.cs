@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -29,6 +31,15 @@ namespace DummyWarMod.Weapons
         private Material hotMatWarm;
         private Material hotMatCool;
         private Material hotMatVehicle;
+        private Material[][][] heatArrayPools;
+        private bool gunnerShaderSearched;
+        private bool nvgShaderSearched;
+
+        private const int TierLiving = 0;
+        private const int TierWarm = 1;
+        private const int TierCool = 2;
+        private const int TierVehicle = 3;
+        private const int MaxPooledSubmeshes = 8;
 
         private struct SavedRenderer
         {
@@ -37,6 +48,8 @@ namespace DummyWarMod.Weapons
         }
 
         private readonly List<SavedRenderer> swapped = new List<SavedRenderer>(512);
+        private readonly List<Renderer> rendererScratch = new List<Renderer>(32);
+        private readonly HashSet<int> visitedRenderers = new HashSet<int>();
 
         // Saved lighting state
         private bool stateSaved;
@@ -53,18 +66,26 @@ namespace DummyWarMod.Weapons
         {
             if (hotMatLiving == null)
             {
-                Shader unlit = Shader.Find("Sprites/Default");
-                if (unlit == null) unlit = Shader.Find("Unlit/Color");
+                // Prefer opaque Geometry ZWrite shader (Unlit/Color) for proper depth sorting between soldiers & smoke;
+                // fall back safely to Sprites/Default -> Standard -> Diffuse if stripped.
+                Shader unlit = Shader.Find("Unlit/Color");
+                if (unlit == null) unlit = Shader.Find("Sprites/Default");
                 if (unlit == null) unlit = Shader.Find("Standard");
+                if (unlit == null) unlit = Shader.Find("Diffuse");
 
-                hotMatLiving = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
-                hotMatWarm = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
-                hotMatCool = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
-                hotMatVehicle = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
+                if (unlit != null)
+                {
+                    hotMatLiving = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
+                    hotMatWarm = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
+                    hotMatCool = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
+                    hotMatVehicle = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
+                    BuildHeatMatPools();
+                }
             }
 
-            if (gunnerPostMat == null)
+            if (gunnerPostMat == null && !gunnerShaderSearched)
             {
+                gunnerShaderSearched = true;
                 Shader gs = Shader.Find("CombatSandbox/GunnerSight");
                 if (gs != null)
                 {
@@ -72,8 +93,9 @@ namespace DummyWarMod.Weapons
                 }
             }
 
-            if (nvgTintMat == null)
+            if (nvgTintMat == null && !nvgShaderSearched)
             {
+                nvgShaderSearched = true;
                 Shader sp = Shader.Find("Sprites/Default");
                 if (sp != null)
                 {
@@ -87,8 +109,36 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        private void BuildHeatMatPools()
+        {
+            Material[] tiers = { hotMatLiving, hotMatWarm, hotMatCool, hotMatVehicle };
+            heatArrayPools = new Material[tiers.Length][][];
+            for (int t = 0; t < tiers.Length; t++)
+            {
+                heatArrayPools[t] = new Material[MaxPooledSubmeshes][];
+                for (int len = 1; len <= MaxPooledSubmeshes; len++)
+                {
+                    Material[] arr = new Material[len];
+                    for (int m = 0; m < len; m++) arr[m] = tiers[t];
+                    heatArrayPools[t][len - 1] = arr;
+                }
+            }
+        }
+
+        private Material[] GetHeatMaterialArray(int tier, Material heatMat, int count)
+        {
+            if (heatArrayPools != null && tier >= 0 && tier < heatArrayPools.Length && count >= 1 && count <= MaxPooledSubmeshes)
+            {
+                return heatArrayPools[tier][count - 1];
+            }
+            Material[] mats = new Material[count];
+            for (int m = 0; m < count; m++) mats[m] = heatMat;
+            return mats;
+        }
+
         private void UpdatePaletteColors()
         {
+            if (hotMatLiving == null || hotMatWarm == null || hotMatCool == null || hotMatVehicle == null) return;
             switch (Palette)
             {
                 case ThermalPalette.BlackHot:
@@ -114,132 +164,168 @@ namespace DummyWarMod.Weapons
 
         private void OnPreRender()
         {
+            if (!NvgActive && nvgTmpRt != null)
+            {
+                ReleaseNvgTmpRt();
+            }
             if (!ThermalActive && !NvgActive) return;
 
-            EnsureMaterials();
-            SaveLighting();
-            swapped.Clear();
-
-            // Reveal IR lasers inside thermal/NVG camera
-            TacticalModules.SetIrLasersVisible(true);
-
-            if (ThermalActive)
+            try
             {
-                UpdatePaletteColors();
+                EnsureMaterials();
+                SaveLighting();
+                swapped.Clear();
+                visitedRenderers.Clear();
 
-                bool blackHot = Palette == ThermalPalette.BlackHot;
-                bool amber = Palette == ThermalPalette.IronAmber;
+                // Reveal IR lasers inside thermal/NVG camera
+                TacticalModules.SetIrLasersVisible(true);
 
-                RenderSettings.ambientMode = AmbientMode.Flat;
-                RenderSettings.ambientLight = blackHot
-                    ? new Color(0.76f, 0.79f, 0.84f)
-                    : (amber ? new Color(0.16f, 0.12f, 0.30f) : new Color(0.20f, 0.23f, 0.27f));
-                RenderSettings.ambientIntensity = blackHot ? 1.2f : 0.72f;
-                RenderSettings.fog = true;
-                RenderSettings.fogColor = blackHot
-                    ? new Color(0.70f, 0.74f, 0.78f)
-                    : (amber ? new Color(0.10f, 0.07f, 0.22f) : new Color(0.12f, 0.15f, 0.19f));
-
-                if (savedSun != null)
+                if (ThermalActive)
                 {
-                    savedSun.intensity = blackHot ? 0.65f : 0.38f;
-                    savedSun.color = blackHot
-                        ? new Color(0.88f, 0.90f, 0.94f)
-                        : (amber ? new Color(0.45f, 0.26f, 0.62f) : new Color(0.45f, 0.52f, 0.62f));
-                }
+                    UpdatePaletteColors();
 
-                // Highlight living / cooling soldiers with heat signature
-                ReconstructionDemo demo = ReconstructionDemo.Instance;
-                if (demo != null && demo.Targets != null)
-                {
-                    CombatBrain own = BattleDirector.Instance != null ? BattleDirector.Instance.Possessed : null;
-                    for (int i = 0; i < demo.Targets.Count; i++)
+                    bool blackHot = Palette == ThermalPalette.BlackHot;
+                    bool amber = Palette == ThermalPalette.IronAmber;
+
+                    RenderSettings.ambientMode = AmbientMode.Flat;
+                    RenderSettings.ambientLight = blackHot
+                        ? new Color(0.76f, 0.79f, 0.84f)
+                        : (amber ? new Color(0.16f, 0.12f, 0.30f) : new Color(0.20f, 0.23f, 0.27f));
+                    RenderSettings.ambientIntensity = blackHot ? 1.2f : 0.72f;
+                    RenderSettings.fog = true;
+                    RenderSettings.fogColor = blackHot
+                        ? new Color(0.70f, 0.74f, 0.78f)
+                        : (amber ? new Color(0.10f, 0.07f, 0.22f) : new Color(0.12f, 0.15f, 0.19f));
+
+                    if (savedSun != null)
                     {
-                        ArenaTarget t = demo.Targets[i];
-                        if (t == null || t.Body == null) continue;
-                        if (own != null && t.Brain == own) continue; // Don't swap own hands/body
+                        savedSun.intensity = blackHot ? 0.65f : 0.38f;
+                        savedSun.color = blackHot
+                            ? new Color(0.88f, 0.90f, 0.94f)
+                            : (amber ? new Color(0.45f, 0.26f, 0.62f) : new Color(0.45f, 0.52f, 0.62f));
+                    }
 
-                        Material heatMat;
-                        if (!t.Body.Dead)
+                    if (hotMatLiving != null)
+                    {
+                        // Highlight living / cooling soldiers with heat signature
+                        ReconstructionDemo demo = ReconstructionDemo.Instance;
+                        if (demo != null && demo.Targets != null)
                         {
-                            heatMat = hotMatLiving;
-                        }
-                        else if (t.DeadFor < 15f)
-                        {
-                            heatMat = hotMatWarm;
-                        }
-                        else if (t.DeadFor < 45f)
-                        {
-                            heatMat = hotMatCool;
-                        }
-                        else
-                        {
-                            continue; // Cold corpse blends into background!
+                            CombatBrain own = BattleDirector.Instance != null ? BattleDirector.Instance.Possessed : null;
+                            for (int i = 0; i < demo.Targets.Count; i++)
+                            {
+                                ArenaTarget t = demo.Targets[i];
+                                if (t == null || t.Body == null) continue;
+                                if (own != null && t.Brain == own) continue; // Don't swap own hands/body
+
+                                int tier;
+                                Material heatMat;
+                                if (!t.Body.Dead)
+                                {
+                                    tier = TierLiving;
+                                    heatMat = hotMatLiving;
+                                }
+                                else if (t.DeadFor < 15f)
+                                {
+                                    tier = TierWarm;
+                                    heatMat = hotMatWarm;
+                                }
+                                else if (t.DeadFor < 45f)
+                                {
+                                    tier = TierCool;
+                                    heatMat = hotMatCool;
+                                }
+                                else
+                                {
+                                    continue; // Cold corpse blends into background!
+                                }
+
+                                SwapHierarchy(t.transform, tier, heatMat);
+                            }
                         }
 
-                        SwapHierarchy(t.transform, heatMat);
+                        // Highlight active vehicles (engines warm; visitedRenderers preserves hotter crew inside!)
+                        if (Vehicle.All != null)
+                        {
+                            for (int i = 0; i < Vehicle.All.Count; i++)
+                            {
+                                Vehicle v = Vehicle.All[i];
+                                if (v == null || v.Wrecked) continue;
+                                SwapHierarchy(v.transform, TierVehicle, hotMatVehicle);
+                            }
+                        }
+
+                        // Highlight active drones (hot motors & batteries)
+                        if (AirDrone.Every != null)
+                        {
+                            for (int i = 0; i < AirDrone.Every.Count; i++)
+                            {
+                                AirDrone d = AirDrone.Every[i];
+                                if (d == null) continue;
+                                SwapHierarchy(d.transform, TierLiving, hotMatLiving);
+                            }
+                        }
                     }
                 }
-
-                // Highlight active vehicles (engines warm)
-                if (Vehicle.All != null)
+                else if (NvgActive)
                 {
-                    for (int i = 0; i < Vehicle.All.Count; i++)
-                    {
-                        Vehicle v = Vehicle.All[i];
-                        if (v == null || v.Wrecked) continue;
-                        SwapHierarchy(v.transform, hotMatVehicle);
-                    }
-                }
+                    // Gen-3 Night Vision light amplification: lift dark shadows cleanly (neutral light before P43 monochrome green phosphor pass!)
+                    RenderSettings.ambientMode = AmbientMode.Flat;
+                    RenderSettings.ambientLight = new Color(0.62f, 0.68f, 0.64f);
+                    RenderSettings.ambientIntensity = 1.65f;
+                    RenderSettings.fog = true;
+                    RenderSettings.fogColor = new Color(0.24f, 0.30f, 0.26f);
 
-                // Highlight active drones (hot motors & batteries)
-                if (AirDrone.Every != null)
-                {
-                    for (int i = 0; i < AirDrone.Every.Count; i++)
+                    if (savedSun != null)
                     {
-                        AirDrone d = AirDrone.Every[i];
-                        if (d == null) continue;
-                        SwapHierarchy(d.transform, hotMatLiving);
+                        savedSun.intensity = Mathf.Max(savedSunIntensity, 1.15f);
+                        savedSun.color = new Color(0.88f, 0.96f, 0.90f);
                     }
                 }
             }
-            else if (NvgActive)
+            catch (Exception ex)
             {
-                // Gen-3 Night Vision light amplification: lift dark shadows cleanly (neutral light before P43 monochrome green phosphor pass!)
-                RenderSettings.ambientMode = AmbientMode.Flat;
-                RenderSettings.ambientLight = new Color(0.62f, 0.68f, 0.64f);
-                RenderSettings.ambientIntensity = 1.65f;
-                RenderSettings.fog = true;
-                RenderSettings.fogColor = new Color(0.24f, 0.30f, 0.26f);
-
-                if (savedSun != null)
-                {
-                    savedSun.intensity = Mathf.Max(savedSunIntensity, 1.15f);
-                    savedSun.color = new Color(0.88f, 0.96f, 0.90f);
-                }
+                RestoreAll();
+                ModDiagnostics.LogCaught("ThermalScope.OnPreRender", ex);
             }
         }
 
-        private void SwapHierarchy(Transform root, Material heatMat)
+        private static bool IsExcludedRendererName(string name)
         {
-            Renderer[] rends = root.GetComponentsInChildren<Renderer>(false);
-            for (int i = 0; i < rends.Length; i++)
+            if (string.IsNullOrEmpty(name)) return false;
+            return name == "Optic"
+                || name == "LensGlass"
+                || name == "Reticle"
+                || name == "RedDot"
+                || name == "HoloReticle"
+                || name == "OkpChevron"
+                || name == "RmrDot"
+                || name == "ModLaserDot";
+        }
+
+        private void SwapHierarchy(Transform root, int tier, Material heatMat)
+        {
+            if (root == null || heatMat == null) return;
+            rendererScratch.Clear();
+            root.GetComponentsInChildren(false, rendererScratch);
+            for (int i = 0; i < rendererScratch.Count; i++)
             {
-                Renderer r = rends[i];
-                if (r == null || !r.enabled || r is ParticleSystemRenderer || r is LineRenderer) continue;
-                if (r.name == "Optic") continue;
+                Renderer r = rendererScratch[i];
+                if (r == null || !r.enabled || r is ParticleSystemRenderer || r is LineRenderer || r is TrailRenderer) continue;
+                if (IsExcludedRendererName(r.name)) continue;
+                if (!visitedRenderers.Add(r.GetInstanceID())) continue;
+
                 Material[] orig = r.sharedMaterials;
                 if (orig == null || orig.Length == 0) continue;
 
                 swapped.Add(new SavedRenderer { Renderer = r, SharedMaterials = orig });
-                Material[] mats = new Material[orig.Length];
-                for (int m = 0; m < mats.Length; m++) mats[m] = heatMat;
-                r.sharedMaterials = mats;
+                r.sharedMaterials = GetHeatMaterialArray(tier, heatMat, orig.Length);
             }
         }
 
         private void OnRenderImage(RenderTexture src, RenderTexture dst)
         {
+            if (src == null) return;
             if (ThermalActive && gunnerPostMat != null && Palette != ThermalPalette.IronAmber)
             {
                 // Native monochrome TV sensor shader with crisp sensor noise!
@@ -252,11 +338,11 @@ namespace DummyWarMod.Weapons
             if (NvgActive)
             {
                 // Clean monochrome luminance + subtle Gen-3 grain -> P43 Green Phosphor tint (ZERO crushed black noise!)
-                if (gunnerPostMat != null && nvgTintMat != null)
+                if (gunnerPostMat != null && nvgTintMat != null && src.width > 0 && src.height > 0)
                 {
                     if (nvgTmpRt == null || nvgTmpRt.width != src.width || nvgTmpRt.height != src.height)
                     {
-                        if (nvgTmpRt != null) { nvgTmpRt.Release(); Destroy(nvgTmpRt); }
+                        ReleaseNvgTmpRt();
                         nvgTmpRt = new RenderTexture(src.width, src.height, 0)
                         {
                             name = "DummyWarMod_NVG_Tmp",
@@ -279,6 +365,17 @@ namespace DummyWarMod.Weapons
             Graphics.Blit(src, dst);
         }
 
+        private void ReleaseNvgTmpRt()
+        {
+            if (nvgTmpRt != null)
+            {
+                if (RenderTexture.active == nvgTmpRt) RenderTexture.active = null;
+                nvgTmpRt.Release();
+                Destroy(nvgTmpRt);
+                nvgTmpRt = null;
+            }
+        }
+
         private void OnPostRender()
         {
             RestoreAll();
@@ -287,18 +384,20 @@ namespace DummyWarMod.Weapons
         private void OnDisable()
         {
             RestoreAll();
+            ReleaseNvgTmpRt();
         }
 
         private void OnDestroy()
         {
             RestoreAll();
-            if (gunnerPostMat != null) Destroy(gunnerPostMat);
-            if (nvgTintMat != null) Destroy(nvgTintMat);
-            if (nvgTmpRt != null) { nvgTmpRt.Release(); Destroy(nvgTmpRt); nvgTmpRt = null; }
-            if (hotMatLiving != null) Destroy(hotMatLiving);
-            if (hotMatWarm != null) Destroy(hotMatWarm);
-            if (hotMatCool != null) Destroy(hotMatCool);
-            if (hotMatVehicle != null) Destroy(hotMatVehicle);
+            ReleaseNvgTmpRt();
+            if (gunnerPostMat != null) { Destroy(gunnerPostMat); gunnerPostMat = null; }
+            if (nvgTintMat != null) { Destroy(nvgTintMat); nvgTintMat = null; }
+            if (hotMatLiving != null) { Destroy(hotMatLiving); hotMatLiving = null; }
+            if (hotMatWarm != null) { Destroy(hotMatWarm); hotMatWarm = null; }
+            if (hotMatCool != null) { Destroy(hotMatCool); hotMatCool = null; }
+            if (hotMatVehicle != null) { Destroy(hotMatVehicle); hotMatVehicle = null; }
+            heatArrayPools = null;
         }
 
         private void SaveLighting()
