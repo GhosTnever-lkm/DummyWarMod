@@ -541,6 +541,9 @@ namespace DummyWarMod.UI
             y = AddSelectRow(content, y, "Оптимизация карт (дым/дальний декор)", new[] { "Выкл (Ваниль)", "Баланс (Без дыма/птиц)", "Макс FPS (Без декора/травы)" }, ModConfig.MapOptimizationLevel.Value,
                 i => { ModConfig.MapOptimizationLevel.Value = i; ModConfig.NotifyOptimizationChanged(); RebuildMenu(); });
 
+            y = AddSelectRow(content, y, "Время суток / Освещение карты", new[] { "День (Ваниль)", "Сумерки", "Ночь (ПНВ/Фонарь)" }, ModConfig.LightingMode.Value,
+                i => { ModConfig.LightingMode.Value = i; ModConfig.NotifyOptimizationChanged(); RebuildMenu(); });
+
             if (MapOptimizer.Instance != null)
             {
                 var mo = MapOptimizer.Instance;

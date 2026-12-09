@@ -122,6 +122,9 @@ namespace DummyWarMod.Tactics
         public float PlayerOrderExpiresAt = -100f;
         public bool HasActivePlayerOrder => ActivePlayerOrderKind != PlayerSquadOrderKind.FreeRoam && Time.time < PlayerOrderExpiresAt;
 
+        // Low-light muzzle flash unmasking timer (IDEA-002G: zero-GC lookup in CanSee/AimWithError)
+        public float MuzzleFlashUntil = -100f;
+
         // Anti-stuck tracker
         public Vector3 LastProgressPos;
         public float StuckTimer;

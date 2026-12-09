@@ -7,6 +7,7 @@ using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Optimization;
 using DummyWarMod.Simulation;
+using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
@@ -444,6 +445,14 @@ namespace DummyWarMod.Tactics
                 if (radius > 100f) lastFullHearAt = Time.time;
 
                 CombatBrain shooterBrain = shooter != null ? shooter.Brain : null;
+                if (shooterBrain != null)
+                {
+                    SoldierTacticalState shooterSt = mgr.GetState(shooterBrain);
+                    if (shooterSt != null)
+                    {
+                        shooterSt.MuzzleFlashUntil = Time.time + (suppressed ? 0.50f : 1.75f);
+                    }
+                }
                 mgr.SoldierGrid.QueryRadius(at.x, at.z, radius, scratchBrains);
                 for (int i = 0; i < scratchBrains.Count; i++)
                 {
@@ -476,15 +485,34 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        // Far-LOD Simplified Vision (1 raycast instead of 3 bone raycasts for distant bots!)
+        // Low-light Dusk/Night visibility (IDEA-002G) + Far-LOD Simplified Vision (1 raycast instead of 3!)
         [HarmonyPatch(typeof(CombatBrain), "CanSee")]
         private static class Patch_CombatBrain_CanSee
         {
+            private const float BaseDaySightRangeM = 110f;
+
             private static bool Prefix(CombatBrain __instance, Vector3 eye, CombatBrain other, ref bool __result)
             {
-                if (!ModConfig.EnablePhysicsAiLod.Value || __instance == null || other == null) return true;
+                if (__instance == null || other == null) return true;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
-                if (mgr == null || TacticalReflectionCache.BrainClear == null) return true;
+
+                int lightingMode = ModConfig.LightingMode.Value;
+                if (lightingMode > 0 && other.Body != null)
+                {
+                    bool targetFlashlight = TacticalModules.HasAnyActiveFlashlight && TacticalModules.IsFlashlightOn(other.Body);
+                    SoldierTacticalState otherSt = mgr != null ? mgr.GetState(other) : null;
+                    bool targetMuzzleFlash = otherSt != null && Time.time < otherSt.MuzzleFlashUntil;
+                    float visMult = MapOptModel.EvaluateLightingVisibilityMultiplier(
+                        lightingMode, targetFlashlight, targetMuzzleFlash, viewerHasNvgOrThermal: false);
+                    float maxRange = BaseDaySightRangeM * visMult;
+                    if ((TacticalCombatManager.SafePos(other) - eye).sqrMagnitude > maxRange * maxRange)
+                    {
+                        __result = false;
+                        return false;
+                    }
+                }
+
+                if (!ModConfig.EnablePhysicsAiLod.Value || mgr == null || TacticalReflectionCache.BrainClear == null) return true;
 
                 SoldierTacticalState st = mgr.GetState(__instance);
                 if (!st.Lod.SimplifiedVision) return true;
