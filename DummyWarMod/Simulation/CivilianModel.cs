@@ -59,6 +59,7 @@ namespace DummyWarMod.Simulation
         public bool HasCoverNearby;
         public bool InCover;
         public bool HasChildNearby;
+        public bool ChildExposedNearby;     // Nearby child is still outside cover and needs rescue
         public bool HasParentNearby;
         public bool HasNeedyCivilianNearby; // Elderly or wounded civilian exposed
         public float InjurySeverity;        // 0..1
@@ -87,6 +88,7 @@ namespace DummyWarMod.Simulation
         public float Fear { get; private set; }
         public float Stamina { get; private set; } = 1f;
         public float ShockTimer { get; private set; }
+        public float ShockCooldown { get; private set; }
         public float HesitateTimer { get; private set; }
 
         private static readonly string[] ManNames = { "Алексей", "Дмитрий", "Сергей", "Иван", "Андрей", "Михаил" };
@@ -231,16 +233,25 @@ namespace DummyWarMod.Simulation
 
         public void OnGunshotOrBlast(float distanceMeters, float intensity = 1f)
         {
-            if (distanceMeters > 85f) return;
+            if (float.IsNaN(distanceMeters) || float.IsInfinity(distanceMeters) || distanceMeters < 0f || distanceMeters > 85f) return;
+            if (float.IsNaN(intensity) || float.IsInfinity(intensity) || intensity <= 0f) return;
+
             float prox = SimMath.Clamp01(1f - distanceMeters / 85f);
             float gain = prox * intensity * Profile.PanicSensitivity * 0.85f;
             Fear = SimMath.Clamp01(Fear + gain);
 
-            if (Profile.Personality == CivilianPersonality.FrozenInShock && Fear > 0.45f && ShockTimer <= 0f)
+            bool closeHeavyBlast = distanceMeters < 12f && intensity >= 1.4f;
+            if (Profile.Personality == CivilianPersonality.FrozenInShock
+                && Fear > 0.45f
+                && ShockTimer <= 0f
+                && (ShockCooldown <= 0f || closeHeavyBlast))
             {
                 ShockTimer = 3.2f + prox * 2.5f;
+                ShockCooldown = 24f;
             }
-            else if (Profile.Personality == CivilianPersonality.CuriousBystander && State == CivilianAiState.CalmWander)
+            else if (Profile.Personality == CivilianPersonality.CuriousBystander
+                && State == CivilianAiState.CalmWander
+                && HesitateTimer <= 0f)
             {
                 HesitateTimer = 1.2f;
             }
@@ -248,16 +259,30 @@ namespace DummyWarMod.Simulation
 
         public CivilianStepOutput Step(in CivilianStepInput inp)
         {
-            float dt = Math.Max(0f, inp.Dt);
-            if (inp.TimeSinceGunshot > 5f && inp.NearestSoldierDist > 18f)
+            float dt = (float.IsNaN(inp.Dt) || float.IsInfinity(inp.Dt)) ? 0f : Math.Max(0f, inp.Dt);
+            float gunDist = (float.IsNaN(inp.NearestGunshotDist) || float.IsInfinity(inp.NearestGunshotDist) || inp.NearestGunshotDist < 0f)
+                ? 999f : inp.NearestGunshotDist;
+            float timeSinceShot = (float.IsNaN(inp.TimeSinceGunshot) || float.IsInfinity(inp.TimeSinceGunshot))
+                ? 999f : Math.Max(0f, inp.TimeSinceGunshot);
+            float soldierDist = (float.IsNaN(inp.NearestSoldierDist) || float.IsInfinity(inp.NearestSoldierDist) || inp.NearestSoldierDist < 0f)
+                ? 999f : inp.NearestSoldierDist;
+            float injury = (float.IsNaN(inp.InjurySeverity) || float.IsInfinity(inp.InjurySeverity))
+                ? 0f : SimMath.Clamp01(inp.InjurySeverity);
+
+            if (timeSinceShot > 5f && soldierDist > 18f)
             {
                 Fear = Math.Max(0f, Fear - dt * 0.07f);
             }
-            if (inp.NearestGunshotDist < 45f && inp.TimeSinceGunshot < 1.5f)
+            else if (timeSinceShot > 12f && !inp.SoldierAimingClose)
             {
-                Fear = SimMath.Clamp01(Math.Max(Fear, (1f - inp.NearestGunshotDist / 45f) * Profile.PanicSensitivity));
+                Fear = Math.Max(0f, Fear - dt * 0.03f);
+            }
+            if (gunDist < 45f && timeSinceShot < 1.5f)
+            {
+                Fear = SimMath.Clamp01(Math.Max(Fear, (1f - gunDist / 45f) * Profile.PanicSensitivity));
             }
             if (ShockTimer > 0f) ShockTimer = Math.Max(0f, ShockTimer - dt);
+            else if (ShockCooldown > 0f) ShockCooldown = Math.Max(0f, ShockCooldown - dt);
             if (HesitateTimer > 0f) HesitateTimer = Math.Max(0f, HesitateTimer - dt);
 
             var outp = new CivilianStepOutput
@@ -267,20 +292,32 @@ namespace DummyWarMod.Simulation
                 Hunch01 = Profile.HunchBase
             };
 
-            // 1. Injured civilian -> crawls/stumbles to cover
-            if (inp.InjurySeverity > 0.35f)
+            // 1. Injured civilian -> crawls/stumbles to cover, then stays hunkered once inside cover
+            if (injury > 0.35f)
             {
                 State = CivilianAiState.WoundedCrawl;
                 outp.State = State;
-                outp.MoveSpeed = Profile.WalkSpeed * 0.45f;
-                outp.Crouch01 = 0.9f;
-                outp.Hunch01 = 0.92f;
-                outp.CoverHeadOrEars = false;
+                if (inp.InCover)
+                {
+                    Stamina = Math.Min(1f, Stamina + dt * 0.06f);
+                    outp.MoveSpeed = 0f;
+                    outp.Crouch01 = 1.0f;
+                    outp.Hunch01 = 0.95f;
+                    outp.CoverHeadOrEars = Fear > 0.55f;
+                    outp.Stamina01 = Stamina;
+                }
+                else
+                {
+                    outp.MoveSpeed = Profile.WalkSpeed * 0.45f;
+                    outp.Crouch01 = 0.9f;
+                    outp.Hunch01 = 0.92f;
+                    outp.CoverHeadOrEars = false;
+                }
                 return outp;
             }
 
             // 2. Armed soldier right in front aiming at civilian -> raise hands in fear!
-            if (inp.SoldierAimingClose && inp.NearestSoldierDist < 10f)
+            if (inp.SoldierAimingClose && soldierDist < 10f)
             {
                 State = CivilianAiState.HandsUpYield;
                 Fear = Math.Max(Fear, 0.78f);
@@ -308,6 +345,7 @@ namespace DummyWarMod.Simulation
             // 4. Child follows nearby parent tightly when scared
             if (Profile.Kind == CivilianKind.Child && Fear > 0.25f && inp.HasParentNearby)
             {
+                if (inp.InCover) Stamina = Math.Min(1f, Stamina + dt * 0.14f);
                 State = inp.InCover ? CivilianAiState.ShelterCower : CivilianAiState.FollowParent;
                 outp.State = State;
                 outp.MoveSpeed = inp.InCover ? 0f : ComputeSpeed(true, dt);
@@ -318,15 +356,17 @@ namespace DummyWarMod.Simulation
                 return outp;
             }
 
-            // 5. Protective Parent rushes to shield/lead nearby child!
+            // 5. Protective Parent rushes to shield/lead nearby child (leaves cover if child is still exposed!)
             if (Profile.Personality == CivilianPersonality.ProtectiveParent && Fear > 0.28f && inp.HasChildNearby)
             {
-                State = inp.InCover ? CivilianAiState.ShelterCower : CivilianAiState.ProtectChild;
+                bool stayInCover = inp.InCover && !inp.ChildExposedNearby;
+                if (stayInCover) Stamina = Math.Min(1f, Stamina + dt * 0.14f);
+                State = stayInCover ? CivilianAiState.ShelterCower : CivilianAiState.ProtectChild;
                 outp.State = State;
-                outp.MoveSpeed = inp.InCover ? 0f : ComputeSpeed(true, dt);
-                outp.Crouch01 = inp.InCover ? 0.90f : 0.30f;
-                outp.Hunch01 = inp.InCover ? 0.85f : 0.45f;
-                outp.CoverHeadOrEars = inp.InCover;
+                outp.MoveSpeed = stayInCover ? 0f : ComputeSpeed(true, dt);
+                outp.Crouch01 = stayInCover ? 0.90f : 0.30f;
+                outp.Hunch01 = stayInCover ? 0.85f : 0.45f;
+                outp.CoverHeadOrEars = stayInCover;
                 outp.Stamina01 = Stamina;
                 return outp;
             }

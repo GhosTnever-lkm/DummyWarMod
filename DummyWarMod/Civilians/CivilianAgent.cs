@@ -1,13 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Audio;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
-using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -35,6 +33,10 @@ namespace DummyWarMod.Civilians
 
         private Vector3 lastThreatPos;
         private float lastThreatAt = -100f;
+        private Vector3 nearestSoldierPos;
+        private bool hasNearestSoldier;
+        private CoverPoint cachedBestCover;
+        private bool cachedHasCoverNear;
         private Vector3 moveGoal;
         private bool hasMoveGoal;
         private float nextGoalThink;
@@ -57,11 +59,6 @@ namespace DummyWarMod.Civilians
         private float browBaseY;
         private float mouthBaseScaleY;
 
-        private static readonly FieldInfo fiArmourLooked = AccessTools.Field(typeof(ArenaTarget), "armourLooked");
-        private static readonly FieldInfo fiArmoured = AccessTools.Field(typeof(ArenaTarget), "armoured");
-        private static readonly FieldInfo fiPlate = AccessTools.Field(typeof(ArenaTarget), "plate");
-        private static readonly FieldInfo fiHelmet = AccessTools.Field(typeof(ArenaTarget), "helmet");
-        private static readonly MethodInfo miTargetEnterPhase = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
         private static readonly List<CoverPoint> coverScratch = new List<CoverPoint>(32);
 
         public void Initialize(CivilianProfile profile, RagdollBody rag, ArenaTarget target, bool childKinematicMode)
@@ -89,11 +86,11 @@ namespace DummyWarMod.Civilians
                 // CRITICAL: Leave Target.Driver = null so ArenaTarget runs its full native active-ragdoll standing/walking balance!
                 Target.Driver = null;
 
-                // Explicitly unarmored civilian (no plate, no helmet!)
-                fiArmourLooked?.SetValue(Target, true);
-                fiArmoured?.SetValue(Target, false);
-                fiPlate?.SetValue(Target, false);
-                fiHelmet?.SetValue(Target, false);
+                // Explicitly unarmored civilian (no plate, no helmet!) via shared zero-alloc TacticalReflectionCache
+                if (TacticalReflectionCache.TargetArmourLookedRef != null) TacticalReflectionCache.TargetArmourLookedRef(Target) = true;
+                if (TacticalReflectionCache.TargetArmouredRef != null) TacticalReflectionCache.TargetArmouredRef(Target) = false;
+                if (TacticalReflectionCache.TargetPlateRef != null) TacticalReflectionCache.TargetPlateRef(Target) = false;
+                if (TacticalReflectionCache.TargetHelmetRef != null) TacticalReflectionCache.TargetHelmetRef(Target) = false;
 
                 if (childKinematicMode)
                 {
@@ -184,7 +181,7 @@ namespace DummyWarMod.Civilians
                 if (outc.ImmediateCollapse && Target != null && !IsChildKinematics
                     && Target.Phase != ActiveRagdollPhase.OnGround && Target.Phase != ActiveRagdollPhase.Falling)
                 {
-                    try { miTargetEnterPhase?.Invoke(Target, new object[] { ActiveRagdollPhase.Falling }); }
+                    try { TacticalReflectionCache.TargetEnterPhase?.Invoke(Target, ActiveRagdollPhase.Falling); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("CivilianAgent.EnterFalling", ex); }
                 }
 
@@ -210,8 +207,7 @@ namespace DummyWarMod.Civilians
 
             if (IsChildKinematics && !childReleased && Ragdoll != null)
             {
-                childReleased = true;
-                Ragdoll.Release();
+                ReleaseChildRagdoll(zone, dirNorm, energy);
                 if (energy > 1.0f || zone == Ragdoll.Head || zone == Ragdoll.Chest)
                 {
                     Ragdoll.Kill();
@@ -222,6 +218,26 @@ namespace DummyWarMod.Civilians
             {
                 reportedHarm = true;
                 CivilianManager.Instance?.NotifyCivilianHarmed(this, point);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            CivilianManager.All.Remove(this);
+        }
+
+        private void ReleaseChildRagdoll(HitZone hitZone, Vector3 dirNorm, float energy)
+        {
+            if (childReleased || Ragdoll == null) return;
+            childReleased = true;
+            Ragdoll.Release();
+            Rigidbody hitRb = (hitZone != null && hitZone.Body != null && !hitZone.Body.isKinematic)
+                ? hitZone.Body
+                : (Ragdoll.Chest != null ? Ragdoll.Chest.Body : null);
+            if (hitRb != null && !hitRb.isKinematic && dirNorm.sqrMagnitude > 1e-4f)
+            {
+                float imp = Mathf.Clamp(energy * 2.2f, 1.2f, 7.5f);
+                hitRb.AddForce(dirNorm.normalized * imp, ForceMode.Impulse);
             }
         }
 
@@ -286,19 +302,30 @@ namespace DummyWarMod.Civilians
                 {
                     o.Move = true;
                     o.MoveTo = nextWp;
+                    o.Face = false;
                 }
                 else
                 {
                     o.Move = false;
+                    o.Face = false;
                 }
             }
             else
             {
                 o.Move = false;
-                if (Time.time - lastThreatAt < 10f)
+                if (lastOut.State == CivilianAiState.HandsUpYield && hasNearestSoldier)
+                {
+                    o.Face = true;
+                    o.FaceTo = nearestSoldierPos;
+                }
+                else if (Time.time - lastThreatAt < 10f)
                 {
                     o.Face = true;
                     o.FaceTo = lastThreatPos;
+                }
+                else
+                {
+                    o.Face = false;
                 }
             }
 
@@ -307,7 +334,7 @@ namespace DummyWarMod.Civilians
 
             // Cover ears / head gesture ONLY with intact, non-paralyzed arms when cowering in shock or shelter
             if (lastOut.CoverHeadOrEars && (Anatomy == null || !Anatomy.ArmsParalyzed)
-                && Ragdoll.Head != null && Ragdoll.Hands != null && Ragdoll.Hands.Length >= 2)
+                && Ragdoll.Head != null && Ragdoll.Head.Body != null && Ragdoll.Hands != null && Ragdoll.Hands.Length >= 2)
             {
                 Vector3 headPos = Ragdoll.Head.Body.position;
                 Vector3 right = Ragdoll.Head.transform.right;
@@ -327,7 +354,15 @@ namespace DummyWarMod.Civilians
         private void Update()
         {
             if (!IsChildKinematics || Ragdoll == null) return;
-            if (!Alive || childReleased) return;
+            if (!Alive || (Target != null && Target.Health < 65f))
+            {
+                if (!childReleased)
+                {
+                    ReleaseChildRagdoll(Ragdoll.Chest, Vector3.zero, 0f);
+                }
+                return;
+            }
+            if (childReleased) return;
 
             float dt = Time.deltaTime;
             if (dt <= 0f || GameMenu.Blocking) return;
@@ -340,13 +375,12 @@ namespace DummyWarMod.Civilians
         private void StepBrain(float dt)
         {
             Vector3 pos = Position;
-            bool inCover = false;
-            bool hasCoverNear = false;
-            CoverPoint bestCover = null;
+            bool threatRecent = (Time.time - lastThreatAt) < 18f;
 
-            // Scan nearest soldier + nearby parent/child/elderly
+            // Scan nearest soldier + any close armed soldier aiming at this civilian
             float nearestSoldierDist = 999f;
             bool soldierAimingClose = false;
+            hasNearestSoldier = false;
             if (TacticalCombatManager.Instance != null)
             {
                 var allSoldiers = CombatBrain.All;
@@ -359,18 +393,22 @@ namespace DummyWarMod.Civilians
                     if (d < nearestSoldierDist)
                     {
                         nearestSoldierDist = d;
-                        if (d < 10f && s.Body != null && s.Body.Armed && s.Body.Body != null && s.Body.Body.Chest != null)
+                        nearestSoldierPos = sp;
+                        hasNearestSoldier = true;
+                    }
+                    if (d < 10f && s.Body != null && s.Body.Armed && s.Body.Body != null && s.Body.Body.Chest != null)
+                    {
+                        Vector3 fwd = s.Body.Body.Chest.transform.forward; fwd.y = 0f;
+                        Vector3 toCiv = pos - sp; toCiv.y = 0f;
+                        if (fwd.sqrMagnitude > 0.01f && toCiv.sqrMagnitude > 0.01f && Vector3.Angle(fwd, toCiv) < 35f)
                         {
-                            Vector3 fwd = s.Body.Body.Chest.transform.forward; fwd.y = 0f;
-                            Vector3 toCiv = pos - sp; toCiv.y = 0f;
-                            if (fwd.sqrMagnitude > 0.01f && toCiv.sqrMagnitude > 0.01f && Vector3.Angle(fwd, toCiv) < 35f)
+                            soldierAimingClose = true;
+                            nearestSoldierPos = sp;
+                            hasNearestSoldier = true;
+                            if (Target != null && !IsChildKinematics && Target.Health < 88f)
                             {
-                                soldierAimingClose = true;
-                                if (Target != null && !IsChildKinematics && Target.Health < 88f)
-                                {
-                                    Target.FearFrom = sp;
-                                    Target.FearUntil = Time.time + 1.4f;
-                                }
+                                Target.FearFrom = sp;
+                                Target.FearUntil = Time.time + 1.4f;
                             }
                         }
                     }
@@ -378,39 +416,98 @@ namespace DummyWarMod.Civilians
             }
 
             CivilianAgent nearChild = null;
+            float nearChildDist = 16f;
+            bool childExposedNear = false;
             CivilianAgent nearParent = null;
+            float nearParentScore = float.MaxValue;
             CivilianAgent nearNeedy = null;
+            float nearNeedyDist = 15f;
+
             var civs = CivilianManager.All;
             for (int i = 0; i < civs.Count; i++)
             {
                 CivilianAgent c = civs[i];
                 if (c == null || c == this || !c.Alive) continue;
                 float d = Vector3.Distance(pos, c.Position);
-                if (c.Profile.Kind == CivilianKind.Child && d < 16f && nearChild == null) nearChild = c;
-                if ((c.Profile.Kind == CivilianKind.Woman || c.Profile.Kind == CivilianKind.Man) && d < 18f && nearParent == null) nearParent = c;
-                if ((c.Profile.Kind == CivilianKind.Elderly || (c.Target != null && c.Target.Health < 70f)) && d < 15f && nearNeedy == null) nearNeedy = c;
+                if (c.Profile.Kind == CivilianKind.Child && d < nearChildDist)
+                {
+                    nearChildDist = d;
+                    nearChild = c;
+                }
+                if ((c.Profile.Kind == CivilianKind.Woman || c.Profile.Kind == CivilianKind.Man) && d < 18f)
+                {
+                    bool isProt = c.Profile.Personality == CivilianPersonality.ProtectiveParent;
+                    bool incap = c.Model != null && (c.Model.State == CivilianAiState.WoundedCrawl || c.Model.State == CivilianAiState.FrozenShock);
+                    float pScore = d - (isProt ? 6f : 0f) + (incap ? 10f : 0f);
+                    if (pScore < nearParentScore)
+                    {
+                        nearParentScore = pScore;
+                        nearParent = c;
+                    }
+                }
+                if ((c.Profile.Kind == CivilianKind.Elderly || (c.Target != null && c.Target.Health < 70f)) && d < nearNeedyDist)
+                {
+                    bool alreadySheltered = c.Model != null && c.Model.State == CivilianAiState.ShelterCower;
+                    if (!alreadySheltered)
+                    {
+                        nearNeedyDist = d;
+                        nearNeedy = c;
+                    }
+                }
+            }
+            if (nearChild != null)
+            {
+                bool childSheltered = nearChild.Model != null && nearChild.Model.State == CivilianAiState.ShelterCower;
+                childExposedNear = !childSheltered && nearChildDist > 2.4f;
             }
 
             if (Time.time >= nextGoalThink)
             {
                 nextGoalThink = Time.time + UnityEngine.Random.Range(0.75f, 1.35f);
+                cachedBestCover = null;
+                cachedHasCoverNear = false;
                 if (TacticalCombatManager.Instance != null)
                 {
                     coverScratch.Clear();
                     TacticalCombatManager.Instance.CoverGrid.QueryRadius(pos.x, pos.z, 32f, coverScratch);
                     float bestScore = float.MaxValue;
+                    float curThreatDist = threatRecent ? Vector3.Distance(pos, lastThreatPos) : 0f;
                     for (int i = 0; i < coverScratch.Count; i++)
                     {
                         CoverPoint cp = coverScratch[i];
                         if (cp == null) continue;
+                        if (Mathf.Abs(cp.Position.y - pos.y) > 3.5f) continue;
+                        cachedHasCoverNear = true;
                         float d = Vector3.Distance(pos, cp.Position);
-                        if (d < 2.2f) inCover = true;
-                        hasCoverNear = true;
-                        float awayBonus = (Time.time - lastThreatAt < 18f && cp.Protects(lastThreatPos)) ? -10f : 0f;
-                        float sc = d + awayBonus;
-                        if (sc < bestScore) { bestScore = sc; bestCover = cp; }
+                        float sc = d;
+                        if (threatRecent)
+                        {
+                            bool protects = cp.Protects(lastThreatPos);
+                            float cpThreatDist = Vector3.Distance(cp.Position, lastThreatPos);
+                            if (!protects && cpThreatDist < curThreatDist + 4f) continue;
+                            sc += protects ? -12f : 6f;
+                            if (cpThreatDist < curThreatDist - 2f && cpThreatDist < 12f) sc += 10f;
+                        }
+                        if (d < 2.2f) sc -= 3f; // Hysteresis to stay in current good cover
+                        if (sc < bestScore) { bestScore = sc; cachedBestCover = cp; }
                     }
                 }
+            }
+
+            bool inCover = false;
+            if (cachedBestCover != null)
+            {
+                float dc = Vector3.Distance(pos, cachedBestCover.Position);
+                if (dc < 2.2f && (!threatRecent || cachedBestCover.Protects(lastThreatPos)))
+                {
+                    inCover = true;
+                }
+            }
+            if (!inCover && Profile.Kind == CivilianKind.Child && nearParent != null
+                && nearParent.Model != null && nearParent.Model.State == CivilianAiState.ShelterCower
+                && Vector3.Distance(pos, nearParent.Position) < 2.2f)
+            {
+                inCover = true;
             }
 
             float inj = (Target != null) ? Mathf.Clamp01(1f - Target.Health / 100f) : 0f;
@@ -424,9 +521,10 @@ namespace DummyWarMod.Civilians
                 TimeSinceGunshot = Time.time - lastThreatAt,
                 NearestSoldierDist = nearestSoldierDist,
                 SoldierAimingClose = soldierAimingClose,
-                HasCoverNearby = hasCoverNear,
+                HasCoverNearby = cachedHasCoverNear,
                 InCover = inCover,
                 HasChildNearby = nearChild != null,
+                ChildExposedNearby = childExposedNear,
                 HasParentNearby = nearParent != null,
                 HasNeedyCivilianNearby = nearNeedy != null,
                 InjurySeverity = inj
@@ -461,34 +559,44 @@ namespace DummyWarMod.Civilians
                     moveGoal = nearChild.Position;
                     hasMoveGoal = true;
                 }
-                else if (bestCover != null)
+                else if (cachedBestCover != null)
                 {
-                    moveGoal = bestCover.Position;
-                    hasMoveGoal = true;
-                }
-            }
-            else if (lastOut.State == CivilianAiState.HelpElderlyOrWounded && nearNeedy != null)
-            {
-                moveGoal = nearNeedy.Position;
-                hasMoveGoal = true;
-            }
-            else if (lastOut.State == CivilianAiState.FleeToCover || lastOut.State == CivilianAiState.WoundedCrawl)
-            {
-                if (bestCover != null)
-                {
-                    moveGoal = bestCover.Position;
+                    moveGoal = cachedBestCover.Position;
                     hasMoveGoal = true;
                 }
                 else if (!hasMoveGoal || Vector3.Distance(pos, moveGoal) < 2.2f)
                 {
-                    Vector3 away = pos - lastThreatPos; away.y = 0f;
-                    if (away.sqrMagnitude < 0.01f) away = transform.forward;
-                    Vector3 probe = pos + away.normalized * 18f;
-                    if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 8f, -1))
-                    {
-                        moveGoal = hit.position;
-                        hasMoveGoal = true;
-                    }
+                    TryPickFleeGoal(pos);
+                }
+            }
+            else if (lastOut.State == CivilianAiState.HelpElderlyOrWounded && nearNeedy != null)
+            {
+                float dNeedy = Vector3.Distance(pos, nearNeedy.Position);
+                if (dNeedy > 2.4f)
+                {
+                    moveGoal = nearNeedy.Position;
+                    hasMoveGoal = true;
+                }
+                else if (cachedBestCover != null)
+                {
+                    moveGoal = cachedBestCover.Position;
+                    hasMoveGoal = true;
+                }
+                else if (!hasMoveGoal || Vector3.Distance(pos, moveGoal) < 2.2f)
+                {
+                    TryPickFleeGoal(pos);
+                }
+            }
+            else if (lastOut.State == CivilianAiState.FleeToCover || lastOut.State == CivilianAiState.WoundedCrawl)
+            {
+                if (cachedBestCover != null)
+                {
+                    moveGoal = cachedBestCover.Position;
+                    hasMoveGoal = true;
+                }
+                else if (!hasMoveGoal || Vector3.Distance(pos, moveGoal) < 2.2f)
+                {
+                    TryPickFleeGoal(pos);
                 }
             }
             else if (lastOut.State == CivilianAiState.CalmWander)
@@ -502,6 +610,30 @@ namespace DummyWarMod.Civilians
                         moveGoal = hit.position;
                         hasMoveGoal = true;
                     }
+                }
+            }
+        }
+
+        private void TryPickFleeGoal(Vector3 pos)
+        {
+            Vector3 away = pos - lastThreatPos; away.y = 0f;
+            if (away.sqrMagnitude < 0.01f) away = transform.forward;
+            away.Normalize();
+
+            // Probe straight away, then +-45 deg if blocked by map boundary/walls
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                Vector3 dir = away;
+                if (attempt == 1) dir = Quaternion.Euler(0f, 45f, 0f) * away;
+                else if (attempt == 2) dir = Quaternion.Euler(0f, -45f, 0f) * away;
+
+                Vector3 probe = pos + dir * 18f;
+                if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 8f, -1)
+                    && Vector3.Distance(pos, hit.position) > 3.5f)
+                {
+                    moveGoal = hit.position;
+                    hasMoveGoal = true;
+                    return;
                 }
             }
         }
@@ -559,14 +691,44 @@ namespace DummyWarMod.Civilians
                 }
             }
 
-            float crouchDrop = lastOut.Crouch01 * 0.18f;
-            float sc = Profile.BodyScale;
-            transform.SetPositionAndRotation(childPos - Vector3.up * crouchDrop, Quaternion.Euler(0f, childYaw, 0f));
+            if (!moving)
+            {
+                Vector3 lookTarget = Vector3.zero;
+                bool shouldFace = false;
+                if (lastOut.State == CivilianAiState.HandsUpYield && hasNearestSoldier)
+                {
+                    lookTarget = nearestSoldierPos;
+                    shouldFace = true;
+                }
+                else if (lastOut.State == CivilianAiState.AlertLook && Time.time - lastThreatAt < 10f)
+                {
+                    lookTarget = lastThreatPos;
+                    shouldFace = true;
+                }
+                if (shouldFace)
+                {
+                    Vector3 toLook = lookTarget - childPos; toLook.y = 0f;
+                    if (toLook.sqrMagnitude > 0.01f)
+                    {
+                        float targetYaw = Mathf.Atan2(toLook.x, toLook.z) * 57.29578f;
+                        childYaw = Mathf.MoveTowardsAngle(childYaw, targetYaw, 300f * dt);
+                    }
+                }
+            }
 
             // Anatomically articulated limb posing around exact hip/knee/shoulder/elbow joint pivots!
             float swing = moving ? Mathf.Sin(childWalkPhase) * 32f : 0f;
-            float kneeBend = lastOut.Crouch01 * 48f;
+            float kneeBend = lastOut.Crouch01 * 56f;
             float hunch = lastOut.Hunch01 * 24f;
+            float sc = Profile.BodyScale;
+
+            // Compute exact vertical drop from hip->knee->ankle bend so feet stay planted on the ground (no floor sinking!)
+            float thighBendRad = (kneeBend * 0.55f) * 0.017453292f;
+            float shinNetRad = (kneeBend * 0.45f) * 0.017453292f;
+            float straightLeg = (0.40f + 0.385f) * sc;
+            float bentLeg = (0.40f * Mathf.Cos(thighBendRad) + 0.385f * Mathf.Cos(shinNetRad)) * sc;
+            float crouchDrop = Mathf.Max(0f, straightLeg - bentLeg);
+            transform.SetPositionAndRotation(childPos - Vector3.up * crouchDrop, Quaternion.Euler(0f, childYaw, 0f));
 
             Vector3 pelvisPos = new Vector3(0f, 0.985f, 0f) * sc;
             Quaternion chestRot = Quaternion.Euler(hunch, 0f, 0f);

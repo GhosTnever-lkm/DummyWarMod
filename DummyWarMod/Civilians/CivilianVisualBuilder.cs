@@ -378,7 +378,8 @@ namespace DummyWarMod.Civilians
             if (rag == null || rag.Chest == null || rag.Head == null || rag.Pelvis == null) return;
             EnsureTextures();
 
-            int v = Mathf.Abs(profile.OutfitVariant);
+            int v = profile.OutfitVariant & 0x7FFFFFFF;
+            int v6 = v % 6;
             bool isChild = profile.Kind == CivilianKind.Child;
             bool isWoman = profile.Kind == CivilianKind.Woman;
             bool isElderly = profile.Kind == CivilianKind.Elderly;
@@ -406,14 +407,19 @@ namespace DummyWarMod.Civilians
             Texture2D botTex = (botIdx == 0 || botIdx == 5) ? texDenim : texTweed;
             Material botMat = Mat("ClothingBot_" + botIdx, BottomColors[botIdx], 0.07f, botTex, 3.5f);
 
+            int shoeKeyIdx = isChild ? (v % 2) : ((v % 3 == 0) ? 0 : 1);
             Color shoeBodyCol = isChild
-                ? ((v % 2 == 0) ? new Color(0.18f, 0.24f, 0.36f) : new Color(0.55f, 0.18f, 0.18f))
-                : ((v % 3 == 0) ? new Color(0.16f, 0.12f, 0.10f) : new Color(0.11f, 0.11f, 0.12f));
-            Material shoeMat = Mat($"Shoe_{profile.Kind}_{v % 3}", shoeBodyCol, 0.16f);
-            Material soleMat = Mat("ShoeSoleWhite", isElderly ? new Color(0.06f, 0.06f, 0.06f) : new Color(0.84f, 0.83f, 0.80f), 0.12f);
+                ? (shoeKeyIdx == 0 ? new Color(0.18f, 0.24f, 0.36f) : new Color(0.55f, 0.18f, 0.18f))
+                : (shoeKeyIdx == 0 ? new Color(0.16f, 0.12f, 0.10f) : new Color(0.11f, 0.11f, 0.12f));
+            Material shoeMat = Mat($"Shoe_{profile.Kind}_{shoeKeyIdx}", shoeBodyCol, 0.16f);
+            Material soleMat = isElderly
+                ? Mat("ShoeSoleDark", new Color(0.06f, 0.06f, 0.06f), 0.12f)
+                : Mat("ShoeSoleWhite", new Color(0.84f, 0.83f, 0.80f), 0.12f);
 
-            Material browMat = Mat("Brow_" + profile.Kind, isElderly ? new Color(0.58f, 0.57f, 0.58f) : hairCol * 0.75f, 0.05f);
-            Material mouthMat = Mat("Mouth_" + profile.Kind, isWoman ? new Color(0.46f, 0.17f, 0.18f) : new Color(0.20f, 0.08f, 0.07f), 0.16f);
+            Material browMat = isElderly
+                ? Mat("Brow_Elderly", new Color(0.58f, 0.57f, 0.58f), 0.05f)
+                : Mat($"Brow_{v % HairColors.Length}", hairCol * 0.75f, 0.05f);
+            Material mouthMat = Mat(isWoman ? "Mouth_Woman" : "Mouth_Default", isWoman ? new Color(0.46f, 0.17f, 0.18f) : new Color(0.20f, 0.08f, 0.07f), 0.16f);
 
             Mesh torsoMesh = GetRoundedBox(new Vector3(0.40f, 0.37f, 0.24f), 0.26f, 10);
             Mesh pelvisMesh = GetRoundedBox(new Vector3(0.35f, 0.24f, 0.24f), 0.28f, 9);
@@ -482,7 +488,11 @@ namespace DummyWarMod.Civilians
                 AddSculpted(rag.Pelvis.transform, "OvercoatHem", torsoMesh,
                     new Vector3(0f, -0.065f, -0.008f) * sc, new Vector3(0.385f, 0.21f, 0.258f) * sc, topMat);
                 // Warm knitted scarf draped down front of chest!
-                Material scarfMat = Mat("ElderlyScarf_" + (v % 3), new Color(0.52f, 0.22f, 0.18f), 0.06f, texKnit, 4f);
+                int scarfIdx = v % 3;
+                Color scarfCol = scarfIdx == 0
+                    ? new Color(0.52f, 0.22f, 0.18f)
+                    : (scarfIdx == 1 ? new Color(0.20f, 0.34f, 0.28f) : new Color(0.56f, 0.44f, 0.22f));
+                Material scarfMat = Mat("ElderlyScarf_" + scarfIdx, scarfCol, 0.06f, texKnit, 4f);
                 AddSculpted(rag.Chest.transform, "KnitScarfNeck", softDetail,
                     new Vector3(0f, 0.168f, 0.01f) * sc, new Vector3(0.175f, 0.055f, 0.168f) * sc, scarfMat);
                 AddSculpted(rag.Chest.transform, "KnitScarfTail", softDetail,
@@ -573,7 +583,8 @@ namespace DummyWarMod.Civilians
             if (isChild)
             {
                 Material eyeWhite = Mat("ChildEyeWhite", new Color(0.94f, 0.94f, 0.94f), 0.35f);
-                Material irisMat = Mat("ChildIris_" + (v % 3), (v % 2 == 0) ? new Color(0.24f, 0.38f, 0.52f) : new Color(0.28f, 0.20f, 0.12f), 0.5f);
+                int irisIdx = v % 2;
+                Material irisMat = Mat("ChildIris_" + irisIdx, irisIdx == 0 ? new Color(0.24f, 0.38f, 0.52f) : new Color(0.28f, 0.20f, 0.12f), 0.5f);
                 Material pupilMat = Mat("ChildPupil", new Color(0.05f, 0.05f, 0.06f), 0.6f);
                 for (int s = -1; s <= 1; s += 2)
                 {
@@ -591,7 +602,7 @@ namespace DummyWarMod.Civilians
                 if (v % 3 == 2)
                 {
                     // Traditional folded headscarf / shawl hugging back & crown cleanly (strictly behind face z<=0.095 & above brows y>=0.068!)
-                    Material scarfMat = Mat("WomanHeadscarf_" + v, Color.Lerp(topCol, new Color(0.88f, 0.84f, 0.78f), 0.35f), 0.08f, texKnit, 3f);
+                    Material scarfMat = Mat("WomanHeadscarf_" + v6, Color.Lerp(topCol, new Color(0.88f, 0.84f, 0.78f), 0.35f), 0.08f, texKnit, 3f);
                     AddSculpted(headTf, "ScarfCrown", headCap, new Vector3(0f, 0.078f, -0.028f) * headSc, new Vector3(0.250f, 0.074f, 0.240f) * headSc, scarfMat);
                     AddSculpted(headTf, "ScarfNape", torsoMesh, new Vector3(0f, -0.045f, -0.078f) * headSc, new Vector3(0.248f, 0.175f, 0.145f) * headSc, scarfMat);
                     AddSculpted(headTf, "Fringe", softDetail, new Vector3(0f, 0.096f, 0.088f) * headSc, new Vector3(0.155f, 0.024f, 0.046f) * headSc, hairMat, new Vector3(10f, 0f, 0f));
@@ -621,11 +632,19 @@ namespace DummyWarMod.Civilians
                 if (v % 2 == 0)
                 {
                     Material bagMat = Mat("LeatherBag", new Color(0.26f, 0.15f, 0.10f), 0.28f);
+                    Material strapMat = Mat("StrapMat", new Color(0.20f, 0.11f, 0.08f), 0.20f);
                     AddSculpted(rag.Pelvis.transform, "ShoulderBag", torsoMesh,
                         new Vector3(0.205f, -0.015f, 0.015f) * sc, new Vector3(0.072f, 0.165f, 0.195f) * sc, bagMat);
-                    AddSculpted(rag.Chest.transform, "BagStrap", softDetail,
-                        new Vector3(0.06f, 0.01f, 0f) * sc, new Vector3(0.26f, 0.36f, 0.258f) * sc,
-                        Mat("StrapMat", new Color(0.20f, 0.11f, 0.08f), 0.2f));
+                    // Slim diagonal crossbody strap from left shoulder to right hip (front, back & shoulder cap)
+                    AddSculpted(rag.Chest.transform, "BagStrapFront", softDetail,
+                        new Vector3(0.03f, 0.005f, chestD * 0.505f) * sc, new Vector3(0.024f, 0.415f, 0.014f) * sc,
+                        strapMat, new Vector3(0f, 0f, 39f));
+                    AddSculpted(rag.Chest.transform, "BagStrapBack", softDetail,
+                        new Vector3(0.03f, 0.005f, -chestD * 0.505f) * sc, new Vector3(0.024f, 0.415f, 0.014f) * sc,
+                        strapMat, new Vector3(0f, 0f, 39f));
+                    AddSculpted(rag.Chest.transform, "BagStrapShoulder", softDetail,
+                        new Vector3(-0.105f, 0.186f, 0f) * sc, new Vector3(0.028f, 0.014f, chestD * 1.01f) * sc,
+                        strapMat);
                 }
             }
             else if (profile.Kind == CivilianKind.Man)
@@ -633,14 +652,14 @@ namespace DummyWarMod.Civilians
                 if (v % 3 == 1)
                 {
                     // Ribbed cuffed knit beanie sitting cleanly on upper forehead (y>=0.070, well above eyebrows y=0.046!)
-                    Material beanieMat = Mat("ManBeanie_" + v, Color.Lerp(topCol, new Color(0.14f, 0.14f, 0.16f), 0.55f), 0.06f, texKnit, 4f);
+                    Material beanieMat = Mat("ManBeanie_" + v6, Color.Lerp(topCol, new Color(0.14f, 0.14f, 0.16f), 0.55f), 0.06f, texKnit, 4f);
                     AddSculpted(headTf, "BeanieCrown", headCap, new Vector3(0f, 0.092f, -0.022f) * headSc, new Vector3(0.244f, 0.066f, 0.236f) * headSc, beanieMat);
                     AddSculpted(headTf, "BeanieCuff", softDetail, new Vector3(0f, 0.084f, -0.014f) * headSc, new Vector3(0.250f, 0.030f, 0.242f) * headSc, beanieMat, new Vector3(-4f, 0f, 0f));
                 }
                 else if (v % 3 == 2)
                 {
                     // Casual baseball cap + short side hair (visor high above eyes!)
-                    Material capMat = Mat("ManCap_" + v, topDarkMat.color, 0.10f, texTweed, 3f);
+                    Material capMat = Mat("ManCap_" + v6, topDarkMat.color, 0.10f, texTweed, 3f);
                     AddSculpted(headTf, "CapDome", headCap, new Vector3(0f, 0.088f, -0.020f) * headSc, new Vector3(0.244f, 0.066f, 0.238f) * headSc, capMat);
                     AddSculpted(headTf, "CapVisor", softDetail, new Vector3(0f, 0.082f, 0.128f) * headSc, new Vector3(0.165f, 0.013f, 0.105f) * headSc, capMat, new Vector3(-3f, 0f, 0f));
                     AddSculpted(headTf, "HairNape", softDetail, new Vector3(0f, 0.005f, -0.115f) * headSc, new Vector3(0.21f, 0.085f, 0.055f) * headSc, hairMat);
@@ -664,7 +683,7 @@ namespace DummyWarMod.Civilians
 
                 if (v % 2 == 1)
                 {
-                    Material packMat = Mat("Daypack_" + v, new Color(0.18f, 0.20f, 0.22f), 0.12f, texQuilt, 2.5f);
+                    Material packMat = Mat("Daypack_" + v6, new Color(0.18f, 0.20f, 0.22f), 0.12f, texQuilt, 2.5f);
                     AddSculpted(rag.Chest.transform, "Daypack", torsoMesh,
                         new Vector3(0f, -0.005f, -0.175f) * sc, new Vector3(0.265f, 0.315f, 0.125f) * sc, packMat);
                 }
@@ -684,11 +703,11 @@ namespace DummyWarMod.Civilians
                 }
 
                 Color packCol = ChildTops[(v + 2) % ChildTops.Length];
-                Material kidPackMat = Mat("YouthPack_" + v, packCol, 0.12f, texQuilt, 2.5f);
+                Material kidPackMat = Mat("YouthPack_" + v6, packCol, 0.12f, texQuilt, 2.5f);
                 AddSculpted(rag.Chest.transform, "SchoolPack", torsoMesh,
                     new Vector3(0f, -0.015f, -0.165f) * sc, new Vector3(0.245f, 0.275f, 0.118f) * sc, kidPackMat);
                 AddSculpted(rag.Chest.transform, "SchoolPocket", softDetail,
-                    new Vector3(0f, -0.065f, -0.225f) * sc, new Vector3(0.195f, 0.135f, 0.035f) * sc, Mat("PackTrim_" + v, packCol * 0.78f, 0.12f));
+                    new Vector3(0f, -0.065f, -0.225f) * sc, new Vector3(0.195f, 0.135f, 0.035f) * sc, Mat("PackTrim_" + v6, packCol * 0.78f, 0.12f));
             }
             else // Elderly
             {
@@ -703,7 +722,7 @@ namespace DummyWarMod.Civilians
                 if (v % 2 == 0)
                 {
                     // Sculpted rounded tweed flat cap (ivy cap)
-                    Material capMat = Mat("FlatCap_" + v, topDarkMat.color, 0.08f, texTweed, 4f);
+                    Material capMat = Mat("FlatCap_" + v6, topDarkMat.color, 0.08f, texTweed, 4f);
                     AddSculpted(headTf, "FlatCapCrown", headCap, new Vector3(0f, 0.092f, 0.008f) * headSc,
                         new Vector3(0.268f, 0.058f, 0.285f) * headSc, capMat, new Vector3(7f, 0f, 0f));
                     AddSculpted(headTf, "FlatCapVisor", softDetail, new Vector3(0f, 0.078f, 0.138f) * headSc,
