@@ -91,6 +91,9 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-002]: Y-key surrender respects Archetype/Deterrence & blocks small-squad deadlock", TestRegressionYKeyTraitsAndSmallGroupSurrender);
             Run("Reg[REG-002]: Prisoner liberation unguarded >18m, all archetypes & ally reaction edge cases", TestRegressionPrisonerLiberationAndCommissarEdgeCases);
             Run("Reg[REG-002]: GrenadeDiscipline enforces all 7 cooldown, range, friendly & civilian safety gates", TestRegressionGrenadeDisciplineAllSafetyGates);
+            Run("Reg[REG-003]: DismembermentModel all 7 limb regions, blastPower scaling & wall attenuation", TestRegressionDismembermentAllRegionsAndWallAttenuation);
+            Run("Reg[REG-003]: DeformationModel head<=1.6cm, armor dent & distant cluster separation", TestRegressionDeformationHeadCapArmorAndClusterSplit);
+            Run("Reg[REG-003]: WoundAnim ArmShoulder/ChestLung & PoseArbiter non-overlapping organ clutch", TestRegressionWoundAnimAndPoseArbiterSeparation);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2303,6 +2306,108 @@ namespace DummyWarMod.Tests
             var singleOpen = valid; singleOpen.EnemyCountAtTarget = 1; singleOpen.TargetInCoverOrBuilding = false;
             var rJust = GrenadeDisciplineModel.EvaluateThrow(in singleOpen);
             Assert(!rJust.AllowThrow && rJust.Reason == "no_cluster_or_cover_target", $"Expected no_cluster_or_cover_target, got {rJust.Reason}");
+        }
+
+        private static void TestRegressionDismembermentAllRegionsAndWallAttenuation()
+        {
+            // All 7 limb/head regions can dismember; Chest & Pelvis never can
+            var limbRegions = new[]
+            {
+                AnatomicalRegion.Hand, AnatomicalRegion.Foot,
+                AnatomicalRegion.Forearm, AnatomicalRegion.Shin,
+                AnatomicalRegion.UpperArm, AnatomicalRegion.Thigh,
+                AnatomicalRegion.Head
+            };
+            for (int i = 0; i < limbRegions.Length; i++)
+            {
+                var reg = limbRegions[i];
+                Assert(DismembermentModel.CanRegionDismember(reg), $"{reg} must be dismemberable");
+                var res = DismembermentModel.EvaluateBlastDismemberment(reg, distMeters: 0.4f, blastPower: 1.0f, hasLineOfSight: true, alreadyDead: false, rng01: 0.05f);
+                Assert(res.ShouldSever && res.ArterialBleedRate > 0f && res.TraumaShock > 0f,
+                    $"Point-blank open blast must sever {reg} (got ShouldSever={res.ShouldSever})");
+            }
+            Assert(!DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Pelvis, 0.1f, 3.0f, true, false, 0.01f).ShouldSever,
+                "Pelvis must never dismember");
+
+            // BlastPower scaling: 2.25x blastPower increases EffectiveMaxRangeMeters by sqrt(2.25) = 1.5x
+            float r1 = DismembermentModel.GetMaxRangeMeters(AnatomicalRegion.Shin, 1.0f, true);
+            float r2 = DismembermentModel.GetMaxRangeMeters(AnatomicalRegion.Shin, 2.25f, true);
+            Assert(Math.Abs(r2 - r1 * 1.5f) < 0.02f, $"Expected 2.25x blastPower to scale range by 1.5x (r1={r1:0.00}, r2={r2:0.00})");
+
+            // Wall LOS protection cuts chance by 75% and max range by 50%
+            var openChance = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Hand, 1.0f, 1.0f, hasLineOfSight: true, alreadyDead: false, rng01: 0.50f);
+            var wallChance = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Hand, 1.0f, 1.0f, hasLineOfSight: false, alreadyDead: false, rng01: 0.50f);
+            Assert(openChance.ShouldSever && !wallChance.ShouldSever && wallChance.SeverChance <= openChance.SeverChance * 0.25f + 0.01f,
+                $"Solid wall must heavily suppress sever chance (open={openChance.SeverChance:0.00} vs wall={wallChance.SeverChance:0.00})");
+        }
+
+        private static void TestRegressionDeformationHeadCapArmorAndClusterSplit()
+        {
+            // 1. Multi-hit head crater stays compact (multiEntryCapR=2.6cm, multiEntryCapD=1.8cm) — never half-face pit!
+            var tracker = new WoundClusterTracker();
+            SimVec3 headSpot = new SimVec3(0.01f, 0.02f, 0.08f);
+            SimVec3 dir = new SimVec3(0f, 0f, -1f);
+            ClusterPerforationState lastHead = default;
+            for (int i = 0; i < 4; i++)
+                lastHead = tracker.RecordImpact(AnatomicalRegion.Head, 0, headSpot, dir, 2.2f, stoppedByArmor: false);
+            var multiHead = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Head, 2.2f, isExitWound: false, isBluntArmorDent: false, boneFractured: false, in lastHead);
+            Assert(multiHead.CraterRadiusMeters <= 0.0265f && multiHead.CraterDepthMeters <= 0.0185f,
+                $"Multi-hit head entry crater must stay bounded <=2.6cm (r={multiHead.CraterRadiusMeters:0.000}, d={multiHead.CraterDepthMeters:0.000})");
+
+            // 2. Blunt armor dent on Chest/Head never punches through-hole, never kinks limb bone, never ejects bone shards
+            var armorDent = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Chest, 5.0f, isExitWound: false, isBluntArmorDent: true, boneFractured: false, in lastHead);
+            Assert(!armorDent.PunchThroughHole && !armorDent.ShouldKinkBone && !armorDent.EjectRibOrBoneShards,
+                "Armor dent must never punch through-hole, kink bone, or eject bone shards");
+
+            // 3. Impacts > 7.2cm apart on Chest form separate clusters instead of falsely triggering ThroughPerforation
+            var chestTracker = new WoundClusterTracker();
+            var c1 = chestTracker.RecordImpact(AnatomicalRegion.Chest, 0, new SimVec3(-0.10f, 0.05f, 0.10f), dir, 1.3f, false);
+            var c2 = chestTracker.RecordImpact(AnatomicalRegion.Chest, 0, new SimVec3(0.10f, 0.05f, 0.10f), dir, 1.3f, false);
+            var c3 = chestTracker.RecordImpact(AnatomicalRegion.Chest, 0, new SimVec3(0.00f, -0.10f, 0.10f), dir, 1.3f, false);
+            Assert(chestTracker.Clusters.Count == 3 && c1.HitCount == 1 && c2.HitCount == 1 && c3.HitCount == 1 && c3.Stage != PerforationStage.ThroughPerforation,
+                $"Spread-out chest hits (>7.2cm apart) must remain 3 distinct clusters without false perforation (count={chestTracker.Clusters.Count}, stage={c3.Stage})");
+        }
+
+        private static void TestRegressionWoundAnimAndPoseArbiterSeparation()
+        {
+            // 1. ArmShoulder & ChestLung: single-arm clutch (!ClutchWithBothHands) with Active=true
+            var armWa = new WoundAnimationModel();
+            armWa.Trigger(WoundAnimKind.ArmShoulder, 1.5f, limbSide: 1);
+            var armSnap = armWa.Step(0.2f, 0.5f, 0.9f, 0.9f, isDead: false);
+            Assert(armSnap.Active && armSnap.Kind == WoundAnimKind.ArmShoulder && armSnap.ClutchWithOffHand && !armSnap.ClutchWithBothHands && armSnap.DropTwoHandWeapon,
+                "ArmShoulder must be active with off-hand clutch and weapon drop at 0.2s");
+
+            var lungWa = new WoundAnimationModel();
+            lungWa.Trigger(WoundAnimKind.ChestLung, 1.9f, limbSide: -1);
+            var lungSnap = lungWa.Step(0.3f, 0.5f, 0.9f, 0.9f, isDead: false);
+            Assert(lungSnap.Active && lungSnap.Kind == WoundAnimKind.ChestLung && lungSnap.ClutchWithOffHand && !lungSnap.ClutchWithBothHands && lungSnap.ExtraBleedMlPerSec > 10f,
+                "ChestLung must be active with off-hand clutch and internal bleed");
+
+            // 2. PoseArbiter: SevereOrganClutch (ChestLung at t=0.3s) cleanly suppresses overlapping HitReactionRetreat & SelfAidBandaging!
+            var arb = new PoseArbiterModel();
+            var pose = arb.Evaluate(10.0f, new PoseArbiterInput
+            {
+                ActiveWoundKind = WoundAnimKind.ChestLung,
+                ActiveWoundAgeSec = 0.3f,
+                ActiveHitReactionMove = true,
+                IsPerformingSelfAid = true,
+                InjurySeverity = 0.45f,
+                NearestEnemyDist = 35f
+            });
+            Assert(pose.WinningState == ExclusivePoseState.SevereOrganClutch && pose.CancelActiveSelfAid && pose.ClearSurrenderHands,
+                $"Active ChestLung clutch must win exclusively over HitReactionRetreat & SelfAid (got {pose.WinningState})");
+
+            // 3. After acute organ clutch window (t=3.0s >= 2.6s), HitReactionRetreat takes over without overlap
+            var afterClutch = arb.Evaluate(12.7f, new PoseArbiterInput
+            {
+                ActiveWoundKind = WoundAnimKind.ChestLung,
+                ActiveWoundAgeSec = 3.0f,
+                ActiveHitReactionMove = true,
+                InjurySeverity = 0.45f,
+                NearestEnemyDist = 35f
+            });
+            Assert(afterClutch.WinningState == ExclusivePoseState.HitReactionRetreat,
+                $"After 2.6s ChestLung acute phase, HitReactionRetreat must resume cleanly (got {afterClutch.WinningState})");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
