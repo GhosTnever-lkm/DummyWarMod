@@ -35,6 +35,9 @@ namespace DummyWarMod.Autopilot
         // Tactical state
         private CombatBrain currentTarget;
         private AirDrone currentDrone;
+        private CombatBrain cachedBestEnemy;
+        private AirDrone cachedBestDrone;
+        private float nextThreatScan;
         private Vector3 lastEnemyPos;
         private float lastEnemySeenTime = -100f;
 
@@ -200,6 +203,9 @@ namespace DummyWarMod.Autopilot
         {
             currentTarget = null;
             currentDrone = null;
+            cachedBestEnemy = null;
+            cachedBestDrone = null;
+            nextThreatScan = 0f;
             activeCover = null;
             hasMoveGoal = false;
             navCornerCount = 0;
@@ -322,22 +328,22 @@ namespace DummyWarMod.Autopilot
 
             if (rifle != null)
             {
-                // Anti-drone shotgun switch if available!
-                if (bestDrone != null && me.Shotgun != null && rifle != me.Shotgun && !me.Shotgun.Empty && bestDist < 48f)
+                // Anti-drone shotgun switch if available (SwitchWeapon(2) picks Launcher before Shotgun!)
+                if (bestDrone != null && me.Shotgun != null && me.Launcher == null && rifle != me.Shotgun && !me.Shotgun.Empty && me.Shotgun.Stowed && bestDist < 48f)
                 {
                     desiredWeaponSlot = 3;
                 }
-                else if (bestDrone == null && rifle == me.Shotgun && me.Primary != null && !me.Primary.Empty && (bestDist > 38f || bestEnemy == null))
+                else if (bestDrone == null && rifle == me.Shotgun && me.Primary != null && !me.Primary.Empty && me.Primary.Stowed && (bestDist > 38f || bestEnemy == null))
                 {
                     desiredWeaponSlot = 1;
                 }
                 // Switch to pistol if primary is empty mid-firefight!
-                else if (rifle.Loaded == 0 && rifle.SpareRounds == 0 && me.Sidearm != null && rifle != me.Sidearm && !me.Sidearm.Empty)
+                else if (rifle.Loaded == 0 && rifle.SpareRounds == 0 && me.Sidearm != null && rifle != me.Sidearm && !me.Sidearm.Empty && me.Sidearm.Stowed)
                 {
                     desiredWeaponSlot = 2;
                 }
                 // Emergency sidearm switch if primary empty and enemy very close (<18m)
-                else if (rifle.Loaded == 0 && hasDirectLos && bestDist < 18f && me.Sidearm != null && rifle != me.Sidearm && me.Sidearm.Loaded > 0)
+                else if (rifle.Loaded == 0 && hasDirectLos && bestDist < 18f && me.Sidearm != null && rifle != me.Sidearm && me.Sidearm.Loaded > 0 && me.Sidearm.Stowed)
                 {
                     desiredWeaponSlot = 2;
                 }
@@ -407,10 +413,19 @@ namespace DummyWarMod.Autopilot
             wantProne = false;
             float targetLean = 0f;
 
-            // Emergency dodge from diving FPV drone!
-            if (bestDrone != null && bestDist < 11f)
+            // Emergency dodge from diving FPV drone (check wall clearance before committing strafe side!)
+            if (bestDrone is FpvDrone && bestDist < 14f)
             {
-                Vector3 side = Vector3.Cross(Vector3.up, Flat(bestHitPos - myPos)).normalized;
+                Vector3 toDroneFlat = Flat(bestHitPos - myPos);
+                Vector3 side = toDroneFlat.sqrMagnitude > 0.01f
+                    ? Vector3.Cross(Vector3.up, toDroneFlat.normalized)
+                    : Vector3.Cross(Vector3.up, Flat(view.transform.forward)).normalized;
+                if (side.sqrMagnitude > 0.01f
+                    && Physics.Raycast(myEyePos, side * strafeSign, 2.2f, SolidMask, QueryTriggerInteraction.Ignore)
+                    && !Physics.Raycast(myEyePos, -side * strafeSign, 2.2f, SolidMask, QueryTriggerInteraction.Ignore))
+                {
+                    strafeSign = -strafeSign;
+                }
                 moveDir = side * strafeSign;
                 wantRun = true;
                 StatusText = "УКЛОНЕНИЕ ОТ ДРОНА!";
@@ -883,6 +898,51 @@ namespace DummyWarMod.Autopilot
             };
         }
 
+        private bool TryGetVisibleAimSpot(Vector3 eyePos, RagdollBody myBody, CombatBrain b, out Vector3 aimSpot, out float dist)
+        {
+            aimSpot = Vector3.zero;
+            dist = 999f;
+            if (b == null || !b.Alive || b.Captive != 0 || b.Current == CombatBrain.Mode.Captive || b.Body == null || b.Body.Body == null)
+                return false;
+
+            RagdollBody eb = b.Body.Body;
+            Transform chestTf = eb.Chest != null ? eb.Chest.transform : null;
+            Transform headTf = eb.Head != null ? eb.Head.transform : null;
+            Transform pelvisTf = eb.Pelvis != null ? eb.Pelvis.transform : null;
+            if (chestTf == null && pelvisTf == null && headTf == null) return false;
+
+            Vector3 refPos = chestTf != null ? chestTf.position : (pelvisTf != null ? pelvisTf.position : headTf.position);
+            float d = Vector3.Distance(eyePos, refPos);
+            if (d > 240f) return false;
+
+            // Prefer head at <= 50m (instant kill!), chest at > 50m (higher hit probability)
+            if (headTf != null && d <= 50f && HasLineOfSight(eyePos, headTf.position, myBody, eb))
+            {
+                aimSpot = headTf.position;
+                dist = d;
+                return true;
+            }
+            if (chestTf != null && HasLineOfSight(eyePos, chestTf.position, myBody, eb))
+            {
+                aimSpot = chestTf.position;
+                dist = d;
+                return true;
+            }
+            if (headTf != null && HasLineOfSight(eyePos, headTf.position, myBody, eb))
+            {
+                aimSpot = headTf.position;
+                dist = d;
+                return true;
+            }
+            if (pelvisTf != null && HasLineOfSight(eyePos, pelvisTf.position, myBody, eb))
+            {
+                aimSpot = pelvisTf.position;
+                dist = d;
+                return true;
+            }
+            return false;
+        }
+
         private void FindBestThreats(CombatBrain me, RagdollBody myBody, Vector3 eyePos,
             out AirDrone bestDrone, out CombatBrain bestEnemy, out Vector3 hitPos, out Vector3 vel, out float dist, out bool directLos)
         {
@@ -893,6 +953,44 @@ namespace DummyWarMod.Autopilot
             dist = 999f;
             directLos = false;
 
+            // Between 10 Hz full scans, refresh LOS & velocity on cached active target for 60 FPS tracking with minimal raycasts
+            if (Time.time < nextThreatScan)
+            {
+                if (ModConfig.BotAntiDrone.Value && cachedBestDrone != null && cachedBestDrone.Team != me.Team && cachedBestDrone.Flying && cachedBestDrone.Spottable)
+                {
+                    Vector3 dp = cachedBestDrone.transform.position;
+                    float dd = Vector3.Distance(eyePos, dp);
+                    if (dd <= 65f && HasLineOfSight(eyePos, dp, myBody, null))
+                    {
+                        bestDrone = cachedBestDrone;
+                        hitPos = dp;
+                        vel = cachedBestDrone.Velocity;
+                        dist = dd;
+                        directLos = true;
+                        return;
+                    }
+                    cachedBestDrone = null;
+                }
+                else
+                {
+                    cachedBestDrone = null;
+                }
+
+                if (cachedBestEnemy != null && cachedBestEnemy != me && cachedBestEnemy.Team != me.Team
+                    && TryGetVisibleAimSpot(eyePos, myBody, cachedBestEnemy, out Vector3 cachedSpot, out float cachedDist))
+                {
+                    bestEnemy = cachedBestEnemy;
+                    hitPos = cachedSpot;
+                    vel = cachedBestEnemy.Body.Body.CenterVelocity();
+                    dist = cachedDist;
+                    directLos = true;
+                    return;
+                }
+                cachedBestEnemy = null;
+            }
+
+            nextThreatScan = Time.time + 0.10f;
+
             // 1. Check hostile Drones FIRST (highest survival priority!)
             if (ModConfig.BotAntiDrone.Value && AirDrone.Every != null)
             {
@@ -900,7 +998,7 @@ namespace DummyWarMod.Autopilot
                 for (int i = 0; i < AirDrone.Every.Count; i++)
                 {
                     AirDrone d = AirDrone.Every[i];
-                    if (d == null || d.Team == me.Team) continue;
+                    if (d == null || d.Team == me.Team || !d.Flying || !d.Spottable) continue;
                     Vector3 dp = d.transform.position;
                     float dd = Vector3.Distance(eyePos, dp);
                     if (dd > 65f) continue;
@@ -917,59 +1015,40 @@ namespace DummyWarMod.Autopilot
                         directLos = true;
                     }
                 }
-                if (bestDrone != null) return;
+                if (bestDrone != null)
+                {
+                    cachedBestDrone = bestDrone;
+                    cachedBestEnemy = null;
+                    return;
+                }
             }
 
             // 2. Evaluate all hostile soldiers with tactical threat scoring
             float bestScore = float.MinValue;
             var all = CombatBrain.All;
-            if (all == null) return;
+            if (all == null)
+            {
+                cachedBestDrone = null;
+                cachedBestEnemy = null;
+                return;
+            }
 
             for (int i = 0; i < all.Count; i++)
             {
                 CombatBrain b = all[i];
-                if (b == null || b == me || !b.Alive || b.Team == me.Team || b.Body == null || b.Body.Body == null) continue;
-                if (b.Captive != 0) continue; // Don't shoot surrendered POWs!
+                if (b == null || b == me || b.Team == me.Team) continue;
+                if (!TryGetVisibleAimSpot(eyePos, myBody, b, out Vector3 aimSpot, out float d)) continue;
 
                 RagdollBody eb = b.Body.Body;
-                Vector3 chest = eb.Chest.transform.position;
-                float d = Vector3.Distance(eyePos, chest);
-                if (d > 240f) continue;
-
-                // Prefer head at <= 50m (instant kill!), chest at > 50m (higher hit probability)
-                Vector3 head = eb.Head.transform.position;
-                Vector3 aimSpot = Vector3.zero;
-                bool visible = false;
-
-                if (d <= 50f && HasLineOfSight(eyePos, head, myBody, eb))
-                {
-                    aimSpot = head;
-                    visible = true;
-                }
-                else if (HasLineOfSight(eyePos, chest, myBody, eb))
-                {
-                    aimSpot = chest;
-                    visible = true;
-                }
-                else if (HasLineOfSight(eyePos, head, myBody, eb))
-                {
-                    aimSpot = head;
-                    visible = true;
-                }
-                else if (HasLineOfSight(eyePos, eb.Pelvis.transform.position, myBody, eb))
-                {
-                    aimSpot = eb.Pelvis.transform.position;
-                    visible = true;
-                }
-
-                if (!visible) continue;
-
                 float score = 150f - d * 0.9f;
                 // Bonus for sticking to current target (prevents twitchy switching)
                 if (b == currentTarget) score += 22f;
                 // Bonus if enemy is looking/shooting toward us!
-                Vector3 toMe = (eyePos - chest).normalized;
-                if (Vector3.Dot(eb.Chest.transform.forward, toMe) > 0.65f) score += 35f;
+                if (eb.Chest != null)
+                {
+                    Vector3 toMe = (eyePos - eb.Chest.transform.position).normalized;
+                    if (Vector3.Dot(eb.Chest.transform.forward, toMe) > 0.65f) score += 35f;
+                }
                 if (Time.time - b.LastShotTime < 1.5f) score += 25f;
                 // High priority for enemy snipers, machine gunners, drone operators
                 if (b.Duty == CombatBrain.Role.Sniper || b.Duty == CombatBrain.Role.Gunner || b.Duty == CombatBrain.Role.Operator) score += 20f;
@@ -984,6 +1063,9 @@ namespace DummyWarMod.Autopilot
                     directLos = true;
                 }
             }
+
+            cachedBestDrone = null;
+            cachedBestEnemy = bestEnemy;
         }
 
         private Vector3 ComputeBallisticAimPoint(Vector3 origin, Vector3 targetPos, Vector3 targetVel, CarriedRifle rifle)
