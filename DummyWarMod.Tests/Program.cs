@@ -103,6 +103,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-004]: Runtime invariants shield (spawn, canSee, HearShot, SelfAid, BreakBone, Y-key, stripped API)", TestRegressionRuntimeSourceInvariantsAndApiGuard);
             Run("Reg[REG-008]: English zero-conflict hotkeys (no vanilla/Cyrillic overlap) & slung-rifle recovery", TestRegressionHotkeysAndSlungRifleRecovery);
             Run("Reg[REG-009]: VoiceDirector physiology cutoff, channels/LRU, Ballistics tokens/normal, Grenade & MapOpt", TestRegressionAud002Wpn001002AndMapOptWords);
+            Run("Reg[REG-010]: TAC-001..005 & IDEA-001A SquadIntel, Personality, Coordinator, Morale & Suppression", TestRegressionTac001To005AndPlayerSquadOrders);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2943,6 +2944,121 @@ namespace DummyWarMod.Tests
             Assert(MapOptModel.ClassifyParticleSystem("MuzzleFlash", "Flash", false, false) == MapOptCategory.KeepTactical, "MuzzleFlash must NOT match 'ash'");
             Assert(MapOptModel.ClassifyParticleSystem("WaterSplash", "CrashFarm", false, false) == MapOptCategory.KeepTactical, "Splash/Crash/Farm must NOT match 'ash'/'far'");
             Assert(MapOptModel.ClassifyParticleSystem("Far Ash Cloud", "Atmosphere", false, false) == MapOptCategory.CullDistantSmoke, "Real 'Far Ash' must still cull");
+        }
+
+        private static void TestRegressionTac001To005AndPlayerSquadOrders()
+        {
+            // 1. TAC-001 (SquadIntelModel): 180-deg facing turn, Schmitt avoid + lease, finite target lock, CQB wall memory
+            var intel = new SquadIntelModel();
+            SimVec3 f0 = intel.FilterFacingDirection(new SimVec3(0f, 0f, 1f), 0.05f);
+            SimVec3 f1 = intel.FilterFacingDirection(new SimVec3(0f, 0f, -1f), 0.05f);
+            Assert(f0.Z > 0.99f && f1.Z < 0.99f, $"180-deg opposite facing must rotate smoothly instead of deadlocking (f1=({f1.X:0.00},{f1.Z:0.00}))");
+
+            int side0 = intel.StabilizeAvoidTangentSign(0.25f, nowSec: 1.0f, fallbackInstanceId: 3);
+            int sideMildFlip = intel.StabilizeAvoidTangentSign(-0.25f, nowSec: 1.8f, fallbackInstanceId: 3);
+            int sideRenewed = intel.StabilizeAvoidTangentSign(0.10f, nowSec: 2.3f, fallbackInstanceId: 3);
+            int sideStrongFlip = intel.StabilizeAvoidTangentSign(-0.45f, nowSec: 2.5f, fallbackInstanceId: 3);
+            Assert(side0 == 1 && sideMildFlip == 1 && sideRenewed == 1 && sideStrongFlip == -1,
+                $"Avoid tangent must hold +1 on mild -0.25/lease, flip to -1 on -0.45 (got {side0},{sideMildFlip},{sideRenewed},{sideStrongFlip})");
+
+            Assert(intel.ShouldAcceptNewTarget(101, 24f, 999f, false, 10.0f), "Initial lock");
+            Assert(intel.ShouldAcceptNewTarget(101, 24f, 24f, true, 11.1f), "Re-evaluating locked target valid");
+            Assert(intel.ShouldAcceptNewTarget(102, 23f, 24f, true, 11.35f),
+                "Re-evaluating same target must NOT extend targetLockedUntil forever past 1.25s");
+
+            intel.ReceiveSquadCallout(1, SimVec3.Zero, new SimVec3(5f, 0f, 0f), 2, 0.2f, 0.8f, 20.0f, 77);
+            intel.ReceiveSquadCallout(2, SimVec3.Zero, new SimVec3(55f, 0f, 0f), 1, 0.2f, 0.8f, 21.0f, 88);
+            Assert(intel.CurrentReport.ReporterId == 1, "Closer active report (<3.5s) must not be overwritten by distant callout");
+            for (int i = 0; i < 6; i++)
+                intel.StepMemory(0.5f, 21.5f + i * 0.5f, SimVec3.Zero, false, false, false, hasClearLineOfSightToReportedSpot: false);
+            Assert(intel.CurrentReport.Active, "CQB report 5m behind wall (>3.5m) without LOS must NOT be forgotten");
+
+            // 2. TAC-002 (BotPersonalityModel): Unarmed/OutOfAmmo & NearbyEnemies==0 & Breaking & CivilianHarm
+            var aggro = new BotTraits { Archetype = BotArchetype.Aggressive, Aggression = 0.9f, Caution = 0.25f, Courage = 0.75f, SelfPreservation = 0.4f, Initiative = 0.9f };
+            var mem = new WitnessMemory();
+            var unarmedSit = BotPersonalityModel.EvaluateSituation(in aggro, mem, new SituationInput
+            {
+                Morale = 80f, NearbyAllies = 2, NearbyEnemies = 1, NearestEnemyDist = 12f, HasCover = true, Unarmed = true, InCloseQuarters = true
+            });
+            Assert(unarmedSit.Intent == TacticalIntent.TacticalWithdraw, $"Unarmed aggressive bot must withdraw, not push (got {unarmedSit.Intent})");
+
+            var noEnemiesFan = BotPersonalityModel.EvaluateSituation(new BotTraits { Archetype = BotArchetype.Fanatic, Courage = 0.95f }, mem,
+                new SituationInput { Morale = 10f, NearbyEnemies = 0, OutOfAmmo = true, InCloseQuarters = true });
+            Assert(noEnemiesFan.Intent != TacticalIntent.FightToTheDeath, "Fanatic with 0 nearby enemies must not enter FightToTheDeath");
+
+            var breaking = BotPersonalityModel.EvaluateSituation(new BotTraits { Archetype = BotArchetype.Disciplined, Courage = 0.6f, Aggression = 0.5f }, mem,
+                new SituationInput { Morale = 28f, NearbyAllies = 2, NearbyEnemies = 2, NearestEnemyDist = 20f, HasCover = true });
+            Assert(breaking.Intent == TacticalIntent.TacticalWithdraw, $"Breaking morale (<34) must trigger TacticalWithdraw (got {breaking.Intent})");
+
+            mem.RecordEnemyMercy();
+            mem.RecordCivilianHarm();
+            Assert(mem.ComputeSurrenderDistrust() > 0.15f && mem.ComputeMercyTrustBonus() < 0.10f,
+                "WitnessedCivilianHarmCount must raise distrust and reduce mercy trust");
+
+            // 3. TAC-003 + IDEA-001A (TacticalCoordinatorModel): signed flanks, 3D Y flank, small capture slot, PlayerSquadOrder
+            var covers = new List<CoverCandidate>
+            {
+                new CoverCandidate { Index = 0, Position = new SimVec3(-10f, 0f, 15f), Facing = SimVec3.Forward, ArcDeg = 75f },
+                new CoverCandidate { Index = 1, Position = new SimVec3(10f, 0f, 15f), Facing = SimVec3.Forward, ArcDeg = 75f }
+            };
+            int pickL = TacticalCoordinatorModel.ChooseBestCover(SimVec3.Zero, new SimVec3(0f, 0f, 40f), new SimVec3(0f, 0f, 40f), FireteamRole.FlankLeft, 30f, covers, null, 10f);
+            int pickR = TacticalCoordinatorModel.ChooseBestCover(SimVec3.Zero, new SimVec3(0f, 0f, 40f), new SimVec3(0f, 0f, 40f), FireteamRole.FlankRight, 30f, covers, null, 10f);
+            Assert(pickL == 0 && pickR == 1, $"FlankLeft ({pickL}) & FlankRight ({pickR}) must diverge to opposite covers");
+
+            SimVec3 cqbWp = TacticalCoordinatorModel.ComputeFlankWaypoint(new SimVec3(0f, 0f, 0f), new SimVec3(0f, 10f, 8f), FireteamRole.FlankRight, 12f);
+            Assert(cqbWp.Y > 4f && Math.Abs(cqbWp.X) > 2f, $"ComputeFlankWaypoint must support 8m CQB & interpolate Y (got ({cqbWp.X:0.0},{cqbWp.Y:0.0},{cqbWp.Z:0.0}))");
+
+            SimVec3 tinySlot = TacticalCoordinatorModel.ComputeCaptureInteriorSlot(SimVec3.Zero, radius: 1.0f, soldierSlotIndex: -1);
+            Assert(SimVec3.FlatDistance(tinySlot, SimVec3.Zero) < 0.95f, "Small capture slot must stay strictly inside 1.0m radius");
+            Assert(TacticalCoordinatorModel.ChooseCapturePriority(0, SimVec3.Zero, null) == -1, "Null capture list must return -1");
+
+            var freeOrder = TacticalCoordinatorModel.CreatePlayerSquadOrder(PlayerSquadOrderKind.FreeRoam, SimVec3.Zero, SimVec3.Zero, 10f);
+            var flankOrder = TacticalCoordinatorModel.CreatePlayerSquadOrder(PlayerSquadOrderKind.FlankPoint, SimVec3.Zero, new SimVec3(0f, 0f, 30f), 10f);
+            Assert(!freeOrder.IsActive(10f) && flankOrder.IsActive(15f) && !flankOrder.IsActive(33f),
+                "FreeRoam must be inactive; FlankPoint must be active for 22s TTL");
+
+            var squadCands = new List<SquadOrderCandidate>
+            {
+                new SquadOrderCandidate { UnitId = 1, Position = new SimVec3(2f, 0f, 0f), Alive = true, IsBusyMedic = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 2, Position = new SimVec3(3f, 0f, 0f), Alive = true, IsCaptive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 3, Position = new SimVec3(4f, 0f, 0f), Alive = true, Armed = false }, // unarmed blocked for FlankPoint
+                new SquadOrderCandidate { UnitId = 4, Position = new SimVec3(8f, 0f, 0f), Alive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 5, Position = new SimVec3(6f, 0f, 0f), Alive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 6, Position = new SimVec3(10f, 0f, 0f), Alive = true, Armed = true },
+                new SquadOrderCandidate { UnitId = 7, Position = new SimVec3(35f, 0f, 0f), Alive = true, Armed = true } // >24m out of range
+            };
+            var assigned = new List<SquadOrderAssignment>(6);
+            int nAssigned = TacticalCoordinatorModel.SelectAlliesForPlayerOrder(in flankOrder, 12f, squadCands, assigned);
+            Assert(nAssigned == 3 && assigned[0].UnitId == 5 && assigned[1].UnitId == 4 && assigned[2].UnitId == 6
+                && assigned[0].AssignedRole == FireteamRole.FlankLeft && assigned[1].AssignedRole == FireteamRole.FlankRight && assigned[2].AssignedRole == FireteamRole.AssaultCap,
+                $"PlayerSquadOrder must filter medic/captive/unarmed/far and sort 3 eligible allies into FlankL/FlankR/Assault (n={nAssigned})");
+
+            // 4. TAC-004 (MoraleModel) & TAC-005 (SuppressionModel)
+            var mor = new MoraleModel(14f, 0.5f);
+            mor.Step(0.1f, new MoraleContext()); // sets PanicCooldown = 5.5f
+            mor.OnObjectiveCaptured(); // 14 + 14 = 28 >= 26 -> clears PanicCooldown!
+            var morPost = mor.Step(0.1f, new MoraleContext { InCover = true, NearbyAliveAllies = 2 });
+            Assert(mor.PanicCooldown == 0f && morPost.State != MoraleState.Panicked,
+                $"Rally past 26 morale must clear PanicCooldown (cd={mor.PanicCooldown:0.00}, state={morPost.State})");
+
+            var isoNoPull = new MoraleModel(40f, 0.5f);
+            var isoHighSquad = new MoraleModel(40f, 0.5f);
+            isoNoPull.Step(2.0f, new MoraleContext { NearbyAliveAllies = 0, CommanderAliveNearby = false, SquadAverageMorale = 40f });
+            isoHighSquad.Step(2.0f, new MoraleContext { NearbyAliveAllies = 0, CommanderAliveNearby = false, SquadAverageMorale = 95f });
+            Assert(Math.Abs(isoHighSquad.Morale - isoNoPull.Morale) < 0.01f,
+                $"Isolated soldier must not get telepathic morale boost from distant squad (40=>{isoNoPull.Morale:0.00} vs 95=>{isoHighSquad.Morale:0.00})");
+
+            var sup = new SuppressionModel();
+            float edgeGain = sup.AddExplosion(25.99f, 1.0f, false);
+            Assert(edgeGain < 0.02f && sup.FlinchTimer == 0f, $"Blast edge at 25.99m must taper smoothly without flinch jump (gain={edgeGain:0.000})");
+            sup.AddCombatShock(5.0f);
+            Assert(sup.FlinchTimer <= 1.6f, $"AddCombatShock FlinchTimer must cap <=1.6s (got {sup.FlinchTimer:0.00})");
+            Assert(sup.AddNearMiss(1.0f, 0.004f, 5f, false, 0.8f) == 0f, "Slow non-bullet (5 m/s) must add 0 near-miss suppression");
+            sup.Reset();
+            sup.SyncExternalLevel(0.60f);
+            sup.Step(0.5f, false, false, 0.8f);
+            sup.SyncExternalLevel(0.50f); // decaying external value must NOT reset TimeSinceLastIncoming
+            Assert(sup.TimeSinceLastIncoming >= 0.49f, $"Decaying SyncExternalLevel must not reset TimeSinceLastIncoming ({sup.TimeSinceLastIncoming:0.00})");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
