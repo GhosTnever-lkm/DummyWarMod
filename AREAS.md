@@ -40,11 +40,6 @@
 
 ---
 
-## Закрытые ветки в очереди на финальное слияние у `@integrator`
-(Новые владельцы начинают правки в перешедших файлах **ТОЛЬКО ПОСЛЕ** того, как `@integrator` сольёт соответствующую ветку в `night-fixes` и они сделают `git merge night-fixes` в своём worktree!)
-
-- `swarm/docs-cfg` (`9dec664`) -> `DummyWarMod\ModConfig.cs` (далее владелец `@compat`)
-- `swarm/medical` (`abf130d`) -> `Simulation\MedicalModel.cs` (далее владелец `@anatomy-gore`)
-- `swarm/audio` (`6cd007e`) -> `Simulation\VoiceDirectorModel.cs`, `Audio\VoiceSoundManager.cs`, `Audio\WeaponAudioManager.cs` (далее владелец `@civilians-pow`)
-- `swarm/optics` (`f1b36ae`) -> `Weapons\AttachmentDefinitions.cs`, `Weapons\AttachmentMeshFactory.cs`, `Weapons\ObjMeshLoader.cs`, `Weapons\ThermalScopeEffect.cs` (далее владелец `@weapons-ballistics`)
-- `swarm/ai-runtime` (`9aceb0c`) -> `Autopilot\AutopilotManager.cs`, `Tactics\TacticalTelemetry.cs` (далее владелец `@tactics-ai`)
+## Статус закрытых веток
+Все закрытые ветки (`swarm/docs-cfg`, `swarm/medical`, `swarm/audio`, `swarm/optics`, `swarm/ai-runtime`) и все предыдущие батчи **уже слиты в `night-fixes`**. Новые владельцы из матрицы выше перед началом новой задачи обязательно делают `git merge night-fixes` в своём worktree.
+- `@ideas-2` и `@critic-2` также активны в составе роя (read-only по коду: ведут `IDEAS.md` и `BALANCE_PROPOSALS.md`).
