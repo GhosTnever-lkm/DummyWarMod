@@ -119,11 +119,11 @@ namespace DummyWarMod.Maps
         {
             new Vector3(8.0f, 0.05f, 16.3f),
             new Vector3(4.0f, 0.05f, 10.5f),
-            new Vector3(-2.0f, 1.25f, 3.0f),
-            new Vector3(0.0f, 1.25f, 1.5f),
-            new Vector3(0.0f, 1.25f, 0.0f),
-            new Vector3(0.0f, 1.25f, -1.5f),
-            new Vector3(-2.0f, 1.25f, -3.0f),
+            new Vector3(-2.0f, 1.50f, 3.0f),
+            new Vector3(0.0f, 1.50f, 1.5f),
+            new Vector3(0.0f, 1.50f, 0.0f),
+            new Vector3(0.0f, 1.50f, -1.5f),
+            new Vector3(-2.0f, 1.50f, -3.0f),
             new Vector3(4.0f, 0.05f, -10.5f),
             new Vector3(8.0f, 0.05f, -16.3f),
             new Vector3(-14.4f, 0.05f, -2.5f)
@@ -189,6 +189,7 @@ namespace DummyWarMod.Maps
         private Material matTrenchEarth;
         private Material matTrenchBerm;
         private Material matSandbag;
+        private Material matDarkWood;
 
         public static void RegisterInSceneFlowMaps()
         {
@@ -340,6 +341,7 @@ namespace DummyWarMod.Maps
             DestroyMaterial(ref matTrenchEarth);
             DestroyMaterial(ref matTrenchBerm);
             DestroyMaterial(ref matSandbag);
+            DestroyMaterial(ref matDarkWood);
         }
 
         private static void DestroyMaterial(ref Material mat)
@@ -380,9 +382,10 @@ namespace DummyWarMod.Maps
             if (matCrate == null) matCrate = Make("TestRoom_WoodCrate", new Color(0.45f, 0.36f, 0.25f), 0.12f);
             if (matAccentAlpha == null) matAccentAlpha = Make("TestRoom_AlphaMarker", new Color(0.22f, 0.48f, 0.82f), 0.10f);
             if (matAccentBravo == null) matAccentBravo = Make("TestRoom_BravoMarker", new Color(0.80f, 0.26f, 0.24f), 0.10f);
-            if (matTrenchEarth == null) matTrenchEarth = Make("TestRoom_TrenchEarth", new Color(0.35f, 0.30f, 0.24f), 0.06f);
-            if (matTrenchBerm == null) matTrenchBerm = Make("TestRoom_TrenchBerm", new Color(0.37f, 0.41f, 0.27f), 0.05f);
-            if (matSandbag == null) matSandbag = Make("TestRoom_Sandbag", new Color(0.62f, 0.56f, 0.43f), 0.05f);
+            if (matTrenchEarth == null) matTrenchEarth = Make("TestRoom_TrenchEarth", new Color(0.30f, 0.25f, 0.19f), 0.05f);
+            if (matTrenchBerm == null) matTrenchBerm = Make("TestRoom_TrenchBerm", new Color(0.34f, 0.37f, 0.24f), 0.04f);
+            if (matSandbag == null) matSandbag = Make("TestRoom_Sandbag", new Color(0.60f, 0.54f, 0.41f), 0.05f);
+            if (matDarkWood == null) matDarkWood = Make("TestRoom_TrenchTimber", new Color(0.31f, 0.22f, 0.14f), 0.08f);
         }
 
         private IEnumerator BuildArenaRoutine(PendingArenaKind kind, bool spawnDefaultSquads)
@@ -759,9 +762,11 @@ namespace DummyWarMod.Maps
         }
 
         /// <summary>
-        /// Ultra-lightweight 56x36m Mirrored Trench Redoubt ("Окопный редут"):
-        /// - All trenches >= 3.4m wide, zero floor gaps, monotonic 20.56 deg ramps onto 1.20m central redoubt plateau
-        /// - ~70 untextured matte primitives for max FPS on Intel UHD + ~40 CoverPoints
+        /// Full-profile 56x36m Mirrored Trench Redoubt ("Окопный редут"):
+        /// - Authentic full-depth 2.08m earth+timber trench walls (fully conceals standing 1.88m soldiers)
+        /// - 1.24m sandbag firing bays with 2.08m traverses & covered 2.24m overhead log bunker embrasures
+        /// - Wide >= 3.4m communication & flanking trenches with wooden duckboards + 1.45m central hill redoubt (19.9 deg ramps)
+        /// - Lightweight untextured matte primitives for max FPS on Intel UHD + ~48 CoverPoints
         /// </summary>
         private void BuildTrenchRedoubtGeometry()
         {
@@ -770,125 +775,204 @@ namespace DummyWarMod.Maps
 
             const float W = TrenchMapWidth;  // 56m (X: -28 .. +28)
             const float D = TrenchMapDepth;  // 36m (Z: -18 .. +18)
-            const float H = 3.6f;            // Perimeter berm/wall height
-            const float T = 0.45f;           // Perimeter thickness
-            const float BermH = 1.20f;       // Elevated earth berm / plateau height
-            const float ParapetH = 1.04f;    // Waist-high sandbag firing parapet
+            const float H = 4.6f;            // Tall earthen outer valley perimeter
+            const float T = 0.55f;           // Perimeter thickness
+            const float TrenchWallH = 2.08f; // Full-profile trench depth (above 1.88m standing helmet!)
+            const float ParapetH = 1.24f;    // Chest/waist firing parapet (100% crouch cover, clean stand fire over top)
+            const float BunkerClearH = 2.24f;// Overhead timber roof clearance (above 1.88m soldier & 1.80m NavMesh agent)
+            const float RoofThick = 0.34f;   // Log + earth bunker roof thickness
+            const float PlateauH = 1.45f;    // Elevated central redoubt hill height
 
-            // Solid continuous earth floor (top at y = 0 local / 80 world)
+            // Solid continuous damp earth floor (top at y = 0 local / 80 world)
             AddBox("TrenchFloor", new Vector3(0f, -0.35f, 0f), new Vector3(W + 2f, 0.7f, D + 2f), matTrenchEarth);
 
-            // Outer Perimeter Berms
-            AddBox("PerimeterWall_North", new Vector3(0f, H * 0.5f, D * 0.5f + T * 0.5f), new Vector3(W + T * 2f, H, T), matOuterWall);
-            AddBox("PerimeterWall_South", new Vector3(0f, H * 0.5f, -D * 0.5f - T * 0.5f), new Vector3(W + T * 2f, H, T), matOuterWall);
-            AddBox("PerimeterWall_West", new Vector3(-W * 0.5f - T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matOuterWall);
-            AddBox("PerimeterWall_East", new Vector3(W * 0.5f + T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matOuterWall);
+            // Outer Earthen Perimeter Hills / Berms
+            AddBox("PerimeterWall_North", new Vector3(0f, H * 0.5f, D * 0.5f + T * 0.5f), new Vector3(W + T * 2f, H, T), matTrenchBerm);
+            AddBox("PerimeterWall_South", new Vector3(0f, H * 0.5f, -D * 0.5f - T * 0.5f), new Vector3(W + T * 2f, H, T), matTrenchBerm);
+            AddBox("PerimeterWall_West", new Vector3(-W * 0.5f - T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matTrenchBerm);
+            AddBox("PerimeterWall_East", new Vector3(W * 0.5f + T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matTrenchBerm);
+            // Lower timber skirt along North/South flanking trench outer walls (visual trench depth)
+            AddBox("PerimeterTimber_North", new Vector3(0f, TrenchWallH * 0.5f, D * 0.5f - 0.04f), new Vector3(W, TrenchWallH, 0.08f), matDarkWood, withCollider: false);
+            AddBox("PerimeterTimber_South", new Vector3(0f, TrenchWallH * 0.5f, -D * 0.5f + 0.04f), new Vector3(W, TrenchWallH, 0.08f), matDarkWood, withCollider: false);
 
-            // Subtle spawn markers at X = +-24.8
+            // Subtle spawn markers at X = +-25.0
             AddBox("FloorStripe_Alpha", new Vector3(-25.0f, 0.01f, 0f), new Vector3(0.45f, 0.02f, 28f), matAccentAlpha, withCollider: false);
             AddBox("FloorStripe_Bravo", new Vector3(25.0f, 0.01f, 0f), new Vector3(0.45f, 0.02f, 28f), matAccentBravo, withCollider: false);
 
-            // Staging yard supply crates (keeps X = +-22.5 spawn strip completely clear)
-            AddBox("WoodCrate_AlphaStageN", new Vector3(-25.6f, 0.56f, 7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
-            AddBox("WoodCrate_AlphaStageS", new Vector3(-25.6f, 0.56f, -7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
-            AddBox("WoodCrate_BravoStageN", new Vector3(25.6f, 0.56f, 7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
-            AddBox("WoodCrate_BravoStageS", new Vector3(25.6f, 0.56f, -7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
+            // Staging yard supply crates & rear corner earth berms (keeps X = +-22.5..+-24.2 spawn strip clear)
+            AddBox("WoodCrate_AlphaStageN", new Vector3(-25.6f, 0.62f, 7.2f), new Vector3(1.1f, 1.24f, 2.2f), matCrate);
+            AddBox("WoodCrate_AlphaStageS", new Vector3(-25.6f, 0.62f, -7.2f), new Vector3(1.1f, 1.24f, 2.2f), matCrate);
+            AddBox("WoodCrate_BravoStageN", new Vector3(25.6f, 0.62f, 7.2f), new Vector3(1.1f, 1.24f, 2.2f), matCrate);
+            AddBox("WoodCrate_BravoStageS", new Vector3(25.6f, 0.62f, -7.2f), new Vector3(1.1f, 1.24f, 2.2f), matCrate);
+            AddBox("RearStagingBerm_NW", new Vector3(-26.8f, TrenchWallH * 0.5f, 13.0f), new Vector3(2.2f, TrenchWallH, 4.2f), matTrenchBerm);
+            AddBox("RearStagingBerm_SW", new Vector3(-26.8f, TrenchWallH * 0.5f, -13.0f), new Vector3(2.2f, TrenchWallH, 4.2f), matTrenchBerm);
+            AddBox("RearStagingBerm_NE", new Vector3(26.8f, TrenchWallH * 0.5f, 13.0f), new Vector3(2.2f, TrenchWallH, 4.2f), matTrenchBerm);
+            AddBox("RearStagingBerm_SE", new Vector3(26.8f, TrenchWallH * 0.5f, -13.0f), new Vector3(2.2f, TrenchWallH, 4.2f), matTrenchBerm);
 
             // ------------------------------------------------------------------
-            // A. MIRRORED TRENCH COMPLEXES (West Alpha: X=-20.2..-11.2, East Bravo: +11.2..+20.2)
-            //    3 wide 3.4m communication trenches at Z = -10.5, 0.0, +10.5
-            //    + 3.4m North/South flanking trench lanes at Z = +14.6..+18.0 and Z = -18.0..-14.6
+            // A. MIRRORED FULL-PROFILE TRENCH COMPLEXES (West Alpha: X=-20.2..-11.2, East Bravo: +11.2..+20.2)
+            //    - 2.08m full-depth rear earth banks + timber revetment + wooden duckboard flooring
+            //    - Front firing trench: 2.08m corner traverses + 1.24m sandbag firing bays + 2.24m covered bunker roofs
+            //    - 3 wide 3.4m deep communication trenches at Z = -10.5, 0.0, +10.5
             // ------------------------------------------------------------------
             float[] bankCentersZ = { -13.4f, -5.25f, 5.25f, 13.4f };
             float[] bankLengthsZ = { 2.4f, 7.1f, 7.1f, 2.4f };
             for (int side = -1; side <= 1; side += 2)
             {
                 string tag = side < 0 ? "Alpha" : "Bravo";
-                float rearBankX = side * 18.2f;     // X: +-16.2 .. +-20.2 (4.0m thick bank)
-                float revetX = side * 16.15f;       // Timber trench lining
-                float parapetX = side * 11.9f;      // X: +-11.2 .. +-12.6 (1.4m sandbag parapet)
+                float rearBankX = side * 18.2f;     // X: +-16.2 .. +-20.2 (4.0m thick full-depth earth wall)
+                float revetInX = side * 16.15f;     // Inner trench timber wall
+                float revetOutX = side * 20.25f;    // Outer staging timber wall
+                float parapetX = side * 11.9f;      // X: +-11.2 .. +-12.6 (1.4m breastwork & traverses)
+                float parapetInX = side * 12.64f;   // Inner firing-bay timber face
                 Vector3 faceOut = new Vector3(-side, 0f, 0f);
                 Vector3 faceIn = new Vector3(side, 0f, 0f);
+
+                // Continuous wooden duckboard walkway along the 3.6m main trench floor (no collider -> zero tripping)
+                AddBox($"TrenchDuckboard_{tag}", new Vector3(side * 14.4f, 0.015f, 0f), new Vector3(2.3f, 0.03f, 34.4f), matDarkWood, withCollider: false);
 
                 for (int bi = 0; bi < bankCentersZ.Length; bi++)
                 {
                     float zc = bankCentersZ[bi];
                     float lz = bankLengthsZ[bi];
-                    AddBox($"EarthBank_{tag}_{bi}", new Vector3(rearBankX, BermH * 0.5f, zc), new Vector3(4.0f, BermH, lz), matTrenchBerm);
-                    AddBox($"TimberRevet_{tag}_{bi}", new Vector3(revetX, BermH * 0.5f, zc), new Vector3(0.10f, BermH + 0.02f, lz), matWood, withCollider: false);
-                    AddBox($"SandbagParapet_{tag}_{bi}", new Vector3(parapetX, ParapetH * 0.5f, zc), new Vector3(1.40f, ParapetH, lz), matSandbag);
 
-                    // Frontline trench firing cover facing No-Man's-Land & rear cover inside staging exit
-                    AddCover(new Vector3(side * 13.25f, 0f, zc), faceOut, low: true);
+                    // Full-depth 2.08m rear earth bank + timber shoring on inner/outer faces + top log lip
+                    AddBox($"EarthBank_{tag}_{bi}", new Vector3(rearBankX, TrenchWallH * 0.5f, zc), new Vector3(4.0f, TrenchWallH, lz), matTrenchBerm);
+                    AddBox($"TimberRevetIn_{tag}_{bi}", new Vector3(revetInX, TrenchWallH * 0.5f, zc), new Vector3(0.10f, TrenchWallH + 0.02f, lz), matDarkWood, withCollider: false);
+                    AddBox($"TimberRevetOut_{tag}_{bi}", new Vector3(revetOutX, TrenchWallH * 0.5f, zc), new Vector3(0.10f, TrenchWallH + 0.02f, lz), matDarkWood, withCollider: false);
+                    AddBox($"TimberCap_{tag}_{bi}", new Vector3(side * 16.25f, TrenchWallH + 0.05f, zc), new Vector3(0.32f, 0.10f, lz + 0.06f), matWood, withCollider: false);
+
                     if (lz > 4f)
                     {
-                        AddCover(new Vector3(side * 13.25f, 0f, zc - 2.0f), faceOut, low: true);
-                        AddCover(new Vector3(side * 13.25f, 0f, zc + 2.0f), faceOut, low: true);
-                        AddCover(new Vector3(side * 20.95f, 0f, zc), faceOut, low: false); // Rear bank staging corner
+                        // Wide frontline trench bay (lz = 7.1m):
+                        // - Two 2.08m full-height end traverses (1.35m each) protecting communication trench exits
+                        // - Center 4.40m sandbag firing parapet (1.24m tall) with timber revetment inside
+                        // - Overhead timber + earth bunker roof at y = 2.24m..2.58m creating a fortified embrasure!
+                        const float travLen = 1.35f;
+                        float bayLen = lz - travLen * 2f; // 4.40m firing bay
+                        float travOff = (bayLen + travLen) * 0.5f; // 2.875m
+
+                        AddBox($"FrontTraverse_{tag}_{bi}_S", new Vector3(parapetX, TrenchWallH * 0.5f, zc - travOff), new Vector3(1.42f, TrenchWallH, travLen), matTrenchBerm);
+                        AddBox($"FrontTraverse_{tag}_{bi}_N", new Vector3(parapetX, TrenchWallH * 0.5f, zc + travOff), new Vector3(1.42f, TrenchWallH, travLen), matTrenchBerm);
+                        AddBox($"SandbagParapet_{tag}_{bi}", new Vector3(parapetX, ParapetH * 0.5f, zc), new Vector3(1.40f, ParapetH, bayLen), matSandbag);
+                        AddBox($"ParapetTimber_{tag}_{bi}", new Vector3(parapetInX, ParapetH * 0.5f, zc), new Vector3(0.08f, ParapetH, bayLen), matDarkWood, withCollider: false);
+
+                        // Overhead covered firing bunker roof spanning from front wall (+-11.2) to rear bank (+-16.2)
+                        float roofY = BunkerClearH + RoofThick * 0.5f;
+                        AddBox($"DugoutRoof_{tag}_{bi}", new Vector3(side * 13.7f, roofY, zc), new Vector3(5.0f, RoofThick, 3.8f), matDarkWood);
+                        AddBox($"DugoutRoofEarth_{tag}_{bi}", new Vector3(side * 13.7f, BunkerClearH + RoofThick + 0.11f, zc), new Vector3(4.6f, 0.22f, 3.5f), matTrenchBerm, withCollider: false);
+                        // Corner timber support posts framing the embrasure (visual, inset into traverses)
+                        AddBox($"BunkerPost_{tag}_{bi}_S", new Vector3(side * 12.55f, BunkerClearH * 0.5f, zc - 1.95f), new Vector3(0.18f, BunkerClearH, 0.18f), matWood, withCollider: false);
+                        AddBox($"BunkerPost_{tag}_{bi}_N", new Vector3(side * 12.55f, BunkerClearH * 0.5f, zc + 1.95f), new Vector3(0.18f, BunkerClearH, 0.18f), matWood, withCollider: false);
+
+                        // Firing-bay covers (low: true behind 1.24m parapet) + high-cover traverses & rear bank
+                        AddCover(new Vector3(side * 13.25f, 0f, zc), faceOut, low: true);
+                        AddCover(new Vector3(side * 13.25f, 0f, zc - 1.45f), faceOut, low: true);
+                        AddCover(new Vector3(side * 13.25f, 0f, zc + 1.45f), faceOut, low: true);
+                        AddCover(new Vector3(side * 13.25f, 0f, zc - travOff), faceOut, low: false);
+                        AddCover(new Vector3(side * 13.25f, 0f, zc + travOff), faceOut, low: false);
+                        AddCover(new Vector3(side * 20.95f, 0f, zc), faceOut, low: false);
                     }
                     else
                     {
-                        AddCover(new Vector3(side * 16.95f, 0f, zc + (zc > 0 ? 1.85f : -1.85f)), faceOut, low: false); // Flanking lane corner
+                        // Outer corner bastion (lz = 2.4m at Z = +-13.4):
+                        // 1.45m sandbag firing parapet + 0.95m full-height 2.08m corner pillar guarding flank trench entry
+                        float dirOuter = zc > 0f ? 1f : -1f;
+                        AddBox($"SandbagParapet_{tag}_{bi}", new Vector3(parapetX, ParapetH * 0.5f, zc - dirOuter * 0.475f), new Vector3(1.40f, ParapetH, 1.45f), matSandbag);
+                        AddBox($"CornerBastion_{tag}_{bi}", new Vector3(parapetX, TrenchWallH * 0.5f, zc + dirOuter * 0.725f), new Vector3(1.42f, TrenchWallH, 0.95f), matTrenchBerm);
+                        AddCover(new Vector3(side * 13.25f, 0f, zc - dirOuter * 0.35f), faceOut, low: true);
+                        AddCover(new Vector3(side * 16.95f, 0f, zc + dirOuter * 1.85f), faceOut, low: false);
                     }
                 }
 
-                // Exit jamb covers at communication trenches (Z = +-10.5, 0)
-                AddCover(new Vector3(side * 11.25f, 0f, 2.25f), faceOut, low: true);
-                AddCover(new Vector3(side * 11.25f, 0f, -2.25f), faceOut, low: true);
-                AddCover(new Vector3(side * 11.25f, 0f, 8.25f), faceOut, low: true);
-                AddCover(new Vector3(side * 11.25f, 0f, -8.25f), faceOut, low: true);
-                AddCover(new Vector3(side * 10.65f, 0f, 4.8f), faceIn, low: true);  // Reverse-side cover for attackers
+                // Exit jamb covers at the 3 deep communication trenches (Z = +-10.5, 0)
+                AddCover(new Vector3(side * 11.25f, 0f, 2.25f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.25f, 0f, -2.25f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.25f, 0f, 8.25f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.25f, 0f, -8.25f), faceOut, low: false);
+                AddCover(new Vector3(side * 10.65f, 0f, 4.8f), faceIn, low: true);   // Reverse-side cover for attackers
                 AddCover(new Vector3(side * 10.65f, 0f, -4.8f), faceIn, low: true);
             }
 
             // ------------------------------------------------------------------
-            // B. CENTRAL ELEVATED HILL REDOUBT (Plateau X: -4.2..+4.2, Z: -4.8..+4.8, top y=1.20m)
-            //    4 monotonic 20.56 deg ramps (run=3.20m, rise=1.20m, width=3.40m) with zero seams!
+            // B. CENTRAL ELEVATED HILL REDOUBT (Plateau X: -4.0..+4.0, Z: -4.8..+4.8, top y = 1.45m)
+            //    4 monotonic 19.9 deg ramps (run = 4.00m, rise = 1.45m, width = 3.40m) with zero seams!
             // ------------------------------------------------------------------
-            AddBox("CentralRedoubt_Plateau", new Vector3(0f, BermH * 0.5f, 0f), new Vector3(8.4f, BermH, 9.6f), matTrenchBerm);
+            AddBox("CentralRedoubt_Plateau", new Vector3(0f, PlateauH * 0.5f, 0f), new Vector3(8.0f, PlateauH, 9.6f), matTrenchBerm);
+            // Timber retaining logs lining the sides of the hill plateau (visual)
+            AddBox("PlateauTimber_W", new Vector3(-4.04f, PlateauH * 0.5f, 3.3f), new Vector3(0.08f, PlateauH, 3.0f), matDarkWood, withCollider: false);
+            AddBox("PlateauTimber_WS", new Vector3(-4.04f, PlateauH * 0.5f, -3.3f), new Vector3(0.08f, PlateauH, 3.0f), matDarkWood, withCollider: false);
+            AddBox("PlateauTimber_E", new Vector3(4.04f, PlateauH * 0.5f, 3.3f), new Vector3(0.08f, PlateauH, 3.0f), matDarkWood, withCollider: false);
+            AddBox("PlateauTimber_ES", new Vector3(4.04f, PlateauH * 0.5f, -3.3f), new Vector3(0.08f, PlateauH, 3.0f), matDarkWood, withCollider: false);
 
-            AddRamp("RedoubtRamp_West", new Vector3(-7.4f, 0f, 0f), new Vector3(-4.2f, BermH, 0f), 3.4f, 0.36f, matTrenchEarth);
-            AddRamp("RedoubtRamp_East", new Vector3(7.4f, 0f, 0f), new Vector3(4.2f, BermH, 0f), 3.4f, 0.36f, matTrenchEarth);
-            AddRamp("RedoubtRamp_North", new Vector3(0f, 0f, 8.0f), new Vector3(0f, BermH, 4.8f), 3.4f, 0.36f, matTrenchEarth);
-            AddRamp("RedoubtRamp_South", new Vector3(0f, 0f, -8.0f), new Vector3(0f, BermH, -4.8f), 3.4f, 0.36f, matTrenchEarth);
+            AddRamp("RedoubtRamp_West", new Vector3(-8.0f, 0f, 0f), new Vector3(-4.0f, PlateauH, 0f), 3.4f, 0.36f, matTrenchEarth);
+            AddRamp("RedoubtRamp_East", new Vector3(8.0f, 0f, 0f), new Vector3(4.0f, PlateauH, 0f), 3.4f, 0.36f, matTrenchEarth);
+            AddRamp("RedoubtRamp_North", new Vector3(0f, 0f, 8.8f), new Vector3(0f, PlateauH, 4.8f), 3.4f, 0.36f, matTrenchEarth);
+            AddRamp("RedoubtRamp_South", new Vector3(0f, 0f, -8.8f), new Vector3(0f, PlateauH, -4.8f), 3.4f, 0.36f, matTrenchEarth);
 
-            // Staggered sandbag L-parapets & central crate bunker on top of the plateau (y = 1.20m)
-            float pTop = BermH;
-            AddBox("RedoubtParapet_NW_X", new Vector3(-3.0f, pTop + ParapetH * 0.5f, 3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
-            AddBox("RedoubtParapet_NW_Z", new Vector3(-3.75f, pTop + ParapetH * 0.5f, 2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
-            AddBox("RedoubtParapet_NE_X", new Vector3(3.0f, pTop + ParapetH * 0.5f, 3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
-            AddBox("RedoubtParapet_NE_Z", new Vector3(3.75f, pTop + ParapetH * 0.5f, 2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
-            AddBox("RedoubtParapet_SW_X", new Vector3(-3.0f, pTop + ParapetH * 0.5f, -3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
-            AddBox("RedoubtParapet_SW_Z", new Vector3(-3.75f, pTop + ParapetH * 0.5f, -2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
-            AddBox("RedoubtParapet_SE_X", new Vector3(3.0f, pTop + ParapetH * 0.5f, -3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
-            AddBox("RedoubtParapet_SE_Z", new Vector3(3.75f, pTop + ParapetH * 0.5f, -2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
-            AddBox("RedoubtCenter_Crate", new Vector3(0f, pTop + 0.52f, 0f), new Vector3(1.3f, 1.04f, 1.3f), matCrate);
+            // Fortified corner bastions (2.05m tall), 1.24m sandbag L-parapets & central bunker crate on plateau (y = 1.45m)
+            float pTop = PlateauH;
+            const float BastionH = 2.05f;
+            AddBox("RedoubtBastion_NW", new Vector3(-3.60f, pTop + BastionH * 0.5f, 4.30f), new Vector3(0.80f, BastionH, 0.80f), matTrenchBerm);
+            AddBox("RedoubtBastion_NE", new Vector3(3.60f, pTop + BastionH * 0.5f, 4.30f), new Vector3(0.80f, BastionH, 0.80f), matTrenchBerm);
+            AddBox("RedoubtBastion_SW", new Vector3(-3.60f, pTop + BastionH * 0.5f, -4.30f), new Vector3(0.80f, BastionH, 0.80f), matTrenchBerm);
+            AddBox("RedoubtBastion_SE", new Vector3(3.60f, pTop + BastionH * 0.5f, -4.30f), new Vector3(0.80f, BastionH, 0.80f), matTrenchBerm);
 
-            // Plateau elevated CoverPoints (y = 1.20m)
-            AddCover(new Vector3(-2.75f, pTop, 2.55f), Vector3.left, low: true);
-            AddCover(new Vector3(-2.75f, pTop, -2.55f), Vector3.left, low: true);
-            AddCover(new Vector3(2.75f, pTop, 2.55f), Vector3.right, low: true);
-            AddCover(new Vector3(2.75f, pTop, -2.55f), Vector3.right, low: true);
+            AddBox("RedoubtParapet_NW_X", new Vector3(-2.60f, pTop + ParapetH * 0.5f, 4.30f), new Vector3(1.40f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_NW_Z", new Vector3(-3.60f, pTop + ParapetH * 0.5f, 3.05f), new Vector3(0.65f, ParapetH, 1.70f), matSandbag);
+            AddBox("RedoubtParapet_NE_X", new Vector3(2.60f, pTop + ParapetH * 0.5f, 4.30f), new Vector3(1.40f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_NE_Z", new Vector3(3.60f, pTop + ParapetH * 0.5f, 3.05f), new Vector3(0.65f, ParapetH, 1.70f), matSandbag);
+            AddBox("RedoubtParapet_SW_X", new Vector3(-2.60f, pTop + ParapetH * 0.5f, -4.30f), new Vector3(1.40f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_SW_Z", new Vector3(-3.60f, pTop + ParapetH * 0.5f, -3.05f), new Vector3(0.65f, ParapetH, 1.70f), matSandbag);
+            AddBox("RedoubtParapet_SE_X", new Vector3(2.60f, pTop + ParapetH * 0.5f, -4.30f), new Vector3(1.40f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_SE_Z", new Vector3(3.60f, pTop + ParapetH * 0.5f, -3.05f), new Vector3(0.65f, ParapetH, 1.70f), matSandbag);
+            AddBox("RedoubtCenter_Crate", new Vector3(0f, pTop + ParapetH * 0.5f, 0f), new Vector3(1.3f, ParapetH, 1.3f), matCrate);
+
+            // Plateau elevated CoverPoints (y = 1.45m)
+            AddCover(new Vector3(-2.75f, pTop, 2.85f), Vector3.left, low: true);
+            AddCover(new Vector3(-2.75f, pTop, -2.85f), Vector3.left, low: true);
+            AddCover(new Vector3(2.75f, pTop, 2.85f), Vector3.right, low: true);
+            AddCover(new Vector3(2.75f, pTop, -2.85f), Vector3.right, low: true);
             AddCover(new Vector3(-1.15f, pTop, 0f), Vector3.left, low: true);
             AddCover(new Vector3(1.15f, pTop, 0f), Vector3.right, low: true);
 
             // ------------------------------------------------------------------
-            // C. NORTH & SOUTH FLANKING TRENCH LANES (Z: +14.6..+18.0 & -18.0..-14.6)
-            //    Separated by 1.20m earth berms with two 3.4m breaches (X=-5.5..-2.1 & +2.1..+5.5)
+            // C. DEEP NORTH & SOUTH FLANKING TRENCHES (Z: +14.6..+18.0 & -18.0..-14.6, depth 2.08m!)
+            //    Full-depth 2.08m earth+timber berms with 1.24m sandbag firing bays, two 3.4m breaches & center dugout tunnel
             // ------------------------------------------------------------------
             for (int zSign = -1; zSign <= 1; zSign += 2)
             {
                 string ns = zSign > 0 ? "North" : "South";
                 float bermZ = zSign * 14.0f;
-                AddBox($"FlankBerm_{ns}_W", new Vector3(-8.35f, BermH * 0.5f, bermZ), new Vector3(5.7f, BermH, 1.2f), matTrenchBerm);
-                AddBox($"FlankBerm_{ns}_Mid", new Vector3(0f, BermH * 0.5f, bermZ), new Vector3(4.2f, BermH, 1.2f), matTrenchBerm);
-                AddBox($"FlankBerm_{ns}_E", new Vector3(8.35f, BermH * 0.5f, bermZ), new Vector3(5.7f, BermH, 1.2f), matTrenchBerm);
+                float innerRevetZ = zSign * 14.64f;
+                Vector3 faceMid = new Vector3(0f, 0f, -zSign);
 
-                // Staggered baffles inside the 3.4m lane (always leaving >= 2.2m walkway around them)
+                // Duckboards along the flanking trench
+                AddBox($"FlankDuckboard_{ns}", new Vector3(0f, 0.015f, zSign * 16.3f), new Vector3(34.0f, 0.03f, 1.9f), matDarkWood, withCollider: false);
+
+                // West flank berm (X: -11.2 .. -5.5): 2.08m walls flanking a 2.4m sandbag firing notch
+                AddBox($"FlankBerm_{ns}_W1", new Vector3(-10.375f, TrenchWallH * 0.5f, bermZ), new Vector3(1.65f, TrenchWallH, 1.25f), matTrenchBerm);
+                AddBox($"FlankNotch_{ns}_W", new Vector3(-8.35f, ParapetH * 0.5f, bermZ), new Vector3(2.40f, ParapetH, 1.20f), matSandbag);
+                AddBox($"FlankBerm_{ns}_W2", new Vector3(-6.325f, TrenchWallH * 0.5f, bermZ), new Vector3(1.65f, TrenchWallH, 1.25f), matTrenchBerm);
+
+                // Center flank berm (X: -2.1 .. +2.1): full 2.08m earth wall + covered timber dugout tunnel roof (2.24m headroom)
+                AddBox($"FlankBerm_{ns}_Mid", new Vector3(0f, TrenchWallH * 0.5f, bermZ), new Vector3(4.2f, TrenchWallH, 1.25f), matTrenchBerm);
+                AddBox($"FlankTimber_{ns}_Mid", new Vector3(0f, TrenchWallH * 0.5f, innerRevetZ), new Vector3(4.2f, TrenchWallH, 0.08f), matDarkWood, withCollider: false);
+                AddBox($"FlankDugoutRoof_{ns}", new Vector3(0f, BunkerClearH + RoofThick * 0.5f, zSign * 16.0f), new Vector3(3.6f, RoofThick, 4.1f), matDarkWood);
+                AddBox($"FlankDugoutEarth_{ns}", new Vector3(0f, BunkerClearH + RoofThick + 0.10f, zSign * 16.0f), new Vector3(3.3f, 0.20f, 3.8f), matTrenchBerm, withCollider: false);
+
+                // East flank berm (X: +5.5 .. +11.2): mirrored 2.08m walls + 2.4m sandbag firing notch
+                AddBox($"FlankBerm_{ns}_E1", new Vector3(6.325f, TrenchWallH * 0.5f, bermZ), new Vector3(1.65f, TrenchWallH, 1.25f), matTrenchBerm);
+                AddBox($"FlankNotch_{ns}_E", new Vector3(8.35f, ParapetH * 0.5f, bermZ), new Vector3(2.40f, ParapetH, 1.20f), matSandbag);
+                AddBox($"FlankBerm_{ns}_E2", new Vector3(10.375f, TrenchWallH * 0.5f, bermZ), new Vector3(1.65f, TrenchWallH, 1.25f), matTrenchBerm);
+
+                // Staggered sandbag baffles inside the 3.4m lane (always leaving >= 2.2m walkway around them)
                 AddBox($"FlankBaffle_{ns}_W", new Vector3(-6.2f, ParapetH * 0.5f, zSign * 15.2f), new Vector3(0.75f, ParapetH, 1.2f), matSandbag);
                 AddBox($"FlankBaffle_{ns}_Mid", new Vector3(0f, ParapetH * 0.5f, zSign * 17.3f), new Vector3(0.75f, ParapetH, 1.2f), matSandbag);
                 AddBox($"FlankBaffle_{ns}_E", new Vector3(6.2f, ParapetH * 0.5f, zSign * 15.2f), new Vector3(0.75f, ParapetH, 1.2f), matSandbag);
 
+                AddCover(new Vector3(-8.35f, 0f, zSign * 15.25f), faceMid, low: true);
+                AddCover(new Vector3(8.35f, 0f, zSign * 15.25f), faceMid, low: true);
                 AddCover(new Vector3(-7.05f, 0f, zSign * 15.2f), Vector3.right, low: true);
                 AddCover(new Vector3(7.05f, 0f, zSign * 15.2f), Vector3.left, low: true);
                 AddCover(new Vector3(-0.85f, 0f, zSign * 17.2f), Vector3.right, low: true);
@@ -896,22 +980,22 @@ namespace DummyWarMod.Maps
             }
 
             // ------------------------------------------------------------------
-            // D. NO-MAN'S-LAND FORWARD SANDBAG CRATERS & CRATES
+            // D. NO-MAN'S-LAND FORWARD SANDBAG POSITIONS & CRATES (1.24m breastworks)
             // ------------------------------------------------------------------
-            AddBox("NoMansSandbag_NW", new Vector3(-6.8f, ParapetH * 0.5f, 9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: -26f);
-            AddBox("NoMansSandbag_SW", new Vector3(-6.8f, ParapetH * 0.5f, -9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: 26f);
-            AddBox("NoMansSandbag_NE", new Vector3(6.8f, ParapetH * 0.5f, 9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: 26f);
-            AddBox("NoMansSandbag_SE", new Vector3(6.8f, ParapetH * 0.5f, -9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: -26f);
+            AddBox("NoMansSandbag_NW", new Vector3(-6.8f, ParapetH * 0.5f, 9.6f), new Vector3(0.80f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: -26f);
+            AddBox("NoMansSandbag_SW", new Vector3(-6.8f, ParapetH * 0.5f, -9.6f), new Vector3(0.80f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: 26f);
+            AddBox("NoMansSandbag_NE", new Vector3(6.8f, ParapetH * 0.5f, 9.6f), new Vector3(0.80f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: 26f);
+            AddBox("NoMansSandbag_SE", new Vector3(6.8f, ParapetH * 0.5f, -9.6f), new Vector3(0.80f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: -26f);
 
             AddCover(new Vector3(-7.65f, 0f, 9.6f), Vector3.right, low: true);
             AddCover(new Vector3(-7.65f, 0f, -9.6f), Vector3.right, low: true);
             AddCover(new Vector3(7.65f, 0f, 9.6f), Vector3.left, low: true);
             AddCover(new Vector3(7.65f, 0f, -9.6f), Vector3.left, low: true);
 
-            AddBox("NoMansCrate_N", new Vector3(-4.2f, 0.54f, 10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
-            AddBox("NoMansCrate_NE", new Vector3(4.2f, 0.54f, 10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
-            AddBox("NoMansCrate_S", new Vector3(-4.2f, 0.54f, -10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
-            AddBox("NoMansCrate_SE", new Vector3(4.2f, 0.54f, -10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
+            AddBox("NoMansCrate_N", new Vector3(-4.2f, 0.60f, 10.6f), new Vector3(1.3f, 1.20f, 1.1f), matCrate);
+            AddBox("NoMansCrate_NE", new Vector3(4.2f, 0.60f, 10.6f), new Vector3(1.3f, 1.20f, 1.1f), matCrate);
+            AddBox("NoMansCrate_S", new Vector3(-4.2f, 0.60f, -10.6f), new Vector3(1.3f, 1.20f, 1.1f), matCrate);
+            AddBox("NoMansCrate_SE", new Vector3(4.2f, 0.60f, -10.6f), new Vector3(1.3f, 1.20f, 1.1f), matCrate);
         }
 
         private GameObject AddRamp(string name, Vector3 pBot, Vector3 pTop, float width, float thickness, Material mat)
@@ -945,7 +1029,7 @@ namespace DummyWarMod.Maps
             List<NavMeshBuildMarkup> markups = new List<NavMeshBuildMarkup>();
             List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>(160);
             Vector3 boundsSize = kind == PendingArenaKind.TrenchRedoubt
-                ? new Vector3(68f, 12f, 48f)
+                ? new Vector3(68f, 16f, 48f)
                 : new Vector3(54f, 10f, 42f);
             Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), boundsSize);
 
@@ -982,8 +1066,8 @@ namespace DummyWarMod.Maps
 
             if (kind == PendingArenaKind.TrenchRedoubt)
             {
-                // Sample clear walkable plateau floor beside RedoubtCenter_Crate (crate occupies X/Z +-0.65 at center)
-                centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-2.0f, 1.25f, 0f), out centerHit, 2.0f, -1);
+                // Sample clear walkable plateau floor beside RedoubtCenter_Crate (plateau top y=1.45m)
+                centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-2.0f, 1.50f, 0f), out centerHit, 2.0f, -1);
                 westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-TrenchSpawnXOffset, 0.2f, 0f), out westHit, 3f, -1);
                 eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(TrenchSpawnXOffset, 0.2f, 0f), out eastHit, 3f, -1);
                 northOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 16.0f), out _, 3f, -1);
