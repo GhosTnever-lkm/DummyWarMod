@@ -136,47 +136,61 @@ namespace DummyWarMod.TestLab
         {
             IsRunning = true;
             completedReports.Clear();
-            TestLabConfig.Reseed(TestLabConfig.Seed);
-            TestLabConfig.DeterministicSeedActive = true;
-            Directory.CreateDirectory(TestLabConfig.OutputDir);
+            bool prevDeterministic = TestLabConfig.DeterministicSeedActive;
+            try
+            {
+                TestLabConfig.Reseed(TestLabConfig.Seed);
+                TestLabConfig.DeterministicSeedActive = true;
+                Directory.CreateDirectory(TestLabConfig.OutputDir);
 
-            yield return ExecuteScenario(scenarioName, interactive: true);
+                yield return ExecuteScenario(scenarioName, interactive: true);
 
-            WriteReports();
-            IsRunning = false;
-            Time.timeScale = 1f;
-            TestLabConfig.DeterministicSeedActive = false;
-            LiveStatusLine = $"AI_TEST_LAB '{scenarioName}' завершён! Отчёт: {TestLabConfig.OutputDir}";
-            BattleDirector.Instance?.Notice?.Invoke(LiveStatusLine);
+                WriteReports();
+                LiveStatusLine = $"AI_TEST_LAB '{scenarioName}' завершён! Отчёт: {TestLabConfig.OutputDir}";
+                BattleDirector.Instance?.Notice?.Invoke(LiveStatusLine);
+            }
+            finally
+            {
+                IsRunning = false;
+                Time.timeScale = 1f;
+                TestLabConfig.DeterministicSeedActive = prevDeterministic;
+            }
         }
 
         private IEnumerator RunCliQueueRoutine()
         {
             IsRunning = true;
             completedReports.Clear();
-            Directory.CreateDirectory(TestLabConfig.OutputDir);
-            Plugin.Log.LogInfo($"[AI_TEST_LAB] Starting {TestLabConfig.ScenarioQueue.Count} scenario(s): {string.Join(", ", TestLabConfig.ScenarioQueue)} | Headless={TestLabConfig.IsHeadless} | Seed={TestLabConfig.Seed} | TimeScale={TestLabConfig.TimeScale:0.0}x");
-
-            // Give Unity 2 frames to complete plugin initialization
-            yield return null;
-            yield return null;
-
-            for (int i = 0; i < TestLabConfig.ScenarioQueue.Count; i++)
+            bool allPass = false;
+            try
             {
-                string sc = TestLabConfig.ScenarioQueue[i];
-                yield return ExecuteScenario(sc, interactive: false);
-                WriteReports();
+                Directory.CreateDirectory(TestLabConfig.OutputDir);
+                Plugin.Log.LogInfo($"[AI_TEST_LAB] Starting {TestLabConfig.ScenarioQueue.Count} scenario(s): {string.Join(", ", TestLabConfig.ScenarioQueue)} | Headless={TestLabConfig.IsHeadless} | Seed={TestLabConfig.Seed} | TimeScale={TestLabConfig.TimeScale:0.0}x");
 
-                // Clean RAM between scenarios so 8GB machines never run out of memory!
-                CleanupBetweenScenarios();
+                // Give Unity 2 frames to complete plugin initialization
                 yield return null;
+                yield return null;
+
+                for (int i = 0; i < TestLabConfig.ScenarioQueue.Count; i++)
+                {
+                    string sc = TestLabConfig.ScenarioQueue[i];
+                    yield return ExecuteScenario(sc, interactive: false);
+                    allPass = WriteReports();
+
+                    // Clean RAM between scenarios so 8GB machines never run out of memory!
+                    CleanupBetweenScenarios();
+                    yield return null;
+                }
+
+                allPass = WriteReports();
+                Plugin.Log.LogInfo($"[AI_TEST_LAB] ALL DONE. Overall={(allPass ? "OK" : "FAIL")} | Report={Path.Combine(TestLabConfig.OutputDir, "report.md")}");
+            }
+            finally
+            {
+                Time.timeScale = 1f;
+                IsRunning = false;
             }
 
-            bool allPass = WriteReports();
-            Plugin.Log.LogInfo($"[AI_TEST_LAB] ALL DONE. Overall={(allPass ? "OK" : "FAIL")} | Report={Path.Combine(TestLabConfig.OutputDir, "report.md")}");
-
-            Time.timeScale = 1f;
-            IsRunning = false;
             yield return new WaitForSecondsRealtime(0.4f);
             Application.Quit(allPass ? 0 : 1);
         }
@@ -188,145 +202,156 @@ namespace DummyWarMod.TestLab
             float duration = scenario == "stability" ? Mathf.Max(45f, TestLabConfig.ScenarioDurationSec) : TestLabConfig.ScenarioDurationSec;
             float ts = interactive ? 1.0f : TestLabConfig.TimeScale;
 
-            Plugin.Log.LogInfo($"[AI_TEST_LAB] === Scenario '{scenario}' on '{map}' (sim={duration:0}s, ts={ts:0.0}x, seed={TestLabConfig.Seed}) ===");
-            LiveStatusLine = $"AI_TEST_LAB: загрузка {scenario} ({map})...";
+            bool prevGodMode = PlayerSandboxController.GodModeEnabled;
+            bool prevEnableLod = ModConfig.EnablePhysicsAiLod.Value;
+            int prevSolverPreset = ModConfig.RagdollSolverPreset.Value;
+            int prevAiThrottle = ModConfig.DistantAiThrottle.Value;
+            bool prevFastCorpse = ModConfig.FastCorpseCleanup.Value;
+            int prevRenderTargetHeight = ModConfig.RenderTargetHeight.Value;
+            bool modifiedLargeScaleLod = false;
 
-            // Set Sandbox mode except for stability (Capture mode!)
-            BattleSetup.Mode = scenario == "stability" ? GameMode.Capture : GameMode.Sandbox;
-            int scenarioSeed = TestLabConfig.Seed ^ NativeMetrics.Fnv1aHash(scenario);
-            TestLabConfig.ReseedRngOnly(scenarioSeed);
-
-            // Load target map cleanly
-            Time.timeScale = 1f;
-            AsyncOperation loadOp = SceneManager.LoadSceneAsync(map);
-            while (loadOp != null && !loadOp.isDone) yield return null;
-
-            // Wait for BattleDirector & NavMesh to initialize
-            float waitStart = Time.realtimeSinceStartup;
-            while (BattleDirector.Instance == null && Time.realtimeSinceStartup - waitStart < 15f)
+            try
             {
+                Plugin.Log.LogInfo($"[AI_TEST_LAB] === Scenario '{scenario}' on '{map}' (sim={duration:0}s, ts={ts:0.0}x, seed={TestLabConfig.Seed}) ===");
+                LiveStatusLine = $"AI_TEST_LAB: загрузка {scenario} ({map})...";
+
+                // Set Sandbox mode except for stability (Capture mode!)
+                BattleSetup.Mode = scenario == "stability" ? GameMode.Capture : GameMode.Sandbox;
+                int scenarioSeed = TestLabConfig.Seed ^ NativeMetrics.Fnv1aHash(scenario);
+                TestLabConfig.ReseedRngOnly(scenarioSeed);
+
+                // Load target map cleanly
+                Time.timeScale = 1f;
+                AsyncOperation loadOp = SceneManager.LoadSceneAsync(map);
+                while (loadOp != null && !loadOp.isDone) yield return null;
+
+                // Wait for BattleDirector & NavMesh to initialize
+                float waitStart = Time.realtimeSinceStartup;
+                while (BattleDirector.Instance == null && Time.realtimeSinceStartup - waitStart < 15f)
+                {
+                    yield return null;
+                }
                 yield return null;
-            }
-            yield return null;
-            yield return null;
+                yield return null;
 
-            BattleDirector dir = BattleDirector.Instance;
-            if (dir == null)
-            {
-                var failRep = new ScenarioReport
+                BattleDirector dir = BattleDirector.Instance;
+                if (dir == null)
+                {
+                    var failRep = new ScenarioReport
+                    {
+                        Scenario = scenario,
+                        MapScene = map,
+                        Seed = TestLabConfig.Seed,
+                        Passed = false,
+                        FailReason = "BattleDirector failed to initialize on scene " + map
+                    };
+                    completedReports.Add(failRep);
+                    yield break;
+                }
+
+                // Close menu if open, unpause, apply optimal large-scale settings
+                GameMenu gm = FindFirstObjectByType<GameMenu>();
+                if (gm != null && GameMenu.Blocking)
+                {
+                    gm.Resume();
+                }
+
+                // Clear any pre-existing soldiers & civilians from scene defaults so scenario counts are exact!
+                ClearAllSoldiers(dir);
+                CivilianManager.Instance?.ClearAllCivilians();
+                yield return null;
+
+                // Reset telemetry and error counters BEFORE procedural map build & audits so build/NavMesh errors are NEVER lost!
+                TacticalTelemetry.Reset();
+                TestLabErrorListener.Reset();
+                TacticalCombatManager.Instance?.ResetAll();
+
+                // If running the CQB Test Room scenario, build the procedural house & bake its runtime NavMesh!
+                if (scenario == "cqb_room" && TestRoomBuilder.Instance != null)
+                {
+                    yield return TestRoomBuilder.Instance.BuildRoomForTestLab();
+                    if (!TestRoomBuilder.NavMeshReady)
+                    {
+                        TestLabErrorListener.Record("CQB Test Room runtime NavMesh failed to bake!", false);
+                    }
+                }
+
+                // Force higher soldier limit for 50v50 / 100v100
+                dir.MaxSoldiers = Mathf.Max(dir.MaxSoldiers, 240);
+                if (scenario == "50v50" || scenario == "100v100")
+                {
+                    // Automatically enable aggressive LOD & disable decals for 100v100 smoothness & low RAM
+                    modifiedLargeScaleLod = true;
+                    ModConfig.EnablePhysicsAiLod.Value = true;
+                    ModConfig.RagdollSolverPreset.Value = Mathf.Max(ModConfig.RagdollSolverPreset.Value, 2);
+                    ModConfig.DistantAiThrottle.Value = Mathf.Max(ModConfig.DistantAiThrottle.Value, 2);
+                    ModConfig.FastCorpseCleanup.Value = true;
+                    OptimizationManager.Instance?.ApplyAllSettings();
+                }
+
+                // Prepare report & screenshot hooks before pre-loop audits so audit screenshots are registered
+                activeScreenshotDir = Path.Combine(TestLabConfig.OutputDir, "screenshots");
+                problemScreenshotsTaken = 0;
+                pendingProblemShot = false;
+
+                var report = new ScenarioReport
                 {
                     Scenario = scenario,
                     MapScene = map,
                     Seed = TestLabConfig.Seed,
-                    Passed = false,
-                    FailReason = "BattleDirector failed to initialize on scene " + map
+                    TimeScale = ts,
+                    SimulatedDurationSec = duration,
+                    StartRamMb = SampleRamMb()
                 };
-                completedReports.Add(failRep);
-                yield break;
-            }
+                activeReport = report;
 
-            // Close menu if open, unpause, apply optimal large-scale settings
-            GameMenu gm = FindFirstObjectByType<GameMenu>();
-            if (gm != null && GameMenu.Blocking)
-            {
-                gm.Resume();
-            }
+                // Spawn scenario soldiers & setup terrain/orders!
+                int spawnedA = 0, spawnedB = 0;
+                SetupScenarioEntities(scenario, dir, out spawnedA, out spawnedB);
+                report.SpawnedAlpha = spawnedA;
+                report.SpawnedBravo = spawnedB;
 
-            // Clear any pre-existing soldiers & civilians from scene defaults so scenario counts are exact!
-            ClearAllSoldiers(dir);
-            CivilianManager.Instance?.ClearAllCivilians();
-            yield return null;
+                // Wait 3 frames for physics & SpatialGrid to settle before starting metrics clock
+                yield return null;
+                yield return null;
+                TacticalCombatManager.Instance?.RebuildSpatialGrids();
+                OptimizationManager.Instance?.UpdatePhysicsAndAiLod();
+                MapOptimizer.Instance?.ScanAndOptimize();
+                yield return null;
 
-            // If running the CQB Test Room scenario, build the procedural house & bake its runtime NavMesh!
-            if (scenario == "cqb_room" && TestRoomBuilder.Instance != null)
-            {
-                yield return TestRoomBuilder.Instance.BuildRoomForTestLab();
-                if (!TestRoomBuilder.NavMeshReady)
+                // Live realism audit checks executed right after setup for 'realism_audit', 'anatomy_audio' & 'optics_audit'!
+                if (scenario == "realism_audit")
                 {
-                    TestLabErrorListener.Record("CQB Test Room runtime NavMesh failed to bake!", false);
+                    RunLiveRealismAuditChecks(dir);
                 }
-            }
-
-            TacticalTelemetry.Reset();
-            TestLabErrorListener.Reset();
-            TacticalCombatManager.Instance?.ResetAll();
-
-            // Force higher soldier limit for 50v50 / 100v100
-            dir.MaxSoldiers = Mathf.Max(dir.MaxSoldiers, 240);
-            if (scenario == "50v50" || scenario == "100v100")
-            {
-                // Automatically enable aggressive LOD & disable decals for 100v100 smoothness & low RAM
-                ModConfig.EnablePhysicsAiLod.Value = true;
-                ModConfig.RagdollSolverPreset.Value = Mathf.Max(ModConfig.RagdollSolverPreset.Value, 2);
-                ModConfig.DistantAiThrottle.Value = Mathf.Max(ModConfig.DistantAiThrottle.Value, 2);
-                ModConfig.FastCorpseCleanup.Value = true;
-                OptimizationManager.Instance?.ApplyAllSettings();
-            }
-
-            // Spawn scenario soldiers & setup terrain/orders!
-            int spawnedA = 0, spawnedB = 0;
-            SetupScenarioEntities(scenario, dir, out spawnedA, out spawnedB);
-
-            // Wait 3 frames for physics & SpatialGrid to settle before starting metrics clock
-            yield return null;
-            yield return null;
-            TacticalCombatManager.Instance?.RebuildSpatialGrids();
-            OptimizationManager.Instance?.UpdatePhysicsAndAiLod();
-            MapOptimizer.Instance?.ScanAndOptimize();
-            yield return null;
-
-            // Live realism audit checks executed right after setup for 'realism_audit', 'anatomy_audio' & 'optics_audit'!
-            if (scenario == "realism_audit")
-            {
-                RunLiveRealismAuditChecks(dir);
-            }
-            else if (scenario == "anatomy_audio")
-            {
-                RunLiveAnatomyAndArsenalAudit(dir);
-            }
-            else if (scenario == "v24_audit")
-            {
-                activeScreenshotDir = Path.Combine(TestLabConfig.OutputDir, "screenshots");
-                Directory.CreateDirectory(activeScreenshotDir);
-                yield return RunLiveV24RealismAndVisualAudit(dir);
-            }
-            else if (scenario == "optics_audit" && !TestLabConfig.IsHeadless)
-            {
-                // Exit SandboxEditor pause (Time.timeScale = 0 -> 1) so CarriedRifle.LateUpdate() drives rifle up to eye!
-                if (SandboxEditor.Instance != null)
+                else if (scenario == "anatomy_audio")
                 {
-                    TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false);
+                    RunLiveAnatomyAndArsenalAudit(dir);
                 }
-                Time.timeScale = 1f;
-                LiveStatusLine = "AI_TEST_LAB [optics_audit] проверка всех 7 прицелов в ADS...";
-                activeScreenshotDir = Path.Combine(TestLabConfig.OutputDir, "screenshots");
-                yield return RunVisualOpticsAdsAudit(dir);
-            }
+                else if (scenario == "v24_audit")
+                {
+                    Directory.CreateDirectory(activeScreenshotDir);
+                    yield return RunLiveV24RealismAndVisualAudit(dir, report);
+                }
+                else if (scenario == "optics_audit" && !TestLabConfig.IsHeadless)
+                {
+                    // Exit SandboxEditor pause (Time.timeScale = 0 -> 1) so CarriedRifle.LateUpdate() drives rifle up to eye!
+                    if (SandboxEditor.Instance != null)
+                    {
+                        TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false);
+                    }
+                    Time.timeScale = 1f;
+                    LiveStatusLine = "AI_TEST_LAB [optics_audit] проверка всех 7 прицелов в ADS...";
+                    Directory.CreateDirectory(activeScreenshotDir);
+                    yield return RunVisualOpticsAdsAudit(dir, report);
+                }
 
-            // Prepare report & screenshot hooks
-            activeScreenshotDir = Path.Combine(TestLabConfig.OutputDir, "screenshots");
-            problemScreenshotsTaken = 0;
-            pendingProblemShot = false;
+                TacticalTelemetry.OnNpcStuckProblem += HandleStuckProblem;
+                TestLabErrorListener.OnErrorRecorded += HandleErrorProblem;
 
-            var report = new ScenarioReport
-            {
-                Scenario = scenario,
-                MapScene = map,
-                Seed = TestLabConfig.Seed,
-                TimeScale = ts,
-                SimulatedDurationSec = duration,
-                SpawnedAlpha = spawnedA,
-                SpawnedBravo = spawnedB,
-                StartRamMb = SampleRamMb()
-            };
-            activeReport = report;
-
-            TacticalTelemetry.OnNpcStuckProblem += HandleStuckProblem;
-            TestLabErrorListener.OnErrorRecorded += HandleErrorProblem;
-
-            // Accelerate time safely (keep maximumDeltaTime <= 0.05 so PhysX ragdolls stay rock-solid!)
-            Time.maximumDeltaTime = 0.05f;
-            Time.timeScale = ts;
+                // Accelerate time safely (keep maximumDeltaTime <= 0.05 so PhysX ragdolls stay rock-solid!)
+                Time.maximumDeltaTime = 0.05f;
+                Time.timeScale = ts;
 
             // Frame/CPU/RAM sampling loop (bounded ring/decimation buffer for multi-hour runs)
             const int MaxFrameDtSamples = 65536;
@@ -584,7 +609,7 @@ namespace DummyWarMod.TestLab
 
             report.ErrorCount = TestLabErrorListener.ErrorCount;
             report.ExceptionCount = TestLabErrorListener.ExceptionCount;
-            report.Errors.AddRange(TestLabErrorListener.RecentErrors);
+            TestLabErrorListener.CopyRecentErrors(report.Errors);
 
             report.StuckNpcCount = TacticalTelemetry.UniqueStuckNpcIds.Count;
             report.TotalStuckEvents = TacticalTelemetry.TotalStuckEvents;
@@ -636,6 +661,28 @@ namespace DummyWarMod.TestLab
                 $"Stuck={report.StuckNpcCount} (rec={report.RecoveredStuckCount}) | Orders={report.OrdersCompleted}/{report.OrdersIssued} | " +
                 $"Pin={report.SuppressionPinEvents} Panic={report.MoralePanicEvents} POW={report.SurrenderEvents} Med={report.WoundedTreatedCount} Drag={report.RescueDragCount} Pen={report.PenetrationHits} " +
                 $"NoOpenAid={TacticalTelemetry.OpenFieldBandagesBlocked} React={TacticalTelemetry.HitReactionEvents} WoundAnim={TacticalTelemetry.WoundAnimEvents} FakePOW={TacticalTelemetry.FakeSurrenderAmbushes}/{TacticalTelemetry.FakeSurrendersPlanned} Civ={CivilianManager.All.Count}(evac:{TacticalTelemetry.CivilianEvacEvents}) SmokeCulled={TacticalTelemetry.MapSmokeCulled} Organs={TacticalTelemetry.OrganHitsRecorded}(Spine:{TacticalTelemetry.SpinalParalysisEvents}) Deform={TacticalTelemetry.BodyDeformationsApplied} Voices={TacticalTelemetry.VoiceLinesPlayed}/{TacticalTelemetry.VoiceLinesThrottled} GrenBlk={TacticalTelemetry.EarlyGrenadesBlocked} Tracers={report.EnhancedTracersFired} Impacts={report.MaterialImpactsRendered} FreedPOW={report.PrisonersLiberated} DeserterShot={report.FriendlyDesertersShot} Dismember={report.LimbsDismembered} DeathPhys={report.DeathPhysicsApplied} Err={report.ErrorCount}");
+            }
+            finally
+            {
+                TacticalTelemetry.OnNpcStuckProblem -= HandleStuckProblem;
+                TestLabErrorListener.OnErrorRecorded -= HandleErrorProblem;
+                Time.timeScale = 1f;
+                PlayerSandboxController.GodModeEnabled = prevGodMode;
+                activeReport = null;
+                DummyWarMod.Autopilot.AutopilotManager.Instance?.SetActive(false, silent: true);
+                if (modifiedLargeScaleLod)
+                {
+                    ModConfig.EnablePhysicsAiLod.Value = prevEnableLod;
+                    ModConfig.RagdollSolverPreset.Value = prevSolverPreset;
+                    ModConfig.DistantAiThrottle.Value = prevAiThrottle;
+                    ModConfig.FastCorpseCleanup.Value = prevFastCorpse;
+                    OptimizationManager.Instance?.ApplyAllSettings();
+                }
+                if (ModConfig.RenderTargetHeight.Value != prevRenderTargetHeight)
+                {
+                    ModConfig.RenderTargetHeight.Value = prevRenderTargetHeight;
+                }
+            }
         }
 
         private static string MapForScenario(string scenario)
@@ -1055,7 +1102,7 @@ namespace DummyWarMod.TestLab
             }
         }
 
-        private IEnumerator RunLiveV24RealismAndVisualAudit(BattleDirector dir)
+        private IEnumerator RunLiveV24RealismAndVisualAudit(BattleDirector dir, ScenarioReport report)
         {
             if (SandboxEditor.Instance != null)
             {
@@ -1248,7 +1295,11 @@ namespace DummyWarMod.TestLab
                             yield return null; // Let Detail & Eyes.LateUpdate unhide facial features (forceRenderingOff=false)!
                             camNow.transform.position = cowerCam;
                             camNow.transform.LookAt(midPair);
-                            PngWriter.CaptureCameraToPng(camNow, Path.Combine(activeScreenshotDir, "v24_cower_broken_arm_closeup.png"), 1280, 720);
+                            string cowerShotPath = Path.Combine(activeScreenshotDir, "v24_cower_broken_arm_closeup.png");
+                            if (PngWriter.CaptureCameraToPng(camNow, cowerShotPath, 1280, 720))
+                            {
+                                report?.Screenshots.Add(cowerShotPath);
+                            }
                         }
                         ModConfig.RenderTargetHeight.Value = prevRH;
                     }
@@ -1331,7 +1382,11 @@ namespace DummyWarMod.TestLab
                         camPos = holeCenter - boreAxis * 0.74f;
                         cam.transform.position = camPos;
                         cam.transform.LookAt(holeCenter);
-                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_perforation_chest_closeup.png"), 1280, 720);
+                        string perfShotPath = Path.Combine(activeScreenshotDir, "v24_perforation_chest_closeup.png");
+                        if (PngWriter.CaptureCameraToPng(cam, perfShotPath, 1280, 720))
+                        {
+                            report?.Screenshots.Add(perfShotPath);
+                        }
                     }
 
                     // (C) Close-up Upgraded Civilians Lineup (Man, Woman, Child 0.68x, Elderly side-by-side facing camera in clear daylight!)
@@ -1382,7 +1437,11 @@ namespace DummyWarMod.TestLab
 
                         cam.transform.position = camFront;
                         cam.transform.LookAt(civRow + Vector3.up * 1.05f);
-                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_civilians_family_closeup.png"), 1280, 720);
+                        string civShotPath = Path.Combine(activeScreenshotDir, "v24_civilians_family_closeup.png");
+                        if (PngWriter.CaptureCameraToPng(cam, civShotPath, 1280, 720))
+                        {
+                            report?.Screenshots.Add(civShotPath);
+                        }
 
                         // Respawn 6v6 combat squads cleanly so the remainder of the 10s scenario battle & backbuffer shot show active outdoor combat!
                         Vector3 bA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-40f, 0f, -40f);
@@ -1428,7 +1487,11 @@ namespace DummyWarMod.TestLab
                         yield return null;
                         cam.transform.position = wepStage + new Vector3(-0.20f, 0.02f, -1.62f);
                         cam.transform.LookAt(wepStage + new Vector3(-0.20f, 0.0f, 0.0f));
-                        PngWriter.CaptureCameraToPng(cam, Path.Combine(activeScreenshotDir, "v24_custom_weapons_closeup.png"), 1280, 720);
+                        string wepShotPath = Path.Combine(activeScreenshotDir, "v24_custom_weapons_closeup.png");
+                        if (PngWriter.CaptureCameraToPng(cam, wepShotPath, 1280, 720))
+                        {
+                            report?.Screenshots.Add(wepShotPath);
+                        }
 
                         for (int wi = 0; wi < tempGuns.Count; wi++) Destroy(tempGuns[wi]);
                     }
@@ -1438,7 +1501,7 @@ namespace DummyWarMod.TestLab
             }
         }
 
-        private IEnumerator RunVisualOpticsAdsAudit(BattleDirector dir)
+        private IEnumerator RunVisualOpticsAdsAudit(BattleDirector dir, ScenarioReport report)
         {
             CombatBrain shooter = null;
             CombatBrain firstTarget = null;
@@ -1556,6 +1619,7 @@ namespace DummyWarMod.TestLab
                 string path = Path.Combine(activeScreenshotDir, $"optics_{ot.ToString().ToLowerInvariant()}.png");
                 if (PngWriter.CaptureBackbufferToPng(path, out float luma, out float nonBlack))
                 {
+                    report?.Screenshots.Add(path);
                     Plugin.Log.LogInfo($"[AI_TEST_LAB] OPTIC ADS CAPTURE '{ot}': luma={luma:0.0} nonBlack={nonBlack:P1} scopeLive={scopeLive} drive={driveVal:0.00} distLens={distToLens:0.000}m ang={angleOff:0.0}deg -> {path}");
                     if (nonBlack < 0.25f || luma < 8f)
                     {
@@ -1955,6 +2019,22 @@ namespace DummyWarMod.TestLab
 
         private static void ClearAllSoldiers(BattleDirector dir)
         {
+            DummyWarMod.Autopilot.AutopilotManager.Instance?.SetActive(false, silent: true);
+
+            ReconstructionDemo demo = ReconstructionDemo.Instance;
+            if (demo != null && demo.Targets != null)
+            {
+                var targets = new List<ArenaTarget>(demo.Targets);
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    ArenaTarget at = targets[i];
+                    if (at == null) continue;
+                    if (at.Brain != null) CombatBrain.All.Remove(at.Brain);
+                    demo.Unregister(at);
+                    Destroy(at.gameObject);
+                }
+            }
+
             var copy = new List<CombatBrain>(CombatBrain.All);
             for (int i = 0; i < copy.Count; i++)
             {
@@ -1979,8 +2059,10 @@ namespace DummyWarMod.TestLab
 
         private static void CleanupBetweenScenarios()
         {
+            DummyWarMod.Autopilot.AutopilotManager.Instance?.SetActive(false, silent: true);
             if (BattleDirector.Instance != null) ClearAllSoldiers(BattleDirector.Instance);
             CivilianManager.Instance?.ClearAllCivilians();
+            TestRoomBuilder.Instance?.CleanupRoomForTestLab();
             TacticalCombatManager.Instance?.ResetAll();
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -2097,13 +2179,13 @@ namespace DummyWarMod.TestLab
                 json.AppendLine($"      \"failReason\": \"{Esc(r.FailReason)}\",");
                 json.AppendLine($"      \"spawned\": \"{r.SpawnedAlpha}v{r.SpawnedBravo}\",");
                 json.AppendLine($"      \"aliveEnd\": \"{r.AliveEndAlpha}v{r.AliveEndBravo}\",");
-                json.AppendLine(string.Format(inv, "      \"avgFps\": {0:0.0}, \"minFps\": {1:0.0}, \"p1LowFps\": {2:0.0}, \"avgFrameMs\": {3:0.00},", r.AvgFps, r.MinFps, r.P1LowFps, r.AvgFrameMs));
+                json.AppendLine(string.Format(inv, "      \"avgFps\": {0:0.0}, \"minFps\": {1:0.0}, \"p1LowFps\": {2:0.0}, \"avgFrameMs\": {3:0.00},", Finite(r.AvgFps), Finite(r.MinFps), Finite(r.P1LowFps), Finite(r.AvgFrameMs)));
                 json.AppendLine($"      \"errorCount\": {r.ErrorCount}, \"exceptionCount\": {r.ExceptionCount},");
                 json.AppendLine($"      \"stuckNpcCount\": {r.StuckNpcCount}, \"totalStuckEvents\": {r.TotalStuckEvents}, \"recoveredStuckCount\": {r.RecoveredStuckCount},");
                 json.AppendLine($"      \"ordersIssued\": {r.OrdersIssued}, \"ordersCompleted\": {r.OrdersCompleted},");
-                json.AppendLine(string.Format(inv, "      \"pathCount\": {0}, \"avgPathMs\": {1:0.000}, \"maxPathMs\": {2:0.000},", r.PathCount, r.AvgPathMs, r.MaxPathMs));
-                json.AppendLine(string.Format(inv, "      \"startRamMb\": {0:0.0}, \"peakRamMb\": {1:0.0}, \"endRamMb\": {2:0.0}, \"ramDeltaMb\": {3:0.0},", r.StartRamMb, r.PeakRamMb, r.EndRamMb, r.RamDeltaMb));
-                json.AppendLine(string.Format(inv, "      \"avgCpuPercent\": {0:0.0}, \"peakCpuPercent\": {1:0.0},", r.AvgCpuPercent, r.PeakCpuPercent));
+                json.AppendLine(string.Format(inv, "      \"pathCount\": {0}, \"avgPathMs\": {1:0.000}, \"maxPathMs\": {2:0.000},", r.PathCount, Finite(r.AvgPathMs), Finite(r.MaxPathMs)));
+                json.AppendLine(string.Format(inv, "      \"startRamMb\": {0:0.0}, \"peakRamMb\": {1:0.0}, \"endRamMb\": {2:0.0}, \"ramDeltaMb\": {3:0.0},", Finite(r.StartRamMb), Finite(r.PeakRamMb), Finite(r.EndRamMb), Finite(r.RamDeltaMb)));
+                json.AppendLine(string.Format(inv, "      \"avgCpuPercent\": {0:0.0}, \"peakCpuPercent\": {1:0.0},", Finite(r.AvgCpuPercent), Finite(r.PeakCpuPercent)));
                 json.AppendLine($"      \"suppressionPins\": {r.SuppressionPinEvents}, \"moralePanics\": {r.MoralePanicEvents}, \"surrenders\": {r.SurrenderEvents}, \"escorts\": {r.EscortEvents},");
                 json.AppendLine($"      \"woundedTreated\": {r.WoundedTreatedCount}, \"rescueDrags\": {r.RescueDragCount}, \"penetrationHits\": {r.PenetrationHits}, \"ricochetHits\": {r.RicochetHits}, \"captureFlips\": {r.CaptureFlips},");
                 json.AppendLine($"      \"enhancedTracers\": {r.EnhancedTracersFired}, \"materialImpacts\": {r.MaterialImpactsRendered}, \"prisonersLiberated\": {r.PrisonersLiberated}, \"friendlyDesertersShot\": {r.FriendlyDesertersShot}, \"limbsDismembered\": {r.LimbsDismembered}, \"deathPhysicsApplied\": {r.DeathPhysicsApplied},");
@@ -2126,7 +2208,7 @@ namespace DummyWarMod.TestLab
             }
             json.AppendLine("  ]");
             json.AppendLine("}");
-            File.WriteAllText(Path.Combine(TestLabConfig.OutputDir, "report.json"), json.ToString(), new UTF8Encoding(false));
+            WriteFileAtomic(Path.Combine(TestLabConfig.OutputDir, "report.json"), json.ToString());
 
             // 2. Markdown Summary Report (UTF-8 without BOM)
             var md = new StringBuilder(4096);
@@ -2135,19 +2217,22 @@ namespace DummyWarMod.TestLab
             md.AppendLine($"- **Overall Status**: **{(allPass ? "OK" : "FAIL")}**");
             md.AppendLine($"- **Mode**: {(TestLabConfig.IsHeadless ? "Headless" : "Graphical")} | **Seed**: `{TestLabConfig.Seed}` | **Time**: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             md.AppendLine();
-            md.AppendLine("| Scenario | Map | Spawn | Status | Avg/Min FPS | Peak RAM (Δ) | Avg/Peak CPU | Path Avg/Max (ms) | Stuck (Rec) | Orders Done/Iss | Pin / Panic / POW / Med / Drag / Pen | Errors |");
-            md.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
+            md.AppendLine("| Scenario | Map | Spawn | Status | Avg/Min/P1 FPS | Peak RAM (Δ) | Avg/Peak CPU | Path Avg/Max (ms) | Stuck (Rec) | Orders Done/Iss | Pin / Panic / POW / Med / Drag / Pen | v2.5 (Dism/DPhys/Freed/Des/Tr/Imp) | Errors |");
+            md.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
             foreach (var r in completedReports)
             {
                 md.AppendLine(string.Format(inv,
-                    "| `{0}` | {1} | {2}v{3} -> {4}v{5} | **{6}** | {7:0.0} / {8:0.0} | {9:0} MB ({10:+0;-0;0}) | {11:0}% / {12:0}% | {13:0.00} / {14:0.00} ({15}) | {16} ({17}) | {18}/{19} | {20} / {21} / {22} / {23} / {24} / {25} | {26} |",
+                    "| `{0}` | {1} | {2}v{3} -> {4}v{5} | **{6}** | {7:0.0} / {8:0.0} / {9:0.0} | {10:0} MB ({11:+0;-0;0}) | {12:0}% / {13:0}% | {14:0.00} / {15:0.00} ({16}) | {17} ({18}) | {19}/{20} | {21} / {22} / {23} / {24} / {25} / {26} | {27}/{28}/{29}/{30}/{31}/{32} | {33} |",
                     r.Scenario, r.MapScene, r.SpawnedAlpha, r.SpawnedBravo, r.AliveEndAlpha, r.AliveEndBravo,
                     r.Passed ? "PASS" : "FAIL",
-                    r.AvgFps, r.MinFps, r.PeakRamMb, r.RamDeltaMb, r.AvgCpuPercent, r.PeakCpuPercent,
-                    r.AvgPathMs, r.MaxPathMs, r.PathCount,
+                    Finite(r.AvgFps), Finite(r.MinFps), Finite(r.P1LowFps),
+                    Finite(r.PeakRamMb), Finite(r.RamDeltaMb),
+                    Finite(r.AvgCpuPercent), Finite(r.PeakCpuPercent),
+                    Finite(r.AvgPathMs), Finite(r.MaxPathMs), r.PathCount,
                     r.StuckNpcCount, r.RecoveredStuckCount,
                     r.OrdersCompleted, r.OrdersIssued,
                     r.SuppressionPinEvents, r.MoralePanicEvents, r.SurrenderEvents, r.WoundedTreatedCount, r.RescueDragCount, r.PenetrationHits,
+                    r.LimbsDismembered, r.DeathPhysicsApplied, r.PrisonersLiberated, r.FriendlyDesertersShot, r.EnhancedTracersFired, r.MaterialImpactsRendered,
                     r.ErrorCount));
             }
             md.AppendLine();
@@ -2164,14 +2249,44 @@ namespace DummyWarMod.TestLab
                     foreach (string sp in r.Screenshots) md.AppendLine($"- `{sp}`");
                 }
             }
-            File.WriteAllText(Path.Combine(TestLabConfig.OutputDir, "report.md"), md.ToString(), new UTF8Encoding(false));
+            WriteFileAtomic(Path.Combine(TestLabConfig.OutputDir, "report.md"), md.ToString());
             return allPass;
         }
+
+        private static void WriteFileAtomic(string path, string content)
+        {
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, content, new UTF8Encoding(false));
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
+        }
+
+        private static float Finite(float v, float fallback = 0f) => (float.IsNaN(v) || float.IsInfinity(v)) ? fallback : v;
+        private static double Finite(double v, double fallback = 0.0) => (double.IsNaN(v) || double.IsInfinity(v)) ? fallback : v;
 
         private static string Esc(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";
-            return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", " ");
+            var sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                switch (ch)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\r': break;
+                    case '\n': sb.Append(' '); break;
+                    case '\t': sb.Append("\\t"); break;
+                    case '\b': sb.Append("\\b"); break;
+                    case '\f': sb.Append("\\f"); break;
+                    default:
+                        if (ch < 0x20) sb.Append("\\u").Append(((int)ch).ToString("x4", CultureInfo.InvariantCulture));
+                        else sb.Append(ch);
+                        break;
+                }
+            }
+            return sb.ToString();
         }
     }
 }
