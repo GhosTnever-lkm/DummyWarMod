@@ -163,10 +163,16 @@ namespace DummyWarMod.Optimization
         [HarmonyPatch(typeof(ShotEffects), "Impact")]
         private static class Patch_ShotEffects_Impact
         {
-            private static bool Prefix()
+            private static bool Prefix(RaycastHit hit)
             {
                 float rate = ModConfig.ImpactEffectsRate.Value;
                 if (rate >= 0.999f) return true;
+                // Always render close impacts (< 36m from camera) so bullet hits remain immediately readable!
+                Camera cam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : Camera.main;
+                if (cam != null && (hit.point - cam.transform.position).sqrMagnitude <= 36f * 36f)
+                {
+                    return true;
+                }
                 impactCounter++;
                 int keepEvery = Mathf.Max(1, Mathf.RoundToInt(1f / Mathf.Max(0.1f, rate)));
                 return (impactCounter % keepEvery) == 0;

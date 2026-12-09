@@ -47,6 +47,12 @@ namespace DummyWarMod.Tactics
         public static int SquadIntelForgottenEvents;
         public static int VoiceLinesPlayed;
         public static int VoiceLinesThrottled;
+        public static int EnhancedTracersFired;
+        public static int MaterialImpactsRendered;
+        public static int PrisonersLiberated;
+        public static int FriendlyDesertersShot;
+        public static int LimbsDismembered;
+        public static int DeathPhysicsApplied;
 
         public static int TotalStuckEvents;
         public static int RecoveredStuckCount;
@@ -101,6 +107,12 @@ namespace DummyWarMod.Tactics
             SquadIntelForgottenEvents = 0;
             VoiceLinesPlayed = 0;
             VoiceLinesThrottled = 0;
+            EnhancedTracersFired = 0;
+            MaterialImpactsRendered = 0;
+            PrisonersLiberated = 0;
+            FriendlyDesertersShot = 0;
+            LimbsDismembered = 0;
+            DeathPhysicsApplied = 0;
 
             TotalStuckEvents = 0;
             RecoveredStuckCount = 0;

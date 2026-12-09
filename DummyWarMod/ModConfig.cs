@@ -31,6 +31,12 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnableFakeSurrenderPerfidy;
         public static ConfigEntry<bool> EnableDeepAnatomy;
         public static ConfigEntry<bool> EnableBodyDeformation;
+        public static ConfigEntry<bool> EnableBlastDismemberment;
+        public static ConfigEntry<bool> EnableEnhancedDeathPhysics;
+        public static ConfigEntry<bool> EnableFriendlyDeserterResponse;
+        public static ConfigEntry<bool> EnableEnhancedTracers;
+        public static ConfigEntry<int> TracerFrequencyBoost; // 1 = Vanilla, 2 = Enhanced (~50% + player), 3 = High (~75%)
+        public static ConfigEntry<bool> EnableMaterialImpactVfx;
         public static ConfigEntry<bool> EnableVoiceOverhaul;
         public static ConfigEntry<float> VoiceVolume;
 
@@ -154,7 +160,13 @@ namespace DummyWarMod
             EnableDetailedWoundAnimations = cfg.Bind("Tactics", "EnableDetailedWoundAnimations", true, "Procedural hit/wound animations: spinal paralysis, eyes/face, heart, femoral artery, neck, gut, chest, kidney, pelvis, arm, concussion");
             EnableFakeSurrenderPerfidy = cfg.Bind("Tactics", "EnableFakeSurrenderPerfidy", true, "Cunning/Fanatic POWs can fake surrender and ambush if not disarmed via [4]");
             EnableDeepAnatomy = cfg.Bind("Tactics", "EnableDeepAnatomy", true, "20-organ 3D anatomical simulation (spinal cord paralysis without instant death, trachea, lungs, heart, liver, spleen, kidneys, eyes, jaw, vessels)");
-            EnableBodyDeformation = cfg.Bind("Tactics", "EnableBodyDeformation", true, "Localized 3D body & uniform mesh deformation craters, exit blowouts, armor dents and limb bone kinks on bullet hit");
+            EnableBodyDeformation = cfg.Bind("Tactics", "EnableBodyDeformation", true, "Localized realistic 3D bullet wound deformation, entry/exit markers, through-holes and armor dents");
+            EnableBlastDismemberment = cfg.Bind("Tactics", "EnableBlastDismemberment", true, "Realistic close-range explosion dismemberment with severed limbs, 3D stumps, bone ends and arterial spray");
+            EnableEnhancedDeathPhysics = cfg.Bind("Tactics", "EnableEnhancedDeathPhysics", true, "Hit-zone kinetic impulse and anatomical death profiles (CNS instant collapse, fencing spasm, thoracic crumple)");
+            EnableFriendlyDeserterResponse = cfg.Bind("Tactics", "EnableFriendlyDeserterResponse", true, "Allies react to surrendering comrades (commanders shout stop; fanatics/vengeful can shoot deserters with squad morale consequences)");
+            EnableEnhancedTracers = cfg.Bind("BloodAndVFX", "EnableEnhancedTracers", true, "More frequent and clearly visible bullet tracers in CQB and daylight");
+            TracerFrequencyBoost = cfg.Bind("BloodAndVFX", "TracerFrequencyBoost", 2, "Tracer frequency: 1 = Vanilla, 2 = Enhanced (every 2nd round + player), 3 = High");
+            EnableMaterialImpactVfx = cfg.Bind("BloodAndVFX", "EnableMaterialImpactVfx", true, "Lightweight pooled surface impact puffs/clods/sparks/splinters by material (dirt, concrete, metal, wood, glass)");
             EnableVoiceOverhaul = cfg.Bind("Audio", "EnableVoiceOverhaul", true, "Realistic Russian battlefield voices & organic physiological audio (throat choking, lung coughing, spinal shock, pleas, medic calls, commander shouts) with strict anti-spam");
             VoiceVolume = cfg.Bind("Audio", "VoiceVolume", 0.92f, new ConfigDescription("Master volume multiplier for mod combat voices & physiological sounds", new AcceptableValueRange<float>(0f, 1.5f)));
 

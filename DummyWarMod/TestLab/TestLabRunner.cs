@@ -71,6 +71,12 @@ namespace DummyWarMod.TestLab
         public int PenetrationHits;
         public int RicochetHits;
         public int CaptureFlips;
+        public int EnhancedTracersFired;
+        public int MaterialImpactsRendered;
+        public int PrisonersLiberated;
+        public int FriendlyDesertersShot;
+        public int LimbsDismembered;
+        public int DeathPhysicsApplied;
 
         public List<string> Screenshots = new List<string>();
         public bool Passed;
@@ -600,6 +606,12 @@ namespace DummyWarMod.TestLab
             report.PenetrationHits = TacticalTelemetry.PenetrationHits;
             report.RicochetHits = TacticalTelemetry.RicochetHits;
             report.CaptureFlips = TacticalTelemetry.CaptureFlips;
+            report.EnhancedTracersFired = TacticalTelemetry.EnhancedTracersFired;
+            report.MaterialImpactsRendered = TacticalTelemetry.MaterialImpactsRendered;
+            report.PrisonersLiberated = TacticalTelemetry.PrisonersLiberated;
+            report.FriendlyDesertersShot = TacticalTelemetry.FriendlyDesertersShot;
+            report.LimbsDismembered = TacticalTelemetry.LimbsDismembered;
+            report.DeathPhysicsApplied = TacticalTelemetry.DeathPhysicsApplied;
 
             // Pass/Fail criteria
             report.Passed = true;
@@ -623,7 +635,7 @@ namespace DummyWarMod.TestLab
                 $"CPU avg={report.AvgCpuPercent:0}% | Path avg={report.AvgPathMs:0.00}ms (n={report.PathCount}) | " +
                 $"Stuck={report.StuckNpcCount} (rec={report.RecoveredStuckCount}) | Orders={report.OrdersCompleted}/{report.OrdersIssued} | " +
                 $"Pin={report.SuppressionPinEvents} Panic={report.MoralePanicEvents} POW={report.SurrenderEvents} Med={report.WoundedTreatedCount} Drag={report.RescueDragCount} Pen={report.PenetrationHits} " +
-                $"NoOpenAid={TacticalTelemetry.OpenFieldBandagesBlocked} React={TacticalTelemetry.HitReactionEvents} WoundAnim={TacticalTelemetry.WoundAnimEvents} FakePOW={TacticalTelemetry.FakeSurrenderAmbushes}/{TacticalTelemetry.FakeSurrendersPlanned} Civ={CivilianManager.All.Count}(evac:{TacticalTelemetry.CivilianEvacEvents}) SmokeCulled={TacticalTelemetry.MapSmokeCulled} Organs={TacticalTelemetry.OrganHitsRecorded}(Spine:{TacticalTelemetry.SpinalParalysisEvents}) Deform={TacticalTelemetry.BodyDeformationsApplied} Voices={TacticalTelemetry.VoiceLinesPlayed}/{TacticalTelemetry.VoiceLinesThrottled} GrenBlk={TacticalTelemetry.EarlyGrenadesBlocked} Err={report.ErrorCount}");
+                $"NoOpenAid={TacticalTelemetry.OpenFieldBandagesBlocked} React={TacticalTelemetry.HitReactionEvents} WoundAnim={TacticalTelemetry.WoundAnimEvents} FakePOW={TacticalTelemetry.FakeSurrenderAmbushes}/{TacticalTelemetry.FakeSurrendersPlanned} Civ={CivilianManager.All.Count}(evac:{TacticalTelemetry.CivilianEvacEvents}) SmokeCulled={TacticalTelemetry.MapSmokeCulled} Organs={TacticalTelemetry.OrganHitsRecorded}(Spine:{TacticalTelemetry.SpinalParalysisEvents}) Deform={TacticalTelemetry.BodyDeformationsApplied} Voices={TacticalTelemetry.VoiceLinesPlayed}/{TacticalTelemetry.VoiceLinesThrottled} GrenBlk={TacticalTelemetry.EarlyGrenadesBlocked} Tracers={report.EnhancedTracersFired} Impacts={report.MaterialImpactsRendered} FreedPOW={report.PrisonersLiberated} DeserterShot={report.FriendlyDesertersShot} Dismember={report.LimbsDismembered} DeathPhys={report.DeathPhysicsApplied} Err={report.ErrorCount}");
         }
 
         private static string MapForScenario(string scenario)
@@ -688,23 +700,24 @@ namespace DummyWarMod.TestLab
                     break;
 
                 case "cqb_room":
-                    // Procedural CQB Test Room (26x20m indoor killhouse at RoomOrigin with runtime-baked NavMesh)
+                    // Procedural CQB Test Room (44x32m multi-room indoor killhouse at RoomOrigin with runtime-baked NavMesh)
                     Vector3 rOrg = TestRoomBuilder.RoomOrigin;
-                    Vector3 westBase = rOrg + new Vector3(-9.8f, 0.05f, 0f);
-                    Vector3 eastBase = rOrg + new Vector3(9.8f, 0.05f, 0f);
-                    for (int i = 0; i < 6; i++)
+                    Vector3 westBase = rOrg + new Vector3(-TestRoomBuilder.SpawnXOffset, 0.05f, 0f);
+                    Vector3 eastBase = rOrg + new Vector3(TestRoomBuilder.SpawnXOffset, 0.05f, 0f);
+                    float[] cqbZOffsets = { -11.0f, -7.4f, -3.8f, 0f, 3.8f, 7.4f, 11.0f };
+                    for (int i = 0; i < cqbZOffsets.Length; i++)
                     {
-                        float zOff = (i - 2.5f) * 2.2f;
+                        float zOff = cqbZOffsets[i];
                         Vector3 pA = westBase + new Vector3(0f, 0f, zOff);
                         Vector3 pB = eastBase + new Vector3(0f, 0f, zOff);
                         if (NavMesh.SamplePosition(pA, out NavMeshHit ha, 3f, -1)) pA = ha.position;
                         if (NavMesh.SamplePosition(pB, out NavMeshHit hb, 3f, -1)) pB = hb.position;
-                        CombatBrain ba = dir.Spawn(0, pA, i == 5 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, 90f);
-                        CombatBrain bb = dir.Spawn(1, pB, i == 5 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, -90f);
+                        CombatBrain ba = dir.Spawn(0, pA, i == 6 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, 90f);
+                        CombatBrain bb = dir.Spawn(1, pB, i == 6 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, -90f);
                         if (ba != null) { ba.Objective = eastBase; ba.HasObjective = true; ba.Attack = true; spawnedA++; }
                         if (bb != null) { bb.Objective = westBase; bb.HasObjective = true; bb.Attack = true; spawnedB++; }
                     }
-                    dir.LookFrom(rOrg + new Vector3(0f, 15.5f, -18.5f), rOrg + new Vector3(0f, 1.0f, -1.0f));
+                    dir.LookFrom(rOrg + new Vector3(0f, 24f, -28f), rOrg + new Vector3(0f, 1.0f, -1.0f));
                     break;
 
                 case "wounded":
@@ -2009,6 +2022,7 @@ namespace DummyWarMod.TestLab
                 json.AppendLine(string.Format(inv, "      \"avgCpuPercent\": {0:0.0}, \"peakCpuPercent\": {1:0.0},", r.AvgCpuPercent, r.PeakCpuPercent));
                 json.AppendLine($"      \"suppressionPins\": {r.SuppressionPinEvents}, \"moralePanics\": {r.MoralePanicEvents}, \"surrenders\": {r.SurrenderEvents}, \"escorts\": {r.EscortEvents},");
                 json.AppendLine($"      \"woundedTreated\": {r.WoundedTreatedCount}, \"rescueDrags\": {r.RescueDragCount}, \"penetrationHits\": {r.PenetrationHits}, \"ricochetHits\": {r.RicochetHits}, \"captureFlips\": {r.CaptureFlips},");
+                json.AppendLine($"      \"enhancedTracers\": {r.EnhancedTracersFired}, \"materialImpacts\": {r.MaterialImpactsRendered}, \"prisonersLiberated\": {r.PrisonersLiberated}, \"friendlyDesertersShot\": {r.FriendlyDesertersShot}, \"limbsDismembered\": {r.LimbsDismembered}, \"deathPhysicsApplied\": {r.DeathPhysicsApplied},");
                 json.Append("      \"screenshots\": [");
                 for (int s = 0; s < r.Screenshots.Count; s++)
                 {

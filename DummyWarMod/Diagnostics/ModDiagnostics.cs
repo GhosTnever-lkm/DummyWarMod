@@ -133,15 +133,22 @@ namespace DummyWarMod.Diagnostics
             Method(tBd, "Control", Type.EmptyTypes);
             Method(tBd, "DecideSurrender");
 
-            // 2. ArenaTarget (Anatomy, Medical, Lethality, Civilians, Sandbox Cheats)
+            // 2. ArenaTarget (Anatomy, Medical, Lethality, Civilians, Sandbox Cheats, Death Physics, Dismemberment)
             Type tAt = typeof(ArenaTarget);
-            string[] atFields = { "armourLooked", "armoured", "plate", "helmet", "trauma", "bleeding", "heartFailsAt" };
+            string[] atFields =
+            {
+                "armourLooked", "armoured", "plate", "helmet", "trauma", "bleeding", "heartFailsAt",
+                "deathFade", "spasm", "fencing", "twitches", "nextTwitch", "ResidualReflexSeconds"
+            };
             for (int i = 0; i < atFields.Length; i++) Field(tAt, atFields[i]);
             Method(tAt, "LookArmour", Type.EmptyTypes);
             Method(tAt, "UpdateHealth", Type.EmptyTypes);
             Method(tAt, "Enter", new[] { typeof(ActiveRagdollPhase) });
             Method(tAt, "Die", new[] { typeof(DeathCause) });
             Method(tAt, "FixedUpdate", Type.EmptyTypes);
+            Method(tAt, "LoseLimb", new[] { typeof(HitZone) });
+            Method(tAt, "Hit");
+            Method(tAt, "Blast");
 
             // 3. CombatBrain (Tactical AI, Pathfinding, Cover, Suppression, CASEVAC, Prisoners, Self-Aid)
             Type tCb = typeof(CombatBrain);
@@ -168,21 +175,31 @@ namespace DummyWarMod.Diagnostics
             Method(tCb, "CanSee", new[] { typeof(Vector3), typeof(CombatBrain) });
             Method(tCb, "SelfAid", new[] { typeof(CombatOrders).MakeByRefType() });
             Method(tCb, "AidStep", new[] { typeof(float) });
+            Method(tCb, "Fight", new[] { typeof(CombatOrders).MakeByRefType() });
             string[] cbPatchMethods =
             {
                 "GoProneWhenPinned", "AimWithError", "Panic", "FindCasualty", "StartDrag",
                 "TryGrenade", "ConsiderSurrender", "Captured", "NextCorner", "Avoid",
-                "Crowded", "Advance", "WantsSelfAid", "Tick", "Shoot"
+                "Crowded", "Advance", "WantsSelfAid", "Tick", "Shoot", "ClearOfFriends"
             };
             for (int i = 0; i < cbPatchMethods.Length; i++) Method(tCb, cbPatchMethods[i]);
 
             // 4. Ballistics & Ballistics.Round
             Type tBal = typeof(Ballistics);
+            Method(tBal, "Awake", Type.EmptyTypes);
+            Method(tBal, "Fire");
+            Method(tBal, "Draw");
             Method(tBal, "Step");
             Method(tBal, "Segment");
+            Field(tBal, "StreakTime");
+            Field(tBal, "TracerLimit");
             Type tRound = AccessTools.Inner(tBal, "Round");
             Check("Ballistics.Round (InnerType)", tRound);
-            string[] roundFields = { "Position", "Velocity", "Drag", "Mass", "Done", "End", "Fragment", "Last" };
+            string[] roundFields =
+            {
+                "Position", "Velocity", "Drag", "Mass", "Done", "End", "Fragment", "Last",
+                "Travelled", "Age", "Pellet", "Color", "Line", "Tracer"
+            };
             for (int i = 0; i < roundFields.Length; i++) Field(tRound, roundFields[i]);
 
             // 5. Weapons, Optics, Uniforms, FleshDamage, Optimization & UI Harmony targets
@@ -191,7 +208,14 @@ namespace DummyWarMod.Diagnostics
             Method(typeof(CaptureMode), "Think");
             Field(typeof(SceneFlow), "Maps");
             Method(typeof(SandboxEditor), "Hold", new[] { typeof(bool) });
+            Field(typeof(ReconstructionDemo), "Dismemberment");
+            Method(typeof(ReconstructionDemo), "Awake", Type.EmptyTypes);
+            Method(typeof(ReconstructionDemo), "Detonate");
             Field(typeof(ShotEffects), "flashLight");
+            Field(typeof(ShotEffects), "chips");
+            Field(typeof(ShotEffects), "gunSmoke");
+            Field(typeof(ShotEffects), "dust");
+            Field(typeof(ShotEffects), "sparks");
             Method(typeof(ShotEffects), "Impact");
             Field(typeof(ScopeSight), "image");
             Field(typeof(ScopeSight), "view");
@@ -211,6 +235,8 @@ namespace DummyWarMod.Diagnostics
             Method(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) });
             Method(typeof(FleshDamage), "FixedUpdate");
             Method(typeof(FleshDamage), "Crater");
+            Method(typeof(FleshDamage), "Stamp");
+            Method(typeof(FleshDamage), "Stump");
             Method(typeof(RagdollBody), "Part");
             Method(typeof(Atmosphere), "Start");
             Method(typeof(Atmosphere), "Update");
@@ -225,6 +251,11 @@ namespace DummyWarMod.Diagnostics
             Check("FleshDamage.Wound (InnerType)", tWound);
             Field(tWound, "Radius");
             Field(tWound, "Exit");
+
+            Type tSkin = AccessTools.Inner(typeof(FleshDamage), "Skin");
+            Check("FleshDamage.Skin (InnerType)", tSkin);
+            Field(tSkin, "Zone");
+            Field(tSkin, "Wounds");
 
             Field(typeof(WeaponCatalog), nameof(WeaponCatalog.All));
             Field(typeof(WeaponDef), "kit");
@@ -243,9 +274,30 @@ namespace DummyWarMod.Diagnostics
             Check("TacticalReflectionCache.BrainClear", TacticalReflectionCache.BrainClear);
             Check("TacticalReflectionCache.BrainInCoverFrom", TacticalReflectionCache.BrainInCoverFrom);
             Check("TacticalReflectionCache.BrainGetDanger", TacticalReflectionCache.BrainGetDanger);
+            Check("TacticalReflectionCache.BrainShoot", TacticalReflectionCache.BrainShoot);
             Check("TacticalReflectionCache.TargetLookArmour", TacticalReflectionCache.TargetLookArmour);
             Check("TacticalReflectionCache.TargetEnterPhase", TacticalReflectionCache.TargetEnterPhase);
             Check("TacticalReflectionCache.TargetDie", TacticalReflectionCache.TargetDie);
+            Check("TacticalReflectionCache.TargetDeathFadeRef", TacticalReflectionCache.TargetDeathFadeRef);
+            Check("TacticalReflectionCache.TargetSpasmRef", TacticalReflectionCache.TargetSpasmRef);
+            Check("TacticalReflectionCache.TargetFencingRef", TacticalReflectionCache.TargetFencingRef);
+            Check("TacticalReflectionCache.TargetTwitchesRef", TacticalReflectionCache.TargetTwitchesRef);
+            Check("TacticalReflectionCache.TargetNextTwitchRef", TacticalReflectionCache.TargetNextTwitchRef);
+            Check("TacticalReflectionCache.TargetResidualRef", TacticalReflectionCache.TargetResidualRef);
+            Check("TacticalReflectionCache.BallisticsStreakTimeRef", TacticalReflectionCache.BallisticsStreakTimeRef);
+            Check("TacticalReflectionCache.BallisticsTracerLimitRef", TacticalReflectionCache.BallisticsTracerLimitRef);
+            Check("TacticalReflectionCache.ShotFxChipsRef", TacticalReflectionCache.ShotFxChipsRef);
+            Check("TacticalReflectionCache.ShotFxGunSmokeRef", TacticalReflectionCache.ShotFxGunSmokeRef);
+            Check("TacticalReflectionCache.ShotFxDustRef", TacticalReflectionCache.ShotFxDustRef);
+            Check("TacticalReflectionCache.ShotFxSparksRef", TacticalReflectionCache.ShotFxSparksRef);
+            Check("TacticalReflectionCache.RoundTravelledRef", TacticalReflectionCache.RoundTravelledRef);
+            Check("TacticalReflectionCache.RoundAgeRef", TacticalReflectionCache.RoundAgeRef);
+            Check("TacticalReflectionCache.RoundPelletRef", TacticalReflectionCache.RoundPelletRef);
+            Check("TacticalReflectionCache.RoundColorRef", TacticalReflectionCache.RoundColorRef);
+            Check("TacticalReflectionCache.RoundLineRef", TacticalReflectionCache.RoundLineRef);
+            Check("TacticalReflectionCache.RoundTracerRef", TacticalReflectionCache.RoundTracerRef);
+            Check("TacticalReflectionCache.FleshSkinZoneRef", TacticalReflectionCache.FleshSkinZoneRef);
+            Check("TacticalReflectionCache.fiFleshSkinWounds", TacticalReflectionCache.fiFleshSkinWounds);
             Check("TacticalReflectionCache.DirectorPossess", TacticalReflectionCache.DirectorPossess);
             Check("TacticalReflectionCache.SandboxEditorHold", TacticalReflectionCache.SandboxEditorHold);
             Plugin.Log?.LogInfo($"[ReflectionCheck] Round fast FieldRefs ready={TacticalReflectionCache.RoundRefsReady}");

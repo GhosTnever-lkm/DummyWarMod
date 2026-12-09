@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
+using HarmonyLib;
+using UnityEngine;
+
+namespace DummyWarMod.Tactics
+{
+    /// <summary>
+    /// High-visibility daylight/CQB tracers + zero-allocation pooled material-aware surface impact VFX:
+    /// - Increases tracer frequency (every 2nd round + player/MG/sniper rounds) and raises TracerLimit.
+    /// - Eliminates vanilla's 4..16m tracer blind-zone fade-in so tracers read crisply in CQB & daylight.
+    /// - Adds subtle, cheap, material-classified bullet impact puffs/clods/sparks/splinters on dirt,
+    ///   concrete, brick, metal, wood, and glass using vanilla ShotEffects' existing ParticleSystems
+    ///   under a strict per-second & camera-distance budget (zero GC, zero new GameObjects).
+    /// </summary>
+    public static class BallisticsVfxPatches
+    {
+        private static int tracerShotCounter;
+        private static int vfxWindowSec = -1;
+        private static int vfxCountThisSec;
+        private const int MaxEnhancedImpactsPerSec = 28;
+        private const float MaxImpactVfxDistSq = 135f * 135f;
+
+        private static readonly Dictionary<int, ObstacleMaterial> impactMatCache = new Dictionary<int, ObstacleMaterial>(256);
+
+        public static void ResetCache()
+        {
+            impactMatCache.Clear();
+            tracerShotCounter = 0;
+            vfxWindowSec = -1;
+            vfxCountThisSec = 0;
+        }
+
+        [HarmonyPatch(typeof(Ballistics), "Awake")]
+        private static class Patch_Ballistics_Awake
+        {
+            private static void Postfix(Ballistics __instance)
+            {
+                if (!ModConfig.EnableEnhancedTracers.Value || __instance == null) return;
+                if (TacticalReflectionCache.BallisticsTracerLimitRef != null)
+                {
+                    int limit = ModConfig.RagdollSolverPreset.Value >= 3 ? 72 : 120;
+                    TacticalReflectionCache.BallisticsTracerLimitRef(__instance) = Mathf.Max(
+                        TacticalReflectionCache.BallisticsTracerLimitRef(__instance), limit);
+                }
+                if (TacticalReflectionCache.BallisticsStreakTimeRef != null)
+                {
+                    float cur = TacticalReflectionCache.BallisticsStreakTimeRef(__instance);
+                    TacticalReflectionCache.BallisticsStreakTimeRef(__instance) = Mathf.Max(cur, 0.044f);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(Ballistics), nameof(Ballistics.Fire))]
+        private static class Patch_Ballistics_Fire
+        {
+            private static void Prefix(Ballistics __instance, ArenaTarget shooter, WeaponDef weapon, ref bool tracer, bool pellet)
+            {
+                if (!ModConfig.EnableEnhancedTracers.Value || pellet) return;
+
+                int boost = ModConfig.TracerFrequencyBoost.Value;
+                if (boost <= 1) return;
+
+                if (__instance != null && TacticalReflectionCache.BallisticsTracerLimitRef != null)
+                {
+                    int targetLimit = ModConfig.RagdollSolverPreset.Value >= 3 ? 72 : 120;
+                    if (TacticalReflectionCache.BallisticsTracerLimitRef(__instance) < targetLimit)
+                        TacticalReflectionCache.BallisticsTracerLimitRef(__instance) = targetLimit;
+                }
+
+                if (!tracer)
+                {
+                    bool isPlayer = shooter != null && shooter.Brain != null && shooter.Brain.PlayerControlled;
+                    bool isHeavyOrSniper = weapon != null && (weapon.BulletMass >= 0.0085f || weapon.Magazine >= 60);
+                    int n = ++tracerShotCounter;
+
+                    if (boost >= 3)
+                    {
+                        // High boost: ~75% of all rounds + 100% of player/heavy rounds
+                        tracer = isPlayer || isHeavyOrSniper || (n % 4 != 0);
+                    }
+                    else
+                    {
+                        // Balanced boost (default = 2): 100% of sniper/heavy, ~67% of player, 50% of AI rifle fire
+                        if (isHeavyOrSniper) tracer = true;
+                        else if (isPlayer) tracer = (n % 3 != 0);
+                        else tracer = (n & 1) == 0;
+                    }
+                }
+
+                if (tracer)
+                {
+                    TacticalTelemetry.EnhancedTracersFired++;
+                }
+            }
+        }
+
+        [HarmonyPatch]
+        private static class Patch_Ballistics_Draw
+        {
+            private static MethodBase TargetMethod() => AccessTools.Method(typeof(Ballistics), "Draw");
+
+            private static void Postfix(Ballistics __instance, object r, Transform view)
+            {
+                if (!ModConfig.EnableEnhancedTracers.Value || r == null) return;
+                if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+                if (TacticalReflectionCache.RoundLineRef == null
+                    || TacticalReflectionCache.RoundPosRef == null
+                    || TacticalReflectionCache.RoundVelRef == null) return;
+
+                LineRenderer lr = TacticalReflectionCache.RoundLineRef(r);
+                if (lr == null || !lr.enabled) return;
+
+                bool isPellet = TacticalReflectionCache.RoundPelletRef != null && TacticalReflectionCache.RoundPelletRef(r);
+                if (isPellet) return;
+
+                Vector3 pos = TacticalReflectionCache.RoundPosRef(r);
+                Vector3 vel = TacticalReflectionCache.RoundVelRef(r);
+                float speed = vel.magnitude;
+                if (speed < 10f) return;
+
+                float travelled = TacticalReflectionCache.RoundTravelledRef != null ? TacticalReflectionCache.RoundTravelledRef(r) : 8f;
+                float age = TacticalReflectionCache.RoundAgeRef != null ? TacticalReflectionCache.RoundAgeRef(r) : 0.05f;
+                float streakSec = TacticalReflectionCache.BallisticsStreakTimeRef != null
+                    ? Mathf.Max(0.044f, TacticalReflectionCache.BallisticsStreakTimeRef(__instance))
+                    : 0.046f;
+
+                // Crisp visible streak even at close CQB distances (clamped strictly to travelled so tail never pokes behind muzzle!)
+                float desiredLen = Mathf.Max(1.05f, speed * streakSec * 1.28f);
+                float streakLen = Mathf.Min(travelled * 0.92f, desiredLen);
+                if (streakLen < 0.12f) return;
+
+                Vector3 dir = vel / speed;
+                Vector3 tail = pos - dir * streakLen;
+
+                float camDist = view != null ? Vector3.Distance(view.position, pos) : 20f;
+                // Slightly thicker, sharper daylight silhouette without turning into giant sci-fi lasers
+                float headWidth = Mathf.Clamp(Mathf.Max(0.036f, camDist * 0.00235f), 0.036f, 0.24f);
+                float tailWidth = headWidth * 0.42f;
+
+                // Start fading in right at 0.8m (instead of vanilla 4..16m blind-zone!) so CQB tracers read clearly
+                float fadeIn = Mathf.Clamp01((travelled - 0.65f) / 2.6f);
+                float fadeOut = 1f - Mathf.Clamp01((age - 2.6f) / 0.55f);
+                float vis = fadeIn * fadeOut;
+
+                Color baseCol = TacticalReflectionCache.RoundColorRef != null
+                    ? TacticalReflectionCache.RoundColorRef(r)
+                    : new Color(1.0f, 0.72f, 0.26f, 1f);
+
+                // Ensure high-contrast warm/bright HDR luminance against sunlit sky & grey urban concrete
+                float lumBoost = 2.85f * (0.45f + 0.55f * vis);
+                Color headCol = new Color(
+                    Mathf.Min(3.5f, Mathf.Max(baseCol.r, 0.35f) * lumBoost),
+                    Mathf.Min(3.2f, Mathf.Max(baseCol.g, 0.22f) * lumBoost),
+                    Mathf.Min(2.4f, baseCol.b * lumBoost),
+                    Mathf.Clamp01(0.95f * vis));
+
+                Color tailCol = new Color(
+                    headCol.r * 0.65f,
+                    headCol.g * 0.48f,
+                    headCol.b * 0.30f,
+                    Mathf.Clamp01(0.18f * vis));
+
+                lr.SetPosition(0, tail);
+                lr.SetPosition(1, pos);
+                lr.startWidth = tailWidth;
+                lr.endWidth = headWidth;
+                lr.startColor = tailCol;
+                lr.endColor = headCol;
+            }
+        }
+
+        [HarmonyPatch(typeof(ShotEffects), nameof(ShotEffects.Impact))]
+        private static class Patch_ShotEffects_Impact_MaterialVfx
+        {
+            private static void Postfix(ShotEffects __instance, RaycastHit hit, Vector3 direction)
+            {
+                if (!ModConfig.EnableMaterialImpactVfx.Value || __instance == null) return;
+                if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+
+                Collider col = hit.collider;
+                if (col == null) return;
+
+                // Strict camera distance & per-second budget for rock-solid FPS in 100v100
+                Camera cam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
+                    ? BattleDirector.Instance.View
+                    : Camera.main;
+                float distSq = cam != null ? (hit.point - cam.transform.position).sqrMagnitude : 100f;
+                if (distSq > MaxImpactVfxDistSq) return;
+
+                int sec = (int)Time.unscaledTime;
+                if (sec != vfxWindowSec)
+                {
+                    vfxWindowSec = sec;
+                    vfxCountThisSec = 0;
+                }
+                int maxBudget = ModConfig.RagdollSolverPreset.Value >= 3 ? 14 : MaxEnhancedImpactsPerSec;
+                // Always allow very close shots (< 24m) up to a hard safety ceiling
+                if (vfxCountThisSec >= maxBudget && (distSq > 24f * 24f || vfxCountThisSec >= maxBudget + 12))
+                    return;
+                vfxCountThisSec++;
+
+                ObstacleMaterial mat = ClassifyColliderMaterial(col, hit.normal);
+                Vector3 pt = hit.point;
+                Vector3 nrm = hit.normal.sqrMagnitude > 0.01f ? hit.normal.normalized : Vector3.up;
+                Vector3 refl = direction.sqrMagnitude > 0.01f
+                    ? Vector3.Reflect(direction.normalized, nrm)
+                    : nrm;
+
+                ParticleSystem dustPs = TacticalReflectionCache.ShotFxDustRef != null ? TacticalReflectionCache.ShotFxDustRef(__instance) : null;
+                ParticleSystem smokePs = TacticalReflectionCache.ShotFxGunSmokeRef != null ? TacticalReflectionCache.ShotFxGunSmokeRef(__instance) : null;
+                ParticleSystem chipsPs = TacticalReflectionCache.ShotFxChipsRef != null ? TacticalReflectionCache.ShotFxChipsRef(__instance) : null;
+
+                switch (mat)
+                {
+                    case ObstacleMaterial.EarthSandbag:
+                        // Crisp earthy dust puff + 3 dark dirt clods kicking up so hits on ground/sandbags are clearly readable!
+                        EmitPuff(dustPs ?? smokePs, pt, nrm, 3, 0.16f, 0.34f, 0.45f, 0.95f,
+                            new Color(0.56f, 0.49f, 0.39f, 0.58f), 1.4f, 3.2f);
+                        for (int i = 0; i < 3; i++)
+                        {
+                            Vector3 v = (nrm * UnityEngine.Random.Range(1.8f, 3.8f))
+                                + Vector3.up * UnityEngine.Random.Range(0.9f, 2.2f)
+                                + UnityEngine.Random.insideUnitSphere * 1.1f;
+                            __instance.Clod(pt + nrm * 0.02f, v, UnityEngine.Random.Range(0.025f, 0.055f));
+                        }
+                        break;
+
+                    case ObstacleMaterial.SheetMetal:
+                    case ObstacleMaterial.SteelArmor:
+                        // Crisp bright spark burst + tiny metallic smoke wisp
+                        __instance.Sparks(pt + nrm * 0.015f, (refl * 0.65f + nrm * 0.35f), 6, 5.8f);
+                        EmitPuff(smokePs ?? dustPs, pt, nrm, 1, 0.08f, 0.16f, 0.25f, 0.50f,
+                            new Color(0.75f, 0.75f, 0.72f, 0.42f), 0.7f, 1.5f);
+                        break;
+
+                    case ObstacleMaterial.Wood:
+                        // Warm brown wooden splinters + subtle tan sawdust puff
+                        EmitChips(chipsPs, pt, nrm, 5, 0.018f, 0.048f, 0.22f, 0.55f,
+                            new Color(0.52f, 0.36f, 0.20f, 0.95f), 1.4f, 3.4f);
+                        EmitPuff(dustPs ?? smokePs, pt, nrm, 2, 0.10f, 0.22f, 0.30f, 0.65f,
+                            new Color(0.62f, 0.52f, 0.38f, 0.44f), 0.8f, 1.9f);
+                        break;
+
+                    case ObstacleMaterial.Glass:
+                        // Pale crystalline shards
+                        EmitChips(chipsPs, pt, nrm, 5, 0.014f, 0.036f, 0.20f, 0.45f,
+                            new Color(0.84f, 0.92f, 0.96f, 0.82f), 1.5f, 3.6f);
+                        break;
+
+                    default:
+                        // Concrete / Brick / Plaster: clean compact grey-beige dust cloud + crisp stone chips
+                        EmitPuff(dustPs ?? smokePs, pt, nrm, 3, 0.14f, 0.30f, 0.38f, 0.82f,
+                            new Color(0.68f, 0.66f, 0.61f, 0.52f), 1.1f, 2.6f);
+                        EmitChips(chipsPs, pt, nrm, 4, 0.016f, 0.042f, 0.20f, 0.52f,
+                            new Color(0.55f, 0.53f, 0.49f, 0.92f), 1.3f, 3.3f);
+                        break;
+                }
+
+                TacticalTelemetry.MaterialImpactsRendered++;
+            }
+
+            private static ObstacleMaterial ClassifyColliderMaterial(Collider col, Vector3 normal)
+            {
+                int id = col.GetInstanceID();
+                if (!impactMatCache.TryGetValue(id, out ObstacleMaterial mat))
+                {
+                    if (impactMatCache.Count >= 1024) impactMatCache.Clear();
+                    Renderer r = col.GetComponent<Renderer>();
+                    if (r == null) r = col.GetComponentInParent<Renderer>();
+                    string matName = (r != null && r.sharedMaterial != null) ? r.sharedMaterial.name : "";
+                    mat = BallisticsModel.ClassifyMaterial(matName, col.name);
+                    if (col.GetType().Name == "TerrainCollider") mat = ObstacleMaterial.EarthSandbag;
+                    impactMatCache[id] = mat;
+                }
+                // Ground-facing outdoor terrain/soil hits with generic name default to Earth dust
+                if (mat == ObstacleMaterial.Concrete && normal.y > 0.85f)
+                {
+                    string n = col.name;
+                    if (n.IndexOf("Terrain", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Ground", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Field", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return ObstacleMaterial.EarthSandbag;
+                    }
+                }
+                return mat;
+            }
+
+            private static void EmitPuff(
+                ParticleSystem ps,
+                Vector3 pt,
+                Vector3 nrm,
+                int count,
+                float minSize,
+                float maxSize,
+                float minLife,
+                float maxLife,
+                Color col,
+                float minSpd,
+                float maxSpd)
+            {
+                if (ps == null) return;
+                Color32 c32 = col;
+                for (int i = 0; i < count; i++)
+                {
+                    var ep = new ParticleSystem.EmitParams
+                    {
+                        position = pt + nrm * 0.03f + UnityEngine.Random.insideUnitSphere * 0.025f,
+                        velocity = nrm * UnityEngine.Random.Range(minSpd, maxSpd)
+                            + UnityEngine.Random.insideUnitSphere * 0.65f
+                            + Vector3.up * 0.35f,
+                        startLifetime = UnityEngine.Random.Range(minLife, maxLife),
+                        startSize = UnityEngine.Random.Range(minSize, maxSize),
+                        rotation = UnityEngine.Random.Range(0f, 360f),
+                        startColor = c32
+                    };
+                    ps.Emit(ep, 1);
+                }
+            }
+
+            private static void EmitChips(
+                ParticleSystem ps,
+                Vector3 pt,
+                Vector3 nrm,
+                int count,
+                float minSize,
+                float maxSize,
+                float minLife,
+                float maxLife,
+                Color col,
+                float minSpd,
+                float maxSpd)
+            {
+                if (ps == null) return;
+                Color32 c32 = col;
+                for (int i = 0; i < count; i++)
+                {
+                    var ep = new ParticleSystem.EmitParams
+                    {
+                        position = pt + nrm * 0.02f,
+                        velocity = nrm * UnityEngine.Random.Range(minSpd, maxSpd)
+                            + UnityEngine.Random.insideUnitSphere * 1.15f
+                            + Vector3.up * 0.45f,
+                        startLifetime = UnityEngine.Random.Range(minLife, maxLife),
+                        startSize = UnityEngine.Random.Range(minSize, maxSize),
+                        rotation = UnityEngine.Random.Range(0f, 360f),
+                        startColor = c32
+                    };
+                    ps.Emit(ep, 1);
+                }
+            }
+        }
+    }
+}

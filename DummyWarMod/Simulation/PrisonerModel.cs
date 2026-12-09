@@ -61,7 +61,64 @@ namespace DummyWarMod.Simulation
         public float MercyTrustBonus;      // 0..0.4 bonus when enemy spared/released POWs
         public float MatchElapsedSec;      // Seconds since battle started (prevents premature opening-second surrenders)
         public bool CommanderRallyActive;  // Nearby commander shouted "Не сдаваться!" -> steels resolve
+        public bool CommissarDeterrenceActive; // Ruthless ally / commissar watching or recently shot deserter -> blocks surrender!
         public BotArchetype Archetype;     // Soldier's character heavily influences willingness to surrender
+    }
+
+    public struct PrisonerLiberationInput
+    {
+        public BotArchetype Archetype;
+        public PrisonerCommand PowCommand;
+        public bool CaptorAlive;
+        public bool CaptorIncapacitated;          // Captor downed / unconscious / collapsing
+        public float CaptorDist;                  // Distance to captor (> 18m = unguarded)
+        public int ActiveGuardsWithin10mWithLos;  // Other active armed enemies within 10m with clear LOS
+        public int CloseEnemiesWithin16m;         // Active armed enemies within 16m
+        public int NearbyArmedAlliesWithin24m;    // Active armed friendlies within 24m
+        public float NearestEnemyDist;            // Optional distance to closest armed enemy (0 = infer from CloseEnemiesWithin16m)
+        public float UnguardedSeconds;            // Seconds since captor neutralized or left unguarded
+        public bool HasLooseWeaponWithin10m;      // Dropped weapon nearby to scramble for
+        public bool HasConcealedWeapon;           // Unconfiscated sidearm or grenade
+        public float InjurySeverity;              // 0..1 (>= 0.85 prevents active breakout)
+        public bool WitnessedPowExecution;        // Witnessed POW execution -> Vengeful breakout resolve
+    }
+
+    public struct PrisonerLiberationDecision
+    {
+        public bool ShouldLiberate;
+        public bool ScrambleForWeapon;
+        public float RestoredMorale;
+        public bool ShoutCombatCry;
+        public string Reason;
+    }
+
+    public enum AllySurrenderReactionKind
+    {
+        None = 0,
+        ShoutStop = 1,
+        ExecuteDeserter = 2
+    }
+
+    public struct AllySurrenderReactionInput
+    {
+        public BotTraits WitnessTraits;
+        public bool WitnessIsCommander;
+        public bool WitnessWitnessedPowExecution; // Witness acts as Vengeful
+        public bool WitnessArmedWithAmmo;
+        public bool WitnessHasLineOfSight;
+        public bool WitnessIsPlayerControlled;
+        public float DistanceMeters;
+        public int SquadAliveCount;
+        public float TimeSinceTeamDeserterExecSec;
+        public float Rng01;
+    }
+
+    public struct AllySurrenderReactionDecision
+    {
+        public AllySurrenderReactionKind Kind;
+        public float ExecutionChanceUsed;
+        public bool BoostNearbyResolve;
+        public string Reason;
     }
 
     public struct SurrenderDecision
@@ -89,6 +146,17 @@ namespace DummyWarMod.Simulation
                     ShouldSurrender = false,
                     SurrenderScore = 0f,
                     Reason = "witnessed_pow_execution"
+                };
+            }
+
+            // Ruthless ally / commissar deterrence actively blocks surrender!
+            if (input.CommissarDeterrenceActive)
+            {
+                return new SurrenderDecision
+                {
+                    ShouldSurrender = false,
+                    SurrenderScore = 0.05f,
+                    Reason = "commissar_deterrence"
                 };
             }
 
@@ -269,6 +337,266 @@ namespace DummyWarMod.Simulation
             if (captorAlive && captorDist < 22f) return false;
             if (nearbyEnemiesWithin30m > 0) return false;
             return nearbyArmedAlliesWithin15m > 0 && unguardedSeconds >= 8f;
+        }
+
+        /// <summary>
+        /// Realistic archetype-driven prisoner liberation / return-to-combat model:
+        /// Evaluates captor neutralization or abandonment (> 18m) with no active armed guard within 10m LOS,
+        /// allowing bold archetypes to rapidly break free & scramble for weapons while respecting mercy release.
+        /// </summary>
+        public static PrisonerLiberationDecision EvaluatePrisonerLiberation(in PrisonerLiberationInput input)
+        {
+            // Player mercy release NEVER turns hostile!
+            if (input.PowCommand == PrisonerCommand.Released)
+            {
+                return new PrisonerLiberationDecision
+                {
+                    ShouldLiberate = false,
+                    Reason = "mercy_released"
+                };
+            }
+
+            if (input.InjurySeverity >= 0.85f)
+            {
+                return new PrisonerLiberationDecision
+                {
+                    ShouldLiberate = false,
+                    Reason = "severely_injured"
+                };
+            }
+
+            bool captorGuarding = input.CaptorAlive && !input.CaptorIncapacitated && input.CaptorDist <= 18f;
+            if (captorGuarding)
+            {
+                return new PrisonerLiberationDecision
+                {
+                    ShouldLiberate = false,
+                    Reason = "captor_guarding"
+                };
+            }
+
+            if (input.ActiveGuardsWithin10mWithLos > 0)
+            {
+                return new PrisonerLiberationDecision
+                {
+                    ShouldLiberate = false,
+                    Reason = "other_guard_watching"
+                };
+            }
+
+            BotArchetype arch = input.WitnessedPowExecution ? BotArchetype.Vengeful : input.Archetype;
+            bool captorNeutralized = !input.CaptorAlive || input.CaptorIncapacitated;
+            bool weaponReady = input.HasLooseWeaponWithin10m || input.HasConcealedWeapon;
+
+            switch (arch)
+            {
+                case BotArchetype.Fanatic:
+                case BotArchetype.Vengeful:
+                case BotArchetype.Aggressive:
+                case BotArchetype.Stoic:
+                case BotArchetype.Deceiver:
+                {
+                    float reqSec;
+                    float morale;
+                    if (arch == BotArchetype.Fanatic || arch == BotArchetype.Vengeful)
+                    {
+                        reqSec = 0.75f;
+                        morale = 80f;
+                    }
+                    else if (arch == BotArchetype.Aggressive)
+                    {
+                        reqSec = 0.95f;
+                        morale = 74f;
+                    }
+                    else if (arch == BotArchetype.Deceiver)
+                    {
+                        reqSec = 1.05f;
+                        morale = 68f;
+                    }
+                    else // Stoic
+                    {
+                        reqSec = 1.35f;
+                        morale = 66f;
+                    }
+
+                    if (weaponReady) reqSec = Math.Max(0.70f, reqSec - 0.12f);
+                    if (input.UnguardedSeconds < reqSec)
+                    {
+                        return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "waiting_breakout_window" };
+                    }
+
+                    return new PrisonerLiberationDecision
+                    {
+                        ShouldLiberate = true,
+                        ScrambleForWeapon = input.HasLooseWeaponWithin10m,
+                        RestoredMorale = SimMath.Clamp(morale, 62f, 80f),
+                        ShoutCombatCry = true,
+                        Reason = captorNeutralized ? "captor_neutralized_bold_breakout" : "unguarded_bold_breakout"
+                    };
+                }
+
+                case BotArchetype.Disciplined:
+                case BotArchetype.MedicHeart:
+                {
+                    bool noEnemyWithin14m = input.NearestEnemyDist > 0f
+                        ? (input.NearestEnemyDist > 14f)
+                        : (input.CloseEnemiesWithin16m == 0);
+
+                    if (input.NearbyArmedAlliesWithin24m < 1 && !noEnemyWithin14m)
+                    {
+                        return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "enemies_too_close_no_allies" };
+                    }
+
+                    float reqSec = arch == BotArchetype.Disciplined
+                        ? (input.NearbyArmedAlliesWithin24m >= 1 ? 1.35f : 1.75f)
+                        : (input.NearbyArmedAlliesWithin24m >= 1 ? 1.65f : 2.15f);
+
+                    if (input.UnguardedSeconds < reqSec)
+                    {
+                        return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "assessing_rejoin" };
+                    }
+
+                    return new PrisonerLiberationDecision
+                    {
+                        ShouldLiberate = true,
+                        ScrambleForWeapon = input.HasLooseWeaponWithin10m,
+                        RestoredMorale = arch == BotArchetype.Disciplined ? 64f : 62f,
+                        ShoutCombatCry = true,
+                        Reason = captorNeutralized ? "captor_neutralized_disciplined_rejoin" : "unguarded_disciplined_rejoin"
+                    };
+                }
+
+                case BotArchetype.Cautious:
+                case BotArchetype.Rookie:
+                {
+                    if (input.NearbyArmedAlliesWithin24m < input.CloseEnemiesWithin16m)
+                    {
+                        return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "outnumbered_staying_down" };
+                    }
+
+                    float reqSec = arch == BotArchetype.Cautious
+                        ? (input.NearbyArmedAlliesWithin24m > 0 ? 2.10f : 2.80f)
+                        : (input.NearbyArmedAlliesWithin24m > 0 ? 2.50f : 3.30f);
+
+                    if (input.UnguardedSeconds < reqSec)
+                    {
+                        return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "hesitating_cautious_rejoin" };
+                    }
+
+                    return new PrisonerLiberationDecision
+                    {
+                        ShouldLiberate = true,
+                        ScrambleForWeapon = input.HasLooseWeaponWithin10m,
+                        RestoredMorale = arch == BotArchetype.Cautious ? 58f : 54f,
+                        ShoutCombatCry = input.NearbyArmedAlliesWithin24m > 0,
+                        Reason = "cautious_rejoin"
+                    };
+                }
+
+                case BotArchetype.Coward:
+                default:
+                {
+                    if (input.CloseEnemiesWithin16m > 0 || input.NearbyArmedAlliesWithin24m < 1)
+                    {
+                        return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "coward_waiting_all_clear" };
+                    }
+                    if (input.UnguardedSeconds < 2.5f)
+                    {
+                        return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "coward_hesitating" };
+                    }
+
+                    return new PrisonerLiberationDecision
+                    {
+                        ShouldLiberate = true,
+                        ScrambleForWeapon = input.HasLooseWeaponWithin10m,
+                        RestoredMorale = 50f,
+                        ShoutCombatCry = false,
+                        Reason = "coward_safe_rejoin"
+                    };
+                }
+            }
+        }
+
+        /// <summary>
+        /// Evaluates how an armed teammate responds when witnessing a comrade surrender in LOS:
+        /// Fanatics, Vengeful soldiers, or ruthless low-empathy Commanders/Aggressive troops may execute the deserter;
+        /// Commanders, Stoic veterans, and Disciplined soldiers shout "Не сдаваться!" to rally the squad.
+        /// </summary>
+        public static AllySurrenderReactionDecision EvaluateAllySurrenderReaction(in AllySurrenderReactionInput input)
+        {
+            if (input.WitnessIsPlayerControlled || !input.WitnessHasLineOfSight || input.DistanceMeters < 0f || input.DistanceMeters > 24f)
+            {
+                return new AllySurrenderReactionDecision
+                {
+                    Kind = AllySurrenderReactionKind.None,
+                    Reason = "no_valid_witness"
+                };
+            }
+
+            BotArchetype effArch = input.WitnessWitnessedPowExecution ? BotArchetype.Vengeful : input.WitnessTraits.Archetype;
+
+            // 1. Ruthless commissar / fanatic deserter execution check
+            bool canExecute = input.WitnessArmedWithAmmo
+                && input.SquadAliveCount >= 3
+                && input.TimeSinceTeamDeserterExecSec >= 20f;
+
+            if (canExecute)
+            {
+                float execProb = 0f;
+                string execReason = null;
+
+                if (effArch == BotArchetype.Vengeful && input.DistanceMeters <= 18f)
+                {
+                    execProb = 0.52f;
+                    execReason = "vengeful_execute_deserter";
+                }
+                else if (effArch == BotArchetype.Fanatic && input.DistanceMeters <= 16f)
+                {
+                    execProb = 0.45f;
+                    execReason = "fanatic_execute_deserter";
+                }
+                else if ((input.WitnessIsCommander || effArch == BotArchetype.Aggressive)
+                    && input.WitnessTraits.Empathy < 0.45f
+                    && input.WitnessTraits.Aggression >= 0.74f
+                    && input.DistanceMeters <= 18f)
+                {
+                    execProb = 0.22f;
+                    execReason = "ruthless_commissar_execute_deserter";
+                }
+
+                if (execProb > 0f && input.Rng01 < execProb)
+                {
+                    return new AllySurrenderReactionDecision
+                    {
+                        Kind = AllySurrenderReactionKind.ExecuteDeserter,
+                        ExecutionChanceUsed = execProb,
+                        BoostNearbyResolve = false,
+                        Reason = execReason
+                    };
+                }
+            }
+
+            // 2. Non-lethal rally shout ("Не сдаваться!") from leaders / steady veterans
+            if (input.WitnessIsCommander
+                || effArch == BotArchetype.Stoic
+                || effArch == BotArchetype.Disciplined
+                || effArch == BotArchetype.Fanatic
+                || effArch == BotArchetype.Vengeful)
+            {
+                return new AllySurrenderReactionDecision
+                {
+                    Kind = AllySurrenderReactionKind.ShoutStop,
+                    ExecutionChanceUsed = 0f,
+                    BoostNearbyResolve = true,
+                    Reason = input.WitnessIsCommander ? "commander_shout_stop" : "veteran_shout_stop"
+                };
+            }
+
+            return new AllySurrenderReactionDecision
+            {
+                Kind = AllySurrenderReactionKind.None,
+                Reason = "passive_witness"
+            };
         }
 
         public static PrisonerCommand NextPlayerCommand(PrisonerCommand current)

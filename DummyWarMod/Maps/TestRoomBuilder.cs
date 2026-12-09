@@ -13,11 +13,13 @@ using UnityEngine.SceneManagement;
 namespace DummyWarMod.Maps
 {
     /// <summary>
-    /// Procedural lightweight CQB House / Test Room map ("Комната CQB (Тест)"):
+    /// Procedural lightweight 44x32m Multi-Room CQB Killhouse ("Комната CQB (Тест)"):
     /// - Clean untextured matte primitives (maximum FPS, minimal RAM, zero visual clutter)
-    /// - West room (Alpha), Central hall with concrete & penetrable wood/drywall cover,
-    ///   North flanking corridor, East room (Bravo), doorways & windows for grenades/CQB
-    /// - Real runtime-baked NavMesh via NavMeshBuilder.UpdateNavMeshDataAsync + CoverPoints
+    /// - 13 interconnected rooms across 5 wings: West Alpha (NW Briefing + SW Armory),
+    ///   East Bravo (NE Barracks + SE Storage), North Flanking Wing (3 rooms, staggered L-doorways),
+    ///   Central Atrium (West/East Vestibules + Courtyard with L-pillars, low barricade island, wood cubicles, alcoves),
+    ///   South Flanking Wing (SW Workshop, South Cross-Hallway with diagonal barrier, SE Warehouse)
+    /// - Real runtime-baked NavMesh via NavMeshBuilder.UpdateNavMeshDataAsync + 44 CoverPoints
     /// - Registered directly into SceneFlow.Maps AND launchable in 1 click from F8 / Л (K) menus!
     /// </summary>
     public sealed class TestRoomBuilder : MonoBehaviour
@@ -25,6 +27,10 @@ namespace DummyWarMod.Maps
         public static TestRoomBuilder Instance { get; private set; }
 
         public const string MapSceneId = "TestRoom";
+        public const float MapWidth = 44f;       // X: -22 .. +22
+        public const float MapDepth = 32f;       // Z: -16 .. +16
+        public const float WallHeight = 3.8f;
+        public const float SpawnXOffset = 18.0f; // West Alpha: -18, East Bravo: +18
         public static readonly Vector3 RoomOrigin = new Vector3(0f, 80f, 0f);
 
         public static bool PendingTestRoom;
@@ -39,6 +45,7 @@ namespace DummyWarMod.Maps
         private Material matFloor;
         private Material matOuterWall;
         private Material matInnerWall;
+        private Material matBarricade;
         private Material matWood;
         private Material matDrywall;
         private Material matCrate;
@@ -69,7 +76,7 @@ namespace DummyWarMod.Maps
                 updated[existing.Length] = (
                     MapSceneId,
                     "Комната CQB (Тест)",
-                    "Компактный тестовый дом без сложных текстур: комнаты, коридор, окна, бетонные и простреливаемые стены, укрытия и чистый NavMesh для тестов ИИ, пленных, ранений и оружия."
+                    "Тактический CQB-комплекс 44x32 м без тяжёлых текстур (макс. FPS): 13 связанных комнат, фланговые коридоры с L-углами, пробитые окна, бетонные колонны, простреливаемые стены (дерево/гипсокартон), укрытия и чистый NavMesh для тестов ИИ, пленных, ранений и оружия."
                 );
                 fi.SetValue(null, updated);
                 mapsRegistered = true;
@@ -158,6 +165,7 @@ namespace DummyWarMod.Maps
             if (matFloor == null) matFloor = Make("TestRoom_ConcreteFloor", new Color(0.42f, 0.44f, 0.47f), 0.12f);
             if (matOuterWall == null) matOuterWall = Make("TestRoom_ConcreteOuter", new Color(0.64f, 0.67f, 0.70f), 0.06f);
             if (matInnerWall == null) matInnerWall = Make("TestRoom_ConcreteInner", new Color(0.73f, 0.71f, 0.66f), 0.06f);
+            if (matBarricade == null) matBarricade = Make("TestRoom_ConcreteBarricade", new Color(0.54f, 0.56f, 0.59f), 0.08f);
             if (matWood == null) matWood = Make("TestRoom_WoodPartition", new Color(0.56f, 0.40f, 0.26f), 0.10f);
             if (matDrywall == null) matDrywall = Make("TestRoom_DrywallPartition", new Color(0.83f, 0.81f, 0.76f), 0.05f);
             if (matCrate == null) matCrate = Make("TestRoom_WoodCrate", new Color(0.45f, 0.36f, 0.25f), 0.12f);
@@ -198,14 +206,18 @@ namespace DummyWarMod.Maps
                 mr.enabled = false;
             }
 
-            // 2. Build clean 26m x 20m CQB Killhouse geometry at RoomOrigin (0, 80, 0)
+            // 2. Build 44m x 32m multi-room CQB Killhouse geometry at RoomOrigin (0, 80, 0)
+            //    X: -22..+22, Z: -16..+16, wall height H=3.8m, all doorways >= 2.6m wide for wedge-free NavMesh flow.
             roomRoot = new GameObject("DummyWarMod_CQBTestRoom");
             roomRoot.transform.position = RoomOrigin;
 
-            const float W = 26f;   // X: -13 .. +13
-            const float D = 20f;   // Z: -10 .. +10
-            const float H = 3.8f;  // Wall height
-            const float T = 0.45f; // Outer wall thickness
+            const float W = MapWidth;    // 44m (X: -22 .. +22)
+            const float D = MapDepth;    // 32m (Z: -16 .. +16)
+            const float H = WallHeight;  // 3.8m
+            const float T = 0.45f;       // Outer concrete wall thickness
+            const float TW = 0.32f;      // Inner concrete wall thickness
+            const float TD = 0.12f;      // Penetrable drywall thickness
+            const float TP = 0.07f;      // Penetrable wood partition thickness
 
             // Solid Floor (top face at y = 80.0)
             AddBox("ConcreteFloor", new Vector3(0f, -0.35f, 0f), new Vector3(W + 2f, 0.7f, D + 2f), matFloor);
@@ -216,87 +228,244 @@ namespace DummyWarMod.Maps
             AddBox("ConcreteWall_West", new Vector3(-W * 0.5f - T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matOuterWall);
             AddBox("ConcreteWall_East", new Vector3(W * 0.5f + T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matOuterWall);
 
-            // Subtle floor team stripes in spawn rooms
-            AddBox("FloorStripe_Alpha", new Vector3(-11.2f, 0.01f, 0f), new Vector3(0.4f, 0.02f, 14f), matAccentAlpha, withCollider: false);
-            AddBox("FloorStripe_Bravo", new Vector3(11.2f, 0.01f, 0f), new Vector3(0.4f, 0.02f, 14f), matAccentBravo, withCollider: false);
+            // Subtle floor team stripes in spawn wings
+            AddBox("FloorStripe_Alpha", new Vector3(-19.5f, 0.01f, 0f), new Vector3(0.45f, 0.02f, 24f), matAccentAlpha, withCollider: false);
+            AddBox("FloorStripe_Bravo", new Vector3(19.5f, 0.01f, 0f), new Vector3(0.45f, 0.02f, 24f), matAccentBravo, withCollider: false);
 
-            // West Room Divider (x = -5.5): two wide 2.6m doors (z = -5.2, z = +5.2) + central window (z = -1.6..+1.6)
-            AddBox("ConcreteWall_WestDiv_S", new Vector3(-5.5f, H * 0.5f, -8.25f), new Vector3(0.32f, H, 3.5f), matInnerWall);
-            AddBox("ConcreteWall_WestDiv_MidS", new Vector3(-5.5f, H * 0.5f, -2.75f), new Vector3(0.32f, H, 2.3f), matInnerWall);
-            // Window sill + lintel
-            AddBox("ConcreteWall_WestWin_Sill", new Vector3(-5.5f, 0.52f, 0f), new Vector3(0.32f, 1.04f, 3.2f), matInnerWall);
-            AddBox("ConcreteWall_WestWin_Top", new Vector3(-5.5f, 3.15f, 0f), new Vector3(0.32f, 1.3f, 3.2f), matInnerWall);
-            AddBox("ConcreteWall_WestDiv_MidN", new Vector3(-5.5f, H * 0.5f, 2.75f), new Vector3(0.32f, H, 2.3f), matInnerWall);
-            AddBox("ConcreteWall_WestDiv_N", new Vector3(-5.5f, H * 0.5f, 8.25f), new Vector3(0.32f, H, 3.5f), matInnerWall);
+            // ------------------------------------------------------------------
+            // A. WEST ALPHA WING (X: -22..-13) -> NW Briefing + SW Armory
+            //    & EAST BRAVO WING (X: +13..+22) -> NE Barracks + SE Storage
+            //    Internal Z=0 partition leaves a 3.2m central archway over X=+-18.0!
+            // ------------------------------------------------------------------
+            AddBox("DrywallWall_AlphaDiv_W", new Vector3(-20.8f, H * 0.5f, 0f), new Vector3(2.4f, H, TD), matDrywall);
+            AddBox("ConcreteWall_AlphaDiv_E", new Vector3(-14.7f, H * 0.5f, 0f), new Vector3(3.4f, H, TW), matInnerWall);
+            AddBox("DrywallWall_BravoDiv_E", new Vector3(20.8f, H * 0.5f, 0f), new Vector3(2.4f, H, TD), matDrywall);
+            AddBox("ConcreteWall_BravoDiv_W", new Vector3(14.7f, H * 0.5f, 0f), new Vector3(3.4f, H, TW), matInnerWall);
 
-            // East Room Divider (x = +5.5): mirrored doors & window
-            AddBox("ConcreteWall_EastDiv_S", new Vector3(5.5f, H * 0.5f, -8.25f), new Vector3(0.32f, H, 3.5f), matInnerWall);
-            AddBox("ConcreteWall_EastDiv_MidS", new Vector3(5.5f, H * 0.5f, -2.75f), new Vector3(0.32f, H, 2.3f), matInnerWall);
-            AddBox("ConcreteWall_EastWin_Sill", new Vector3(5.5f, 0.52f, 0f), new Vector3(0.32f, 1.04f, 3.2f), matInnerWall);
-            AddBox("ConcreteWall_EastWin_Top", new Vector3(5.5f, 3.15f, 0f), new Vector3(0.32f, 1.3f, 3.2f), matInnerWall);
-            AddBox("ConcreteWall_EastDiv_MidN", new Vector3(5.5f, H * 0.5f, 2.75f), new Vector3(0.32f, H, 2.3f), matInnerWall);
-            AddBox("ConcreteWall_EastDiv_N", new Vector3(5.5f, H * 0.5f, 8.25f), new Vector3(0.32f, H, 3.5f), matInnerWall);
+            // West Wing Divider (X = -13.0):
+            // Exits: South Wing (-15.2..-12.4), Atrium S (-7.0..-4.4), SW Win (-3.6..-1.0), NW Win (+1.0..+3.6), Atrium N (+4.4..+7.0), North Wing (+12.6..+15.2)
+            AddBox("ConcreteWall_WestDiv_S0", new Vector3(-13.0f, H * 0.5f, -15.6f), new Vector3(TW, H, 0.8f), matInnerWall);
+            AddBox("ConcreteWall_WestDiv_S1", new Vector3(-13.0f, H * 0.5f, -9.7f), new Vector3(TW, H, 5.4f), matInnerWall);
+            AddBox("ConcreteWall_WestDiv_S2", new Vector3(-13.0f, H * 0.5f, -4.0f), new Vector3(TW, H, 0.8f), matInnerWall);
+            AddBreachedWindowX("ConcreteWall_WestSWWin", -13.0f, -2.3f, 2.6f, TW, matInnerWall);
+            AddBox("ConcreteWall_WestDiv_Center", new Vector3(-13.0f, H * 0.5f, 0f), new Vector3(TW, H, 2.0f), matInnerWall);
+            AddBreachedWindowX("ConcreteWall_WestNWWin", -13.0f, 2.3f, 2.6f, TW, matInnerWall);
+            AddBox("ConcreteWall_WestDiv_N2", new Vector3(-13.0f, H * 0.5f, 4.0f), new Vector3(TW, H, 0.8f), matInnerWall);
+            AddBox("ConcreteWall_WestDiv_N1", new Vector3(-13.0f, H * 0.5f, 9.8f), new Vector3(TW, H, 5.6f), matInnerWall);
+            AddBox("ConcreteWall_WestDiv_N0", new Vector3(-13.0f, H * 0.5f, 15.6f), new Vector3(TW, H, 0.8f), matInnerWall);
 
-            // North Flanking Corridor Divider (z = +4.4) with wide central doorway (x = -1.3..+1.3)
-            AddBox("DrywallWall_Corridor_W", new Vector3(-3.35f, H * 0.5f, 4.4f), new Vector3(4.0f, H, 0.12f), matDrywall);
-            AddBox("DrywallWall_Corridor_E", new Vector3(3.35f, H * 0.5f, 4.4f), new Vector3(4.0f, H, 0.12f), matDrywall);
+            // East Wing Divider (X = +13.0):
+            // Exits: South Wing staggered (-11.1..-8.3), Atrium S (-7.0..-4.4), SE Win (-3.6..-1.0), NE Win (+1.0..+3.6), Atrium N (+4.4..+7.0), North Wing staggered (+8.3..+11.1)
+            AddBox("ConcreteWall_EastDiv_S0", new Vector3(13.0f, H * 0.5f, -13.55f), new Vector3(TW, H, 4.9f), matInnerWall);
+            AddBox("ConcreteWall_EastDiv_S1", new Vector3(13.0f, H * 0.5f, -7.65f), new Vector3(TW, H, 1.3f), matInnerWall);
+            AddBox("ConcreteWall_EastDiv_S2", new Vector3(13.0f, H * 0.5f, -4.0f), new Vector3(TW, H, 0.8f), matInnerWall);
+            AddBreachedWindowX("ConcreteWall_EastSEWin", 13.0f, -2.3f, 2.6f, TW, matInnerWall);
+            AddBox("ConcreteWall_EastDiv_Center", new Vector3(13.0f, H * 0.5f, 0f), new Vector3(TW, H, 2.0f), matInnerWall);
+            AddBreachedWindowX("ConcreteWall_EastNEWin", 13.0f, 2.3f, 2.6f, TW, matInnerWall);
+            AddBox("ConcreteWall_EastDiv_N2", new Vector3(13.0f, H * 0.5f, 4.0f), new Vector3(TW, H, 0.8f), matInnerWall);
+            AddBox("ConcreteWall_EastDiv_N1", new Vector3(13.0f, H * 0.5f, 7.65f), new Vector3(TW, H, 1.3f), matInnerWall);
+            AddBox("ConcreteWall_EastDiv_N0", new Vector3(13.0f, H * 0.5f, 13.55f), new Vector3(TW, H, 4.9f), matInnerWall);
 
-            // Central Hall Tactical Cover:
-            // 1) Central concrete pillar (hard cover)
-            AddBox("ConcretePillar_Center", new Vector3(0f, H * 0.5f, -2.5f), new Vector3(1.4f, H, 1.4f), matInnerWall);
-            // 2) Penetrable wooden partitions (0.07m thick -> rifle rounds shoot straight through with splinters!)
-            AddBox("WoodPartition_W", new Vector3(-2.6f, 1.15f, -5.8f), new Vector3(0.07f, 2.3f, 2.6f), matWood);
-            AddBox("WoodPartition_E", new Vector3(2.6f, 1.15f, -5.8f), new Vector3(0.07f, 2.3f, 2.6f), matWood);
-            // 3) Low waist-high crates / tables for crouching cover in hall & rooms
-            AddBox("WoodCrate_CenterN", new Vector3(0f, 0.58f, 1.4f), new Vector3(2.2f, 1.16f, 0.9f), matCrate);
-            AddBox("WoodCrate_West1", new Vector3(-8.5f, 0.58f, -2.6f), new Vector3(1.1f, 1.16f, 2.0f), matCrate);
-            AddBox("WoodCrate_West2", new Vector3(-8.5f, 0.58f, 3.2f), new Vector3(1.1f, 1.16f, 2.0f), matCrate);
-            AddBox("WoodCrate_East1", new Vector3(8.5f, 0.58f, -2.6f), new Vector3(1.1f, 1.16f, 2.0f), matCrate);
-            AddBox("WoodCrate_East2", new Vector3(8.5f, 0.58f, 3.2f), new Vector3(1.1f, 1.16f, 2.0f), matCrate);
-            AddBox("WoodCrate_Corridor", new Vector3(0f, 0.55f, 7.2f), new Vector3(1.6f, 1.1f, 0.9f), matCrate);
+            // Staging Wing Tactical Crates (keeps X = +-18.0 spawn strip completely obstacle-free!)
+            AddBox("WoodCrate_AlphaNW_Fwd", new Vector3(-16.1f, 0.58f, 9.8f), new Vector3(0.95f, 1.16f, 2.2f), matCrate);
+            AddBox("WoodCrate_AlphaNW_Back", new Vector3(-20.6f, 0.58f, 5.2f), new Vector3(1.2f, 1.16f, 2.2f), matCrate);
+            AddBox("WoodCrate_AlphaSW_Fwd", new Vector3(-16.1f, 0.58f, -9.8f), new Vector3(0.95f, 1.16f, 2.2f), matCrate);
+            AddBox("WoodCrate_AlphaSW_Back", new Vector3(-20.6f, 0.58f, -5.2f), new Vector3(1.2f, 1.16f, 2.2f), matCrate);
 
-            // Overhead decorative ceiling beams (non-blocking light, gives genuine indoor house feel)
-            for (float bx = -10f; bx <= 10.1f; bx += 5f)
+            AddBox("WoodCrate_BravoNE_Fwd", new Vector3(16.1f, 0.58f, 12.8f), new Vector3(0.95f, 1.16f, 2.0f), matCrate);
+            AddBox("WoodCrate_BravoNE_Back", new Vector3(20.6f, 0.58f, 5.2f), new Vector3(1.2f, 1.16f, 2.2f), matCrate);
+            AddBox("WoodCrate_BravoSE_Fwd", new Vector3(16.1f, 0.58f, -12.8f), new Vector3(0.95f, 1.16f, 2.0f), matCrate);
+            AddBox("WoodCrate_BravoSE_Back", new Vector3(20.6f, 0.58f, -5.2f), new Vector3(1.2f, 1.16f, 2.2f), matCrate);
+
+            // ------------------------------------------------------------------
+            // B. NORTH FLANKING WING (Z: +7.5..+16, X: -13..+13)
+            //    3 connected rooms (NW Office, North Central, NE Office) with
+            //    staggered L-doorways (zero spawn-to-spawn snipe tube!) + penetrable drywall/wood.
+            // ------------------------------------------------------------------
+            // Atrium-North dividing wall (Z = +7.5): NW door (-10.2..-7.6), North-Center breached window (-1.8..+1.8), NE door (+7.6..+10.2)
+            AddBox("ConcreteWall_NAtrium_W", new Vector3(-11.6f, H * 0.5f, 7.5f), new Vector3(2.8f, H, TW), matInnerWall);
+            AddBox("DrywallWall_NAtrium_W", new Vector3(-6.05f, H * 0.5f, 7.5f), new Vector3(3.1f, H, TD), matDrywall);
+            AddBox("ConcreteWall_NAtrium_WinW", new Vector3(-3.15f, H * 0.5f, 7.5f), new Vector3(2.7f, H, TW), matInnerWall);
+            AddBreachedWindowZ("ConcreteWall_NorthWin", 0f, 7.5f, 3.6f, TW, matInnerWall);
+            AddBox("ConcreteWall_NAtrium_WinE", new Vector3(3.15f, H * 0.5f, 7.5f), new Vector3(2.7f, H, TW), matInnerWall);
+            AddBox("DrywallWall_NAtrium_E", new Vector3(6.05f, H * 0.5f, 7.5f), new Vector3(3.1f, H, TD), matDrywall);
+            AddBox("ConcreteWall_NAtrium_E", new Vector3(11.6f, H * 0.5f, 7.5f), new Vector3(2.8f, H, TW), matInnerWall);
+
+            // North Wing room divider W (X = -4.5): staggered south doorway (+8.3..+11.1) + concrete jamb + penetrable drywall
+            AddBox("ConcreteWall_NWDiv_S", new Vector3(-4.5f, H * 0.5f, 7.9f), new Vector3(TW, H, 0.8f), matInnerWall);
+            AddBox("ConcreteWall_NWDiv_JambN", new Vector3(-4.5f, H * 0.5f, 11.8f), new Vector3(TW, H, 1.4f), matInnerWall);
+            AddBox("DrywallWall_NWDiv_N", new Vector3(-4.5f, H * 0.5f, 14.25f), new Vector3(TD, H, 3.5f), matDrywall);
+
+            // North Wing room divider E (X = +4.5): staggered north doorway (+12.6..+15.2) + concrete jamb + penetrable drywall
+            AddBox("DrywallWall_NEDiv_S", new Vector3(4.5f, H * 0.5f, 9.35f), new Vector3(TD, H, 3.7f), matDrywall);
+            AddBox("ConcreteWall_NEDiv_JambS", new Vector3(4.5f, H * 0.5f, 11.9f), new Vector3(TW, H, 1.4f), matInnerWall);
+            AddBox("ConcreteWall_NEDiv_N", new Vector3(4.5f, H * 0.5f, 15.6f), new Vector3(TW, H, 0.8f), matInnerWall);
+
+            // North Wing interior penetrable partitions & low crates
+            AddBox("WoodPartition_NWOffice", new Vector3(-12.0f, 1.15f, 10.3f), new Vector3(2.0f, 2.3f, TP), matWood);
+            AddBox("WoodCrate_NWOffice", new Vector3(-8.1f, 0.58f, 12.6f), new Vector3(1.9f, 1.16f, 0.95f), matCrate);
+            AddBox("WoodPartition_NorthCenter", new Vector3(0f, 1.15f, 12.1f), new Vector3(TP, 2.3f, 2.6f), matWood);
+            AddBox("WoodCrate_NorthCenterNW", new Vector3(-3.2f, 0.56f, 14.8f), new Vector3(1.3f, 1.12f, 0.9f), matCrate);
+            AddBox("WoodCrate_NorthCenterSE", new Vector3(3.2f, 0.56f, 8.7f), new Vector3(1.3f, 1.12f, 0.9f), matCrate);
+            AddBox("WoodPartition_NEOffice", new Vector3(8.8f, 1.15f, 15.0f), new Vector3(TP, 2.3f, 2.0f), matWood);
+            AddBox("WoodCrate_NEOffice", new Vector3(8.6f, 0.58f, 10.8f), new Vector3(1.9f, 1.16f, 0.95f), matCrate);
+
+            // ------------------------------------------------------------------
+            // C. CENTRAL ATRIUM (Z: -7.5..+7.5, X: -13..+13)
+            //    West & East Vestibules + Central Courtyard with staggered L-pillars,
+            //    low barricade island, penetrable wood cubicles & recessed N/S alcoves.
+            // ------------------------------------------------------------------
+            // West Vestibule divider (X = -7.2): staggered courtyard archways (+1.9..+4.5 and -4.5..-1.9, 2.6m wide)
+            AddBox("ConcreteWall_WestVest_N", new Vector3(-7.2f, H * 0.5f, 6.0f), new Vector3(TW, H, 3.0f), matInnerWall);
+            AddBox("ConcreteWall_WestVest_Mid", new Vector3(-7.2f, H * 0.5f, 0f), new Vector3(TW, H, 3.8f), matInnerWall);
+            AddBox("ConcreteWall_WestVest_S", new Vector3(-7.2f, H * 0.5f, -6.0f), new Vector3(TW, H, 3.0f), matInnerWall);
+
+            // East Vestibule divider (X = +7.2): mirrored courtyard archways
+            AddBox("ConcreteWall_EastVest_N", new Vector3(7.2f, H * 0.5f, 6.0f), new Vector3(TW, H, 3.0f), matInnerWall);
+            AddBox("ConcreteWall_EastVest_Mid", new Vector3(7.2f, H * 0.5f, 0f), new Vector3(TW, H, 3.8f), matInnerWall);
+            AddBox("ConcreteWall_EastVest_S", new Vector3(7.2f, H * 0.5f, -6.0f), new Vector3(TW, H, 3.0f), matInnerWall);
+
+            // Recessed North & South Courtyard side alcoves (flanking North Window & South-Central Atrium Door)
+            AddBox("ConcreteWall_NAlcove_W", new Vector3(-2.1f, H * 0.5f, 6.95f), new Vector3(TW, H, 0.95f), matInnerWall);
+            AddBox("ConcreteWall_NAlcove_E", new Vector3(2.1f, H * 0.5f, 6.95f), new Vector3(TW, H, 0.95f), matInnerWall);
+            AddBox("ConcreteWall_SAlcove_W", new Vector3(-1.75f, H * 0.5f, -6.95f), new Vector3(TW, H, 0.95f), matInnerWall);
+            AddBox("ConcreteWall_SAlcove_E", new Vector3(1.75f, H * 0.5f, -6.95f), new Vector3(TW, H, 0.95f), matInnerWall);
+
+            // Central Courtyard: Low Barricade Island (Z-stepped waist-high concrete + flanking crates)
+            AddBox("ConcreteBarricade_CenterCore", new Vector3(0f, 0.58f, 0f), new Vector3(2.2f, 1.16f, 0.70f), matBarricade);
+            AddBox("WoodCrate_CenterSW", new Vector3(-0.95f, 0.55f, -0.80f), new Vector3(0.85f, 1.10f, 0.90f), matCrate);
+            AddBox("WoodCrate_CenterNE", new Vector3(0.95f, 0.55f, 0.80f), new Vector3(0.85f, 1.10f, 0.90f), matCrate);
+
+            // Central Courtyard: Staggered Concrete L-Pillars (NW & SE quadrants)
+            AddBox("ConcretePillar_NW_X", new Vector3(-3.6f, H * 0.5f, 3.85f), new Vector3(1.8f, H, 0.50f), matInnerWall);
+            AddBox("ConcretePillar_NW_Z", new Vector3(-4.25f, H * 0.5f, 2.625f), new Vector3(0.50f, H, 1.95f), matInnerWall);
+            AddBox("ConcretePillar_SE_X", new Vector3(3.6f, H * 0.5f, -3.85f), new Vector3(1.8f, H, 0.50f), matInnerWall);
+            AddBox("ConcretePillar_SE_Z", new Vector3(4.25f, H * 0.5f, -2.625f), new Vector3(0.50f, H, 1.95f), matInnerWall);
+
+            // Central Courtyard: Penetrable Wood Cubicles (SW & NE quadrants, 0.07m thick -> rifle wallbangs!)
+            AddBox("WoodPartition_CubicleSW_X", new Vector3(-3.55f, 1.15f, -4.15f), new Vector3(1.9f, 2.3f, TP), matWood);
+            AddBox("WoodPartition_CubicleSW_Z", new Vector3(-4.465f, 1.15f, -2.885f), new Vector3(TP, 2.3f, 2.46f), matWood);
+            AddBox("WoodPartition_CubicleNE_X", new Vector3(3.55f, 1.15f, 4.15f), new Vector3(1.9f, 2.3f, TP), matWood);
+            AddBox("WoodPartition_CubicleNE_Z", new Vector3(4.465f, 1.15f, 2.885f), new Vector3(TP, 2.3f, 2.46f), matWood);
+
+            // ------------------------------------------------------------------
+            // D. SOUTH FLANKING WING (Z: -16..-7.5, X: -13..+13)
+            //    3 connected rooms: SW Workshop, South Cross-Hallway (diagonal barrier/crates),
+            //    SE Warehouse + 3 doors into Central Atrium.
+            // ------------------------------------------------------------------
+            // Atrium-South dividing wall (Z = -7.5): SW door (-10.2..-7.6), South-Central door (-1.4..+1.4), SE door (+7.6..+10.2)
+            AddBox("ConcreteWall_SAtrium_W", new Vector3(-11.6f, H * 0.5f, -7.5f), new Vector3(2.8f, H, TW), matInnerWall);
+            AddBox("DrywallWall_SAtrium_W", new Vector3(-6.05f, H * 0.5f, -7.5f), new Vector3(3.1f, H, TD), matDrywall);
+            AddBox("ConcreteWall_SAtrium_MidW", new Vector3(-2.95f, H * 0.5f, -7.5f), new Vector3(3.1f, H, TW), matInnerWall);
+            AddBox("ConcreteWall_SAtrium_MidE", new Vector3(2.95f, H * 0.5f, -7.5f), new Vector3(3.1f, H, TW), matInnerWall);
+            AddBox("DrywallWall_SAtrium_E", new Vector3(6.05f, H * 0.5f, -7.5f), new Vector3(3.1f, H, TD), matDrywall);
+            AddBox("ConcreteWall_SAtrium_E", new Vector3(11.6f, H * 0.5f, -7.5f), new Vector3(2.8f, H, TW), matInnerWall);
+
+            // South Wing room divider W (X = -4.5): staggered north doorway (-11.1..-8.3) + concrete jamb + penetrable drywall
+            AddBox("DrywallWall_SWDiv_S", new Vector3(-4.5f, H * 0.5f, -14.25f), new Vector3(TD, H, 3.5f), matDrywall);
+            AddBox("ConcreteWall_SWDiv_JambS", new Vector3(-4.5f, H * 0.5f, -11.8f), new Vector3(TW, H, 1.4f), matInnerWall);
+            AddBox("ConcreteWall_SWDiv_N", new Vector3(-4.5f, H * 0.5f, -7.9f), new Vector3(TW, H, 0.8f), matInnerWall);
+
+            // South Wing room divider E (X = +4.5): staggered south doorway (-15.2..-12.4) + concrete jamb + penetrable drywall
+            AddBox("ConcreteWall_SEDiv_S", new Vector3(4.5f, H * 0.5f, -15.6f), new Vector3(TW, H, 0.8f), matInnerWall);
+            AddBox("ConcreteWall_SEDiv_JambN", new Vector3(4.5f, H * 0.5f, -11.7f), new Vector3(TW, H, 1.4f), matInnerWall);
+            AddBox("DrywallWall_SEDiv_N", new Vector3(4.5f, H * 0.5f, -9.25f), new Vector3(TD, H, 3.5f), matDrywall);
+
+            // South Wing interior cover: SW Workshop, South Cross-Hallway (diagonal barrier + corner crates), SE Warehouse
+            AddBox("WoodPartition_SWWorkshop", new Vector3(-12.0f, 1.15f, -10.4f), new Vector3(2.0f, 2.3f, TP), matWood);
+            AddBox("WoodCrate_SWWorkshop", new Vector3(-8.2f, 0.58f, -12.8f), new Vector3(2.0f, 1.16f, 0.95f), matCrate);
+
+            AddBox("ConcreteBarricade_SouthDiag", new Vector3(0f, 0.58f, -12.1f), new Vector3(2.8f, 1.16f, 0.65f), matBarricade, withCollider: true, yawDeg: -35f);
+            AddBox("WoodCrate_SouthCrossSW", new Vector3(-3.6f, 0.55f, -15.1f), new Vector3(1.0f, 1.10f, 0.9f), matCrate);
+            AddBox("WoodCrate_SouthCrossNE", new Vector3(3.6f, 0.55f, -8.4f), new Vector3(1.0f, 1.10f, 0.9f), matCrate);
+
+            AddBox("WoodPartition_SEWarehouse", new Vector3(8.8f, 1.15f, -15.0f), new Vector3(TP, 2.3f, 2.0f), matWood);
+            AddBox("WoodCrate_SEWarehouse", new Vector3(9.2f, 0.58f, -11.0f), new Vector3(2.0f, 1.16f, 1.0f), matCrate);
+
+            // Overhead decorative ceiling beams (non-blocking light, gives genuine indoor killhouse feel)
+            for (float bx = -18f; bx <= 18.1f; bx += 6f)
             {
-                AddBox("CeilingBeam", new Vector3(bx, H + 0.12f, 0f), new Vector3(0.24f, 0.24f, D), matOuterWall, withCollider: false);
+                AddBox("CeilingBeam_Z", new Vector3(bx, H + 0.12f, 0f), new Vector3(0.24f, 0.24f, D), matOuterWall, withCollider: false);
             }
+            AddBox("CeilingBeam_X_N", new Vector3(0f, H + 0.12f, 7.5f), new Vector3(W, 0.24f, 0.24f), matOuterWall, withCollider: false);
+            AddBox("CeilingBeam_X_S", new Vector3(0f, H + 0.12f, -7.5f), new Vector3(W, 0.24f, 0.24f), matOuterWall, withCollider: false);
 
-            // 3. Add Tactical CoverPoints inside the house facing the combat lanes!
-            AddCover(new Vector3(-6.4f, 0f, 0f), Vector3.right, low: true);      // West window cover
-            AddCover(new Vector3(-6.4f, 0f, -3.2f), Vector3.right, low: false);  // West south doorway corner
-            AddCover(new Vector3(-6.4f, 0f, 3.2f), Vector3.right, low: false);   // West north doorway corner
-            AddCover(new Vector3(-9.5f, 0f, -2.6f), Vector3.right, low: true);   // West crate S
-            AddCover(new Vector3(-9.5f, 0f, 3.2f), Vector3.right, low: true);    // West crate N
+            // ------------------------------------------------------------------
+            // 3. Add 44 Tactical CoverPoints covering doorways, corners, windows,
+            //    L-pillars, barricades, cubicles & flanking corridors!
+            // ------------------------------------------------------------------
+            // West Alpha Wing (6)
+            AddCover(new Vector3(-13.85f, 0f, 2.3f), Vector3.right, low: true);     // NW breached window
+            AddCover(new Vector3(-13.85f, 0f, -2.3f), Vector3.right, low: true);    // SW breached window
+            AddCover(new Vector3(-13.85f, 0f, 11.9f), Vector3.right, low: false);   // NW North-wing exit corner
+            AddCover(new Vector3(-13.85f, 0f, -11.7f), Vector3.right, low: false);  // SW South-wing exit corner
+            AddCover(new Vector3(-17.25f, 0f, 9.8f), Vector3.right, low: true);     // NW briefing crate
+            AddCover(new Vector3(-17.25f, 0f, -9.8f), Vector3.right, low: true);    // SW armory crate
 
-            AddCover(new Vector3(6.4f, 0f, 0f), Vector3.left, low: true);        // East window cover
-            AddCover(new Vector3(6.4f, 0f, -3.2f), Vector3.left, low: false);    // East south doorway corner
-            AddCover(new Vector3(6.4f, 0f, 3.2f), Vector3.left, low: false);     // East north doorway corner
-            AddCover(new Vector3(9.5f, 0f, -2.6f), Vector3.left, low: true);     // East crate S
-            AddCover(new Vector3(9.5f, 0f, 3.2f), Vector3.left, low: true);      // East crate N
+            // East Bravo Wing (6)
+            AddCover(new Vector3(13.85f, 0f, 2.3f), Vector3.left, low: true);       // NE breached window
+            AddCover(new Vector3(13.85f, 0f, -2.3f), Vector3.left, low: true);      // SE breached window
+            AddCover(new Vector3(13.85f, 0f, 11.8f), Vector3.left, low: false);     // NE North-wing exit corner
+            AddCover(new Vector3(13.85f, 0f, -11.8f), Vector3.left, low: false);    // SE South-wing exit corner
+            AddCover(new Vector3(17.25f, 0f, 12.8f), Vector3.left, low: true);      // NE barracks crate
+            AddCover(new Vector3(17.25f, 0f, -12.8f), Vector3.left, low: true);     // SE storage crate
 
-            AddCover(new Vector3(-1.35f, 0f, -2.5f), Vector3.right, low: false); // Pillar W side
-            AddCover(new Vector3(1.35f, 0f, -2.5f), Vector3.left, low: false);   // Pillar E side
-            AddCover(new Vector3(0f, 0f, 0.45f), Vector3.forward, low: true);    // Center crate S side
-            AddCover(new Vector3(0f, 0f, 2.35f), Vector3.back, low: true);       // Center crate N side
-            AddCover(new Vector3(-1.4f, 0f, 7.2f), Vector3.right, low: true);    // Corridor W cover
-            AddCover(new Vector3(1.4f, 0f, 7.2f), Vector3.left, low: true);      // Corridor E cover
+            // West & East Vestibules (8)
+            AddCover(new Vector3(-8.05f, 0f, 5.1f), Vector3.right, low: false);     // West Vestibule N wall (Alpha peek East)
+            AddCover(new Vector3(-8.05f, 0f, -5.1f), Vector3.right, low: false);    // West Vestibule S wall (Alpha peek East)
+            AddCover(new Vector3(-6.35f, 0f, 0.9f), Vector3.left, low: false);      // West Vestibule center baffle N (Bravo push West)
+            AddCover(new Vector3(-6.35f, 0f, -0.9f), Vector3.left, low: false);     // West Vestibule center baffle S (Bravo push West)
+            AddCover(new Vector3(8.05f, 0f, 5.1f), Vector3.left, low: false);       // East Vestibule N wall (Bravo peek West)
+            AddCover(new Vector3(8.05f, 0f, -5.1f), Vector3.left, low: false);      // East Vestibule S wall (Bravo peek West)
+            AddCover(new Vector3(6.35f, 0f, 0.9f), Vector3.right, low: false);      // East Vestibule center baffle N (Alpha push East)
+            AddCover(new Vector3(6.35f, 0f, -0.9f), Vector3.right, low: false);     // East Vestibule center baffle S (Alpha push East)
+
+            // Central Courtyard: Island, L-Pillars & Wood Cubicles (10)
+            AddCover(new Vector3(0.45f, 0f, -1.05f), Vector3.forward, low: true);   // Island core S side (facing North)
+            AddCover(new Vector3(-0.45f, 0f, 1.05f), Vector3.back, low: true);      // Island core N side (facing South)
+            AddCover(new Vector3(-2.05f, 0f, -0.80f), Vector3.right, low: true);    // Island SW wing (facing East)
+            AddCover(new Vector3(2.05f, 0f, 0.80f), Vector3.left, low: true);       // Island NE wing (facing West)
+            AddCover(new Vector3(-3.30f, 0f, 2.85f), Vector3.left, low: false);     // NW L-pillar inner pocket (facing West)
+            AddCover(new Vector3(-5.20f, 0f, 2.85f), Vector3.right, low: false);    // NW L-pillar outer face (facing East)
+            AddCover(new Vector3(3.30f, 0f, -2.85f), Vector3.right, low: false);    // SE L-pillar inner pocket (facing East)
+            AddCover(new Vector3(5.20f, 0f, -2.85f), Vector3.left, low: false);     // SE L-pillar outer face (facing West)
+            AddCover(new Vector3(-3.65f, 0f, -3.35f), new Vector3(-1f, 0f, -1f).normalized, low: false); // SW wood cubicle
+            AddCover(new Vector3(3.65f, 0f, 3.35f), new Vector3(1f, 0f, 1f).normalized, low: false);     // NE wood cubicle
+
+            // North Flanking Wing (7)
+            AddCover(new Vector3(-9.75f, 0f, 12.6f), Vector3.right, low: true);     // NW Office desk
+            AddCover(new Vector3(-5.35f, 0f, 11.8f), Vector3.right, low: false);    // NW->NorthCenter doorway corner
+            AddCover(new Vector3(0f, 0f, 8.35f), Vector3.back, low: true);          // North-Central breached window sill
+            AddCover(new Vector3(-0.70f, 0f, 12.1f), Vector3.right, low: false);    // North-Central wood partition W
+            AddCover(new Vector3(0.70f, 0f, 12.1f), Vector3.left, low: false);      // North-Central wood partition E
+            AddCover(new Vector3(5.35f, 0f, 11.9f), Vector3.left, low: false);      // NE->NorthCenter doorway corner
+            AddCover(new Vector3(10.25f, 0f, 10.8f), Vector3.left, low: true);      // NE Office desk
+
+            // South Flanking Wing (7)
+            AddCover(new Vector3(-9.90f, 0f, -12.8f), Vector3.right, low: true);    // SW Workshop crate
+            AddCover(new Vector3(-5.35f, 0f, -11.8f), Vector3.right, low: false);   // SW->SouthCross doorway corner
+            AddCover(new Vector3(-0.62f, 0f, -11.22f), new Vector3(0.574f, 0f, -0.819f).normalized, low: true); // Diagonal barrier NW side
+            AddCover(new Vector3(0.62f, 0f, -12.98f), new Vector3(-0.574f, 0f, 0.819f).normalized, low: true);  // Diagonal barrier SE side
+            AddCover(new Vector3(-2.15f, 0f, -8.35f), Vector3.forward, low: false); // SouthCross->Atrium doorway corner
+            AddCover(new Vector3(5.35f, 0f, -11.7f), Vector3.left, low: false);     // SE->SouthCross doorway corner
+            AddCover(new Vector3(10.90f, 0f, -11.0f), Vector3.left, low: true);     // SE Warehouse crate
 
             // Let PhysX register all new BoxColliders cleanly
             Physics.SyncTransforms();
             yield return null;
             yield return null;
 
-            // 4. Bake crisp real-time NavMesh directly over the CQB House!
+            // 4. Bake crisp real-time NavMesh directly over the 44x32m CQB Complex!
             yield return BakeRoomNavMeshRoutine();
 
-            // 5. Point BattleDirector team bases & camera directly into the CQB House!
+            // 5. Point BattleDirector team bases & camera directly into the CQB Complex!
             BattleDirector dir = BattleDirector.Instance;
             if (dir != null)
             {
                 if (dir.Teams != null && dir.Teams.Length >= 2)
                 {
-                    if (dir.Teams[0].Base != null) dir.Teams[0].Base.position = RoomOrigin + new Vector3(-10.2f, 0.05f, 0f);
-                    if (dir.Teams[1].Base != null) dir.Teams[1].Base.position = RoomOrigin + new Vector3(10.2f, 0.05f, 0f);
+                    if (dir.Teams[0].Base != null) dir.Teams[0].Base.position = RoomOrigin + new Vector3(-SpawnXOffset, 0.05f, 0f);
+                    if (dir.Teams[1].Base != null) dir.Teams[1].Base.position = RoomOrigin + new Vector3(SpawnXOffset, 0.05f, 0f);
                 }
 
                 // Clear any old town soldiers so the room starts completely clean & lag-free
@@ -305,32 +474,34 @@ namespace DummyWarMod.Maps
 
                 if (spawnDefaultSquads)
                 {
-                    // Spawn a tidy 5v5 CQB skirmish ready for testing!
-                    for (int i = 0; i < 5; i++)
+                    // Spawn a tactical 7v7 CQB skirmish spread across West (NW/SW) and East (NE/SE) wings!
+                    float[] zOffsets = { -11.0f, -7.4f, -3.8f, 0f, 3.8f, 7.4f, 11.0f };
+                    for (int i = 0; i < zOffsets.Length; i++)
                     {
-                        float zOff = (i - 2) * 2.2f;
-                        Vector3 pA = RoomOrigin + new Vector3(-10.2f, 0.05f, zOff);
-                        Vector3 pB = RoomOrigin + new Vector3(10.2f, 0.05f, zOff);
+                        float zOff = zOffsets[i];
+                        Vector3 pA = RoomOrigin + new Vector3(-SpawnXOffset, 0.05f, zOff);
+                        Vector3 pB = RoomOrigin + new Vector3(SpawnXOffset, 0.05f, zOff);
                         if (NavMesh.SamplePosition(pA, out NavMeshHit ha, 3f, -1)) pA = ha.position;
                         if (NavMesh.SamplePosition(pB, out NavMeshHit hb, 3f, -1)) pB = hb.position;
-                        dir.Spawn(0, pA, i == 4 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, 90f);
-                        dir.Spawn(1, pB, i == 4 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, -90f);
+                        CombatBrain.Role role = i == 6 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman;
+                        dir.Spawn(0, pA, role, 90f);
+                        dir.Spawn(1, pB, role, -90f);
                     }
                 }
 
-                dir.LookFrom(RoomOrigin + new Vector3(0f, 15.5f, -18.5f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
-                dir.Notice?.Invoke("Комната CQB (Тест) готова! F — вселиться, Л (K) — арсенал/лечение/спавн, Y — команды пленным");
+                dir.LookFrom(RoomOrigin + new Vector3(0f, 24f, -28f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
+                dir.Notice?.Invoke("CQB-комплекс 44x32м готов! F — вселиться, Л (K) — арсенал/лечение/спавн, Y — команды пленным");
             }
 
             TacticalCombatManager.Instance?.RebuildSpatialGrids();
-            Plugin.Log?.LogInfo($"[TestRoom] CQB House built at {RoomOrigin} | NavMeshReady={NavMeshReady} | Covers={CoverPoint.All.Count}");
+            Plugin.Log?.LogInfo($"[TestRoom] 44x32m CQB Complex built at {RoomOrigin} | NavMeshReady={NavMeshReady} | Covers={CoverPoint.All.Count}");
         }
 
         private IEnumerator BakeRoomNavMeshRoutine()
         {
             List<NavMeshBuildMarkup> markups = new List<NavMeshBuildMarkup>();
-            List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>(64);
-            Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), new Vector3(32f, 10f, 26f));
+            List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>(160);
+            Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), new Vector3(54f, 10f, 42f));
 
             NavMeshBuilder.CollectSources(worldBounds, 1 << 0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
 
@@ -352,8 +523,11 @@ namespace DummyWarMod.Maps
                 yield return null;
             }
 
-            NavMeshReady = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 0f), out _, 3f, -1);
-            Plugin.Log?.LogInfo($"[TestRoom] Runtime NavMesh baked: sources={sources.Count}, ready={NavMeshReady}");
+            bool centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 2.2f), out _, 3f, -1);
+            bool westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-SpawnXOffset, 0.2f, 0f), out _, 3f, -1);
+            bool eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(SpawnXOffset, 0.2f, 0f), out _, 3f, -1);
+            NavMeshReady = centerOk && westOk && eastOk;
+            Plugin.Log?.LogInfo($"[TestRoom] Runtime NavMesh baked: sources={sources.Count}, ready={NavMeshReady} (C={centerOk}, W={westOk}, E={eastOk})");
         }
 
         private static void ClearAllSoldiers()
@@ -374,13 +548,14 @@ namespace DummyWarMod.Maps
             CombatBrain.All.Clear();
         }
 
-        private GameObject AddBox(string name, Vector3 localPos, Vector3 size, Material mat, bool withCollider = true)
+        private GameObject AddBox(string name, Vector3 localPos, Vector3 size, Material mat, bool withCollider = true, float yawDeg = 0f)
         {
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
             go.layer = 0; // Default layer -> bullets, physics ragdolls, blood drops, and NavMesh all hit it cleanly!
             go.transform.SetParent(roomRoot.transform, false);
             go.transform.localPosition = localPos;
+            if (yawDeg != 0f) go.transform.localRotation = Quaternion.Euler(0f, yawDeg, 0f);
             go.transform.localScale = size;
 
             Renderer r = go.GetComponent<Renderer>();
@@ -395,6 +570,18 @@ namespace DummyWarMod.Maps
                 if (c != null) Destroy(c);
             }
             return go;
+        }
+
+        private void AddBreachedWindowX(string prefix, float x, float zCenter, float width, float thickness, Material mat)
+        {
+            AddBox(prefix + "_Sill", new Vector3(x, 0.52f, zCenter), new Vector3(thickness, 1.04f, width), mat);
+            AddBox(prefix + "_Top", new Vector3(x, 3.15f, zCenter), new Vector3(thickness, 1.30f, width), mat);
+        }
+
+        private void AddBreachedWindowZ(string prefix, float xCenter, float z, float width, float thickness, Material mat)
+        {
+            AddBox(prefix + "_Sill", new Vector3(xCenter, 0.52f, z), new Vector3(width, 1.04f, thickness), mat);
+            AddBox(prefix + "_Top", new Vector3(xCenter, 3.15f, z), new Vector3(width, 1.30f, thickness), mat);
         }
 
         private void AddCover(Vector3 localPos, Vector3 facing, bool low)

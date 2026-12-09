@@ -172,48 +172,104 @@ namespace DummyWarMod.Simulation
             float e = SimMath.Clamp(impactEnergy, 0.25f, 18.0f);
             int hits = SimMath.Max(1, cluster.HitCount);
             float cumE = SimMath.Max(e, cluster.CumulativeEnergy);
-            float eNorm = (float)Math.Pow(e, 0.45);
-            float cumScale = 1f + SimMath.Clamp((hits - 1) * 0.26f, 0f, 0.95f);
+            float eNorm = SimMath.Pow(e, 0.45f);
+            float eFactor = SimMath.Clamp01((eNorm - 0.55f) / 1.85f);
+            float depthFactor = SimMath.Clamp01((eNorm - 0.50f) / 1.40f);
+            float cumScale = hits <= 1 ? 1f : (1f + SimMath.Clamp((hits - 1) * 0.22f, 0f, 0.72f));
 
-            float maxRadius;
-            float maxDepth;
-            switch (region)
+            float radius;
+            float depth;
+            float rim;
+
+            if (isBluntArmorDent)
             {
-                case AnatomicalRegion.Chest:
-                case AnatomicalRegion.Pelvis:
-                    maxRadius = 0.098f;
-                    maxDepth = 0.064f;
-                    break;
-                case AnatomicalRegion.Head:
-                    maxRadius = 0.066f;
-                    maxDepth = 0.042f;
-                    break;
-                case AnatomicalRegion.Thigh:
-                    maxRadius = 0.062f;
-                    maxDepth = 0.038f;
-                    break;
-                case AnatomicalRegion.Hand:
-                case AnatomicalRegion.Foot:
-                    maxRadius = 0.026f;
-                    maxDepth = 0.014f;
-                    break;
-                default:
-                    maxRadius = 0.044f;
-                    maxDepth = 0.024f;
-                    break;
+                // Compact metallic/helmet dent: 1.2..1.9cm radius, 4..8mm depth
+                radius = SimMath.Lerp(0.012f, 0.019f, eFactor);
+                depth = SimMath.Lerp(0.0040f, 0.0080f, eFactor);
+                rim = depth * 0.14f;
             }
+            else if (isExitWound)
+            {
+                // Wider, ragged exit blowout (1.5..2.8cm single-hit), distinct everted rim lip
+                float minExitR = 0.015f;
+                float maxExitR;
+                float multiExitCapR;
+                float multiExitCapD;
+                switch (region)
+                {
+                    case AnatomicalRegion.Chest:
+                    case AnatomicalRegion.Pelvis:
+                        maxExitR = 0.028f;
+                        multiExitCapR = 0.044f;
+                        multiExitCapD = 0.028f;
+                        break;
+                    case AnatomicalRegion.Head:
+                        maxExitR = 0.025f;
+                        multiExitCapR = 0.032f;
+                        multiExitCapD = 0.022f;
+                        break;
+                    case AnatomicalRegion.Hand:
+                    case AnatomicalRegion.Foot:
+                        maxExitR = 0.019f;
+                        multiExitCapR = 0.022f;
+                        multiExitCapD = 0.014f;
+                        break;
+                    default:
+                        maxExitR = 0.022f;
+                        multiExitCapR = 0.028f;
+                        multiExitCapD = 0.020f;
+                        break;
+                }
 
-            float baseRadius = isBluntArmorDent
-                ? 0.026f + 0.010f * eNorm
-                : ((isExitWound ? 0.025f + 0.018f * eNorm : 0.016f + 0.011f * eNorm) * cumScale);
+                float singleR = SimMath.Lerp(minExitR, maxExitR, eFactor);
+                float singleD = SimMath.Lerp(0.0090f, 0.0185f, eFactor);
+                radius = hits <= 1 ? SimMath.Clamp(singleR, minExitR, maxExitR) : SimMath.Clamp(singleR * cumScale, minExitR, multiExitCapR);
+                depth = hits <= 1 ? SimMath.Clamp(singleD, 0.0090f, 0.0190f) : SimMath.Clamp(singleD * cumScale, 0.0090f, multiExitCapD);
+                rim = depth * 0.45f;
+            }
+            else
+            {
+                // Tight, crisp gunshot entry puncture (NEVER a giant smooth bowl!)
+                float minEntryR;
+                float maxEntryR;
+                float multiEntryCapR;
+                float multiEntryCapD;
+                switch (region)
+                {
+                    case AnatomicalRegion.Head:
+                        minEntryR = 0.008f;
+                        maxEntryR = 0.015f;
+                        multiEntryCapR = 0.026f;
+                        multiEntryCapD = 0.018f;
+                        break;
+                    case AnatomicalRegion.Chest:
+                    case AnatomicalRegion.Pelvis:
+                        minEntryR = 0.010f;
+                        maxEntryR = 0.019f;
+                        multiEntryCapR = 0.036f;
+                        multiEntryCapD = 0.022f;
+                        break;
+                    case AnatomicalRegion.Hand:
+                    case AnatomicalRegion.Foot:
+                        minEntryR = 0.008f;
+                        maxEntryR = 0.012f;
+                        multiEntryCapR = 0.018f;
+                        multiEntryCapD = 0.012f;
+                        break;
+                    default:
+                        minEntryR = 0.008f;
+                        maxEntryR = 0.014f;
+                        multiEntryCapR = 0.024f;
+                        multiEntryCapD = 0.016f;
+                        break;
+                }
 
-            float baseDepth = isBluntArmorDent
-                ? 0.010f + 0.005f * eNorm
-                : ((isExitWound ? 0.015f + 0.013f * eNorm : 0.010f + 0.008f * eNorm) * cumScale);
-
-            float radius = SimMath.Clamp(baseRadius, 0.012f, maxRadius);
-            float depth = SimMath.Clamp(baseDepth, 0.006f, maxDepth);
-            float rim = isBluntArmorDent ? depth * 0.14f : (isExitWound ? depth * 0.38f : depth * 0.22f);
+                float singleR = SimMath.Lerp(minEntryR, maxEntryR, eFactor);
+                float singleD = SimMath.Lerp(0.0040f, 0.0110f, depthFactor);
+                radius = hits <= 1 ? SimMath.Clamp(singleR, minEntryR, maxEntryR) : SimMath.Clamp(singleR * cumScale, minEntryR, multiEntryCapR);
+                depth = hits <= 1 ? SimMath.Clamp(singleD, 0.0040f, 0.0110f) : SimMath.Clamp(singleD * cumScale, 0.0040f, multiEntryCapD);
+                rim = depth * 0.22f;
+            }
 
             bool limbRegion = region == AnatomicalRegion.Thigh || region == AnatomicalRegion.Shin
                 || region == AnatomicalRegion.UpperArm || region == AnatomicalRegion.Forearm;
@@ -226,7 +282,7 @@ namespace DummyWarMod.Simulation
                 CraterRadiusMeters = radius,
                 CraterDepthMeters = depth,
                 RimBulgeMeters = rim,
-                RippleStrength = SimMath.Clamp(0.005f + 0.004f * eNorm, 0.004f, 0.024f),
+                RippleStrength = SimMath.Clamp(0.003f + 0.0025f * eNorm, 0.003f, 0.014f),
                 ShouldKinkBone = boneFractured && limbRegion,
                 KinkAngleDeg = (boneFractured && limbRegion) ? SimMath.Clamp(14f + eNorm * 9f, 14f, 34f) : 0f,
                 Stage = cluster.Stage,
@@ -240,14 +296,15 @@ namespace DummyWarMod.Simulation
 
         public static float EvaluateRadialProfile(float dist, in DeformationSpec spec, float angularJitter01)
         {
-            float r = spec.CraterRadiusMeters * (0.85f + angularJitter01 * 0.30f);
-            float outerR = r * 1.75f;
+            if (dist < 0f) dist = 0f;
+            float r = spec.CraterRadiusMeters * (0.88f + SimMath.Clamp01(angularJitter01) * 0.24f);
+            float outerR = r * 1.38f;
             if (dist >= outerR) return 0f;
 
             if (dist < r)
             {
-                float t = dist / SimMath.Max(0.001f, r);
-                float falloff = 1f - t * t * (3f - 2f * t);
+                float t = SimMath.Clamp01(dist / SimMath.Max(0.001f, r));
+                float falloff = SimMath.Pow(1f - t, 2.2f);
                 return spec.CraterDepthMeters * falloff;
             }
             else

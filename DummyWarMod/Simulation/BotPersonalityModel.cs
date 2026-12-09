@@ -674,20 +674,25 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // 4. Close quarters (indoors / CQB) or enemy suppressed/reloading -> Aggressive Push or Ambush!
-            if (sit.NearbyEnemies > 0 && (sit.EnemySuppressedOrReloading || hasAdvantage) && sit.Suppression < 0.45f)
+            // 4. Close quarters (indoors / CQB) or enemy suppressed/reloading -> Aggressive Push or Flank!
+            bool boldCqbCharge = sit.InCloseQuarters && sit.NearestEnemyDist <= 18f && sit.Morale >= 45f && sit.Suppression < 0.45f
+                && (effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful
+                    || (effArch == BotArchetype.Aggressive && traits.Aggression >= 0.78f));
+
+            if (sit.NearbyEnemies > 0 && (sit.EnemySuppressedOrReloading || hasAdvantage || boldCqbCharge) && sit.Suppression < 0.45f)
             {
-                if (traits.Aggression >= 0.62f || traits.Initiative >= 0.76f || effArch == BotArchetype.Vengeful)
+                if (traits.Aggression >= 0.62f || traits.Initiative >= 0.76f || effArch == BotArchetype.Vengeful || effArch == BotArchetype.Fanatic)
                 {
+                    float pushSpeed = (effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful) ? 1.18f : 1.12f;
                     return new SituationalDecision
                     {
                         Intent = sit.InCloseQuarters ? TacticalIntent.AggressivePush : TacticalIntent.FlankAndEnvelope,
                         EffectiveArchetype = effArch,
-                        Emotion = effArch == BotArchetype.Vengeful ? BotEmotion.Rage : BotEmotion.Adrenaline,
+                        Emotion = (effArch == BotArchetype.Vengeful || effArch == BotArchetype.Fanatic) ? BotEmotion.Rage : BotEmotion.Adrenaline,
                         RefuseSurrender = neverSurrender,
                         WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist >= 6f && sit.NearestEnemyDist <= 24f && (sit.InCloseQuarters || traits.Aggression > 0.7f),
-                        SpeedMult = 1.12f,
-                        AggressionBoost = 0.26f + rage * 0.2f,
+                        SpeedMult = pushSpeed,
+                        AggressionBoost = 0.28f + rage * 0.22f + (effArch == BotArchetype.Fanatic ? 0.12f : 0f),
                         Reason = sit.InCloseQuarters ? "cqb_push" : "flank_advantage"
                     };
                 }
@@ -729,6 +734,10 @@ namespace DummyWarMod.Simulation
                 ? (traits.Courage < 0.45f ? BotEmotion.Fear : BotEmotion.Adrenaline)
                 : (sit.NearbyEnemies > 0 ? BotEmotion.Focused : BotEmotion.Calm);
 
+            float fallbackSpeed = (effArch == BotArchetype.Aggressive || effArch == BotArchetype.Fanatic) ? 1.07f
+                : ((effArch == BotArchetype.Cautious || effArch == BotArchetype.Coward) && sit.Suppression > 0.25f ? 0.92f : 1.0f);
+            float fallbackAggro = rage * 0.25f + (traits.Aggression - 0.55f) * 0.22f;
+
             return new SituationalDecision
             {
                 Intent = TacticalIntent.HoldAndEngage,
@@ -736,8 +745,8 @@ namespace DummyWarMod.Simulation
                 Emotion = fallbackEmotion,
                 RefuseSurrender = neverSurrender,
                 WantThrowGrenade = false,
-                SpeedMult = 1.0f,
-                AggressionBoost = rage * 0.25f,
+                SpeedMult = fallbackSpeed,
+                AggressionBoost = fallbackAggro,
                 Reason = "standard_engage"
             };
         }

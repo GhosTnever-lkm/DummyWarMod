@@ -25,6 +25,7 @@ namespace DummyWarMod.Tactics
         public delegate void BrainFloatFn(CombatBrain instance, float value);
         public delegate void BrainModeFn(CombatBrain instance, CombatBrain.Mode mode);
         public delegate void BrainVecFn(CombatBrain instance, Vector3 value);
+        public delegate void BrainShootFn(CombatBrain instance, Vector3 aimPoint, float snap);
         public delegate Vector3 BrainGetVecFn(CombatBrain instance);
 
         public delegate void TargetActionFn(ArenaTarget instance);
@@ -45,6 +46,12 @@ namespace DummyWarMod.Tactics
         public static readonly FieldInfo fiRoundEnd = AccessTools.Field(RoundType, "End");
         public static readonly FieldInfo fiRoundFrag = AccessTools.Field(RoundType, "Fragment");
         public static readonly FieldInfo fiRoundLast = AccessTools.Field(RoundType, "Last");
+        public static readonly FieldInfo fiRoundTravelled = AccessTools.Field(RoundType, "Travelled");
+        public static readonly FieldInfo fiRoundAge = AccessTools.Field(RoundType, "Age");
+        public static readonly FieldInfo fiRoundPellet = AccessTools.Field(RoundType, "Pellet");
+        public static readonly FieldInfo fiRoundColor = AccessTools.Field(RoundType, "Color");
+        public static readonly FieldInfo fiRoundLine = AccessTools.Field(RoundType, "Line");
+        public static readonly FieldInfo fiRoundTracer = AccessTools.Field(RoundType, "Tracer");
 
         public static AccessTools.FieldRef<object, Vector3> RoundPosRef;
         public static AccessTools.FieldRef<object, Vector3> RoundVelRef;
@@ -54,6 +61,20 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<object, string> RoundEndRef;
         public static AccessTools.FieldRef<object, bool> RoundFragRef;
         public static AccessTools.FieldRef<object, HitZone> RoundLastRef;
+        public static AccessTools.FieldRef<object, float> RoundTravelledRef;
+        public static AccessTools.FieldRef<object, float> RoundAgeRef;
+        public static AccessTools.FieldRef<object, bool> RoundPelletRef;
+        public static AccessTools.FieldRef<object, Color> RoundColorRef;
+        public static AccessTools.FieldRef<object, LineRenderer> RoundLineRef;
+        public static AccessTools.FieldRef<object, bool> RoundTracerRef;
+
+        // Ballistics & ShotEffects pooled particle systems
+        public static AccessTools.FieldRef<Ballistics, float> BallisticsStreakTimeRef;
+        public static AccessTools.FieldRef<Ballistics, int> BallisticsTracerLimitRef;
+        public static AccessTools.FieldRef<ShotEffects, ParticleSystem> ShotFxChipsRef;
+        public static AccessTools.FieldRef<ShotEffects, ParticleSystem> ShotFxGunSmokeRef;
+        public static AccessTools.FieldRef<ShotEffects, ParticleSystem> ShotFxDustRef;
+        public static AccessTools.FieldRef<ShotEffects, ParticleSystem> ShotFxSparksRef;
 
         // CombatBrain fast field refs
         public static AccessTools.FieldRef<CombatBrain, ArenaTarget> BrainTargetRef;
@@ -98,6 +119,7 @@ namespace DummyWarMod.Tactics
         public static BrainActionFn BrainEndAid;
         public static BrainModeFn BrainEnterMode;
         public static BrainVecFn BrainThrowGrenade;
+        public static BrainShootFn BrainShoot;
         public static BrainFloatFn BrainSetSuppression;
         public static BrainGetVecFn BrainGetDanger;
 
@@ -108,6 +130,18 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<ArenaTarget, bool> TargetArmouredRef;
         public static AccessTools.FieldRef<ArenaTarget, bool> TargetArmourLookedRef;
         public static AccessTools.FieldRef<ArenaTarget, WoundBleeding> TargetBleedingRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetDeathFadeRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetSpasmRef;
+        public static AccessTools.FieldRef<ArenaTarget, bool> TargetFencingRef;
+        public static AccessTools.FieldRef<ArenaTarget, int> TargetTwitchesRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetNextTwitchRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetResidualRef;
+
+        // FleshDamage.Skin inner reflection
+        public static readonly Type FleshSkinType = AccessTools.Inner(typeof(FleshDamage), "Skin");
+        public static readonly FieldInfo fiFleshSkinZone = FleshSkinType != null ? AccessTools.Field(FleshSkinType, "Zone") : null;
+        public static readonly FieldInfo fiFleshSkinWounds = FleshSkinType != null ? AccessTools.Field(FleshSkinType, "Wounds") : null;
+        public static AccessTools.FieldRef<object, HitZone> FleshSkinZoneRef;
 
         public static TargetActionFn TargetLookArmour;
         public static TargetPhaseFn TargetEnterPhase;
@@ -148,6 +182,12 @@ namespace DummyWarMod.Tactics
                     RoundEndRef = AccessTools.FieldRefAccess<object, string>(fiRoundEnd);
                     RoundFragRef = AccessTools.FieldRefAccess<object, bool>(fiRoundFrag);
                     RoundLastRef = AccessTools.FieldRefAccess<object, HitZone>(fiRoundLast);
+                    if (fiRoundTravelled != null) RoundTravelledRef = AccessTools.FieldRefAccess<object, float>(fiRoundTravelled);
+                    if (fiRoundAge != null) RoundAgeRef = AccessTools.FieldRefAccess<object, float>(fiRoundAge);
+                    if (fiRoundPellet != null) RoundPelletRef = AccessTools.FieldRefAccess<object, bool>(fiRoundPellet);
+                    if (fiRoundColor != null) RoundColorRef = AccessTools.FieldRefAccess<object, Color>(fiRoundColor);
+                    if (fiRoundLine != null) RoundLineRef = AccessTools.FieldRefAccess<object, LineRenderer>(fiRoundLine);
+                    if (fiRoundTracer != null) RoundTracerRef = AccessTools.FieldRefAccess<object, bool>(fiRoundTracer);
                     RoundRefsReady = RoundPosRef != null && RoundVelRef != null && RoundDragRef != null
                         && RoundMassRef != null && RoundDoneRef != null && RoundEndRef != null
                         && RoundFragRef != null && RoundLastRef != null;
@@ -158,6 +198,23 @@ namespace DummyWarMod.Tactics
                 RoundRefsReady = false;
                 ModDiagnostics.LogCaught("ReflectionCache.RoundRefs", ex);
             }
+
+            try
+            {
+                if (fiFleshSkinZone != null)
+                    FleshSkinZoneRef = AccessTools.FieldRefAccess<object, HitZone>(fiFleshSkinZone);
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("ReflectionCache.FleshSkinZone", ex);
+            }
+
+            BallisticsStreakTimeRef = SafeFieldRef<Ballistics, float>("StreakTime");
+            BallisticsTracerLimitRef = SafeFieldRef<Ballistics, int>("TracerLimit");
+            ShotFxChipsRef = SafeFieldRef<ShotEffects, ParticleSystem>("chips");
+            ShotFxGunSmokeRef = SafeFieldRef<ShotEffects, ParticleSystem>("gunSmoke");
+            ShotFxDustRef = SafeFieldRef<ShotEffects, ParticleSystem>("dust");
+            ShotFxSparksRef = SafeFieldRef<ShotEffects, ParticleSystem>("sparks");
 
             BrainTargetRef = SafeFieldRef<CombatBrain, ArenaTarget>("target");
             BrainCoverRef = SafeFieldRef<CombatBrain, CoverPoint>("cover");
@@ -199,6 +256,7 @@ namespace DummyWarMod.Tactics
             BrainEndAid = SafeDelegate<BrainActionFn>(typeof(CombatBrain), "EndAid", Type.EmptyTypes);
             BrainEnterMode = SafeDelegate<BrainModeFn>(typeof(CombatBrain), "Enter", new[] { typeof(CombatBrain.Mode) });
             BrainThrowGrenade = SafeDelegate<BrainVecFn>(typeof(CombatBrain), "ThrowGrenade", new[] { typeof(Vector3) });
+            BrainShoot = SafeDelegate<BrainShootFn>(typeof(CombatBrain), "Shoot", new[] { typeof(Vector3), typeof(float) });
 
             PropertyInfo piSup = AccessTools.Property(typeof(CombatBrain), "Suppression");
             if (piSup != null && piSup.GetSetMethod(true) != null)
@@ -217,6 +275,12 @@ namespace DummyWarMod.Tactics
             TargetArmouredRef = SafeFieldRef<ArenaTarget, bool>("armoured");
             TargetArmourLookedRef = SafeFieldRef<ArenaTarget, bool>("armourLooked");
             TargetBleedingRef = SafeFieldRef<ArenaTarget, WoundBleeding>("bleeding");
+            TargetDeathFadeRef = SafeFieldRef<ArenaTarget, float>("deathFade");
+            TargetSpasmRef = SafeFieldRef<ArenaTarget, float>("spasm");
+            TargetFencingRef = SafeFieldRef<ArenaTarget, bool>("fencing");
+            TargetTwitchesRef = SafeFieldRef<ArenaTarget, int>("twitches");
+            TargetNextTwitchRef = SafeFieldRef<ArenaTarget, float>("nextTwitch");
+            TargetResidualRef = SafeFieldRef<ArenaTarget, float>("ResidualReflexSeconds");
 
             TargetLookArmour = SafeDelegate<TargetActionFn>(typeof(ArenaTarget), "LookArmour", Type.EmptyTypes);
             TargetEnterPhase = SafeDelegate<TargetPhaseFn>(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });

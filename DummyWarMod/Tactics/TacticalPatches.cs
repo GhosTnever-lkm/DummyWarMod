@@ -22,6 +22,8 @@ namespace DummyWarMod.Tactics
         //  SCRATCH BUFFERS & CACHES (reflection moved to TacticalReflectionCache)
         // =========================================================================
         private static readonly RaycastHit[] scratchFeel = new RaycastHit[1];
+        private static readonly RaycastHit[] deserterClearHits = new RaycastHit[16];
+        private static CombatBrain activeDeserterShotTarget;
         private static readonly List<CombatBrain> scratchBrains = new List<CombatBrain>(64);
         private static readonly List<CapturePoint> scratchCaptureKeys = new List<CapturePoint>(16);
         private static readonly Dictionary<int, ObstacleMaterial> obstacleMatCache = new Dictionary<int, ObstacleMaterial>(128);
@@ -379,9 +381,13 @@ namespace DummyWarMod.Tactics
                 ArenaTarget target = zone.Owner.GetComponent<ArenaTarget>();
                 if (target == null || target.Brain == null) return;
 
-                // Only count shooting a prisoner as a POW execution if they did NOT betray via fake surrender!
+                // Only count shooting a prisoner as a POW execution if they did NOT betray via fake surrender
+                // AND were NOT shot by a friendly commissar executing a deserter!
                 SoldierTacticalState stCheck = mgr.GetState(target.Brain);
-                if (PrisonerModel.CountsAsPowExecution(target.Brain.Captive != CombatBrain.Captivity.None, stCheck != null ? stCheck.Perfidy : PerfidyState.None))
+                bool friendlyDeserterHit = stCheck != null && stCheck.TargetedByFriendlyCommissar
+                    && target.LastAttacker != null && target.LastAttacker.Brain != null
+                    && target.LastAttacker.Brain.Team == target.Brain.Team;
+                if (!friendlyDeserterHit && PrisonerModel.CountsAsPowExecution(target.Brain.Captive != CombatBrain.Captivity.None, stCheck != null ? stCheck.Perfidy : PerfidyState.None))
                 {
                     mgr.NotifyPowExecuted(target.Brain, point);
                 }
@@ -699,8 +705,8 @@ namespace DummyWarMod.Tactics
             private static bool Prefix(CombatBrain __instance)
             {
                 if (!ModConfig.EnablePrisonerOverhaul.Value || __instance == null) return true;
-                // Keep vanilla ConsiderTakingUpArms() active for already-surrendered prisoners
-                if (__instance.Captive == CombatBrain.Captivity.Surrendered) return true;
+                // Prisoner liberation / return-to-combat is handled by PrisonerModel.EvaluatePrisonerLiberation in StepTacticalStates
+                // (prevents vanilla ConsiderTakingUpArms from overriding Released mercy POWs or ignoring archetypes!)
                 if (__instance.Captive != CombatBrain.Captivity.None || __instance.PlayerControlled || !__instance.Alive) return false;
 
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
@@ -709,8 +715,8 @@ namespace DummyWarMod.Tactics
                 if (Time.time < st.NextSurrenderCheck) return false;
                 st.NextSurrenderCheck = Time.time + 1.45f;
 
-                // Witnessed POW execution -> NEVER surrenders!
-                if (st.Memory.NeverSurrender) return false;
+                // Witnessed POW execution or active commissar deterrence -> NEVER surrenders!
+                if (st.Memory.NeverSurrender || st.IsCommissarDeterred) return false;
 
                 // Quick exit for healthy armed soldiers with decent morale
                 bool outOfAmmo = __instance.Body != null && __instance.Body.Rifle != null && __instance.Body.Rifle.Empty;
@@ -727,6 +733,11 @@ namespace DummyWarMod.Tactics
                 int visibleEnemies = 0;
                 float nearestEnemy = 999f;
                 bool aimedAt = false;
+                bool ruthlessAllyWatching = false;
+                bool deterrableByWatch = st.Traits.Archetype == BotArchetype.Disciplined
+                    || st.Traits.Archetype == BotArchetype.Stoic
+                    || st.Traits.Archetype == BotArchetype.Aggressive;
+
                 for (int i = 0; i < scratchBrains.Count; i++)
                 {
                     CombatBrain o = scratchBrains[i];
@@ -735,7 +746,22 @@ namespace DummyWarMod.Tactics
                     float d = Flat(oPos - pos).magnitude;
                     if (o.Team == __instance.Team)
                     {
-                        if (d < 24f && o.Body != null && o.Body.Armed && o.Severity < 0.6f) armedAllies++;
+                        if (d < 24f && o.Body != null && o.Body.Armed && o.Severity < 0.6f)
+                        {
+                            armedAllies++;
+                            if (deterrableByWatch && !ruthlessAllyWatching && ModConfig.EnableFriendlyDeserterResponse.Value
+                                && !o.PlayerControlled && d <= 14f && o.Body.Rifle != null && !o.Body.Rifle.Empty)
+                            {
+                                SoldierTacticalState ost = mgr.GetState(o);
+                                if (ost != null && (ost.Traits.Archetype == BotArchetype.Fanatic || ost.Memory.WitnessedPowExecution))
+                                {
+                                    Vector3 oEye = (o.Body.Body != null && o.Body.Body.Head != null && o.Body.Body.Head.Body != null)
+                                        ? o.Body.Body.Head.Body.position : (oPos + Vector3.up * 1.45f);
+                                    if (TacticalCombatManager.HasClearThreatLineOfSight(oEye, headPos))
+                                        ruthlessAllyWatching = true;
+                                }
+                            }
+                        }
                     }
                     else if (d < 28f)
                     {
@@ -780,6 +806,7 @@ namespace DummyWarMod.Tactics
                     MercyTrustBonus = st.Memory.ComputeMercyTrustBonus(),
                     MatchElapsedSec = mgr.MatchElapsedSeconds,
                     CommanderRallyActive = st.IsRallySteeled,
+                    CommissarDeterrenceActive = st.IsCommissarDeterred || ruthlessAllyWatching,
                     Archetype = st.Traits.Archetype
                 });
 
@@ -801,8 +828,8 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return true;
                 SoldierTacticalState st = mgr.GetState(__instance);
-                // Witnessed POW execution -> NEVER surrenders (fights to the death!)
-                if (st != null && st.Memory.NeverSurrender)
+                // Witnessed POW execution or active commissar deterrence -> NEVER surrenders!
+                if (st != null && (st.Memory.NeverSurrender || st.IsCommissarDeterred))
                 {
                     return false;
                 }
@@ -814,7 +841,12 @@ namespace DummyWarMod.Tactics
                 if (__instance != null && __instance.Captive == CombatBrain.Captivity.Surrendered)
                 {
                     TacticalTelemetry.SurrenderEvents++;
-                    TacticalCombatManager.Instance?.EvaluatePerfidyOnSurrender(__instance);
+                    TacticalCombatManager mgr = TacticalCombatManager.Instance;
+                    if (mgr != null)
+                    {
+                        mgr.EvaluatePerfidyOnSurrender(__instance);
+                        mgr.HandleAllyWitnessedSurrender(__instance);
+                    }
                     VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, VoiceCategory.PleadMercy);
                 }
             }
@@ -833,7 +865,18 @@ namespace DummyWarMod.Tactics
 
             private static void Postfix(CombatBrain p)
             {
-                if (p != null && p.Captive == CombatBrain.Captivity.Escorted)
+                if (p == null) return;
+                if (p.Captor != null && TacticalCombatManager.Instance != null)
+                {
+                    SoldierTacticalState st = TacticalCombatManager.Instance.GetState(p);
+                    if (st != null)
+                    {
+                        st.OriginalCaptor = p.Captor;
+                        st.CaptorWasAlive = p.Captor.Alive;
+                        st.CaptorNeutralizedAt = -100f;
+                    }
+                }
+                if (p.Captive == CombatBrain.Captivity.Escorted)
                 {
                     TacticalTelemetry.EscortEvents++;
                     TacticalTelemetry.OrdersIssued++;
@@ -1330,7 +1373,7 @@ namespace DummyWarMod.Tactics
                     {
                         CombatBrain curEnemy = TacticalReflectionCache.BrainEnemyRef(item);
                         float seenAt = TacticalReflectionCache.BrainEnemySeenAtRef != null ? TacticalReflectionCache.BrainEnemySeenAtRef(item) : -100f;
-                        if (curEnemy == null || (shooterBrain != curEnemy && d < 25f && Time.time - seenAt > 0.3f))
+                        if (curEnemy == null || !curEnemy.Alive || (shooterBrain != curEnemy && d < 25f && Time.time - seenAt > 2.4f))
                         {
                             TacticalReflectionCache.BrainEnemyRef(item) = shooterBrain;
                             if (TacticalReflectionCache.BrainEnemySeenAtRef != null) TacticalReflectionCache.BrainEnemySeenAtRef(item) = Time.time - 3f;
@@ -1368,7 +1411,136 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        // Inject coordinated flanking waypoint during Advance
+        // Wire personality-driven SituationalDecision (Intent, SpeedMult, AggressionBoost) directly into CombatBrain.Fight!
+        [HarmonyPatch(typeof(CombatBrain), "Fight")]
+        private static class Patch_CombatBrain_Fight
+        {
+            private static void Postfix(CombatBrain __instance, ref CombatOrders orders)
+            {
+                if (!ModConfig.EnableMoraleSystem.Value && !ModConfig.EnableTacticalCoordination.Value) return;
+                if (__instance == null || __instance.PlayerControlled || !__instance.Alive || __instance.Captive != CombatBrain.Captivity.None) return;
+                TacticalCombatManager mgr = TacticalCombatManager.Instance;
+                if (mgr == null) return;
+                SoldierTacticalState st = mgr.GetState(__instance);
+                if (st == null || st.LastMorale.State == MoraleState.Panicked) return;
+                if (Time.time < st.HitReactionUntil || Time.time < st.DetourUntil) return;
+
+                ArenaTarget body = __instance.Body;
+                if (body == null) return;
+
+                var dec = st.LastDecision;
+                float speedMult = dec.SpeedMult > 0.05f ? Mathf.Clamp(dec.SpeedMult, 0.78f, 1.25f) : 1.0f;
+                Vector3 here = TacticalCombatManager.SafePos(__instance);
+                Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
+                    ? TacticalCombatManager.SafePos(__instance.Enemy)
+                    : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
+                float enemyDist = Flat(threatPos - here).magnitude;
+
+                CoverPoint cp = TacticalCombatManager.GetVanillaCover(__instance);
+                bool atCover = __instance.AtCover || (cp != null && Flat(cp.Position - here).sqrMagnitude < 2.2f * 2.2f);
+                bool pinnedProne = st.LastSuppression.Posture == SuppressionPosture.PinnedProne;
+
+                switch (dec.Intent)
+                {
+                    case TacticalIntent.AggressivePush:
+                    case TacticalIntent.FightToTheDeath:
+                    {
+                        bool enemyWeak = __instance.Enemy != null && (__instance.Enemy.Suppression > 0.50f || __instance.Enemy.Reloading || __instance.Enemy.Severity > 0.40f);
+                        if (orders.Move)
+                        {
+                            orders.Speed = Mathf.Min(body.RunSpeed * 1.24f, orders.Speed * speedMult);
+                        }
+                        if (!pinnedProne && (enemyWeak || dec.Intent == TacticalIntent.FightToTheDeath || dec.AggressionBoost >= 0.25f))
+                        {
+                            // Lower crouch hesitation when aggressively pushing suppressed/reloading foes!
+                            orders.Crouch = Mathf.Min(orders.Crouch, 0.22f);
+                            orders.Prone = false;
+                            if (!orders.Move && body.Armed && !__instance.Reloading && st.LastSuppression.Level < 0.55f
+                                && enemyDist > 5.5f && enemyDist < 22f && TacticalReflectionCache.BrainSteer != null)
+                            {
+                                orders.Speed = body.RunSpeed * Mathf.Clamp(speedMult, 1.05f, 1.22f);
+                                orders.Strafe = true;
+                                orders.Face = true;
+                                orders.FaceTo = threatPos;
+                                orders.Carry = RifleCarry.Aim;
+                                TacticalReflectionCache.BrainSteer(__instance, threatPos, ref orders);
+                            }
+                        }
+                        break;
+                    }
+
+                    case TacticalIntent.AmbushCorner:
+                    {
+                        // Cautious / Deceiver holds cover tightly & faces threat corner instead of blindly leaving cover!
+                        if (atCover && enemyDist > 3.5f && (cp == null || cp.Protects(threatPos) || !__instance.EnemyVisible))
+                        {
+                            orders.Move = false;
+                            orders.Crouch = Mathf.Max(orders.Crouch, 0.58f);
+                            orders.Hunch = Mathf.Max(orders.Hunch, 0.32f);
+                            orders.Face = true;
+                            orders.FaceTo = threatPos;
+                            if (body.Armed) orders.Carry = RifleCarry.Aim;
+                        }
+                        else if (orders.Move)
+                        {
+                            orders.Speed *= speedMult;
+                        }
+                        break;
+                    }
+
+                    case TacticalIntent.TacticalWithdraw:
+                    {
+                        // Controlled fighting withdrawal toward rear cover/allies while keeping weapon facing threat!
+                        if (st.HasWithdrawGoal && Time.time < st.WithdrawGoalUntil && TacticalReflectionCache.BrainSteer != null)
+                        {
+                            if (Flat(st.WithdrawGoal - here).magnitude > 2.0f)
+                            {
+                                orders.Speed = body.RunSpeed * Mathf.Clamp(speedMult, 0.95f, 1.15f);
+                                TacticalReflectionCache.BrainSteer(__instance, st.WithdrawGoal, ref orders);
+                                orders.Strafe = true;
+                                orders.Face = true;
+                                orders.FaceTo = threatPos;
+                                orders.Carry = body.Armed ? RifleCarry.Aim : RifleCarry.LowReady;
+                                orders.Crouch = Mathf.Max(orders.Crouch, 0.30f);
+                                orders.Hunch = Mathf.Max(orders.Hunch, 0.45f);
+                                orders.Panic = false;
+                            }
+                            else
+                            {
+                                st.HasWithdrawGoal = false;
+                            }
+                        }
+                        break;
+                    }
+
+                    case TacticalIntent.SuppressForSquad:
+                    {
+                        // Steady crouch in cover laying down overwatch while flankers maneuver
+                        if (atCover && !pinnedProne)
+                        {
+                            orders.Move = false;
+                            orders.Crouch = Mathf.Max(orders.Crouch, 0.62f);
+                            orders.Hunch = Mathf.Max(orders.Hunch, 0.25f);
+                            orders.Face = true;
+                            orders.FaceTo = threatPos;
+                            if (body.Armed) orders.Carry = RifleCarry.Aim;
+                        }
+                        break;
+                    }
+
+                    default:
+                    {
+                        if (orders.Move && Mathf.Abs(speedMult - 1.0f) > 0.02f)
+                        {
+                            orders.Speed = Mathf.Min(body.RunSpeed * 1.18f, orders.Speed * speedMult);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Inject coordinated CQB/outdoor flanking waypoint + personality intents during Advance
         [HarmonyPatch(typeof(CombatBrain), "Advance")]
         private static class Patch_CombatBrain_Advance
         {
@@ -1378,15 +1550,78 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
                 SoldierTacticalState st = mgr.GetState(__instance);
+                if (st == null || st.LastMorale.State == MoraleState.Panicked) return;
+                if (Time.time < st.HitReactionUntil || Time.time < st.DetourUntil) return;
 
-                if (st.HasFlankWaypoint && (st.Role == FireteamRole.FlankLeft || st.Role == FireteamRole.FlankRight)
-                    && __instance.Suppression < 0.65f
-                    && Time.time >= st.HitReactionUntil
-                    && !(__instance.EnemyVisible && __instance.Enemy != null && Flat(TacticalCombatManager.SafePos(__instance.Enemy) - TacticalCombatManager.SafePos(__instance)).magnitude < 26f)
+                ArenaTarget body = __instance.Body;
+                Vector3 here = TacticalCombatManager.SafePos(__instance);
+                var dec = st.LastDecision;
+                float speedMult = dec.SpeedMult > 0.05f ? Mathf.Clamp(dec.SpeedMult, 0.80f, 1.24f) : 1.0f;
+
+                // 1. Controlled fighting withdrawal takes precedence over advancing forward
+                if (dec.Intent == TacticalIntent.TacticalWithdraw && st.HasWithdrawGoal && Time.time < st.WithdrawGoalUntil
                     && TacticalReflectionCache.BrainSteer != null)
                 {
-                    Vector3 here = TacticalCombatManager.SafePos(__instance);
-                    if (Flat(st.FlankWaypoint - here).magnitude > 5.5f)
+                    if (Flat(st.WithdrawGoal - here).magnitude > 2.0f)
+                    {
+                        Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
+                            ? TacticalCombatManager.SafePos(__instance.Enemy)
+                            : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
+                        if (body != null) orders.Speed = body.RunSpeed * Mathf.Clamp(speedMult, 0.95f, 1.15f);
+                        TacticalReflectionCache.BrainSteer(__instance, st.WithdrawGoal, ref orders);
+                        orders.Strafe = true;
+                        orders.Face = true;
+                        orders.FaceTo = threatPos;
+                        orders.Carry = (body != null && body.Armed) ? RifleCarry.Aim : RifleCarry.LowReady;
+                        orders.Crouch = Mathf.Max(orders.Crouch, 0.30f);
+                        orders.Panic = false;
+                        return;
+                    }
+                    st.HasWithdrawGoal = false;
+                }
+
+                // 2. Cautious / Deceiver AmbushCorner holds CQB cover tightly when enemy is close & known (unless storming objective)
+                CoverPoint cp = TacticalCombatManager.GetVanillaCover(__instance);
+                bool atCover = __instance.AtCover || (cp != null && Flat(cp.Position - here).sqrMagnitude < 2.2f * 2.2f);
+                bool enemyKnown = __instance.EnemyVisible
+                    || (__instance.Enemy != null && __instance.Enemy.Alive)
+                    || (TacticalReflectionCache.BrainEnemySeenAtRef != null && Time.time - TacticalReflectionCache.BrainEnemySeenAtRef(__instance) < 8f);
+                if (dec.Intent == TacticalIntent.AmbushCorner && atCover && enemyKnown && !__instance.Storming)
+                {
+                    Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
+                        ? TacticalCombatManager.SafePos(__instance.Enemy)
+                        : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
+                    float dThreat = Flat(threatPos - here).magnitude;
+                    if (dThreat > 3.5f && dThreat < 22f)
+                    {
+                        orders.Move = false;
+                        orders.Crouch = Mathf.Max(orders.Crouch, 0.58f);
+                        orders.Hunch = Mathf.Max(orders.Hunch, 0.32f);
+                        orders.Face = true;
+                        orders.FaceTo = threatPos;
+                        if (body != null && body.Armed) orders.Carry = RifleCarry.Aim;
+                        return;
+                    }
+                }
+
+                // 3. SuppressForSquad steadies crouch in cover while flankers move
+                if (dec.Intent == TacticalIntent.SuppressForSquad && atCover
+                    && (st.Role == FireteamRole.BaseOfFire || (__instance.Enemy != null && __instance.Enemy.Alive))
+                    && !__instance.Storming)
+                {
+                    orders.Crouch = Mathf.Max(orders.Crouch, 0.62f);
+                    if (orders.Move) orders.Speed *= 0.85f;
+                }
+
+                // 4. Coordinated FlankLeft / FlankRight waypoints (works both outdoors & inside CQB rooms >= 9m!)
+                if (st.HasFlankWaypoint && (st.Role == FireteamRole.FlankLeft || st.Role == FireteamRole.FlankRight)
+                    && __instance.Suppression < 0.65f
+                    && !(__instance.EnemyVisible && __instance.Enemy != null && Flat(TacticalCombatManager.SafePos(__instance.Enemy) - here).magnitude < 9.5f)
+                    && TacticalReflectionCache.BrainSteer != null)
+                {
+                    float wpDist = Flat(st.FlankWaypoint - here).magnitude;
+                    float arriveDist = wpDist < 16f ? 2.8f : 5.0f;
+                    if (wpDist > arriveDist)
                     {
                         TacticalReflectionCache.BrainSteer(__instance, st.FlankWaypoint, ref orders);
                     }
@@ -1394,6 +1629,17 @@ namespace DummyWarMod.Tactics
                     {
                         st.HasFlankWaypoint = false;
                         TacticalTelemetry.OrdersCompleted++;
+                    }
+                }
+
+                // 5. Apply archetype speed & aggression boost during advance
+                if (orders.Move && body != null)
+                {
+                    orders.Speed = Mathf.Min(body.RunSpeed * 1.22f, orders.Speed * speedMult);
+                    if ((dec.Intent == TacticalIntent.AggressivePush || dec.Intent == TacticalIntent.FightToTheDeath)
+                        && st.LastSuppression.Posture != SuppressionPosture.PinnedProne)
+                    {
+                        orders.Crouch = Mathf.Min(orders.Crouch, 0.22f);
                     }
                 }
             }
@@ -2002,6 +2248,70 @@ namespace DummyWarMod.Tactics
                     return;
                 }
 
+                // Priority 5: Friendly Commissar / Fanatic executing a surrendering deserter in LOS!
+                if (st.DeserterExecutionTarget != null)
+                {
+                    CombatBrain deserter = st.DeserterExecutionTarget;
+                    bool validExec = ModConfig.EnableFriendlyDeserterResponse.Value
+                        && Time.time < st.DeserterExecUntil
+                        && deserter != null && deserter.Alive
+                        && deserter.Captive != CombatBrain.Captivity.None
+                        && deserter.Team == __instance.Team
+                        && __instance.Captive == CombatBrain.Captivity.None
+                        && body.Armed && body.Rifle != null && !body.Rifle.Empty && !body.Rifle.Launcher
+                        && !st.Anatomy.RightArmBroken && !st.Anatomy.ArmsParalyzed
+                        && body.Phase == ActiveRagdollPhase.Walking;
+
+                    if (!validExec)
+                    {
+                        st.DeserterExecutionTarget = null;
+                        st.DeserterExecUntil = -100f;
+                    }
+                    else
+                    {
+                        Vector3 aimPt = (deserter.Body != null && deserter.Body.Body != null && deserter.Body.Body.Chest != null && deserter.Body.Body.Chest.Body != null)
+                            ? deserter.Body.Body.Chest.Body.position
+                            : TacticalCombatManager.SafePos(deserter) + Vector3.up * 0.95f;
+                        Vector3 myEye = (body.Body.Head != null && body.Body.Head.Body != null)
+                            ? body.Body.Head.Body.position
+                            : TacticalCombatManager.SafePos(__instance) + Vector3.up * 1.45f;
+                        float dDes = Vector3.Distance(myEye, aimPt);
+
+                        if (dDes <= 22f && TacticalCombatManager.HasClearThreatLineOfSight(myEye, aimPt))
+                        {
+                            CombatOrders o = body.Orders;
+                            o.Active = true;
+                            o.Move = false;
+                            o.Face = true;
+                            o.FaceTo = aimPt;
+                            o.Carry = RifleCarry.Aim;
+                            o.Crouch = 0f;
+                            o.Hunch = 0.15f;
+                            o.HandsUp = false;
+                            o.HandsBehindHead = false;
+                            body.Orders = o;
+
+                            if (TacticalReflectionCache.BrainShoot != null)
+                            {
+                                activeDeserterShotTarget = deserter;
+                                try
+                                {
+                                    TacticalReflectionCache.BrainShoot(__instance, aimPt, 4.0f);
+                                }
+                                catch (Exception ex)
+                                {
+                                    ModDiagnostics.LogCaught("TacticalPatches.DeserterShoot", ex);
+                                }
+                                finally
+                                {
+                                    activeDeserterShotTarget = null;
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+
                 // Priority 3: Fake-surrender / disarmed bot rushing to snatch a dropped weapon off the floor!
                 if (st.AmbushScrambleWeapon != null && !body.Armed && __instance.Captive == CombatBrain.Captivity.None
                     && !st.AmbushScrambleWeapon.Held && !st.AmbushScrambleWeapon.Stowed && TacticalReflectionCache.BrainSteer != null)
@@ -2056,6 +2366,33 @@ namespace DummyWarMod.Tactics
                         st.HasHitReactionGoal = false;
                     }
                 }
+            }
+        }
+
+        // Allow a friendly commissar's BrainShoot call to fire at their specific deserter target
+        // without vanilla ClearOfFriends aborting the shot (still protects all other innocent teammates!).
+        [HarmonyPatch(typeof(CombatBrain), "ClearOfFriends")]
+        private static class Patch_CombatBrain_ClearOfFriends
+        {
+            private static bool Prefix(CombatBrain __instance, Vector3 muzzle, Vector3 direction, float distance, ref bool __result)
+            {
+                if (activeDeserterShotTarget == null || __instance == null) return true;
+
+                int n = Physics.SphereCastNonAlloc(muzzle, 0.3f, direction, deserterClearHits, distance, 256, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++)
+                {
+                    Collider col = deserterClearHits[i].collider;
+                    if (col == null) continue;
+                    CombatBrain other = col.GetComponentInParent<CombatBrain>();
+                    if (other == null || other == __instance || other == activeDeserterShotTarget) continue;
+                    if (other.Team == __instance.Team && other.Alive && deserterClearHits[i].distance < distance - 0.5f)
+                    {
+                        __result = false;
+                        return false;
+                    }
+                }
+                __result = true;
+                return false;
             }
         }
 
