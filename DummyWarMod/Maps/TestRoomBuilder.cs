@@ -31,7 +31,64 @@ namespace DummyWarMod.Maps
         public const float MapDepth = 32f;       // Z: -16 .. +16
         public const float WallHeight = 3.8f;
         public const float SpawnXOffset = 18.0f; // West Alpha: -18, East Bravo: +18
+        public const int DefaultSkirmishPerTeam = 7;
         public static readonly Vector3 RoomOrigin = new Vector3(0f, 80f, 0f);
+
+        // 7 clean obstacle-free staging slots in West Alpha wing (Bravo mirrors point-symmetrically (-x, -z)),
+        // leaving the Z=0 internal archway open for wedge-free movement between North and South rooms.
+        private static readonly Vector3[] AlphaSpawnLocalOffsets =
+        {
+            new Vector3(-18.4f, 0.05f, 13.6f),  // 0: Commander -> North Flanking Wing
+            new Vector3(-18.2f, 0.05f, 5.7f),   // 1: Rifleman  -> Atrium North door
+            new Vector3(-17.8f, 0.05f, 2.3f),   // 2: Gunner    -> NW breached window / Atrium N
+            new Vector3(-17.8f, 0.05f, -2.3f),  // 3: Rifleman  -> SW breached window / Atrium S
+            new Vector3(-18.2f, 0.05f, -5.7f),  // 4: Rifleman  -> Atrium South door
+            new Vector3(-18.4f, 0.05f, -13.6f), // 5: Rifleman  -> South Flanking Wing
+            new Vector3(-19.2f, 0.05f, 9.6f)    // 6: Medic     -> Rear support behind briefing crate
+        };
+
+        private static readonly Vector3[] AlphaLaneObjectiveOffsets =
+        {
+            new Vector3(10.0f, 0.05f, 12.0f),
+            new Vector3(6.0f, 0.05f, 4.2f),
+            new Vector3(4.0f, 0.05f, 2.0f),
+            new Vector3(4.0f, 0.05f, -2.0f),
+            new Vector3(6.0f, 0.05f, -4.2f),
+            new Vector3(10.0f, 0.05f, -12.0f),
+            new Vector3(-4.0f, 0.05f, 5.5f)
+        };
+
+        public static void GetDefaultSpawnSlot(
+            int team,
+            int index,
+            out Vector3 worldPos,
+            out float yawDeg,
+            out CombatBrain.Role role,
+            out Vector3 laneObjective)
+        {
+            int idx = index % AlphaSpawnLocalOffsets.Length;
+            if (idx < 0) idx += AlphaSpawnLocalOffsets.Length;
+
+            Vector3 localPos = AlphaSpawnLocalOffsets[idx];
+            Vector3 localObj = AlphaLaneObjectiveOffsets[idx];
+            if (team == 1)
+            {
+                // Point-symmetric mirror matching the killhouse's staggered North/South wings & L-pillars
+                localPos = new Vector3(-localPos.x, localPos.y, -localPos.z);
+                localObj = new Vector3(-localObj.x, localObj.y, -localObj.z);
+                yawDeg = -90f;
+            }
+            else
+            {
+                yawDeg = 90f;
+            }
+
+            worldPos = RoomOrigin + localPos;
+            laneObjective = RoomOrigin + localObj;
+            role = idx == 0 ? CombatBrain.Role.Commander
+                : (idx == 6 ? CombatBrain.Role.Medic
+                : (idx == 2 ? CombatBrain.Role.Gunner : CombatBrain.Role.Rifleman));
+        }
 
         public static bool PendingTestRoom;
         public static bool IsTestRoomActive { get; private set; }
@@ -277,12 +334,12 @@ namespace DummyWarMod.Maps
             // ------------------------------------------------------------------
             // A. WEST ALPHA WING (X: -22..-13) -> NW Briefing + SW Armory
             //    & EAST BRAVO WING (X: +13..+22) -> NE Barracks + SE Storage
-            //    Internal Z=0 partition leaves a 3.2m central archway over X=+-18.0!
+            //    Internal Z=0 partition leaves a wide 4.2m central archway (X: +-15.8..+-20.0)!
             // ------------------------------------------------------------------
-            AddBox("DrywallWall_AlphaDiv_W", new Vector3(-20.8f, H * 0.5f, 0f), new Vector3(2.4f, H, TD), matDrywall);
-            AddBox("ConcreteWall_AlphaDiv_E", new Vector3(-14.7f, H * 0.5f, 0f), new Vector3(3.4f, H, TW), matInnerWall);
-            AddBox("DrywallWall_BravoDiv_E", new Vector3(20.8f, H * 0.5f, 0f), new Vector3(2.4f, H, TD), matDrywall);
-            AddBox("ConcreteWall_BravoDiv_W", new Vector3(14.7f, H * 0.5f, 0f), new Vector3(3.4f, H, TW), matInnerWall);
+            AddBox("DrywallWall_AlphaDiv_W", new Vector3(-21.0f, H * 0.5f, 0f), new Vector3(2.0f, H, TD), matDrywall);
+            AddBox("ConcreteWall_AlphaDiv_E", new Vector3(-14.4f, H * 0.5f, 0f), new Vector3(2.8f, H, TW), matInnerWall);
+            AddBox("DrywallWall_BravoDiv_E", new Vector3(21.0f, H * 0.5f, 0f), new Vector3(2.0f, H, TD), matDrywall);
+            AddBox("ConcreteWall_BravoDiv_W", new Vector3(14.4f, H * 0.5f, 0f), new Vector3(2.8f, H, TW), matInnerWall);
 
             // West Wing Divider (X = -13.0):
             // Exits: South Wing (-15.2..-12.4), Atrium S (-7.0..-4.4), SW Win (-3.6..-1.0), NW Win (+1.0..+3.6), Atrium N (+4.4..+7.0), North Wing (+12.6..+15.2)
@@ -488,7 +545,8 @@ namespace DummyWarMod.Maps
             AddCover(new Vector3(-5.35f, 0f, -11.8f), Vector3.right, low: false);   // SW->SouthCross doorway corner
             AddCover(new Vector3(-0.62f, 0f, -11.22f), new Vector3(0.574f, 0f, -0.819f).normalized, low: true); // Diagonal barrier NW side
             AddCover(new Vector3(0.62f, 0f, -12.98f), new Vector3(-0.574f, 0f, 0.819f).normalized, low: true);  // Diagonal barrier SE side
-            AddCover(new Vector3(-2.15f, 0f, -8.35f), Vector3.forward, low: false); // SouthCross->Atrium doorway corner
+            AddCover(new Vector3(-2.15f, 0f, -8.35f), Vector3.forward, low: false); // SouthCross->Atrium doorway corner W
+            AddCover(new Vector3(2.15f, 0f, -8.35f), Vector3.forward, low: false);  // SouthCross->Atrium doorway corner E
             AddCover(new Vector3(5.35f, 0f, -11.7f), Vector3.left, low: false);     // SE->SouthCross doorway corner
             AddCover(new Vector3(10.90f, 0f, -11.0f), Vector3.left, low: true);     // SE Warehouse crate
 
@@ -520,18 +578,30 @@ namespace DummyWarMod.Maps
 
                 if (spawnDefaultSquads)
                 {
-                    // Spawn a tactical 7v7 CQB skirmish spread across West (NW/SW) and East (NE/SE) wings!
-                    float[] zOffsets = { -11.0f, -7.4f, -3.8f, 0f, 3.8f, 7.4f, 11.0f };
-                    for (int i = 0; i < zOffsets.Length; i++)
+                    // Spawn an interleaved, wedge-free 7v7 CQB skirmish across West (NW/SW) and East (NE/SE) wings!
+                    Vector3 westBase = RoomOrigin + new Vector3(-SpawnXOffset, 0.05f, 0f);
+                    Vector3 eastBase = RoomOrigin + new Vector3(SpawnXOffset, 0.05f, 0f);
+                    for (int i = 0; i < DefaultSkirmishPerTeam; i++)
                     {
-                        float zOff = zOffsets[i];
-                        Vector3 pA = RoomOrigin + new Vector3(-SpawnXOffset, 0.05f, zOff);
-                        Vector3 pB = RoomOrigin + new Vector3(SpawnXOffset, 0.05f, zOff);
-                        if (NavMesh.SamplePosition(pA, out NavMeshHit ha, 3f, -1)) pA = ha.position;
-                        if (NavMesh.SamplePosition(pB, out NavMeshHit hb, 3f, -1)) pB = hb.position;
-                        CombatBrain.Role role = i == 6 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman;
-                        dir.Spawn(0, pA, role, 90f);
-                        dir.Spawn(1, pB, role, -90f);
+                        bool spawnAFirst = (i & 1) == 0;
+                        for (int step = 0; step < 2; step++)
+                        {
+                            int team = ((step == 0) == spawnAFirst) ? 0 : 1;
+                            GetDefaultSpawnSlot(team, i, out Vector3 p, out float yaw, out CombatBrain.Role role, out Vector3 laneObj);
+                            if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
+                            if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
+                            CombatBrain b = dir.Spawn(team, p, role, yaw);
+                            if (b != null)
+                            {
+                                if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
+                                    b.RosterIndex = i;
+                                b.Objective = laneObj;
+                                b.HasObjective = true;
+                                b.HomeBase = team == 0 ? westBase : eastBase;
+                                b.HasHome = true;
+                                b.Attack = true;
+                            }
+                        }
                     }
                 }
 

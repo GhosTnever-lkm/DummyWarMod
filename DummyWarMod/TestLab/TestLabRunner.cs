@@ -701,23 +701,35 @@ namespace DummyWarMod.TestLab
 
                 case "cqb_room":
                     // Procedural CQB Test Room (44x32m multi-room indoor killhouse at RoomOrigin with runtime-baked NavMesh)
-                    Vector3 rOrg = TestRoomBuilder.RoomOrigin;
-                    Vector3 westBase = rOrg + new Vector3(-TestRoomBuilder.SpawnXOffset, 0.05f, 0f);
-                    Vector3 eastBase = rOrg + new Vector3(TestRoomBuilder.SpawnXOffset, 0.05f, 0f);
-                    float[] cqbZOffsets = { -11.0f, -7.4f, -3.8f, 0f, 3.8f, 7.4f, 11.0f };
-                    for (int i = 0; i < cqbZOffsets.Length; i++)
                     {
-                        float zOff = cqbZOffsets[i];
-                        Vector3 pA = westBase + new Vector3(0f, 0f, zOff);
-                        Vector3 pB = eastBase + new Vector3(0f, 0f, zOff);
-                        if (NavMesh.SamplePosition(pA, out NavMeshHit ha, 3f, -1)) pA = ha.position;
-                        if (NavMesh.SamplePosition(pB, out NavMeshHit hb, 3f, -1)) pB = hb.position;
-                        CombatBrain ba = dir.Spawn(0, pA, i == 6 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, 90f);
-                        CombatBrain bb = dir.Spawn(1, pB, i == 6 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, -90f);
-                        if (ba != null) { ba.Objective = eastBase; ba.HasObjective = true; ba.Attack = true; spawnedA++; }
-                        if (bb != null) { bb.Objective = westBase; bb.HasObjective = true; bb.Attack = true; spawnedB++; }
+                        Vector3 rOrg = TestRoomBuilder.RoomOrigin;
+                        Vector3 westBase = rOrg + new Vector3(-TestRoomBuilder.SpawnXOffset, 0.05f, 0f);
+                        Vector3 eastBase = rOrg + new Vector3(TestRoomBuilder.SpawnXOffset, 0.05f, 0f);
+                        for (int i = 0; i < TestRoomBuilder.DefaultSkirmishPerTeam; i++)
+                        {
+                            bool spawnAFirst = (i & 1) == 0;
+                            for (int step = 0; step < 2; step++)
+                            {
+                                int team = ((step == 0) == spawnAFirst) ? 0 : 1;
+                                TestRoomBuilder.GetDefaultSpawnSlot(team, i, out Vector3 p, out float yaw, out CombatBrain.Role role, out Vector3 laneObj);
+                                if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
+                                if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
+                                CombatBrain b = dir.Spawn(team, p, role, yaw);
+                                if (b != null)
+                                {
+                                    if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
+                                        b.RosterIndex = i;
+                                    b.Objective = laneObj;
+                                    b.HasObjective = true;
+                                    b.HomeBase = team == 0 ? westBase : eastBase;
+                                    b.HasHome = true;
+                                    b.Attack = true;
+                                    if (team == 0) spawnedA++; else spawnedB++;
+                                }
+                            }
+                        }
+                        dir.LookFrom(rOrg + new Vector3(0f, 24f, -28f), rOrg + new Vector3(0f, 1.0f, -1.0f));
                     }
-                    dir.LookFrom(rOrg + new Vector3(0f, 24f, -28f), rOrg + new Vector3(0f, 1.0f, -1.0f));
                     break;
 
                 case "wounded":
