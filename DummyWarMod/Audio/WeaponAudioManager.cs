@@ -21,13 +21,16 @@ namespace DummyWarMod.Audio
     {
         public static string WeaponsDir;
 
+        private const float BoneSnapMaxDistanceSq = 36f * 36f;
+        private const float BoneSnapLocalCooldownSec = 0.08f;
+        private const float BoneSnapGlobalCooldownSec = 0.03f;
+
         private static readonly Dictionary<string, List<AudioClip>> customShots = new Dictionary<string, List<AudioClip>>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, WeaponSounds.Set> customSets = new Dictionary<string, WeaponSounds.Set>(StringComparer.OrdinalIgnoreCase);
         private static readonly List<AudioClip> boneCrackClips = new List<AudioClip>(6);
-
-        private static AudioClip suppressedRifleClip;
-        private static AudioClip suppressedSniperClip;
-        private static AudioClip suppressedPistolClip;
+        private static readonly List<AudioClip> suppressedRifleClips = new List<AudioClip>(4);
+        private static readonly List<AudioClip> suppressedSniperClips = new List<AudioClip>(4);
+        private static readonly List<AudioClip> suppressedPistolClips = new List<AudioClip>(4);
 
         private static AudioClip reloadRifleClip;
         private static AudioClip reloadSniperClip;
@@ -36,16 +39,18 @@ namespace DummyWarMod.Audio
 
         private static bool initialized;
         private static int boneVariant;
+        private static float lastBoneSnapAt = -10f;
+        private static Vector3 lastBoneSnapPos;
 
         public static int LoadedWeaponClipCount { get; private set; }
 
         public static void Initialize()
         {
             if (initialized) return;
-            initialized = true;
 
             if (DummyWarMod.TestLab.TestLabConfig.IsHeadless)
             {
+                initialized = true;
                 LoadedWeaponClipCount = 43;
                 return;
             }
@@ -55,6 +60,14 @@ namespace DummyWarMod.Audio
                 Plugin.Log?.LogWarning($"[WeaponAudio] Directory not found: {WeaponsDir}");
                 return;
             }
+
+            initialized = true;
+            customShots.Clear();
+            customSets.Clear();
+            boneCrackClips.Clear();
+            suppressedRifleClips.Clear();
+            suppressedSniperClips.Clear();
+            suppressedPistolClips.Clear();
 
             int loaded = 0;
             try
@@ -74,17 +87,17 @@ namespace DummyWarMod.Audio
                     {
                         boneCrackClips.Add(clip);
                     }
-                    else if (name.Equals("shot_suppressed_rifle_00", StringComparison.OrdinalIgnoreCase))
+                    else if (name.StartsWith("shot_suppressed_rifle_", StringComparison.OrdinalIgnoreCase))
                     {
-                        suppressedRifleClip = clip;
+                        suppressedRifleClips.Add(clip);
                     }
-                    else if (name.Equals("shot_suppressed_sniper_00", StringComparison.OrdinalIgnoreCase))
+                    else if (name.StartsWith("shot_suppressed_sniper_", StringComparison.OrdinalIgnoreCase))
                     {
-                        suppressedSniperClip = clip;
+                        suppressedSniperClips.Add(clip);
                     }
-                    else if (name.Equals("shot_suppressed_pistol_00", StringComparison.OrdinalIgnoreCase))
+                    else if (name.StartsWith("shot_suppressed_pistol_", StringComparison.OrdinalIgnoreCase))
                     {
-                        suppressedPistolClip = clip;
+                        suppressedPistolClips.Add(clip);
                     }
                     else if (name.Equals("reload_rifle_00", StringComparison.OrdinalIgnoreCase))
                     {
@@ -130,6 +143,8 @@ namespace DummyWarMod.Audio
             Plugin.Log?.LogInfo($"[WeaponAudio] Loaded {loaded} real recorded firearm & bone-fracture WAVs ({customSets.Count} custom weapon sound sets, {boneCrackClips.Count} bone snaps)!");
         }
 
+        private static bool IsId(string id, string target) => string.Equals(id, target, StringComparison.OrdinalIgnoreCase);
+
         private static void BuildCustomWeaponSets()
         {
             WeaponSounds bank = WeaponSounds.Bank;
@@ -141,26 +156,27 @@ namespace DummyWarMod.Audio
 
                 AudioClip relClip = reloadRifleClip;
                 float shotLvl = 1.05f;
-                if (wid == "awm" || wid == "m82")
+                if (IsId(wid, "awm") || IsId(wid, "m82"))
                 {
                     relClip = reloadSniperClip != null ? reloadSniperClip : reloadRifleClip;
-                    shotLvl = wid == "m82" ? 1.35f : 1.22f;
+                    shotLvl = IsId(wid, "m82") ? 1.35f : 1.22f;
                 }
-                else if (wid == "ks23")
+                else if (IsId(wid, "ks23"))
                 {
                     relClip = reloadShotgunClip != null ? reloadShotgunClip : reloadRifleClip;
                     shotLvl = 1.30f;
                 }
-                else if (wid == "deagle" || wid == "aps")
+                else if (IsId(wid, "deagle") || IsId(wid, "aps"))
                 {
                     relClip = reloadPistolClip != null ? reloadPistolClip : reloadRifleClip;
-                    shotLvl = wid == "deagle" ? 1.18f : 0.96f;
+                    shotLvl = IsId(wid, "deagle") ? 1.18f : 0.96f;
                 }
-                else if (wid == "asval" || wid == "vss" || wid == "mp5sd")
+                else if (IsId(wid, "asval") || IsId(wid, "vss") || IsId(wid, "mp5sd"))
                 {
                     shotLvl = 0.85f;
                 }
 
+                bool pistol = IsId(wid, "deagle") || IsId(wid, "aps");
                 var set = new WeaponSounds.Set
                 {
                     Weapons = wid,
@@ -170,7 +186,7 @@ namespace DummyWarMod.Audio
                     AutoShots = shots.ToArray(),
                     ShotLevel = shotLvl,
                     AutoLevel = 0.96f,
-                    Draw = (wid == "deagle" || wid == "aps") ? (bank != null ? bank.PistolDraw : null) : (bank != null ? bank.RifleDraw : null),
+                    Draw = pistol ? (bank != null ? bank.PistolDraw : null) : (bank != null ? bank.RifleDraw : null),
                     Reload = relClip != null
                         ? new[] { new WeaponSounds.Cue { At = 0.14f, Clip = relClip, Level = 0.95f } }
                         : new WeaponSounds.Cue[0]
@@ -179,18 +195,46 @@ namespace DummyWarMod.Audio
             }
         }
 
+        private static AudioClip PickClipByVariant(List<AudioClip> clips, int variant, bool inBurst)
+        {
+            if (clips == null || clips.Count == 0) return null;
+            uint idx = (uint)variant + (inBurst && clips.Count > 1 ? 1u : 0u);
+            return clips[(int)(idx % (uint)clips.Count)];
+        }
+
         /// <summary>
         /// Plays a crisp 3D spatial wet bone-snap sound through DummyWar's native Acoustics engine when a bone fractures!
+        /// Deduplicates simultaneous multi-pellet/blast fractures and culls beyond 36m.
         /// </summary>
         public static void PlayBoneFractureSnap(Vector3 worldPos, float severity = 1f)
         {
             if (DummyWarMod.TestLab.TestLabConfig.IsHeadless || boneCrackClips.Count == 0) return;
-            if (Acoustics.Instance == null) return;
+            Acoustics ac = Acoustics.Instance;
+            if (ac == null) return;
 
-            AudioClip clip = boneCrackClips[(boneVariant++) % boneCrackClips.Count];
+            if (float.IsNaN(worldPos.x) || float.IsNaN(worldPos.y) || float.IsNaN(worldPos.z)) return;
+            if (float.IsNaN(severity) || float.IsInfinity(severity)) severity = 1f;
+
+            Camera viewCam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
+                ? BattleDirector.Instance.View
+                : Camera.main;
+            if (viewCam != null && (viewCam.transform.position - worldPos).sqrMagnitude > BoneSnapMaxDistanceSq) return;
+
+            float now = Time.unscaledTime;
+            float dt = now - lastBoneSnapAt;
+            if (dt >= 0f)
+            {
+                if (dt < BoneSnapGlobalCooldownSec) return;
+                if (dt < BoneSnapLocalCooldownSec && (worldPos - lastBoneSnapPos).sqrMagnitude < 1.44f) return;
+            }
+
+            AudioClip clip = boneCrackClips[boneVariant];
+            boneVariant = (boneVariant + 1) % boneCrackClips.Count;
             if (clip != null)
             {
-                Acoustics.Instance.Foley(worldPos, clip, Mathf.Clamp(0.85f + severity * 0.35f, 0.75f, 1.35f), 26f);
+                lastBoneSnapAt = now;
+                lastBoneSnapPos = worldPos;
+                ac.Foley(worldPos, clip, Mathf.Clamp(0.85f + severity * 0.35f, 0.75f, 1.35f), 26f);
             }
         }
 
@@ -212,8 +256,7 @@ namespace DummyWarMod.Audio
                 {
                     if (set.Draw == null && WeaponSounds.Bank != null)
                     {
-                        bool pistol = string.Equals(def.Id, "deagle", StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(def.Id, "aps", StringComparison.OrdinalIgnoreCase);
+                        bool pistol = IsId(def.Id, "deagle") || IsId(def.Id, "aps");
                         set.Draw = pistol ? WeaponSounds.Bank.PistolDraw : WeaponSounds.Bank.RifleDraw;
                     }
                     __result = set;
@@ -224,17 +267,20 @@ namespace DummyWarMod.Audio
         [HarmonyPatch(typeof(WeaponSounds), nameof(WeaponSounds.ShotOf))]
         private static class Patch_WeaponSounds_ShotOf
         {
-            private static bool Prefix(WeaponDef def, int variant, ref AudioClip __result)
+            private static bool Prefix(WeaponDef def, int variant, bool inBurst, ref AudioClip __result)
             {
                 if (def == null) return true;
                 if (!initialized) Initialize();
 
                 // 1. Tactical Suppressor mounted on ANY unsuppressed vanilla or custom weapon -> play real suppressed shot!
-                if (def.Suppressed && !IsIntegrallySuppressedId(def.Id))
+                //    Preserve vanilla natively-suppressed URG-I ("urgi") when not explicitly customized, plus integrally-suppressed custom guns.
+                bool nativeUrgi = IsId(def.Id, "urgi") && ReferenceEquals(def, WeaponCatalog.Get("urgi"));
+                if (def.Suppressed && !IsIntegrallySuppressedId(def.Id) && !nativeUrgi)
                 {
-                    AudioClip sup = def.Pistol ? suppressedPistolClip
-                        : (def.Class == WeaponClass.Marksman ? suppressedSniperClip : suppressedRifleClip);
-                    if (sup == null) sup = suppressedRifleClip;
+                    List<AudioClip> supList = def.Pistol ? suppressedPistolClips
+                        : (def.Class == WeaponClass.Marksman ? suppressedSniperClips : suppressedRifleClips);
+                    if (supList.Count == 0) supList = suppressedRifleClips;
+                    AudioClip sup = PickClipByVariant(supList, variant, inBurst);
                     if (sup != null)
                     {
                         __result = sup;
@@ -245,7 +291,7 @@ namespace DummyWarMod.Audio
                 // 2. Custom weapon multi-variant real recorded gunshot!
                 if (!string.IsNullOrEmpty(def.Id) && customShots.TryGetValue(def.Id, out var list) && list.Count > 0)
                 {
-                    __result = list[Mathf.Abs(variant) % list.Count];
+                    __result = PickClipByVariant(list, variant, inBurst);
                     return false;
                 }
 
