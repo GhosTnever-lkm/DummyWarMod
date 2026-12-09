@@ -85,6 +85,9 @@ namespace DummyWarMod.Tests
             Run("v2.5 Blast Dismemberment: region proximity hierarchy, wall LOS protection & point-blank head", TestBlastDismembermentProximityLosAndHeadPointBlank);
             Run("v2.5 Death Physics: CNS collapse vs fencing spasm vs thoracic crumple & hit impulse bounds", TestDeathPhysicsProfilesAndHitImpulseBounds);
             Run("v2.5 Recalibrated Deformation: tight <=1.6cm head crater, sharp profile & through-perforation", TestRecalibratedDeformationTightHeadAndSharpProfile);
+            Run("Reg[REG-001]: mid-range 5.45/5.56 lethality thresholds (1.32 plate / 1.28 helmet & torso vs 9mm)", TestRegressionMidRangeRifleLethalityThresholds);
+            Run("Reg[REG-001]: SpatialGrid AnyWithin<TState> exact match, negative coords, edge cases & Clear", TestRegressionSpatialGridAnyWithinStatefulAndClear);
+            Run("Reg[REG-001]: CanSafelySelfBandage reacts to real openBleedingRate (no 0.25f hardcode)", TestRegressionOpenBleedingSelfBandageSensitivity);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -1886,6 +1889,130 @@ namespace DummyWarMod.Tests
             var perfSpec = DeformationModel.ComputeImpactDeformation(AnatomicalRegion.Chest, 1.3f, false, false, true, in third);
             Assert(third.Stage == PerforationStage.ThroughPerforation && perfSpec.PunchThroughHole,
                 "3 cumulative rifle hits in chest must still reach ThroughPerforation after recalibration!");
+        }
+
+        // ---------------- REGRESSION SHIELD TESTS (REG-001+) ----------------
+
+        private static void TestRegressionMidRangeRifleLethalityThresholds()
+        {
+            // Phase-A bug (611df58): 5.45x39 AK-74 at 120-200m (energy ~1.35..1.55) previously fell below 1.65/1.45/1.55
+            // and dropped into pistol tier earlier than 5.56x45, skewing Alpha vs Bravo firefights!
+            const float midRange545 = 1.35f;
+            const float pistol9mm = 1.00f;
+
+            // 1. Plate: mid-range 5.45 (>=1.32) penetrates on 3rd hit (priorPlateHits == 2); 9mm (<1.32) still stopped!
+            var akHit1 = LethalityModel.EvaluateArmor(true, false, true, false, priorPlateHits: 0, midRange545, 0.92f, 0.50f);
+            var akHit2 = LethalityModel.EvaluateArmor(true, false, true, false, priorPlateHits: 1, midRange545, 0.92f, 0.50f);
+            var akHit3 = LethalityModel.EvaluateArmor(true, false, true, false, priorPlateHits: 2, midRange545, 0.92f, 0.50f);
+            var pHit3 = LethalityModel.EvaluateArmor(true, false, true, false, priorPlateHits: 2, pistol9mm, 0.92f, 0.50f);
+            Assert(akHit1.Outcome == ArmorOutcome.StoppedByPlate && akHit2.Outcome == ArmorOutcome.StoppedByPlate && akHit3.Outcome == ArmorOutcome.PenetratedPlate,
+                $"Mid-range 5.45 (E={midRange545}) must stop 2 plate hits and pierce on 3rd (got {akHit1.Outcome}, {akHit2.Outcome}, {akHit3.Outcome})");
+            Assert(pHit3.Outcome == ArmorOutcome.StoppedByPlate,
+                $"9mm pistol (E={pistol9mm}) must remain stopped by plate on 3rd hit (got {pHit3.Outcome})");
+
+            // 2. Helmet: direct mid-range 5.45 (>=1.28) penetrates combat helmet; 9mm (<1.28) deflects with concussion!
+            var akHelm = LethalityModel.EvaluateArmor(false, true, false, true, 0, midRange545, incidenceDot: 0.90f, rng01: 0.50f);
+            var pHelm = LethalityModel.EvaluateArmor(false, true, false, true, 0, pistol9mm, incidenceDot: 0.90f, rng01: 0.50f);
+            Assert(akHelm.Outcome == ArmorOutcome.PenetratedHelmet,
+                $"Direct mid-range 5.45 (E={midRange545}) must penetrate helmet (got {akHelm.Outcome})");
+            Assert(pHelm.Outcome == ArmorOutcome.DeflectedByHelmet && pHelm.HelmetConcussion,
+                $"9mm pistol (E={pistol9mm}) must deflect off helmet with concussion (got {pHelm.Outcome})");
+
+            // 3. Penetrating torso: mid-range 5.45 (>=1.28) uses intermediate rifle tier (much higher trauma & bleed than pistol)
+            var akTorso = LethalityModel.EvaluatePenetratingTorsoHit(true, false, midRange545, 0f, false, false);
+            var pTorso = LethalityModel.EvaluatePenetratingTorsoHit(true, false, pistol9mm, 0f, false, false);
+            Assert(akTorso.ExtraTrauma >= 28f && akTorso.ExtraBloodLossMl >= 130f && akTorso.ExtraTrauma > pTorso.ExtraTrauma * 1.8f,
+                $"Mid-range 5.45 torso hit must stay in intermediate rifle tier (5.45={akTorso.ExtraTrauma:0.0}/{akTorso.ExtraBloodLossMl:0}ml vs 9mm={pTorso.ExtraTrauma:0.0}/{pTorso.ExtraBloodLossMl:0}ml)");
+        }
+
+        private static void TestRegressionSpatialGridAnyWithinStatefulAndClear()
+        {
+            // Phase-B (0a2c9ad) introduced zero-alloc SpatialGrid.AnyWithin<TState> for Patch_CombatBrain_Crowded.
+            var rng = new SimRng(20261209);
+            var grid = new SpatialGrid<int>(14f);
+
+            // Empty grid & invalid radii must return false safely
+            Assert(!grid.AnyWithin(0f, 0f, 10f, 0, (item, st) => true), "Empty grid must return false");
+
+            const int N = 200;
+            var pts = new (float x, float z, int team)[N];
+            for (int i = 0; i < N; i++)
+            {
+                pts[i] = (rng.Range(-150f, 150f), rng.Range(-150f, 150f), i & 1);
+                grid.Insert(i, pts[i].x, pts[i].z);
+            }
+            Assert(grid.Count == N, $"Expected Count={N}, got {grid.Count}");
+            Assert(!grid.AnyWithin(pts[0].x, pts[0].z, 0f, 0, (item, st) => true), "radius=0 must return false");
+            Assert(!grid.AnyWithin(pts[0].x, pts[0].z, -5f, 0, (item, st) => true), "negative radius must return false");
+
+            // Exact match vs brute force for stateful filter (excluding self & matching same team, like Crowded!)
+            for (int q = 0; q < 60; q++)
+            {
+                float radius = (q % 3 == 0) ? 3.5f : ((q % 3 == 1) ? 14.0f : 32.0f);
+                int selfIdx = q;
+                int selfTeam = pts[q].team;
+                bool got = grid.AnyWithin(pts[q].x, pts[q].z, radius, (selfIdx, selfTeam),
+                    (item, state) => item != state.selfIdx && pts[item].team == state.selfTeam);
+
+                bool expected = false;
+                float r2 = radius * radius;
+                for (int j = 0; j < N; j++)
+                {
+                    if (j == selfIdx || pts[j].team != selfTeam) continue;
+                    float dx = pts[j].x - pts[q].x;
+                    float dz = pts[j].z - pts[q].z;
+                    if (dx * dx + dz * dz <= r2) { expected = true; break; }
+                }
+                Assert(got == expected, $"AnyWithin<TState> mismatch at q={q}, r={radius}: got={got}, expected={expected}");
+            }
+
+            // Null filter matches any item within radius, including exact negative-coord boundary
+            grid.Clear();
+            Assert(grid.Count == 0, "Clear must reset Count to 0");
+            Assert(!grid.AnyWithin(pts[0].x, pts[0].z, 200f, 0, (item, st) => true), "Clear must leave zero ghost items");
+
+            grid.Insert(77, -14.0f, -28.0f);
+            Assert(grid.AnyWithin(-14.0f, -23.0f, 5.0f, 0, null), "Null filter must match item at exact radius boundary in negative coords");
+            Assert(!grid.AnyWithin(-14.0f, -22.9f, 5.0f, 0, null), "Item outside exact radius must not match");
+        }
+
+        private static void TestRegressionOpenBleedingSelfBandageSensitivity()
+        {
+            // Phase-A bug (611df58): Patch_CombatBrain_SelfAid passed hardcoded openBleed=0.25f instead of real OpenBleeding.
+            var disciplined = new BotTraits { Archetype = BotArchetype.Disciplined, Aggression = 0.55f, Caution = 0.6f, Courage = 0.65f };
+            var fanatic = new BotTraits { Archetype = BotArchetype.Fanatic, Aggression = 0.92f, Caution = 0.2f, Courage = 0.95f };
+
+            // 1. Collapsed crippled on ground in open under fire (no visible enemy):
+            //    0.25f bleed stays BLOCKED (must not bandage minor bleed), while real arterial 0.60f (>0.45) IS ALLOWED!
+            bool crippledMinor = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: false, underFire: true, suppression: 0.35f, enemyVisible: false, enemyDist: 50f,
+                isOnGroundCrippled: true, openBleedingRate: 0.25f, in disciplined);
+            bool crippledFatal = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: false, underFire: true, suppression: 0.35f, enemyVisible: false, enemyDist: 50f,
+                isOnGroundCrippled: true, openBleedingRate: 0.60f, in disciplined);
+            Assert(!crippledMinor && crippledFatal,
+                $"Crippled open-field self-aid must distinguish real openBleedingRate (0.25=>{crippledMinor}, 0.60=>{crippledFatal})");
+
+            // 2. Behind cover under heavy pinning suppression (0.90 > 0.82):
+            //    0.25f stays BLOCKED, while fatal 0.65f (>=0.55) IS ALLOWED!
+            bool pinnedMinor = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: true, underFire: true, suppression: 0.90f, enemyVisible: false, enemyDist: 40f,
+                isOnGroundCrippled: false, openBleedingRate: 0.25f, in disciplined);
+            bool pinnedFatal = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: true, underFire: true, suppression: 0.90f, enemyVisible: false, enemyDist: 40f,
+                isOnGroundCrippled: false, openBleedingRate: 0.65f, in disciplined);
+            Assert(!pinnedMinor && pinnedFatal,
+                $"Pinned cover self-aid must distinguish real openBleedingRate (0.25=>{pinnedMinor}, 0.65=>{pinnedFatal})");
+
+            // 3. Fanatic in cover with visible enemy at 40m delays minor scratch (0.12 < 0.20) but treats serious bleed (0.30)
+            bool fanScratch = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: true, underFire: false, suppression: 0.15f, enemyVisible: true, enemyDist: 40f,
+                isOnGroundCrippled: false, openBleedingRate: 0.12f, in fanatic);
+            bool fanSerious = BotPersonalityModel.CanSafelySelfBandage(
+                inCover: true, underFire: false, suppression: 0.15f, enemyVisible: true, enemyDist: 40f,
+                isOnGroundCrippled: false, openBleedingRate: 0.30f, in fanatic);
+            Assert(!fanScratch && fanSerious,
+                $"Fanatic in cover must skip minor scratch (0.12=>{fanScratch}) but treat real bleeding (0.30=>{fanSerious})");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
