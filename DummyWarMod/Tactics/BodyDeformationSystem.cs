@@ -480,6 +480,14 @@ namespace DummyWarMod.Tactics
         {
             if (!ModConfig.EnableBodyDeformation.Value || target == null || zone == null)
                 return default;
+            if (float.IsNaN(worldPoint.x) || float.IsNaN(worldPoint.y) || float.IsNaN(worldPoint.z)
+                || float.IsInfinity(worldPoint.x) || float.IsInfinity(worldPoint.y) || float.IsInfinity(worldPoint.z))
+                return default;
+            if (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy < 0f)
+                impactEnergy = 0.5f;
+            if (float.IsNaN(worldDir.x) || float.IsNaN(worldDir.y) || float.IsNaN(worldDir.z)
+                || float.IsInfinity(worldDir.x) || float.IsInfinity(worldDir.y) || float.IsInfinity(worldDir.z))
+                worldDir = Vector3.forward;
 
             int tid = target.GetInstanceID();
             if (!buckets.TryGetValue(tid, out SoldierDeformBucket bucket))
