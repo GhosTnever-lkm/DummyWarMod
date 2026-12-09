@@ -35,6 +35,9 @@ namespace DummyWarMod.Simulation
         public float CasingRateMult;
         public float DropletRateMult;
         public bool DisableWoundDecals;
+        public int FleshTickDivisor;
+        public int FootprintDivisorMult;
+        public float DetailDistMult;
     }
 
     /// <summary>
@@ -48,8 +51,9 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static ActiveObjectBudget ComputeBudget(int aliveSoldiers, int optimizationPreset, float ramPressure01)
         {
-            float pressure = SimMath.Clamp01(ramPressure01);
+            float pressure = float.IsNaN(ramPressure01) ? 0f : SimMath.Clamp01(ramPressure01);
             int preset = SimMath.Clamp(optimizationPreset, 0, 3);
+            int alive = aliveSoldiers < 0 ? 0 : aliveSoldiers;
 
             // Base dynamic ragdoll cap before scaling by preset & pressure
             int maxRagdolls = preset == 0 ? 120 : (preset == 1 ? 64 : (preset == 2 ? 44 : 28));
@@ -59,7 +63,7 @@ namespace DummyWarMod.Simulation
             float staticAfter = preset == 0 ? 45f : (preset == 1 ? 16f : (preset == 2 ? 8f : 4f));
 
             // Scale down under high soldier count (50v50 / 100v100) or high RAM pressure
-            if (aliveSoldiers >= 120 || pressure > 0.78f)
+            if (alive >= 120 || pressure > 0.78f)
             {
                 maxRagdolls = Math.Min(maxRagdolls, 36);
                 maxDynCorpses = Math.Min(maxDynCorpses, 3);
@@ -67,7 +71,7 @@ namespace DummyWarMod.Simulation
                 freezeAfter = Math.Min(freezeAfter, 4f);
                 staticAfter = Math.Min(staticAfter, 6f);
             }
-            else if (aliveSoldiers >= 60 || pressure > 0.55f)
+            else if (alive >= 60 || pressure > 0.55f)
             {
                 maxRagdolls = Math.Min(maxRagdolls, 52);
                 maxDynCorpses = Math.Min(maxDynCorpses, 5);
@@ -76,11 +80,19 @@ namespace DummyWarMod.Simulation
                 staticAfter = Math.Min(staticAfter, 11f);
             }
 
-            // Dynamic pathfinding budget: vanilla was hardcoded to 2 paths/frame which starves 200 bots!
-            int maxPaths = Math.Max(4, Math.Min(16, aliveSoldiers / 10 + 3));
+            // Dynamic pathfinding budget: vanilla was hardcoded to 2 paths/frame which starves 200 bots,
+            // while capping at 10/step prevents 100v100 NavMesh CPU spikes at high timescale!
+            int maxPaths = Math.Max(4, Math.Min(10, alive / 10 + 3));
 
-            float vfxScale = aliveSoldiers >= 120 ? 0.25f : (aliveSoldiers >= 60 ? 0.55f : 1.0f);
+            bool heavyCrowd = alive >= 120 || pressure > 0.78f;
+            bool mediumCrowd = alive >= 60 || pressure > 0.55f;
+
+            float vfxScale = alive >= 120 ? 0.25f : (alive >= 60 ? 0.55f : 1.0f);
             if (pressure > 0.75f) vfxScale *= 0.5f;
+
+            int fleshDiv = heavyCrowd ? 4 : (mediumCrowd ? 2 : 1);
+            int footprintMult = heavyCrowd ? 3 : (mediumCrowd ? 2 : 1);
+            float detailMult = heavyCrowd ? 0.55f : (mediumCrowd ? 0.78f : 1.0f);
 
             return new ActiveObjectBudget
             {
@@ -92,7 +104,10 @@ namespace DummyWarMod.Simulation
                 MaxPathsPerFrame = maxPaths,
                 CasingRateMult = vfxScale,
                 DropletRateMult = vfxScale,
-                DisableWoundDecals = aliveSoldiers >= 55 || pressure > 0.65f || preset >= 2
+                DisableWoundDecals = alive >= 55 || pressure > 0.65f || preset >= 2,
+                FleshTickDivisor = fleshDiv,
+                FootprintDivisorMult = footprintMult,
+                DetailDistMult = detailMult
             };
         }
 
@@ -232,8 +247,8 @@ namespace DummyWarMod.Simulation
             }
             else if (solverPreset == 1) // Balanced
             {
-                iter = tier == PhysicsLodTier.NearFull ? 24 : (tier == PhysicsLodTier.MidReduced ? 14 : (tier == PhysicsLodTier.FarSimplified ? 8 : 5));
-                vel = tier == PhysicsLodTier.NearFull ? 6 : (tier == PhysicsLodTier.MidReduced ? 3 : 2);
+                iter = tier == PhysicsLodTier.NearFull ? 24 : (tier == PhysicsLodTier.MidReduced ? 14 : (tier == PhysicsLodTier.FarSimplified ? 8 : 4));
+                vel = tier == PhysicsLodTier.NearFull ? 6 : (tier == PhysicsLodTier.MidReduced ? 3 : (tier == PhysicsLodTier.FarSimplified ? 2 : 1));
             }
             else if (solverPreset == 2) // Performance
             {
@@ -274,7 +289,7 @@ namespace DummyWarMod.Simulation
                 SolverIterations = iter,
                 SolverVelocityIterations = vel,
                 EnableInterpolation = tier == PhysicsLodTier.NearFull,
-                SleepThreshold = tier == PhysicsLodTier.NearFull ? 0.005f : (tier == PhysicsLodTier.MidReduced ? 0.015f : 0.04f),
+                SleepThreshold = tier == PhysicsLodTier.NearFull ? 0.005f : (tier == PhysicsLodTier.MidReduced ? 0.015f : (tier == PhysicsLodTier.FarSimplified ? 0.04f : 0.06f)),
                 AiTickDivisor = aiDiv,
                 SimplifiedVision = tier >= PhysicsLodTier.FarSimplified,
                 SkipCosmeticDetails = tier >= PhysicsLodTier.FarSimplified
