@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using CombatSandbox;
 using UnityEngine;
@@ -26,6 +27,37 @@ namespace DummyWarMod.Weapons
         private static Material matGlowRed;
         private static Material matGlowGreen;
         private static Material matGlowLamp;
+        private static Shader spriteShader;
+
+        private readonly struct ReticleMatKey : IEquatable<ReticleMatKey>
+        {
+            public readonly int TexId;
+            public readonly Color32 Color;
+
+            public ReticleMatKey(int texId, Color32 color)
+            {
+                TexId = texId;
+                Color = color;
+            }
+
+            public bool Equals(ReticleMatKey other)
+            {
+                return TexId == other.TexId
+                    && Color.r == other.Color.r
+                    && Color.g == other.Color.g
+                    && Color.b == other.Color.b
+                    && Color.a == other.Color.a;
+            }
+
+            public override bool Equals(object obj) => obj is ReticleMatKey other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                return (TexId * 397) ^ (Color.r | (Color.g << 8) | (Color.b << 16) | (Color.a << 24));
+            }
+        }
+
+        private static readonly Dictionary<ReticleMatKey, Material> reticleMatCache = new Dictionary<ReticleMatKey, Material>(8);
 
         private static Texture2D texAnodized;
         private static Texture2D texPolymer;
@@ -90,8 +122,15 @@ namespace DummyWarMod.Weapons
 
             sharpCubeMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
             softBoxMesh = FleshMeshes.RoundedBox(Vector3.one, 0.13f, 5);
-            AssignBoxUv(softBoxMesh);
-            softBoxMesh.hideFlags = HideFlags.HideAndDontSave;
+            if (softBoxMesh != null)
+            {
+                AssignBoxUv(softBoxMesh);
+                softBoxMesh.hideFlags = HideFlags.HideAndDontSave;
+            }
+            else
+            {
+                softBoxMesh = sharpCubeMesh;
+            }
 
             cylMesh = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
             quadMesh = Resources.GetBuiltinResource<Mesh>("Quad.fbx");
@@ -99,8 +138,9 @@ namespace DummyWarMod.Weapons
             texAnodized = MakeMicroTex("Anodized", metal: true);
             texPolymer = MakeMicroTex("Polymer", metal: false);
 
-            Shader std = Shader.Find("Standard");
-            Shader sprite = Shader.Find("Sprites/Default");
+            Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse");
+            spriteShader = Shader.Find("Sprites/Default") ?? std;
+            Shader sprite = spriteShader;
 
             matAnodizedBlack = MakeStd(std, new Color(0.085f, 0.090f, 0.098f), 0.50f, 0.52f, texAnodized);
             matGunmetal = MakeStd(std, new Color(0.17f, 0.18f, 0.195f), 0.74f, 0.44f, texAnodized);
@@ -143,6 +183,33 @@ namespace DummyWarMod.Weapons
             return m;
         }
 
+        private static Material GetOrCreateReticleMaterial(Texture2D tex, Color color)
+        {
+            int texId = tex != null ? tex.GetInstanceID() : 0;
+            Color32 c32 = color;
+            var key = new ReticleMatKey(texId, c32);
+            if (reticleMatCache.TryGetValue(key, out Material cached) && cached != null)
+            {
+                return cached;
+            }
+
+            Shader sh = spriteShader != null ? spriteShader : (Shader.Find("Sprites/Default") ?? Shader.Find("Standard"));
+            Material m = new Material(sh)
+            {
+                mainTexture = tex,
+                color = color,
+                renderQueue = 3150,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            reticleMatCache[key] = m;
+            return m;
+        }
+
+        private static bool IsEmissiveMat(Material mat)
+        {
+            return mat == matGlowRed || mat == matGlowGreen || mat == matGlowLamp;
+        }
+
         private static float SmoothEdge(float edge0, float edge1, float x)
         {
             float t = Mathf.Clamp01((x - edge0) / Mathf.Max(1e-5f, edge1 - edge0));
@@ -158,13 +225,15 @@ namespace DummyWarMod.Weapons
                 hideFlags = HideFlags.HideAndDontSave
             };
 
+            Color32[] pixels = new Color32[size * size];
             float half = (size - 1) * 0.5f;
             for (int y = 0; y < size; y++)
             {
+                float dy = (y - half) / half;
+                int row = y * size;
                 for (int x = 0; x < size; x++)
                 {
                     float dx = (x - half) / half;
-                    float dy = (y - half) / half;
                     float r = Mathf.Sqrt(dx * dx + dy * dy);
                     float a = 0f;
 
@@ -175,29 +244,41 @@ namespace DummyWarMod.Weapons
                         float halo = Mathf.Clamp01(1f - r / (dotR * 2.1f)) * 0.32f;
                         a = Mathf.Clamp01(Mathf.Max(core, halo));
                     }
-                    else if (style == 1) // EOTech 65-MOA Ring + 4 ticks + crisp center dot
+                    else if (style == 1) // EOTech 65-MOA Ring + 4 anti-aliased ticks + crisp center dot
                     {
                         float dot = 1f - SmoothEdge(0.028f, 0.058f, r);
                         float ring = 1f - SmoothEdge(0.022f, 0.048f, Mathf.Abs(r - 0.56f));
-                        bool hTick = Mathf.Abs(dy) < 0.030f && Mathf.Abs(dx) > 0.46f && Mathf.Abs(dx) < 0.72f;
-                        bool vTick = Mathf.Abs(dx) < 0.030f && Mathf.Abs(dy) > 0.46f && Mathf.Abs(dy) < 0.72f;
-                        a = Mathf.Max(dot, ring * 0.92f, (hTick || vTick) ? 0.95f : 0f);
+                        float ax = Mathf.Abs(dx);
+                        float ay = Mathf.Abs(dy);
+                        float hTick = (1f - SmoothEdge(0.018f, 0.036f, ay))
+                            * SmoothEdge(0.45f, 0.475f, ax)
+                            * (1f - SmoothEdge(0.705f, 0.73f, ax)) * 0.95f;
+                        float vTick = (1f - SmoothEdge(0.018f, 0.036f, ax))
+                            * SmoothEdge(0.45f, 0.475f, ay)
+                            * (1f - SmoothEdge(0.705f, 0.73f, ay)) * 0.95f;
+                        a = Mathf.Max(dot, Mathf.Max(ring * 0.92f, Mathf.Max(hTick, vTick)));
                     }
-                    else if (style == 2) // OKP-7 Green Upward Chevron + center dot + side wings
+                    else if (style == 2) // OKP-7 Green Upward Chevron + center dot + anti-aliased side wings
                     {
                         float dot = 1f - SmoothEdge(0.024f, 0.052f, r);
-                        float chevDist = Mathf.Abs(dy + Mathf.Abs(dx) * 0.85f + 0.03f);
-                        float chev = (Mathf.Abs(dx) < 0.40f && dy < 0.01f) ? (1f - SmoothEdge(0.020f, 0.048f, chevDist)) : 0f;
-                        float wings = (Mathf.Abs(dy) < 0.028f && Mathf.Abs(dx) > 0.50f && Mathf.Abs(dx) < 0.78f) ? 0.90f : 0f;
-                        a = Mathf.Max(dot, chev, wings);
+                        float ax = Mathf.Abs(dx);
+                        float ay = Mathf.Abs(dy);
+                        float chevDist = Mathf.Abs(dy + ax * 0.85f + 0.03f);
+                        float chevMask = (1f - SmoothEdge(0.37f, 0.415f, ax)) * (1f - SmoothEdge(-0.005f, 0.018f, dy));
+                        float chev = (1f - SmoothEdge(0.020f, 0.048f, chevDist)) * chevMask;
+                        float wings = (1f - SmoothEdge(0.016f, 0.034f, ay))
+                            * SmoothEdge(0.49f, 0.515f, ax)
+                            * (1f - SmoothEdge(0.765f, 0.79f, ax)) * 0.90f;
+                        a = Mathf.Max(dot, Mathf.Max(chev, wings));
                     }
 
                     // Strict zero alpha outside reticle strokes so glass stays 100% crystal-clear!
-                    if (a < 0.015f) a = 0f;
-                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(a)));
+                    byte alphaByte = a < 0.015f ? (byte)0 : (byte)Mathf.Clamp(Mathf.RoundToInt(a * 255f), 0, 255);
+                    pixels[row + x] = new Color32(255, 255, 255, alphaByte);
                 }
             }
-            tex.Apply();
+            tex.SetPixels32(pixels);
+            tex.Apply(false, false);
             return tex;
         }
 
@@ -216,7 +297,15 @@ namespace DummyWarMod.Weapons
                 go.AddComponent<MeshFilter>().sharedMesh = sharp ? sharpCubeMesh : softBoxMesh;
                 MeshRenderer mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = mat;
-                mr.shadowCastingMode = ShadowCastingMode.On;
+                if (IsEmissiveMat(mat))
+                {
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                }
+                else
+                {
+                    mr.shadowCastingMode = ShadowCastingMode.On;
+                }
                 return go;
             }
 
@@ -230,6 +319,11 @@ namespace DummyWarMod.Weapons
                 go.AddComponent<MeshFilter>().sharedMesh = cylMesh;
                 MeshRenderer mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = mat;
+                if (IsEmissiveMat(mat))
+                {
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                }
                 return go;
             }
 
@@ -288,14 +382,7 @@ namespace DummyWarMod.Weapons
                 go.transform.localScale = Vector3.one * size;
                 go.AddComponent<MeshFilter>().sharedMesh = quadMesh;
                 MeshRenderer mr = go.AddComponent<MeshRenderer>();
-                Material m = new Material(Shader.Find("Sprites/Default"))
-                {
-                    mainTexture = tex,
-                    color = color,
-                    renderQueue = 3150,
-                    hideFlags = HideFlags.HideAndDontSave
-                };
-                mr.sharedMaterial = m;
+                mr.sharedMaterial = GetOrCreateReticleMaterial(tex, color);
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 mr.receiveShadows = false;
             }
