@@ -53,6 +53,8 @@ namespace DummyWarMod.UI
         private GameObject missionHudObj;
         private Text missionHudTitle;
         private Text missionHudBody;
+        private GameObject missionStartBarObj;
+        private string lastStartBarMissionId;
         private GameObject missionResultObj;
         private string lastResultMissionId;
         private MissionStatus lastResultStatus;
@@ -360,7 +362,7 @@ namespace DummyWarMod.UI
 
             if (missionHudObj != null)
             {
-                bool showHud = active && !showMenu && !showWorkbench;
+                bool showHud = active && !md.IsAwaitingStart && !showMenu && !showWorkbench;
                 if (missionHudObj.activeSelf != showHud) missionHudObj.SetActive(showHud);
                 if (showHud)
                 {
@@ -373,9 +375,25 @@ namespace DummyWarMod.UI
                     missionHudTitle.color = st.Status == MissionStatus.Victory ? UIKit.Good
                         : (st.Status == MissionStatus.Defeat ? UIKit.Bad : UIKit.Accent);
                     string banner = string.IsNullOrEmpty(st.StatusBannerRu) ? $"{def.TitleRu}{badge}" : st.StatusBannerRu;
-                    missionHudTitle.text = $"{banner}  •  {mins:00}:{secs:00}";
+                    missionHudTitle.text = $"{banner}  •  {mins:00}:{secs:00}  (F2 — сброс)";
                     missionHudBody.text = string.IsNullOrEmpty(st.ProgressLineRu) ? def.ObjectiveShortRu : st.ProgressLineRu;
                 }
+            }
+
+            bool wantStartBar = active && md.IsAwaitingStart && !showMenu && !showWorkbench && !GameMenu.Blocking;
+            if (wantStartBar)
+            {
+                if (missionStartBarObj == null || lastStartBarMissionId != md.ActiveDef.Id)
+                {
+                    RebuildMissionStartBar(md.ActiveDef);
+                    lastStartBarMissionId = md.ActiveDef.Id;
+                }
+            }
+            else if (missionStartBarObj != null)
+            {
+                Destroy(missionStartBarObj);
+                missionStartBarObj = null;
+                lastStartBarMissionId = null;
             }
 
             bool wantResult = md != null && md.IsResultCardVisible;
@@ -396,6 +414,45 @@ namespace DummyWarMod.UI
                 DestroyMissionResultCard();
                 SyncCursor();
             }
+        }
+
+        private void RebuildMissionStartBar(MissionDefinition def)
+        {
+            if (missionStartBarObj != null) Destroy(missionStartBarObj);
+
+            Image bar = UIKit.Box(root, "MissionStartBar", new Color(0.04f, 0.06f, 0.085f, 0.94f));
+            bar.raycastTarget = true;
+            Place(bar.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -86f), new Vector2(780f, 108f));
+            missionStartBarObj = bar.gameObject;
+
+            Place(UIKit.Label(bar.transform, $"{def.TitleRu}   •   ПОДГОТОВКА (МОЖНО ДОБАВИТЬ БОЙЦОВ И НАЖАТЬ СТАРТ)", 15, UIKit.Accent, TextAnchor.MiddleLeft, true).rectTransform,
+                new Vector2(0f, 1f), new Vector2(16f, -8f), new Vector2(748f, 22f));
+
+            Text goal = UIKit.Label(bar.transform, $"Цель: {def.ObjectiveShortRu}   |   Карта: {def.MapNameRu}", 13, UIKit.Text, TextAnchor.MiddleLeft);
+            Place(goal.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -32f), new Vector2(748f, 20f));
+
+            var startPlayBtn = UIKit.MakeButton(bar.transform, "СТАРТ БОЯ (За бойца) [F2]", "play", UIKit.Good, () =>
+            {
+                UISound.Click();
+                MissionDirector.Instance?.BeginMissionCombat(possessLead: true);
+            }, 15, true);
+            Place((RectTransform)startPlayBtn.Button.transform, new Vector2(0f, 0f), new Vector2(16f, 12f), new Vector2(310f, 40f));
+
+            var startSpecBtn = UIKit.MakeButton(bar.transform, "СТАРТ (Наблюдатель)", "play", UIKit.Accent, () =>
+            {
+                UISound.Click();
+                MissionDirector.Instance?.BeginMissionCombat(possessLead: false);
+            }, 14, true);
+            Place((RectTransform)startSpecBtn.Button.transform, new Vector2(0f, 0f), new Vector2(336f, 12f), new Vector2(236f, 40f));
+
+            var resetBtn = UIKit.MakeButton(bar.transform, "Сброс расстановки", "restart", UIKit.Muted, () =>
+            {
+                UISound.Click();
+                MissionDirector.Instance?.ResetCurrentMissionToSetup();
+            }, 13);
+            Place((RectTransform)resetBtn.Button.transform, new Vector2(1f, 0f), new Vector2(-16f, 12f), new Vector2(182f, 40f));
+
+            UIKit.ApplyFont(bar.transform);
         }
 
         private void DestroyMissionResultCard()

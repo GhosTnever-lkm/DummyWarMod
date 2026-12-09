@@ -6,9 +6,11 @@ using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Maps;
+using DummyWarMod.Optimization;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using DummyWarMod.Weapons;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.SceneManagement;
@@ -30,7 +32,8 @@ namespace DummyWarMod.Missions
         public MissionDefinition ActiveDef { get; private set; }
         public MissionRuntimeState State { get; private set; }
         public bool IsMissionActive => ActiveDef != null && State.Status != MissionStatus.NotStarted;
-        public bool IsResultCardVisible => IsMissionActive && (State.Status == MissionStatus.Victory || State.Status == MissionStatus.Defeat) && !resultDismissed;
+        public bool IsAwaitingStart { get; private set; }
+        public bool IsResultCardVisible => IsMissionActive && !IsAwaitingStart && (State.Status == MissionStatus.Victory || State.Status == MissionStatus.Defeat) && !resultDismissed;
         public string InteractPromptText { get; private set; }
 
         private sealed class DemoTargetSlot
@@ -58,6 +61,7 @@ namespace DummyWarMod.Missions
 
         private Vector3 primaryZoneWorld;
         private Vector3 extractZoneWorld;
+        private int setupGeneration;
         private bool resultDismissed;
         private float nextTickAt;
         private float nextDomReinforceAt;
@@ -102,7 +106,15 @@ namespace DummyWarMod.Missions
 
         public void ReplayCurrentMission()
         {
-            if (ActiveDef != null) LaunchMission(ActiveDef.Id);
+            if (ActiveDef == null) return;
+            if (TestRoomBuilder.IsTestRoomActive && TestRoomBuilder.ActiveArenaKind == TestRoomBuilder.ToArenaKind(ActiveDef.MapKind))
+            {
+                ResetCurrentMissionToSetup();
+            }
+            else
+            {
+                LaunchMission(ActiveDef.Id);
+            }
         }
 
         public void LaunchNextMission()
@@ -119,7 +131,108 @@ namespace DummyWarMod.Missions
             MissionDefinition def = MissionCatalog.FindById(missionId);
             if (def == null) yield break;
             PendingMissionId = null;
-            yield return SetupMissionRoutine(def);
+            yield return SetupMissionRoutine(def, startImmediately: true);
+        }
+
+        public void BeginMissionCombat(bool possessLead)
+        {
+            if (!IsMissionActive || ActiveDef == null) return;
+
+            IsAwaitingStart = false;
+            nextTickAt = Time.time + 0.25f;
+            nextDomReinforceAt = Time.time + 22f;
+
+            // Unpause SandboxEditor & restore normal simulation speed!
+            SetSandboxHold(false);
+            Time.timeScale = 1f;
+
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir != null)
+            {
+                try { dir.ResetBattleClock(); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.ResetClock", ex); }
+
+                if (ActiveDef.GiveNightGearToAllies)
+                {
+                    var all = CombatBrain.All;
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        CombatBrain b = all[i];
+                        if (b != null && b.Alive && b.Team == 0) EquipNightGear(b);
+                    }
+                }
+
+                if (possessLead && !TestLab.TestLabConfig.IsHeadless)
+                {
+                    CombatBrain lead = FindLeadAlly();
+                    if (lead != null && TacticalReflectionCache.DirectorPossess != null)
+                    {
+                        try { TacticalReflectionCache.DirectorPossess(dir, lead); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.StartPossess", ex); }
+                    }
+                }
+
+                if (!TestLab.TestLabConfig.IsHeadless)
+                {
+                    dir.Notice?.Invoke($"БОЙ НАЧАЛСЯ — {ActiveDef.ObjectiveShortRu}  (F2 — сброс в исходку, {ModConfig.SquadCommandKey.Value} — отряд)");
+                }
+            }
+
+            Plugin.Log?.LogInfo($"[Mission] Combat STARTED for '{ActiveDef.Id}' (possessLead={possessLead})");
+        }
+
+        public void ResetCurrentMissionToSetup()
+        {
+            if (ActiveDef == null) return;
+            MissionDefinition def = ActiveDef;
+            int gen = ++setupGeneration;
+            StartCoroutine(QuickResetRoutine(def, gen));
+        }
+
+        private IEnumerator QuickResetRoutine(MissionDefinition def, int gen)
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir != null && dir.Possessed != null)
+            {
+                try { dir.Release(); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.ReleaseOnReset", ex); }
+            }
+
+            // Clear all live & dead soldiers, civilians, loose weapons, grenades, smoke, blood!
+            var all = new List<CombatBrain>(CombatBrain.All);
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null) continue;
+                if (dir != null && dir.Host != null && b.Body != null)
+                {
+                    try { dir.Host.Unregister(b.Body); } catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.Unreg", ex); }
+                }
+                Destroy(b.gameObject);
+            }
+            CivilianManager.Instance?.ClearAllCivilians();
+            yield return null;
+            if (gen != setupGeneration) yield break;
+
+            BattlefieldCleanupSystem.CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: true, showNotice: false);
+            TacticalCombatManager.Instance?.ResetAll();
+            yield return null;
+            if (gen != setupGeneration) yield break;
+
+            yield return SetupMissionRoutine(def, startImmediately: false);
+        }
+
+        private static void SetSandboxHold(bool hold)
+        {
+            if (SandboxEditor.Instance != null && TacticalReflectionCache.SandboxEditorHold != null)
+            {
+                try { TacticalReflectionCache.SandboxEditorHold(SandboxEditor.Instance, hold); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.SetSandboxHold", ex); }
+            }
+            if (!hold && Time.timeScale < 0.01f)
+            {
+                Time.timeScale = 1f;
+            }
         }
 
         private void Awake()
@@ -152,6 +265,7 @@ namespace DummyWarMod.Missions
         {
             ActiveDef = null;
             State = default;
+            IsAwaitingStart = false;
             InteractPromptText = null;
             resultDismissed = false;
             hvtBrain = null;
@@ -186,16 +300,17 @@ namespace DummyWarMod.Missions
                 return;
             }
 
-            StartCoroutine(SetupMissionRoutine(def));
+            StartCoroutine(SetupMissionRoutine(def, startImmediately: TestLab.TestLabConfig.IsHeadless));
         }
 
-        private IEnumerator SetupMissionRoutine(MissionDefinition def)
+        private IEnumerator SetupMissionRoutine(MissionDefinition def, bool startImmediately)
         {
             ResetMissionState();
             EnsureBeaconMaterials();
 
             ActiveDef = def;
             State = MissionModel.CreateInitialState(def);
+            IsAwaitingStart = !startImmediately;
             nextTickAt = Time.time + 0.35f;
             nextDomReinforceAt = Time.time + 22f;
 
@@ -216,34 +331,22 @@ namespace DummyWarMod.Missions
             TacticalCombatManager.Instance?.RebuildSpatialGrids();
             yield return null;
 
-            // Auto-possess player into Team 0 lead soldier (when running interactively)
-            if (!TestLab.TestLabConfig.IsHeadless)
+            if (startImmediately)
             {
-                CombatBrain lead = FindLeadAlly();
-                if (lead != null && TacticalReflectionCache.DirectorPossess != null)
-                {
-                    try
-                    {
-                        TacticalReflectionCache.DirectorPossess(dir, lead);
-                        if (def.GiveNightGearToAllies)
-                        {
-                            EquipNightGear(lead);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        ModDiagnostics.LogCaught("MissionDirector.AutoPossess", ex);
-                    }
-                }
-                else
-                {
-                    dir.LookFrom(TestRoomBuilder.RoomOrigin + new Vector3(0f, 26f, -32f), primaryZoneWorld);
-                }
-
-                dir.Notice?.Invoke($"{def.TitleRu}: {def.ObjectiveShortRu}  ({ModConfig.MenuKey.Value} — меню миссий, {ModConfig.SquadCommandKey.Value} — команды отряду)");
+                BeginMissionCombat(possessLead: false);
+            }
+            else
+            {
+                // Place camera in tactical overview and wait in Setup mode with the green START (F2) button!
+                SetSandboxHold(true);
+                Vector3 camEye = TestRoomBuilder.RoomOrigin + new Vector3(-24f, 22f, -26f);
+                dir.LookFrom(camEye, primaryZoneWorld);
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                dir.Notice?.Invoke($"{def.TitleRu}: расстановка готова — нажмите ▶ СТАРТ (F2), чтобы начать бой!");
             }
 
-            Plugin.Log?.LogInfo($"[Mission] Started '{def.Id}' ({def.TitleRu}) on {def.MapKind} | Allies={def.AllyCount}, Enemies={def.EnemyCount}, Lighting={def.RecommendedLighting}");
+            Plugin.Log?.LogInfo($"[Mission] Ready '{def.Id}' ({def.TitleRu}) on {def.MapKind} | Allies={def.AllyCount}, Enemies={def.EnemyCount}, AwaitingStart={IsAwaitingStart}, Lighting={def.RecommendedLighting}");
         }
 
         private void ConfigureMapAnchors(MissionDefinition def)
@@ -293,11 +396,13 @@ namespace DummyWarMod.Missions
             for (int i = 0; i < def.AllyCount; i++)
             {
                 Vector3 pos = ResolveAllySpawnPos(def, i, O);
-                float yaw = def.ObjectiveKind == MissionObjectiveKind.WaveDefense ? 90f : 90f;
                 CombatBrain.Role role = PickAllyRole(def, i);
                 Vector3 obj = def.ObjectiveKind == MissionObjectiveKind.WaveDefense || def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac
                     ? primaryZoneWorld
                     : (def.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination ? domZonePos[i % 3] : primaryZoneWorld);
+                Vector3 toObj = obj - pos;
+                toObj.y = 0f;
+                float yaw = toObj.sqrMagnitude > 0.25f ? Mathf.Atan2(toObj.x, toObj.z) * 57.29578f : 90f;
 
                 CombatBrain b = SpawnOnNavMesh(dir, 0, pos, role, yaw, obj, allyHome, attack: def.ObjectiveKind != MissionObjectiveKind.WaveDefense);
                 if (b != null)
@@ -413,14 +518,107 @@ namespace DummyWarMod.Missions
                 return ambushCenter[i % ambushCenter.Length];
             }
 
-            float sx = def.MapKind == MissionMapKind.HighwayCheckpoint ? -27.0f
-                : (def.MapKind == MissionMapKind.UrbanCrossroads ? -26.5f
-                : (def.MapKind == MissionMapKind.WarehouseDepot ? -24.5f
-                : (def.MapKind == MissionMapKind.CqbRoom ? -18.2f : -22.5f)));
-            float zSpan = def.MapKind == MissionMapKind.UrbanCrossroads ? 15f : 12f;
-            float z = ((i % 8) / 7f * 2f - 1f) * zSpan;
-            float x = sx - (i >= 8 ? 1.8f : 0f);
-            return O + new Vector3(x, 0.05f, z);
+            // Tactical fireteam clusters behind real cover instead of an exposed parade line!
+            switch (def.MapKind)
+            {
+                case MissionMapKind.AssaultHouse:
+                {
+                    Vector3[] assaultTeams =
+                    {
+                        O + new Vector3(-21.2f, 0.05f, -1.8f),  // Commander behind west yard crate
+                        O + new Vector3(-19.5f, 0.05f, -4.6f),  // Rifleman south-west cover
+                        O + new Vector3(-22.8f, 0.05f, 1.4f),   // Gunner west overwatch
+                        O + new Vector3(-18.8f, 0.05f, 9.8f),   // North flank lead
+                        O + new Vector3(-22.2f, 0.05f, 12.6f),  // Sniper north-west cover
+                        O + new Vector3(-23.0f, 0.05f, -3.5f),  // Medic behind main group
+                        O + new Vector3(-19.2f, 0.05f, -11.5f), // South flank lead
+                        O + new Vector3(-22.4f, 0.05f, -9.2f)   // South flank wingman
+                    };
+                    return assaultTeams[i % assaultTeams.Length];
+                }
+                case MissionMapKind.HighwayCheckpoint:
+                {
+                    Vector3[] raidTeams =
+                    {
+                        O + new Vector3(-25.5f, 0.05f, 2.2f),
+                        O + new Vector3(-23.2f, 0.05f, 5.4f),
+                        O + new Vector3(-27.0f, 0.05f, -1.8f),
+                        O + new Vector3(-24.0f, 0.05f, 10.5f),
+                        O + new Vector3(-27.8f, 0.05f, 8.2f),
+                        O + new Vector3(-26.8f, 0.05f, 3.8f),
+                        O + new Vector3(-22.8f, 0.05f, -8.5f),
+                        O + new Vector3(-26.2f, 0.05f, -11.2f)
+                    };
+                    return raidTeams[i % raidTeams.Length];
+                }
+                case MissionMapKind.UrbanCrossroads:
+                {
+                    Vector3[] urbanTeams =
+                    {
+                        O + new Vector3(-24.8f, 0.05f, -2.2f),
+                        O + new Vector3(-22.2f, 0.05f, 4.5f),
+                        O + new Vector3(-26.4f, 0.05f, 1.6f),
+                        O + new Vector3(-21.5f, 0.05f, 12.8f),
+                        O + new Vector3(-26.2f, 0.05f, 15.0f),
+                        O + new Vector3(-26.8f, 0.05f, -5.2f),
+                        O + new Vector3(-22.0f, 0.05f, -12.4f),
+                        O + new Vector3(-25.6f, 0.05f, -14.8f)
+                    };
+                    return urbanTeams[i % urbanTeams.Length];
+                }
+                case MissionMapKind.WarehouseDepot:
+                {
+                    Vector3[] depotTeams =
+                    {
+                        O + new Vector3(-23.2f, 0.05f, -1.5f),
+                        O + new Vector3(-21.0f, 0.05f, 3.8f),
+                        O + new Vector3(-25.0f, 0.05f, 1.2f),
+                        O + new Vector3(-20.6f, 0.05f, 11.4f),
+                        O + new Vector3(-24.8f, 0.05f, 13.6f),
+                        O + new Vector3(-25.2f, 0.05f, -4.4f),
+                        O + new Vector3(-21.4f, 0.05f, -11.0f),
+                        O + new Vector3(-24.8f, 0.05f, -13.5f),
+                        O + new Vector3(-22.2f, 0.05f, 7.2f),
+                        O + new Vector3(-22.4f, 0.05f, -7.2f),
+                        O + new Vector3(-26.2f, 0.05f, 5.5f),
+                        O + new Vector3(-26.2f, 0.05f, -8.5f)
+                    };
+                    return depotTeams[i % depotTeams.Length];
+                }
+                case MissionMapKind.TrenchRedoubt:
+                {
+                    Vector3[] trenchAttack =
+                    {
+                        O + new Vector3(-21.8f, 0.05f, 0.0f),
+                        O + new Vector3(-20.2f, 0.05f, 4.2f),
+                        O + new Vector3(-23.4f, 0.05f, -3.6f),
+                        O + new Vector3(-19.8f, 0.05f, 10.5f),
+                        O + new Vector3(-23.6f, 0.05f, 12.8f),
+                        O + new Vector3(-23.8f, 0.05f, 1.8f),
+                        O + new Vector3(-19.8f, 0.05f, -10.5f),
+                        O + new Vector3(-23.4f, 0.05f, -12.8f),
+                        O + new Vector3(-21.2f, 0.05f, 7.2f),
+                        O + new Vector3(-21.2f, 0.05f, -7.2f),
+                        O + new Vector3(-24.4f, 0.05f, 6.0f),
+                        O + new Vector3(-24.4f, 0.05f, -6.0f)
+                    };
+                    return trenchAttack[i % trenchAttack.Length];
+                }
+                default: // CqbRoom
+                {
+                    Vector3[] cqbEntry =
+                    {
+                        O + new Vector3(-18.4f, 0.05f, -1.6f),
+                        O + new Vector3(-16.8f, 0.05f, 2.2f),
+                        O + new Vector3(-19.4f, 0.05f, 0.8f),
+                        O + new Vector3(-17.2f, 0.05f, 7.6f),
+                        O + new Vector3(-19.4f, 0.05f, 9.5f),
+                        O + new Vector3(-19.2f, 0.05f, -4.4f),
+                        O + new Vector3(-17.0f, 0.05f, -8.2f)
+                    };
+                    return cqbEntry[i % cqbEntry.Length];
+                }
+            }
         }
 
         private Vector3 ResolveEnemySpawnPos(MissionDefinition def, int i, int waveNum, Vector3 O)
@@ -718,6 +916,17 @@ namespace DummyWarMod.Missions
         private void Update()
         {
             if (!IsMissionActive) return;
+
+            if (IsAwaitingStart)
+            {
+                InteractPromptText = null;
+                // Fallback F2 start if SandboxEditor isn't active on the scene
+                if (SandboxEditor.Instance == null && !GameMenu.Blocking && !SandboxEditor.Typing && Input.GetKeyDown(KeyCode.F2))
+                {
+                    BeginMissionCombat(possessLead: true);
+                }
+                return;
+            }
 
             // Update HVT tracker beacon smoothly
             if (hvtBeaconObj != null && hvtBrain != null)
@@ -1035,6 +1244,39 @@ namespace DummyWarMod.Missions
             Kill(ref matBeaconRed);
             Kill(ref matBeaconBlue);
             Kill(ref matDemoCrate);
+        }
+
+        // Hook SandboxEditor's native green "▶ СТАРТ (F2)" and "РЕДАКТОР (F2)" buttons
+        // so custom tactical missions start & reset seamlessly just like native missions!
+        [HarmonyPatch(typeof(SandboxEditor), "StartFight")]
+        private static class Patch_SandboxEditor_StartFight_Mission
+        {
+            private static bool Prefix()
+            {
+                if (Instance != null && Instance.IsMissionActive)
+                {
+                    if (Instance.IsAwaitingStart)
+                    {
+                        Instance.BeginMissionCombat(possessLead: true);
+                    }
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(SandboxEditor), "BackToSetup")]
+        private static class Patch_SandboxEditor_BackToSetup_Mission
+        {
+            private static bool Prefix()
+            {
+                if (Instance != null && Instance.IsMissionActive && !Instance.IsAwaitingStart)
+                {
+                    Instance.ResetCurrentMissionToSetup();
+                    return false;
+                }
+                return true;
+            }
         }
     }
 }
