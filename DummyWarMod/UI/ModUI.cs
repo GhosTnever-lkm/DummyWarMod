@@ -224,22 +224,29 @@ namespace DummyWarMod.UI
                 if (showPow)
                 {
                     CombatBrain tgt = tac.ActivePowMenuTarget;
-                    SoldierTacticalState st = tac.GetState(tgt);
-                    string cmdStr = PrisonerModel.CommandLabelRu(st.PowCommand);
-                    string arch = BotPersonalityModel.ArchetypeNameRu(st.LastDecision.EffectiveArchetype);
-                    string emo = BotPersonalityModel.EmotionNameRu(st.CurrentEmotion);
-                    string armHint = st.CompletelyDisarmed ? "Безоружен" : "НЕ обыскан! ([4] обыскать)";
-                    powHudTitle.text = $"ПЛЕННЫЙ: {tgt.name}";
-                    powHudBody.text =
-                        $"Статус: {cmdStr}  |  {arch} ({emo})\n" +
-                        $"Оружие: {armHint}\n\n" +
-                        "[1]  Идти за мной (Конвой)\n" +
-                        "[2]  Встать на колени!\n" +
-                        "[3]  Лечь на землю!\n" +
-                        "[4]  Обыскать и сбросить ВСЁ оружие/гранаты\n" +
-                        "[5]  Отправить в тыл (пункт пленных)\n" +
-                        "[6]  Отпустить (повышает сдачу врагов)\n" +
-                        "[Y / Esc]  Закрыть";
+                    SoldierTacticalState st = tgt != null ? tac.GetState(tgt) : null;
+                    if (tgt != null && st != null)
+                    {
+                        string cmdStr = PrisonerModel.CommandLabelRu(st.PowCommand);
+                        string arch = BotPersonalityModel.ArchetypeNameRu(st.LastDecision.EffectiveArchetype);
+                        string emo = BotPersonalityModel.EmotionNameRu(st.CurrentEmotion);
+                        string armHint = st.CompletelyDisarmed ? "Безоружен" : "НЕ обыскан! ([4] обыскать)";
+                        powHudTitle.text = $"ПЛЕННЫЙ: {tgt.name}";
+                        powHudBody.text =
+                            $"Статус: {cmdStr}  |  {arch} ({emo})\n" +
+                            $"Оружие: {armHint}\n\n" +
+                            "[1]  Идти за мной (Конвой)\n" +
+                            "[2]  Встать на колени!\n" +
+                            "[3]  Лечь на землю!\n" +
+                            "[4]  Обыскать и сбросить ВСЁ оружие/гранаты\n" +
+                            "[5]  Отправить в тыл (пункт пленных)\n" +
+                            "[6]  Отпустить (повышает сдачу врагов)\n" +
+                            "[Y / Esc]  Закрыть";
+                    }
+                    else
+                    {
+                        powHudObj.SetActive(false);
+                    }
                 }
             }
 
@@ -522,6 +529,11 @@ namespace DummyWarMod.UI
             y = AddSwitchRow(content, y, "Реалистичная летальность (СВД убивает за 1-2 попадания в тело, не 4-5!)", ModConfig.EnableRealisticLethality.Value, b => ModConfig.EnableRealisticLethality.Value = b);
             y = AddSwitchRow(content, y, "Глубокая анатомия (20 органов: спинной мозг, трахея, сердце, лёгкие, глаза, почки)", ModConfig.EnableDeepAnatomy.Value, b => ModConfig.EnableDeepAnatomy.Value = b);
             y = AddSwitchRow(content, y, "Локальная деформация тела в месте попадания (кратеры, выходы, переломы)", ModConfig.EnableBodyDeformation.Value, b => ModConfig.EnableBodyDeformation.Value = b);
+            y = AddSwitchRow(content, y, "Расчленение от близких взрывов (отрыв конечностей, кости, артериальный спрей)", ModConfig.EnableBlastDismemberment.Value, b => ModConfig.EnableBlastDismemberment.Value = b);
+            y = AddSwitchRow(content, y, "Физика попаданий и смертей (ЦНС-коллапс, спазм, агональное сгибание)", ModConfig.EnableEnhancedDeathPhysics.Value, b => ModConfig.EnableEnhancedDeathPhysics.Value = b);
+            y = AddSwitchRow(content, y, "Реакция союзников на сдачу (окрики командиров, расстрел дезертиров)", ModConfig.EnableFriendlyDeserterResponse.Value, b => ModConfig.EnableFriendlyDeserterResponse.Value = b);
+            y = AddSwitchRow(content, y, "Усиленные трассеры пуль в CQB и днём", ModConfig.EnableEnhancedTracers.Value, b => ModConfig.EnableEnhancedTracers.Value = b);
+            y = AddSwitchRow(content, y, "Эффекты попаданий по материалам (искры, щепки, пыль, осколки)", ModConfig.EnableMaterialImpactVfx.Value, b => ModConfig.EnableMaterialImpactVfx.Value = b);
             y = AddSwitchRow(content, y, "Озвучка боя и хрипы раненых (русские голоса, командир, мольбы, анти-спам)", ModConfig.EnableVoiceOverhaul.Value, b => ModConfig.EnableVoiceOverhaul.Value = b);
             y = AddSliderRow(content, y, "Громкость голосов и хрипов мода", 0f, 1.5f, ModConfig.VoiceVolume.Value,
                 v => $"{Mathf.RoundToInt(v * 100f)}%", v => ModConfig.VoiceVolume.Value = v);
@@ -537,11 +549,12 @@ namespace DummyWarMod.UI
                 Text liveStats = UIKit.Label(content,
                     $"Мораль Alpha: {tm.TeamAverageMorale[0]:0}% (Паника:{tm.TeamPanickedCount[0]}, Плен:{tm.TeamSurrenderedCount[0]})  |  " +
                     $"Bravo: {tm.TeamAverageMorale[1]:0}% (Паника:{tm.TeamPanickedCount[1]}, Плен:{tm.TeamSurrenderedCount[1]})\n" +
-                    $"Органы:{TacticalTelemetry.OrganHitsRecorded} (Спина:{TacticalTelemetry.SpinalParalysisEvents}) | Деформ:{TacticalTelemetry.BodyDeformationsApplied} | Голоса:{TacticalTelemetry.VoiceLinesPlayed} (отсев:{TacticalTelemetry.VoiceLinesThrottled}) | Гран.стоп:{TacticalTelemetry.EarlyGrenadesBlocked}",
+                    $"Органы:{TacticalTelemetry.OrganHitsRecorded} (Спина:{TacticalTelemetry.SpinalParalysisEvents}) | Деформ:{TacticalTelemetry.BodyDeformationsApplied} | Голоса:{TacticalTelemetry.VoiceLinesPlayed} (отсев:{TacticalTelemetry.VoiceLinesThrottled})\n" +
+                    $"Гран.стоп:{TacticalTelemetry.EarlyGrenadesBlocked} | Расчл:{TacticalTelemetry.LimbsDismembered} | Освоб.плен:{TacticalTelemetry.PrisonersLiberated} | Дезерт:{TacticalTelemetry.FriendlyDesertersShot}",
                     13, UIKit.Accent, TextAnchor.UpperLeft);
                 liveStats.horizontalOverflow = HorizontalWrapMode.Wrap;
-                Place(liveStats.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 44f));
-                y -= 50f;
+                Place(liveStats.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 62f));
+                y -= 68f;
             }
 
             y = AddSection(content, y, "РЕЖИМ AI_TEST_LAB — АВТОСЦЕНАРИИ (1 КЛИК)");
