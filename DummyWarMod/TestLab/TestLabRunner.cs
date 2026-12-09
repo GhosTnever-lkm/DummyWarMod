@@ -289,7 +289,7 @@ namespace DummyWarMod.TestLab
                 // Exit SandboxEditor pause (Time.timeScale = 0 -> 1) so CarriedRifle.LateUpdate() drives rifle up to eye!
                 if (SandboxEditor.Instance != null)
                 {
-                    AccessTools.Method(typeof(SandboxEditor), "Hold")?.Invoke(SandboxEditor.Instance, new object[] { false });
+                    TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false);
                 }
                 Time.timeScale = 1f;
                 LiveStatusLine = "AI_TEST_LAB [optics_audit] проверка всех 7 прицелов в ADS...";
@@ -322,8 +322,11 @@ namespace DummyWarMod.TestLab
             Time.maximumDeltaTime = 0.05f;
             Time.timeScale = ts;
 
-            // Frame/CPU/RAM sampling loop
+            // Frame/CPU/RAM sampling loop (bounded ring/decimation buffer for multi-hour runs)
+            const int MaxFrameDtSamples = 65536;
             List<float> frameDts = new List<float>(4096);
+            int frameDtStride = 1;
+            int frameDtCounter = 0;
             float peakRam = report.StartRamMb;
             float peakCpu = 0f;
             double cpuSum = 0.0;
@@ -346,7 +349,20 @@ namespace DummyWarMod.TestLab
                 float udt = Time.unscaledDeltaTime;
                 if (udt > 0.0001f && udt < 0.5f)
                 {
-                    frameDts.Add(udt);
+                    if ((frameDtCounter++ % frameDtStride) == 0)
+                    {
+                        if (frameDts.Count >= MaxFrameDtSamples)
+                        {
+                            int half = frameDts.Count / 2;
+                            for (int fi = 0; fi < half; fi++)
+                            {
+                                frameDts[fi] = frameDts[fi * 2];
+                            }
+                            frameDts.RemoveRange(half, frameDts.Count - half);
+                            frameDtStride *= 2;
+                        }
+                        frameDts.Add(udt);
+                    }
                 }
                 simElapsed += Time.deltaTime;
 
@@ -392,7 +408,10 @@ namespace DummyWarMod.TestLab
                     lastCpuSec = curCpuSec;
                     lastCpuWall = wallNow;
 
-                    LiveStatusLine = $"AI_TEST_LAB [{scenario}] {simElapsed:0}/{duration:0}s | Alive:{dir.Alive(0)}v{dir.Alive(1)} | RAM:{ram:0}MB | Err:{TestLabErrorListener.ErrorCount}";
+                    if (!TestLabConfig.IsHeadless)
+                    {
+                        LiveStatusLine = $"AI_TEST_LAB [{scenario}] {simElapsed:0}/{duration:0}s | Alive:{dir.Alive(0)}v{dir.Alive(1)} | RAM:{ram:0}MB | Err:{TestLabErrorListener.ErrorCount}";
+                    }
                 }
 
                 // Auto-screenshots (only when graphical & enabled)
@@ -1018,7 +1037,7 @@ namespace DummyWarMod.TestLab
         {
             if (SandboxEditor.Instance != null)
             {
-                try { AccessTools.Method(typeof(SandboxEditor), "Hold", new[] { typeof(bool) })?.Invoke(SandboxEditor.Instance, new object[] { false }); }
+                try { TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false); }
                 catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.SandboxHoldFalse", ex); }
             }
             Time.timeScale = 1f;
@@ -1080,10 +1099,8 @@ namespace DummyWarMod.TestLab
             CombatBrain jawVictim = dir.Spawn(1, stageOrigin + new Vector3(-9f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
             if (jawVictim != null && jawVictim.Body != null && jawVictim.Body.Body != null && jawVictim.Body.Body.Head != null)
             {
-                var fiHelmet = AccessTools.Field(typeof(ArenaTarget), "helmet");
-                var fiArmourLooked = AccessTools.Field(typeof(ArenaTarget), "armourLooked");
-                fiArmourLooked?.SetValue(jawVictim.Body, true);
-                fiHelmet?.SetValue(jawVictim.Body, false);
+                if (TacticalReflectionCache.TargetArmourLookedRef != null) TacticalReflectionCache.TargetArmourLookedRef(jawVictim.Body) = true;
+                if (TacticalReflectionCache.TargetHelmetRef != null) TacticalReflectionCache.TargetHelmetRef(jawVictim.Body) = false;
 
                 HitZone head = jawVictim.Body.Body.Head;
                 // Lateral oblique shot across the lower jaw/mouth (misses brainstem/cervical spine behind it!)
@@ -1134,14 +1151,13 @@ namespace DummyWarMod.TestLab
                     // Fast-forward past initial bone scream / organ clutch into upright-kneeling cower state (broken left arm hangs limp, intact right arm shields face!)
                     sst.PoseArbiter.Reset();
                     sst.WoundAnim.Stabilize();
-                    var miEnterWalk = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
-                    try { miEnterWalk?.Invoke(shieldVictim.Body, new object[] { ActiveRagdollPhase.Walking }); }
+                    try { TacticalReflectionCache.TargetEnterPhase?.Invoke(shieldVictim.Body, ActiveRagdollPhase.Walking); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.ShieldEnterWalk", ex); }
                     shieldVictim.Body.HoldKneel(true, aimerPos);
                 }
 
                 // Aim closeAimer straight at shieldVictim, rebuild spatial grid so threat scanner sees him immediately, and step frames!
-                AccessTools.Field(typeof(CombatBrain), "enemy")?.SetValue(closeAimer, shieldVictim);
+                if (TacticalReflectionCache.BrainEnemyRef != null) TacticalReflectionCache.BrainEnemyRef(closeAimer) = shieldVictim;
                 if (closeAimer.Body != null && closeAimer.Body.Body != null && closeAimer.Body.Body.Chest != null)
                 {
                     Vector3 toVic = (TacticalCombatManager.SafePos(shieldVictim) - TacticalCombatManager.SafePos(closeAimer)).normalized;
@@ -1227,12 +1243,9 @@ namespace DummyWarMod.TestLab
             if (holeVictim != null && holeVictim.Body != null && holeVictim.Body.Body != null && holeVictim.Body.Body.Chest != null)
             {
                 // Strip plate carrier & remove armor protection so unarmored chest mesh is clearly visible and perforable!
-                var fiPlate = AccessTools.Field(typeof(ArenaTarget), "plate");
-                var fiArmoured = AccessTools.Field(typeof(ArenaTarget), "armoured");
-                var fiArmourLooked = AccessTools.Field(typeof(ArenaTarget), "armourLooked");
-                fiArmourLooked?.SetValue(holeVictim.Body, true);
-                fiArmoured?.SetValue(holeVictim.Body, false);
-                fiPlate?.SetValue(holeVictim.Body, false);
+                if (TacticalReflectionCache.TargetArmourLookedRef != null) TacticalReflectionCache.TargetArmourLookedRef(holeVictim.Body) = true;
+                if (TacticalReflectionCache.TargetArmouredRef != null) TacticalReflectionCache.TargetArmouredRef(holeVictim.Body) = false;
+                if (TacticalReflectionCache.TargetPlateRef != null) TacticalReflectionCache.TargetPlateRef(holeVictim.Body) = false;
 
                 HitZone chest = holeVictim.Body.Body.Chest;
                 // Hide bulky plate-carrier vest pouches on Chest if present so camera sees directly through the uniform torso hole!
@@ -1414,18 +1427,13 @@ namespace DummyWarMod.TestLab
             }
             if (shooter == null || WeaponModSystem.Instance == null) yield break;
 
-            var miPossess = AccessTools.Method(typeof(BattleDirector), "Possess");
-            var fiCamYaw = AccessTools.Field(typeof(BattleDirector), "camYaw");
-            var fiCamPitch = AccessTools.Field(typeof(BattleDirector), "camPitch");
-            var fiAimBlend = AccessTools.Field(typeof(BattleDirector), "aimBlend");
-
             bool prevGod = PlayerSandboxController.GodModeEnabled;
             int prevRenderH = ModConfig.RenderTargetHeight.Value;
             PlayerSandboxController.GodModeEnabled = true;
 
             try
             {
-                miPossess?.Invoke(dir, new object[] { shooter });
+                TacticalReflectionCache.DirectorPossess?.Invoke(dir, shooter);
             }
             catch (Exception ex)
             {
@@ -1445,8 +1453,8 @@ namespace DummyWarMod.TestLab
                     float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
                     float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
                     float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
-                    fiCamYaw?.SetValue(dir, aimYaw);
-                    fiCamPitch?.SetValue(dir, aimPitch);
+                    if (TacticalReflectionCache.DirectorCamYawRef != null) TacticalReflectionCache.DirectorCamYawRef(dir) = aimYaw;
+                    if (TacticalReflectionCache.DirectorCamPitchRef != null) TacticalReflectionCache.DirectorCamPitchRef(dir) = aimPitch;
                 }
             }
 
@@ -1474,8 +1482,6 @@ namespace DummyWarMod.TestLab
             // Test WITH 3D RenderScale active (480p 3D + native crisp UI) to verify camera depth order too!
             ModConfig.RenderTargetHeight.Value = 480;
 
-            var fiDrive = AccessTools.Field(typeof(CarriedRifle), "drive");
-
             for (int i = 0; i < testOptics.Length; i++)
             {
                 OpticType ot = testOptics[i];
@@ -1491,7 +1497,7 @@ namespace DummyWarMod.TestLab
                     dir.FirstPerson = true;
                     dir.HelmetCam = false;
                     dir.TestAim = true;
-                    fiAimBlend?.SetValue(dir, 1f);
+                    if (TacticalReflectionCache.DirectorAimBlendRef != null) TacticalReflectionCache.DirectorAimBlendRef(dir) = 1f;
                     if (firstTarget != null && firstTarget.Alive)
                     {
                         Vector3 toTgt = (firstTarget.transform.position + Vector3.up * 1.25f) - (shooter.transform.position + Vector3.up * 1.55f);
@@ -1500,18 +1506,18 @@ namespace DummyWarMod.TestLab
                             float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
                             float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
                             float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
-                            fiCamYaw?.SetValue(dir, aimYaw);
-                            fiCamPitch?.SetValue(dir, aimPitch);
+                            if (TacticalReflectionCache.DirectorCamYawRef != null) TacticalReflectionCache.DirectorCamYawRef(dir) = aimYaw;
+                            if (TacticalReflectionCache.DirectorCamPitchRef != null) TacticalReflectionCache.DirectorCamPitchRef(dir) = aimPitch;
                         }
                     }
                     yield return null;
-                    float drvNow = fiDrive != null ? (float)fiDrive.GetValue(shooter.Primary) : 0f;
+                    float drvNow = TacticalReflectionCache.RifleDriveRef != null ? TacticalReflectionCache.RifleDriveRef(shooter.Primary) : 0f;
                     if (f >= 18 && drvNow >= 0.99f && Time.unscaledTime - settleStart >= 0.35f) break;
                 }
                 yield return new WaitForEndOfFrame();
 
                 bool scopeLive = ScopeSight.Current != null && ScopeSight.Current.Live;
-                float driveVal = fiDrive != null ? (float)fiDrive.GetValue(shooter.Primary) : -1f;
+                float driveVal = TacticalReflectionCache.RifleDriveRef != null ? TacticalReflectionCache.RifleDriveRef(shooter.Primary) : -1f;
                 Vector3 lensWorld = shooter.Primary.Kit != null ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.LensRear) : shooter.Primary.transform.position;
                 float distToLens = dir.View != null ? Vector3.Distance(dir.View.transform.position, lensWorld) : -1f;
                 float angleOff = dir.View != null ? Vector3.Angle(dir.View.transform.forward, shooter.Primary.transform.forward) : -1f;

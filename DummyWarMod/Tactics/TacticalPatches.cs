@@ -19,68 +19,21 @@ namespace DummyWarMod.Tactics
     public static class TacticalPatches
     {
         // =========================================================================
-        //  CACHED REFLECTION FOR PRIVATE VANILLA FIELDS/METHODS
+        //  SCRATCH BUFFERS & CACHES (reflection moved to TacticalReflectionCache)
         // =========================================================================
-        private static readonly Type RoundType = AccessTools.Inner(typeof(Ballistics), "Round");
-        private static readonly FieldInfo fiRoundPos = AccessTools.Field(RoundType, "Position");
-        private static readonly FieldInfo fiRoundVel = AccessTools.Field(RoundType, "Velocity");
-        private static readonly FieldInfo fiRoundDrag = AccessTools.Field(RoundType, "Drag");
-        private static readonly FieldInfo fiRoundMass = AccessTools.Field(RoundType, "Mass");
-        private static readonly FieldInfo fiRoundDone = AccessTools.Field(RoundType, "Done");
-        private static readonly FieldInfo fiRoundEnd = AccessTools.Field(RoundType, "End");
-        private static readonly FieldInfo fiRoundFrag = AccessTools.Field(RoundType, "Fragment");
-        private static readonly FieldInfo fiRoundLast = AccessTools.Field(RoundType, "Last");
-
-        private static readonly FieldInfo fiBrainTarget = AccessTools.Field(typeof(CombatBrain), "target");
-        private static readonly FieldInfo fiBrainCover = AccessTools.Field(typeof(CombatBrain), "cover");
-        private static readonly FieldInfo fiBrainPath = AccessTools.Field(typeof(CombatBrain), "path");
-        private static readonly FieldInfo fiBrainCorners = AccessTools.Field(typeof(CombatBrain), "corners");
-        private static readonly FieldInfo fiBrainCornerCount = AccessTools.Field(typeof(CombatBrain), "cornerCount");
-        private static readonly FieldInfo fiBrainCorner = AccessTools.Field(typeof(CombatBrain), "corner");
-        private static readonly FieldInfo fiBrainDest = AccessTools.Field(typeof(CombatBrain), "destination");
-        private static readonly FieldInfo fiBrainHasDest = AccessTools.Field(typeof(CombatBrain), "hasDestination");
-        private static readonly FieldInfo fiBrainNextPath = AccessTools.Field(typeof(CombatBrain), "nextPath");
-        private static readonly FieldInfo fiBrainLastPathAt = AccessTools.Field(typeof(CombatBrain), "lastPathAt");
-        private static readonly FieldInfo fiBrainPathsStep = AccessTools.Field(typeof(CombatBrain), "pathsThisStep");
-        private static readonly FieldInfo fiBrainPathStepFrame = AccessTools.Field(typeof(CombatBrain), "pathStep");
-
-        private static readonly FieldInfo fiBrainAvoidPush = AccessTools.Field(typeof(CombatBrain), "avoidPush");
-        private static readonly FieldInfo fiBrainNextAvoid = AccessTools.Field(typeof(CombatBrain), "nextAvoid");
-        private static readonly FieldInfo fiBrainNextVault = AccessTools.Field(typeof(CombatBrain), "nextVaultLook");
-        private static readonly FieldInfo fiBrainGiveWay = AccessTools.Field(typeof(CombatBrain), "giveWay");
-        private static readonly FieldInfo fiBrainCasualty = AccessTools.Field(typeof(CombatBrain), "casualty");
-        private static readonly FieldInfo fiBrainDragging = AccessTools.Field(typeof(CombatBrain), "dragging");
-        private static readonly FieldInfo fiBrainRescuer = AccessTools.Field(typeof(CombatBrain), "rescuer");
-        private static readonly FieldInfo fiBrainRescuedAt = AccessTools.Field(typeof(CombatBrain), "rescuedAt");
-        private static readonly FieldInfo fiBrainRescueTriedAt = AccessTools.Field(typeof(CombatBrain), "rescueTriedAt");
-        private static readonly FieldInfo fiBrainHeardAt = AccessTools.Field(typeof(CombatBrain), "heardAt");
-        private static readonly FieldInfo fiBrainHeardTime = AccessTools.Field(typeof(CombatBrain), "heardTime");
-        private static readonly FieldInfo fiBrainEnemy = AccessTools.Field(typeof(CombatBrain), "enemy");
-        private static readonly FieldInfo fiBrainEnemyLastSeen = AccessTools.Field(typeof(CombatBrain), "enemyLastSeen");
-        private static readonly FieldInfo fiBrainEnemySeenAt = AccessTools.Field(typeof(CombatBrain), "enemySeenAt");
-        private static readonly FieldInfo fiBrainEnemyAcqAt = AccessTools.Field(typeof(CombatBrain), "enemyAcquiredAt");
-        private static readonly FieldInfo fiBrainSeenPart = AccessTools.Field(typeof(CombatBrain), "seenPart");
-        private static readonly MethodInfo miBrainClear = AccessTools.Method(typeof(CombatBrain), "Clear", new[] { typeof(Vector3), typeof(Vector3), typeof(RagdollBody) });
-        private static readonly MethodInfo miBrainSteer = AccessTools.Method(typeof(CombatBrain), "Steer", new[] { typeof(Vector3), typeof(CombatOrders).MakeByRefType() });
-        private static readonly MethodInfo miBrainInCoverFrom = AccessTools.Method(typeof(CombatBrain), "InCoverFrom", new[] { typeof(Vector3) });
-        private static readonly PropertyInfo piBrainDanger = AccessTools.Property(typeof(CombatBrain), "Danger");
-
-        private static readonly FieldInfo fiCaptureStuck = AccessTools.Field(typeof(CaptureMode), "stuck");
-        private static readonly FieldInfo fiTargetTrauma = AccessTools.Field(typeof(ArenaTarget), "trauma");
-        private static readonly FieldInfo fiTargetPlate = AccessTools.Field(typeof(ArenaTarget), "plate");
-        private static readonly FieldInfo fiTargetHelmet = AccessTools.Field(typeof(ArenaTarget), "helmet");
-        private static readonly MethodInfo miTargetLookArmour = AccessTools.Method(typeof(ArenaTarget), "LookArmour", Type.EmptyTypes);
-        private static readonly MethodInfo miTargetEnter = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
-        private static readonly MethodInfo miTargetDie = AccessTools.Method(typeof(ArenaTarget), "Die", new[] { typeof(DeathCause) });
-        private static readonly MethodInfo miBrainEndAid = AccessTools.Method(typeof(CombatBrain), "EndAid", Type.EmptyTypes);
-        private static readonly MethodInfo miBrainEnter = AccessTools.Method(typeof(CombatBrain), "Enter", new[] { typeof(CombatBrain.Mode) });
-        private static readonly FieldInfo fiBrainWounds = AccessTools.Field(typeof(ArenaTarget), "bleeding");
-        private static readonly FieldInfo fiBrainAid = AccessTools.Field(typeof(CombatBrain), "aid");
-        private static readonly FieldInfo fiBrainAidTime = AccessTools.Field(typeof(CombatBrain), "aidTime");
-        private static readonly FieldInfo fiBrainAidDur = AccessTools.Field(typeof(CombatBrain), "aidDuration");
-
         private static readonly RaycastHit[] scratchFeel = new RaycastHit[1];
         private static readonly List<CombatBrain> scratchBrains = new List<CombatBrain>(64);
+        private static readonly List<CapturePoint> scratchCaptureKeys = new List<CapturePoint>(16);
+        private static readonly Dictionary<int, ObstacleMaterial> obstacleMatCache = new Dictionary<int, ObstacleMaterial>(128);
+        private static readonly double MsPerStopwatchTick = 1000.0 / Stopwatch.Frequency;
+        private static readonly Func<CombatBrain, CombatBrain, bool> crowdedFilter = (other, self) =>
+            other != null && other != self && other.Body != null && other.Body.Body != null
+            && (other.Alive || other.Body.Phase == ActiveRagdollPhase.OnGround);
+
+        public static void ResetObstacleMaterialCache()
+        {
+            obstacleMatCache.Clear();
+        }
 
         private sealed class RoundExtra
         {
@@ -102,15 +55,17 @@ namespace DummyWarMod.Tactics
             private static void Prefix(object r)
             {
                 if (!ModConfig.EnableBallisticsOverhaul.Value || r == null) return;
-                if (fiRoundDrag == null || fiRoundVel == null) return;
+                bool useFast = TacticalReflectionCache.RoundRefsReady;
+                if (!useFast && (TacticalReflectionCache.fiRoundDrag == null || TacticalReflectionCache.fiRoundVel == null)) return;
 
                 RoundExtra ex = roundExtras.GetOrCreateValue(r);
-                float curDrag = (float)fiRoundDrag.GetValue(r);
+                float curDrag = useFast ? TacticalReflectionCache.RoundDragRef(r) : (float)TacticalReflectionCache.fiRoundDrag.GetValue(r);
                 if (ex.BaseDrag < 0f) ex.BaseDrag = curDrag;
 
-                Vector3 vel = (Vector3)fiRoundVel.GetValue(r);
+                Vector3 vel = useFast ? TacticalReflectionCache.RoundVelRef(r) : (Vector3)TacticalReflectionCache.fiRoundVel.GetValue(r);
                 float effDrag = BallisticsModel.EffectiveDrag(ex.BaseDrag, vel.magnitude);
-                fiRoundDrag.SetValue(r, effDrag);
+                if (useFast) TacticalReflectionCache.RoundDragRef(r) = effDrag;
+                else TacticalReflectionCache.fiRoundDrag.SetValue(r, effDrag);
             }
         }
 
@@ -122,11 +77,12 @@ namespace DummyWarMod.Tactics
             private static void Postfix(object r, Vector3 a, Vector3 b, ref Vector3 velocity, ref bool __result)
             {
                 if (!ModConfig.EnableBallisticsOverhaul.Value || !__result || r == null) return;
-                if (fiRoundDone == null || fiRoundEnd == null) return;
+                bool useFast = TacticalReflectionCache.RoundRefsReady;
+                if (!useFast && (TacticalReflectionCache.fiRoundDone == null || TacticalReflectionCache.fiRoundEnd == null)) return;
 
-                bool done = (bool)fiRoundDone.GetValue(r);
+                bool done = useFast ? TacticalReflectionCache.RoundDoneRef(r) : (bool)TacticalReflectionCache.fiRoundDone.GetValue(r);
                 if (!done) return;
-                string end = fiRoundEnd.GetValue(r) as string;
+                string end = useFast ? TacticalReflectionCache.RoundEndRef(r) : TacticalReflectionCache.fiRoundEnd.GetValue(r) as string;
                 if (string.IsNullOrEmpty(end) || !end.StartsWith("on ")) return;
 
                 RoundExtra ex = roundExtras.GetOrCreateValue(r);
@@ -139,7 +95,7 @@ namespace DummyWarMod.Tactics
                 float speed = velocity.magnitude;
                 if (speed < 140f) return;
 
-                Vector3 hitPos = (Vector3)fiRoundPos.GetValue(r);
+                Vector3 hitPos = useFast ? TacticalReflectionCache.RoundPosRef(r) : (Vector3)TacticalReflectionCache.fiRoundPos.GetValue(r);
                 if (!Physics.Raycast(hitPos - dir * 0.06f, dir, out RaycastHit hit, 0.16f, -5, QueryTriggerInteraction.Ignore))
                     return;
 
@@ -159,11 +115,17 @@ namespace DummyWarMod.Tactics
                     exitNormal = backHit.normal;
                 }
 
-                Renderer rend = col.GetComponent<Renderer>();
-                string matName = (rend != null && rend.sharedMaterial != null) ? rend.sharedMaterial.name : "";
-                ObstacleMaterial mat = BallisticsModel.ClassifyMaterial(matName, col.name);
-                float mass = (float)fiRoundMass.GetValue(r);
-                bool frag = (bool)fiRoundFrag.GetValue(r);
+                int colId = col.GetInstanceID();
+                if (!obstacleMatCache.TryGetValue(colId, out ObstacleMaterial mat))
+                {
+                    if (obstacleMatCache.Count >= 2048) obstacleMatCache.Clear();
+                    Renderer rend = col.GetComponent<Renderer>();
+                    string matName = (rend != null && rend.sharedMaterial != null) ? rend.sharedMaterial.name : "";
+                    mat = BallisticsModel.ClassifyMaterial(matName, col.name);
+                    obstacleMatCache[colId] = mat;
+                }
+                float mass = useFast ? TacticalReflectionCache.RoundMassRef(r) : (float)TacticalReflectionCache.fiRoundMass.GetValue(r);
+                bool frag = useFast ? TacticalReflectionCache.RoundFragRef(r) : (bool)TacticalReflectionCache.fiRoundFrag.GetValue(r);
 
                 Vector3 rnd = UnityEngine.Random.insideUnitSphere;
                 var pen = BallisticsModel.EvaluateObstacleImpact(
@@ -181,9 +143,18 @@ namespace DummyWarMod.Tactics
                 {
                     ex.Penetrations++;
                     Vector3 outDir = new Vector3(pen.ExitDirection.X, pen.ExitDirection.Y, pen.ExitDirection.Z);
-                    fiRoundDone.SetValue(r, false);
-                    fiRoundPos.SetValue(r, exitPoint + outDir * 0.025f);
-                    fiRoundLast.SetValue(r, null);
+                    if (useFast)
+                    {
+                        TacticalReflectionCache.RoundDoneRef(r) = false;
+                        TacticalReflectionCache.RoundPosRef(r) = exitPoint + outDir * 0.025f;
+                        TacticalReflectionCache.RoundLastRef(r) = null;
+                    }
+                    else
+                    {
+                        TacticalReflectionCache.fiRoundDone.SetValue(r, false);
+                        TacticalReflectionCache.fiRoundPos.SetValue(r, exitPoint + outDir * 0.025f);
+                        TacticalReflectionCache.fiRoundLast.SetValue(r, null);
+                    }
                     velocity = outDir * pen.ExitSpeed;
                     TacticalTelemetry.PenetrationHits++;
 
@@ -196,9 +167,18 @@ namespace DummyWarMod.Tactics
                 {
                     ex.Penetrations++;
                     Vector3 outDir = new Vector3(pen.ExitDirection.X, pen.ExitDirection.Y, pen.ExitDirection.Z);
-                    fiRoundDone.SetValue(r, false);
-                    fiRoundPos.SetValue(r, hit.point + hit.normal * 0.015f);
-                    fiRoundLast.SetValue(r, null);
+                    if (useFast)
+                    {
+                        TacticalReflectionCache.RoundDoneRef(r) = false;
+                        TacticalReflectionCache.RoundPosRef(r) = hit.point + hit.normal * 0.015f;
+                        TacticalReflectionCache.RoundLastRef(r) = null;
+                    }
+                    else
+                    {
+                        TacticalReflectionCache.fiRoundDone.SetValue(r, false);
+                        TacticalReflectionCache.fiRoundPos.SetValue(r, hit.point + hit.normal * 0.015f);
+                        TacticalReflectionCache.fiRoundLast.SetValue(r, null);
+                    }
                     velocity = outDir * pen.ExitSpeed;
                     TacticalTelemetry.RicochetHits++;
 
@@ -374,11 +354,9 @@ namespace DummyWarMod.Tactics
                     fallbackGoal = BattleDirector.Instance.BasePoint(Mathf.Clamp(__instance.Team, 0, 1));
                 }
 
-                if ((fallbackGoal - here).sqrMagnitude > 25f && miBrainSteer != null)
+                if ((fallbackGoal - here).sqrMagnitude > 25f && TacticalReflectionCache.BrainSteer != null)
                 {
-                    object[] args = new object[] { fallbackGoal, orders };
-                    miBrainSteer.Invoke(__instance, args);
-                    orders = (CombatOrders)args[1];
+                    TacticalReflectionCache.BrainSteer(__instance, fallbackGoal, ref orders);
                     orders.Crouch = Mathf.Max(orders.Crouch, 0.35f);
                     orders.Hunch = 1f;
                 }
@@ -467,19 +445,19 @@ namespace DummyWarMod.Tactics
                     CombatBrain c = scratchBrains[i];
                     if (c == null || c == __instance || c.Team != __instance.Team || !c.Alive) continue;
                     if (!c.NeedsRescue && mgr.GetState(c).LastMedical.Status != EvacStatus.NeedsCasevacDrag) continue;
-                    CombatBrain existingRescuer = fiBrainRescuer?.GetValue(c) as CombatBrain;
+                    CombatBrain existingRescuer = TacticalReflectionCache.BrainRescuerRef != null ? TacticalReflectionCache.BrainRescuerRef(c) : null;
                     if (existingRescuer != null && existingRescuer != __instance && existingRescuer.Alive) continue;
 
                     float d = Flat(TacticalCombatManager.SafePos(c) - here).magnitude;
                     if (d > radius) continue;
 
                     // Check if casualty is already in cover
-                    if (miBrainInCoverFrom != null && piBrainDanger != null)
+                    if (TacticalReflectionCache.BrainInCoverFrom != null && TacticalReflectionCache.BrainGetDanger != null)
                     {
                         try
                         {
-                            Vector3 danger = (Vector3)piBrainDanger.GetValue(c, null);
-                            bool inCov = (bool)miBrainInCoverFrom.Invoke(c, new object[] { danger });
+                            Vector3 danger = TacticalReflectionCache.BrainGetDanger(c);
+                            bool inCov = TacticalReflectionCache.BrainInCoverFrom(c, danger);
                             if (inCov) continue;
                         }
                         catch (Exception ex)
@@ -615,13 +593,14 @@ namespace DummyWarMod.Tactics
             private static void Prefix(CombatBrain __instance, float dt, out bool __state)
             {
                 __state = false;
-                if (__instance == null || fiBrainAid == null || fiBrainAidTime == null || fiBrainAidDur == null) return;
+                if (__instance == null || TacticalReflectionCache.fiBrainAid == null
+                    || TacticalReflectionCache.BrainAidTimeRef == null || TacticalReflectionCache.BrainAidDurRef == null) return;
                 try
                 {
-                    int curAid = Convert.ToInt32(fiBrainAid.GetValue(__instance));
+                    int curAid = Convert.ToInt32(TacticalReflectionCache.fiBrainAid.GetValue(__instance));
                     if (curAid == 0) return;
-                    float t = (float)fiBrainAidTime.GetValue(__instance);
-                    float dur = (float)fiBrainAidDur.GetValue(__instance);
+                    float t = TacticalReflectionCache.BrainAidTimeRef(__instance);
+                    float dur = TacticalReflectionCache.BrainAidDurRef(__instance);
                     if (t < dur && t + dt >= dur) __state = true;
                 }
                 catch (Exception ex)
@@ -648,9 +627,6 @@ namespace DummyWarMod.Tactics
         // =========================================================================
         //  4. PRISONERS / SURRENDER & GRENADE DISCIPLINE OVERHAUL
         // =========================================================================
-        private static readonly FieldInfo fiNextGrenadeLook = AccessTools.Field(typeof(CombatBrain), "nextGrenadeLook");
-        private static readonly MethodInfo miBrainCanSee = AccessTools.Method(typeof(CombatBrain), "CanSee", new[] { typeof(Vector3), typeof(CombatBrain) });
-
         [HarmonyPatch(typeof(CombatBrain), "TryGrenade")]
         private static class Patch_CombatBrain_TryGrenade
         {
@@ -670,7 +646,7 @@ namespace DummyWarMod.Tactics
                         return false;
                     }
                 }
-                if (fiNextGrenadeLook != null && Time.time < (float)fiNextGrenadeLook.GetValue(__instance))
+                if (TacticalReflectionCache.BrainNextGrenadeLookRef != null && Time.time < TacticalReflectionCache.BrainNextGrenadeLookRef(__instance))
                 {
                     __result = false;
                     return false;
@@ -696,9 +672,9 @@ namespace DummyWarMod.Tactics
                 bool targetInCover = __instance.Enemy != null && TacticalCombatManager.GetVanillaCover(__instance.Enemy) != null;
                 if (!mgr.CanThrowTacticalGrenade(__instance, targetPos, cluster, targetInCover, out float nextDelay))
                 {
-                    if (fiNextGrenadeLook != null)
+                    if (TacticalReflectionCache.BrainNextGrenadeLookRef != null)
                     {
-                        fiNextGrenadeLook.SetValue(__instance, Time.time + Mathf.Max(1.5f, nextDelay));
+                        TacticalReflectionCache.BrainNextGrenadeLookRef(__instance) = Time.time + Mathf.Max(1.5f, nextDelay);
                     }
                     __result = false;
                     return false;
@@ -765,9 +741,9 @@ namespace DummyWarMod.Tactics
                     {
                         // CRITICAL FIX: Require REAL Line-of-Sight so bots NEVER surrender to enemies behind concrete walls!
                         bool canSee = false;
-                        if (miBrainCanSee != null)
+                        if (TacticalReflectionCache.BrainCanSee != null)
                         {
-                            try { canSee = (bool)miBrainCanSee.Invoke(__instance, new object[] { headPos, o }); }
+                            try { canSee = TacticalReflectionCache.BrainCanSee(__instance, headPos, o); }
                             catch (Exception ex)
                             {
                                 ModDiagnostics.LogCaught("TacticalPatches.CanSee", ex);
@@ -888,13 +864,11 @@ namespace DummyWarMod.Tactics
                     orders.StayDown = false;
                     orders.Crouch = 0f;
                     orders.Carry = RifleCarry.Loose;
-                    if (d > 2.4f && d < 40f && miBrainSteer != null)
+                    if (d > 2.4f && d < 40f && TacticalReflectionCache.BrainSteer != null)
                     {
                         Vector3 followSpot = capPos - Flat(capPos - here).normalized * 2.0f;
                         orders.Speed = body != null ? body.WalkSpeed * 1.18f : 1.5f;
-                        object[] args = new object[] { followSpot, orders };
-                        miBrainSteer.Invoke(__instance, args);
-                        orders = (CombatOrders)args[1];
+                        TacticalReflectionCache.BrainSteer(__instance, followSpot, ref orders);
                     }
                     else
                     {
@@ -960,12 +934,10 @@ namespace DummyWarMod.Tactics
                     orders.StayDown = false;
                     orders.Hunch = 0.65f;
                     Vector3 home = BattleDirector.Instance != null ? BattleDirector.Instance.BasePoint(__instance.Team) : __instance.PrisonPoint;
-                    if (Flat(home - TacticalCombatManager.SafePos(__instance)).magnitude > 3f && miBrainSteer != null)
+                    if (Flat(home - TacticalCombatManager.SafePos(__instance)).magnitude > 3f && TacticalReflectionCache.BrainSteer != null)
                     {
                         orders.Speed = body != null ? body.RunSpeed * 0.85f : 2.8f;
-                        object[] args = new object[] { home, orders };
-                        miBrainSteer.Invoke(__instance, args);
-                        orders = (CombatOrders)args[1];
+                        TacticalReflectionCache.BrainSteer(__instance, home, ref orders);
                     }
                     else
                     {
@@ -1015,14 +987,23 @@ namespace DummyWarMod.Tactics
                     goal = st.ActiveDetourTarget;
                 }
 
+                if (TacticalReflectionCache.BrainHasDestRef == null || TacticalReflectionCache.BrainDestRef == null
+                    || TacticalReflectionCache.BrainNextPathRef == null || TacticalReflectionCache.BrainLastPathAtRef == null
+                    || TacticalReflectionCache.BrainCornerCountRef == null || TacticalReflectionCache.BrainCornerRef == null
+                    || TacticalReflectionCache.BrainCornersRef == null || TacticalReflectionCache.BrainPathStepFrameStaticRef == null
+                    || TacticalReflectionCache.BrainPathsThisStepStaticRef == null || TacticalReflectionCache.BrainPathRef == null)
+                {
+                    return true;
+                }
+
                 Vector3 here = TacticalCombatManager.SafePos(__instance);
-                bool hasDest = (bool)fiBrainHasDest.GetValue(__instance);
-                Vector3 dest = (Vector3)fiBrainDest.GetValue(__instance);
-                float nextPath = (float)fiBrainNextPath.GetValue(__instance);
-                float lastPathAt = (float)fiBrainLastPathAt.GetValue(__instance);
-                int cornerCount = (int)fiBrainCornerCount.GetValue(__instance);
-                int corner = (int)fiBrainCorner.GetValue(__instance);
-                Vector3[] corners = (Vector3[])fiBrainCorners.GetValue(__instance);
+                bool hasDest = TacticalReflectionCache.BrainHasDestRef(__instance);
+                Vector3 dest = TacticalReflectionCache.BrainDestRef(__instance);
+                float nextPath = TacticalReflectionCache.BrainNextPathRef(__instance);
+                float lastPathAt = TacticalReflectionCache.BrainLastPathAtRef(__instance);
+                int cornerCount = TacticalReflectionCache.BrainCornerCountRef(__instance);
+                int corner = TacticalReflectionCache.BrainCornerRef(__instance);
+                Vector3[] corners = TacticalReflectionCache.BrainCornersRef(__instance);
 
                 // Track order completion cleanly for telemetry
                 if (st != null)
@@ -1047,14 +1028,12 @@ namespace DummyWarMod.Tactics
                 bool needReplan = !hasDest || goalDeltaSq > 25f || Time.time >= nextPath
                     || (goalDeltaSq > 0.25f && Time.time >= lastPathAt + refreshMin);
 
-                int pFrame = (int)fiBrainPathStepFrame.GetValue(null);
-                int pCount = (int)fiBrainPathsStep.GetValue(null);
+                ref int pFrame = ref TacticalReflectionCache.BrainPathStepFrameStaticRef();
+                ref int pCount = ref TacticalReflectionCache.BrainPathsThisStepStaticRef();
                 if (Time.frameCount != pFrame)
                 {
                     pFrame = Time.frameCount;
                     pCount = 0;
-                    fiBrainPathStepFrame.SetValue(null, pFrame);
-                    fiBrainPathsStep.SetValue(null, 0);
                 }
 
                 // Dynamic pathfinding budget scaled by soldier count (fixes vanilla 2/frame bottleneck!)
@@ -1069,11 +1048,11 @@ namespace DummyWarMod.Tactics
 
                 if (needReplan)
                 {
-                    Stopwatch sw = Stopwatch.StartNew();
-                    fiBrainLastPathAt.SetValue(__instance, Time.time);
-                    fiBrainHasDest.SetValue(__instance, true);
-                    fiBrainDest.SetValue(__instance, goal);
-                    fiBrainNextPath.SetValue(__instance, Time.time + refreshMax * UnityEngine.Random.Range(0.85f, 1.15f));
+                    long pathStartTicks = Stopwatch.GetTimestamp();
+                    TacticalReflectionCache.BrainLastPathAtRef(__instance) = Time.time;
+                    TacticalReflectionCache.BrainHasDestRef(__instance) = true;
+                    TacticalReflectionCache.BrainDestRef(__instance) = goal;
+                    TacticalReflectionCache.BrainNextPathRef(__instance) = Time.time + refreshMax * UnityEngine.Random.Range(0.85f, 1.15f);
                     cornerCount = 0;
                     corner = 0;
 
@@ -1091,12 +1070,11 @@ namespace DummyWarMod.Tactics
                         }
                         else
                         {
-                            fiBrainPathsStep.SetValue(null, pCount + 1);
-                            NavMeshPath navPath = fiBrainPath.GetValue(__instance) as NavMeshPath;
+                            pCount++;
+                            ref NavMeshPath navPath = ref TacticalReflectionCache.BrainPathRef(__instance);
                             if (navPath == null)
                             {
                                 navPath = new NavMeshPath();
-                                fiBrainPath.SetValue(__instance, navPath);
                             }
                             if (NavMesh.CalculatePath(hitStart.position, hitGoal.position, -1, navPath)
                                 && navPath.status != NavMeshPathStatus.PathInvalid)
@@ -1107,10 +1085,9 @@ namespace DummyWarMod.Tactics
                         }
                     }
 
-                    sw.Stop();
-                    TacticalTelemetry.RecordPath(sw.Elapsed.TotalMilliseconds);
-                    fiBrainCornerCount.SetValue(__instance, cornerCount);
-                    fiBrainCorner.SetValue(__instance, corner);
+                    TacticalTelemetry.RecordPath((Stopwatch.GetTimestamp() - pathStartTicks) * MsPerStopwatchTick);
+                    TacticalReflectionCache.BrainCornerCountRef(__instance) = cornerCount;
+                    TacticalReflectionCache.BrainCornerRef(__instance) = corner;
                 }
 
                 if (cornerCount == 0)
@@ -1124,7 +1101,7 @@ namespace DummyWarMod.Tactics
                 {
                     corner++;
                 }
-                fiBrainCorner.SetValue(__instance, corner);
+                TacticalReflectionCache.BrainCornerRef(__instance) = corner;
                 __result = corners[corner];
                 return false;
             }
@@ -1140,8 +1117,11 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return true;
 
-                ArenaTarget target = fiBrainTarget?.GetValue(__instance) as ArenaTarget;
+                ArenaTarget target = TacticalReflectionCache.BrainTargetRef != null ? TacticalReflectionCache.BrainTargetRef(__instance) : null;
                 if (target == null || target.Body == null || target.Body.Pelvis == null || target.Body.Pelvis.Body == null)
+                    return true;
+                if (TacticalReflectionCache.BrainNextVaultRef == null || TacticalReflectionCache.BrainNextAvoidRef == null
+                    || TacticalReflectionCache.BrainAvoidPushRef == null || TacticalReflectionCache.BrainGiveWayRef == null)
                     return true;
 
                 SoldierTacticalState st = mgr.GetState(__instance);
@@ -1170,11 +1150,11 @@ namespace DummyWarMod.Tactics
                 Vector3 dir = toGoal / dist;
 
                 // Proactive vault/climb check over curbs, rubble & trench lips
-                float nextVault = (float)fiBrainNextVault.GetValue(__instance);
+                ref float nextVault = ref TacticalReflectionCache.BrainNextVaultRef(__instance);
                 if (Time.time >= nextVault && orders.Speed > 0.45f && dist > 1.4f
                     && target.Phase == ActiveRagdollPhase.Walking && target.Moving == ArenaTarget.MoveKind.None)
                 {
-                    fiBrainNextVault.SetValue(__instance, Time.time + 0.32f);
+                    nextVault = Time.time + 0.32f;
                     ArenaTarget.MoveKind mk = target.Probe(dir, out Vector3 near, out Vector3 top, out Vector3 _, out Collider _);
                     bool ahead = Flat(near - here).magnitude < dist - 0.5f;
                     if (ahead && (mk == ArenaTarget.MoveKind.Vault || (mk == ArenaTarget.MoveKind.Climb && (st.StuckTimer > 0.9f || orders.MoveTo.y > top.y - 0.45f)))
@@ -1184,20 +1164,20 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                float nextAvoid = (float)fiBrainNextAvoid.GetValue(__instance);
-                Vector3 avoidPush = (Vector3)fiBrainAvoidPush.GetValue(__instance);
-                float giveWay = (float)fiBrainGiveWay.GetValue(__instance);
+                ref float nextAvoid = ref TacticalReflectionCache.BrainNextAvoidRef(__instance);
+                ref Vector3 avoidPush = ref TacticalReflectionCache.BrainAvoidPushRef(__instance);
+                ref float giveWay = ref TacticalReflectionCache.BrainGiveWayRef(__instance);
 
                 if (Time.time >= nextAvoid)
                 {
-                    fiBrainNextAvoid.SetValue(__instance, Time.time + 0.12f);
+                    nextAvoid = Time.time + 0.12f;
                     giveWay = 1f;
                     Vector3 steer = Vector3.zero;
                     Vector3 myVel = Flat(target.Body.Pelvis.Body.velocity);
                     if (myVel.sqrMagnitude < 0.04f) myVel = dir * orders.Speed * 0.5f;
 
-                    CombatBrain cas = fiBrainCasualty?.GetValue(__instance) as CombatBrain;
-                    CombatBrain drag = fiBrainDragging?.GetValue(__instance) as CombatBrain;
+                    CombatBrain cas = TacticalReflectionCache.BrainCasualtyRef != null ? TacticalReflectionCache.BrainCasualtyRef(__instance) : null;
+                    CombatBrain drag = TacticalReflectionCache.BrainDraggingRef != null ? TacticalReflectionCache.BrainDraggingRef(__instance) : null;
 
                     // O(1) spatial query within 5.5m instead of scanning all 200 soldiers!
                     mgr.SoldierGrid.QueryRadius(here.x, here.z, 5.5f, scratchBrains);
@@ -1272,8 +1252,6 @@ namespace DummyWarMod.Tactics
                     }
 
                     avoidPush = Vector3.Lerp(avoidPush, Vector3.ClampMagnitude(steer, 1.15f), 0.30f);
-                    fiBrainAvoidPush.SetValue(__instance, avoidPush);
-                    fiBrainGiveWay.SetValue(__instance, giveWay);
                 }
 
                 if (giveWay < 1f)
@@ -1309,9 +1287,7 @@ namespace DummyWarMod.Tactics
                 if (mgr == null || mgr.SoldierGrid.Count == 0) return true;
 
                 Vector3 cp = c.Position;
-                __result = mgr.SoldierGrid.AnyWithin(cp.x, cp.z, 1.45f, other =>
-                    other != null && other != __instance && other.Body != null && other.Body.Body != null
-                    && (other.Alive || other.Body.Phase == ActiveRagdollPhase.OnGround));
+                __result = mgr.SoldierGrid.AnyWithin(cp.x, cp.z, 1.45f, __instance, crowdedFilter);
                 return false;
             }
         }
@@ -1347,19 +1323,19 @@ namespace DummyWarMod.Tactics
 
                     Vector3 heard = at + UnityEngine.Random.insideUnitSphere * (d * 0.08f);
                     heard.y = at.y;
-                    fiBrainHeardAt?.SetValue(item, heard);
-                    fiBrainHeardTime?.SetValue(item, Time.time);
+                    if (TacticalReflectionCache.BrainHeardAtRef != null) TacticalReflectionCache.BrainHeardAtRef(item) = heard;
+                    if (TacticalReflectionCache.BrainHeardTimeRef != null) TacticalReflectionCache.BrainHeardTimeRef(item) = Time.time;
 
-                    if (shooterBrain != null && d < 35f)
+                    if (shooterBrain != null && d < 35f && TacticalReflectionCache.BrainEnemyRef != null)
                     {
-                        CombatBrain curEnemy = fiBrainEnemy?.GetValue(item) as CombatBrain;
-                        float seenAt = fiBrainEnemySeenAt != null ? (float)fiBrainEnemySeenAt.GetValue(item) : -100f;
+                        CombatBrain curEnemy = TacticalReflectionCache.BrainEnemyRef(item);
+                        float seenAt = TacticalReflectionCache.BrainEnemySeenAtRef != null ? TacticalReflectionCache.BrainEnemySeenAtRef(item) : -100f;
                         if (curEnemy == null || (shooterBrain != curEnemy && d < 25f && Time.time - seenAt > 0.3f))
                         {
-                            fiBrainEnemy?.SetValue(item, shooterBrain);
-                            fiBrainEnemySeenAt?.SetValue(item, Time.time - 3f);
-                            fiBrainEnemyLastSeen?.SetValue(item, heard);
-                            fiBrainEnemyAcqAt?.SetValue(item, Time.time);
+                            TacticalReflectionCache.BrainEnemyRef(item) = shooterBrain;
+                            if (TacticalReflectionCache.BrainEnemySeenAtRef != null) TacticalReflectionCache.BrainEnemySeenAtRef(item) = Time.time - 3f;
+                            if (TacticalReflectionCache.BrainEnemyLastSeenRef != null) TacticalReflectionCache.BrainEnemyLastSeenRef(item) = heard;
+                            if (TacticalReflectionCache.BrainEnemyAcqAtRef != null) TacticalReflectionCache.BrainEnemyAcqAtRef(item) = Time.time;
                         }
                     }
                 }
@@ -1375,7 +1351,7 @@ namespace DummyWarMod.Tactics
             {
                 if (!ModConfig.EnablePhysicsAiLod.Value || __instance == null || other == null) return true;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
-                if (mgr == null || miBrainClear == null) return true;
+                if (mgr == null || TacticalReflectionCache.BrainClear == null) return true;
 
                 SoldierTacticalState st = mgr.GetState(__instance);
                 if (!st.Lod.SimplifiedVision) return true;
@@ -1385,8 +1361,8 @@ namespace DummyWarMod.Tactics
                     __result = false;
                     return false;
                 }
-                bool clear = (bool)miBrainClear.Invoke(__instance, new object[] { eye, other.Body.Body.Chest.Body.position, other.Body.Body });
-                if (clear && fiBrainSeenPart != null) fiBrainSeenPart.SetValue(__instance, 1);
+                bool clear = TacticalReflectionCache.BrainClear(__instance, eye, other.Body.Body.Chest.Body.position, other.Body.Body);
+                if (clear && TacticalReflectionCache.BrainSeenPartRef != null) TacticalReflectionCache.BrainSeenPartRef(__instance) = 1;
                 __result = clear;
                 return false;
             }
@@ -1407,14 +1383,12 @@ namespace DummyWarMod.Tactics
                     && __instance.Suppression < 0.65f
                     && Time.time >= st.HitReactionUntil
                     && !(__instance.EnemyVisible && __instance.Enemy != null && Flat(TacticalCombatManager.SafePos(__instance.Enemy) - TacticalCombatManager.SafePos(__instance)).magnitude < 26f)
-                    && miBrainSteer != null)
+                    && TacticalReflectionCache.BrainSteer != null)
                 {
                     Vector3 here = TacticalCombatManager.SafePos(__instance);
                     if (Flat(st.FlankWaypoint - here).magnitude > 5.5f)
                     {
-                        object[] args = new object[] { st.FlankWaypoint, orders };
-                        miBrainSteer.Invoke(__instance, args);
-                        orders = (CombatOrders)args[1];
+                        TacticalReflectionCache.BrainSteer(__instance, st.FlankWaypoint, ref orders);
                     }
                     else
                     {
@@ -1466,17 +1440,21 @@ namespace DummyWarMod.Tactics
         {
             private static void Prefix(CaptureMode __instance, int team)
             {
-                if (!ModConfig.EnableTacticalCoordination.Value || __instance == null || fiCaptureStuck == null) return;
+                if (!ModConfig.EnableTacticalCoordination.Value || __instance == null || TacticalReflectionCache.CaptureStuckRef == null) return;
                 // Accelerate stalemate breaker: vanilla waits 120s before penalizing a stuck point; boost stuck counter 2.5x!
-                var stuckArr = fiCaptureStuck.GetValue(__instance) as Dictionary<CapturePoint, float>[];
+                var stuckArr = TacticalReflectionCache.CaptureStuckRef(__instance);
                 if (stuckArr == null || team < 0 || team >= stuckArr.Length) return;
                 var dict = stuckArr[team];
                 if (dict == null) return;
 
-                var keys = new List<CapturePoint>(dict.Keys);
-                for (int i = 0; i < keys.Count; i++)
+                scratchCaptureKeys.Clear();
+                foreach (CapturePoint key in dict.Keys)
                 {
-                    CapturePoint cp = keys[i];
+                    scratchCaptureKeys.Add(key);
+                }
+                for (int i = 0; i < scratchCaptureKeys.Count; i++)
+                {
+                    CapturePoint cp = scratchCaptureKeys[i];
                     if (cp != null && cp.Owner != team && dict[cp] > 28f && dict[cp] < 135f)
                     {
                         dict[cp] += 8f;
@@ -1514,9 +1492,9 @@ namespace DummyWarMod.Tactics
                     return true;
 
                 // Refresh vanilla armour flags once
-                miTargetLookArmour?.Invoke(__instance, null);
-                bool hasPlate = fiTargetPlate != null && (bool)fiTargetPlate.GetValue(__instance);
-                bool hasHelmet = fiTargetHelmet != null && (bool)fiTargetHelmet.GetValue(__instance);
+                TacticalReflectionCache.TargetLookArmour?.Invoke(__instance);
+                bool hasPlate = TacticalReflectionCache.TargetPlateRef != null && TacticalReflectionCache.TargetPlateRef(__instance);
+                bool hasHelmet = TacticalReflectionCache.TargetHelmetRef != null && TacticalReflectionCache.TargetHelmetRef(__instance);
 
                 bool isChest = zone == __instance.Body.Chest;
                 bool isHead = zone == __instance.Body.Head;
@@ -1571,14 +1549,13 @@ namespace DummyWarMod.Tactics
                 {
                     // Localized armor plate dent deformation + realistic backface trauma & knockdown!
                     BodyDeformationSystem.Instance?.DeformAtImpact(__instance, zone, point, direction, energy, isBluntArmorDent: true, boneFractured: false);
-                    if (fiTargetTrauma != null && eval.BackfaceTrauma > 0f)
+                    if (TacticalReflectionCache.TargetTraumaRef != null && eval.BackfaceTrauma > 0f)
                     {
-                        float curTr = (float)fiTargetTrauma.GetValue(__instance);
-                        fiTargetTrauma.SetValue(__instance, curTr + eval.BackfaceTrauma);
+                        TacticalReflectionCache.TargetTraumaRef(__instance) += eval.BackfaceTrauma;
                     }
-                    if (eval.KnockdownForce && __instance.Phase == ActiveRagdollPhase.Walking && miTargetEnter != null)
+                    if (eval.KnockdownForce && __instance.Phase == ActiveRagdollPhase.Walking && TacticalReflectionCache.TargetEnterPhase != null)
                     {
-                        miTargetEnter.Invoke(__instance, new object[] { ActiveRagdollPhase.Falling });
+                        TacticalReflectionCache.TargetEnterPhase(__instance, ActiveRagdollPhase.Falling);
                     }
                     if (__instance.Brain != null && energy >= 2.2f)
                     {
@@ -1606,15 +1583,18 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        private static bool EvaluateOpenFieldSelfAidBlock(CombatBrain brain, SoldierTacticalState st, float underFireWindowSec, out float openBleed)
+        private static float ReadOpenBleeding(CombatBrain brain)
         {
-            openBleed = 0f;
-            if (brain.Body != null && fiBrainWounds != null)
+            if (brain != null && brain.Body != null && TacticalReflectionCache.TargetBleedingRef != null)
             {
-                WoundBleeding wb = fiBrainWounds.GetValue(brain.Body) as WoundBleeding;
-                if (wb != null) openBleed = wb.OpenBleeding;
+                WoundBleeding wb = TacticalReflectionCache.TargetBleedingRef(brain.Body);
+                if (wb != null) return wb.OpenBleeding;
             }
+            return 0f;
+        }
 
+        private static bool EvaluateOpenFieldSelfAidBlock(CombatBrain brain, SoldierTacticalState st, float underFireWindowSec, float openBleed)
+        {
             Vector3 pos = TacticalCombatManager.SafePos(brain);
             CoverPoint cp = TacticalCombatManager.GetVanillaCover(brain);
             bool inCover = cp != null && (cp.Position - pos).sqrMagnitude < 2.6f * 2.6f;
@@ -1651,12 +1631,7 @@ namespace DummyWarMod.Tactics
                     return false;
                 }
 
-                float openBleed = 0f;
-                if (__instance.Body != null && fiBrainWounds != null)
-                {
-                    WoundBleeding wb = fiBrainWounds.GetValue(__instance.Body) as WoundBleeding;
-                    if (wb != null) openBleed = wb.OpenBleeding;
-                }
+                float openBleed = ReadOpenBleeding(__instance);
                 // Early exit for healthy / uninjured soldiers (zero wasted work & accurate telemetry!)
                 bool needsPainkiller = __instance.Body != null && __instance.Body.FeltPain > 0.48f && __instance.Injectors > 0 && __instance.Body.Analgesia < 0.2f;
                 if (openBleed <= 0.10f && !needsPainkiller)
@@ -1668,13 +1643,13 @@ namespace DummyWarMod.Tactics
                 if (st.LastPose.WinningState == ExclusivePoseState.DefensiveHandShield
                     || (st.LastPose.WinningState == ExclusivePoseState.BoneFractureAgony && st.LastPose.BonePhase == BoneAgonyPhase.CollapseAndScream))
                 {
-                    try { miBrainEndAid?.Invoke(__instance, null); }
+                    try { TacticalReflectionCache.BrainEndAid?.Invoke(__instance); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidPoseGate", ex); }
                     st.NextOpenFieldAidBlockUntil = Time.time + 0.45f;
                     __result = false;
                     return false;
                 }
-                if (EvaluateOpenFieldSelfAidBlock(__instance, st, 5.0f, out _))
+                if (EvaluateOpenFieldSelfAidBlock(__instance, st, 5.0f, openBleed))
                 {
                     TacticalTelemetry.OpenFieldBandagesBlocked++;
                     st.NextOpenFieldAidBlockUntil = Time.time + 0.45f;
@@ -1700,17 +1675,17 @@ namespace DummyWarMod.Tactics
                 if (st.LastPose.WinningState == ExclusivePoseState.DefensiveHandShield
                     || (st.LastPose.WinningState == ExclusivePoseState.BoneFractureAgony && st.LastPose.BonePhase == BoneAgonyPhase.CollapseAndScream))
                 {
-                    try { miBrainEndAid?.Invoke(__instance, null); }
+                    try { TacticalReflectionCache.BrainEndAid?.Invoke(__instance); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidPoseGate", ex); }
                     return false;
                 }
-                if (EvaluateOpenFieldSelfAidBlock(__instance, st, 4.5f, out _))
+                if (EvaluateOpenFieldSelfAidBlock(__instance, st, 4.5f, ReadOpenBleeding(__instance)))
                 {
                     TacticalTelemetry.OpenFieldBandagesBlocked++;
                     st.NextOpenFieldAidBlockUntil = Time.time + 0.45f;
-                    try { miBrainEndAid?.Invoke(__instance, null); }
+                    try { TacticalReflectionCache.BrainEndAid?.Invoke(__instance); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidOpenField", ex); }
-                    try { miBrainEnter?.Invoke(__instance, new object[] { CombatBrain.Mode.Alert }); }
+                    try { TacticalReflectionCache.BrainEnterMode?.Invoke(__instance, CombatBrain.Mode.Alert); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EnterAlertOpenField", ex); }
                     return false;
                 }
@@ -1759,7 +1734,7 @@ namespace DummyWarMod.Tactics
                 if (ModConfig.EnableRealisticLethality.Value && !__instance.Body.Dead && zone != null
                     && (zone.Region == BodyRegion.Chest || zone.Region == BodyRegion.Pelvis))
                 {
-                    float curTrauma = fiTargetTrauma != null ? (float)fiTargetTrauma.GetValue(__instance) : 0f;
+                    float curTrauma = TacticalReflectionCache.TargetTraumaRef != null ? TacticalReflectionCache.TargetTraumaRef(__instance) : 0f;
                     bool vital = (__instance.LastOrgans & (Organ.Heart | Organ.Aorta | Organ.LeftLung | Organ.RightLung | Organ.Liver | Organ.ThoracicSpine | Organ.LumbarSpine)) != 0;
                     bool isCiv = __instance.Brain == null;
                     var lethal = LethalityModel.EvaluatePenetratingTorsoHit(
@@ -1770,21 +1745,21 @@ namespace DummyWarMod.Tactics
                         vital,
                         isCiv);
 
-                    if (lethal.ExtraTrauma > 0f && fiTargetTrauma != null)
+                    if (lethal.ExtraTrauma > 0f && TacticalReflectionCache.TargetTraumaRef != null)
                     {
-                        fiTargetTrauma.SetValue(__instance, curTrauma + lethal.ExtraTrauma);
+                        TacticalReflectionCache.TargetTraumaRef(__instance) = curTrauma + lethal.ExtraTrauma;
                     }
                     if (lethal.ExtraBloodLossMl > 0f && __instance.Vitals != null)
                     {
                         __instance.Vitals.Bleed(lethal.ExtraBloodLossMl);
                     }
-                    if (lethal.InstantLethal && miTargetDie != null)
+                    if (lethal.InstantLethal && TacticalReflectionCache.TargetDie != null)
                     {
-                        miTargetDie.Invoke(__instance, new object[] { DeathCause.Trauma });
+                        TacticalReflectionCache.TargetDie(__instance, DeathCause.Trauma);
                     }
-                    else if (lethal.ForceCollapse && !__instance.Body.Dead && __instance.Phase == ActiveRagdollPhase.Walking && miTargetEnter != null)
+                    else if (lethal.ForceCollapse && !__instance.Body.Dead && __instance.Phase == ActiveRagdollPhase.Walking && TacticalReflectionCache.TargetEnterPhase != null)
                     {
-                        miTargetEnter.Invoke(__instance, new object[] { ActiveRagdollPhase.Collapsing });
+                        TacticalReflectionCache.TargetEnterPhase(__instance, ActiveRagdollPhase.Collapsing);
                     }
                 }
 
@@ -2029,7 +2004,7 @@ namespace DummyWarMod.Tactics
 
                 // Priority 3: Fake-surrender / disarmed bot rushing to snatch a dropped weapon off the floor!
                 if (st.AmbushScrambleWeapon != null && !body.Armed && __instance.Captive == CombatBrain.Captivity.None
-                    && !st.AmbushScrambleWeapon.Held && !st.AmbushScrambleWeapon.Stowed && miBrainSteer != null)
+                    && !st.AmbushScrambleWeapon.Held && !st.AmbushScrambleWeapon.Stowed && TacticalReflectionCache.BrainSteer != null)
                 {
                     CombatOrders o = body.Orders;
                     o.Active = true;
@@ -2037,14 +2012,13 @@ namespace DummyWarMod.Tactics
                     o.Hunch = 0.55f;
                     o.HandsUp = false;
                     o.HandsBehindHead = false;
-                    object[] args = new object[] { st.AmbushScrambleWeapon.transform.position, o };
-                    miBrainSteer.Invoke(__instance, args);
-                    body.Orders = (CombatOrders)args[1];
+                    TacticalReflectionCache.BrainSteer(__instance, st.AmbushScrambleWeapon.transform.position, ref o);
+                    body.Orders = o;
                     return;
                 }
 
                 // Priority 4: Active Tactical Hit Reaction (SprintToCover / DiveProneAndCrawl / PanicFlee!)
-                if (Time.time < st.HitReactionUntil && st.HasHitReactionGoal && __instance.Captive == CombatBrain.Captivity.None && miBrainSteer != null)
+                if (Time.time < st.HitReactionUntil && st.HasHitReactionGoal && __instance.Captive == CombatBrain.Captivity.None && TacticalReflectionCache.BrainSteer != null)
                 {
                     Vector3 here = TacticalCombatManager.SafePos(__instance);
                     float distToGoal = Flat(st.HitReactionGoal - here).magnitude;
@@ -2074,9 +2048,8 @@ namespace DummyWarMod.Tactics
                             o.Hunch = 0.72f;
                             o.Speed = body.RunSpeed * 1.12f;
                         }
-                        object[] args = new object[] { st.HitReactionGoal, o };
-                        miBrainSteer.Invoke(__instance, args);
-                        body.Orders = (CombatOrders)args[1];
+                        TacticalReflectionCache.BrainSteer(__instance, st.HitReactionGoal, ref o);
+                        body.Orders = o;
                     }
                     else
                     {
@@ -2176,6 +2149,7 @@ namespace DummyWarMod.Tactics
         {
             private static void Postfix(ArenaTarget __instance)
             {
+                if (TacticalCombatManager.ActiveBrokenArmCount == 0) return;
                 if (__instance == null || __instance.Brain == null || __instance.Body == null || __instance.Body.Dead) return;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;

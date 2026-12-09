@@ -131,6 +131,8 @@ namespace DummyWarMod.Tactics
             SleepThreshold = 0.005f,
             AiTickDivisor = 1
         };
+        public PhysicsLodTier AppliedLodTier = (PhysicsLodTier)(-1);
+        public bool AppliedWoundDecalsDisabled;
     }
 
     /// <summary>
@@ -140,6 +142,7 @@ namespace DummyWarMod.Tactics
     public sealed class TacticalCombatManager : MonoBehaviour
     {
         public static TacticalCombatManager Instance { get; private set; }
+        public static int ActiveBrokenArmCount { get; private set; }
 
         public readonly SpatialGrid<CombatBrain> SoldierGrid = new SpatialGrid<CombatBrain>(14f);
         public readonly SpatialGrid<CoverPoint> CoverGrid = new SpatialGrid<CoverPoint>(16f);
@@ -147,6 +150,13 @@ namespace DummyWarMod.Tactics
         private readonly Dictionary<int, SoldierTacticalState> states = new Dictionary<int, SoldierTacticalState>(256);
         private readonly List<int> pruneIds = new List<int>(64);
         private readonly List<CombatBrain> queryScratch = new List<CombatBrain>(64);
+        private readonly List<CombatBrain> helperQueryScratch = new List<CombatBrain>(64);
+        private readonly List<CoverPoint> coverScratch = new List<CoverPoint>(16);
+        private readonly HashSet<int> aliveIdsScratch = new HashSet<int>();
+        private readonly Vector3[] teamCmdPosScratch = new Vector3[2];
+        private readonly bool[] teamHasCmdScratch = new bool[2];
+        private readonly float[] teamSumMoraleScratch = new float[2];
+        private readonly int[] teamCntMoraleScratch = new int[2];
         private readonly List<CombatBrain> teamList0 = new List<CombatBrain>(128);
         private readonly List<CombatBrain> teamList1 = new List<CombatBrain>(128);
 
@@ -178,22 +188,6 @@ namespace DummyWarMod.Tactics
         private int lastCoverCount = -1;
         private int tacticalStepParity;
         private int coordStepParity;
-
-        // Reflection helpers into CombatBrain / ArenaTarget private/internal members
-        private static readonly FieldInfo fiBleeding = AccessTools.Field(typeof(ArenaTarget), "bleeding");
-        private static readonly MethodInfo miThrowGrenade = AccessTools.Method(typeof(CombatBrain), "ThrowGrenade");
-        private static readonly PropertyInfo piSuppression = AccessTools.Property(typeof(CombatBrain), "Suppression");
-        private static readonly FieldInfo fiPanicUntil = AccessTools.Field(typeof(CombatBrain), "panicUntil");
-        private static readonly FieldInfo fiCover = AccessTools.Field(typeof(CombatBrain), "cover");
-        private static readonly FieldInfo fiHasDestination = AccessTools.Field(typeof(CombatBrain), "hasDestination");
-        private static readonly FieldInfo fiEnemy = AccessTools.Field(typeof(CombatBrain), "enemy");
-        private static readonly FieldInfo fiEnemyLastSeen = AccessTools.Field(typeof(CombatBrain), "enemyLastSeen");
-        private static readonly FieldInfo fiEnemySeenAt = AccessTools.Field(typeof(CombatBrain), "enemySeenAt");
-        private static readonly FieldInfo fiHeardAt = AccessTools.Field(typeof(CombatBrain), "heardAt");
-        private static readonly FieldInfo fiHeardTime = AccessTools.Field(typeof(CombatBrain), "heardTime");
-        private static readonly MethodInfo miRelease = AccessTools.Method(typeof(CombatBrain), "Release", Type.EmptyTypes);
-        private static readonly MethodInfo miCallCoverFire = AccessTools.Method(typeof(CombatBrain), "CallCoveringFire", new[] { typeof(float) });
-        private static readonly MethodInfo miEndAid = AccessTools.Method(typeof(CombatBrain), "EndAid", Type.EmptyTypes);
 
         public static SimVec3 ToSim(Vector3 v) => new SimVec3(v.x, v.y, v.z);
         public static Vector3 ToUnity(SimVec3 v) => new Vector3(v.X, v.Y, v.Z);
@@ -233,6 +227,8 @@ namespace DummyWarMod.Tactics
             nextGridRebuild = 0f;
             nextTacticalStep = 0f;
             nextCoordStep = 0f;
+            ActiveBrokenArmCount = 0;
+            TacticalPatches.ResetObstacleMaterialCache();
             ClosePowMenu();
         }
 
@@ -445,10 +441,10 @@ namespace DummyWarMod.Tactics
 
         public static void SetVanillaSuppression(CombatBrain brain, float val)
         {
-            if (brain == null || piSuppression == null) return;
+            if (brain == null || TacticalReflectionCache.BrainSetSuppression == null) return;
             try
             {
-                piSuppression.SetValue(brain, Mathf.Clamp01(val), null);
+                TacticalReflectionCache.BrainSetSuppression(brain, Mathf.Clamp01(val));
             }
             catch (Exception ex)
             {
@@ -458,11 +454,11 @@ namespace DummyWarMod.Tactics
 
         public static void SetVanillaPanicUntil(CombatBrain brain, float until)
         {
-            if (brain == null || fiPanicUntil == null) return;
+            if (brain == null || TacticalReflectionCache.BrainPanicUntilRef == null) return;
             try
             {
-                float cur = (float)fiPanicUntil.GetValue(brain);
-                if (until > cur) fiPanicUntil.SetValue(brain, until);
+                ref float cur = ref TacticalReflectionCache.BrainPanicUntilRef(brain);
+                if (until > cur) cur = until;
             }
             catch (Exception ex)
             {
@@ -472,20 +468,20 @@ namespace DummyWarMod.Tactics
 
         public static CoverPoint GetVanillaCover(CombatBrain brain)
         {
-            return (brain != null && fiCover != null) ? fiCover.GetValue(brain) as CoverPoint : null;
+            return (brain != null && TacticalReflectionCache.BrainCoverRef != null) ? TacticalReflectionCache.BrainCoverRef(brain) : null;
         }
 
         public static void ClearDestination(CombatBrain brain)
         {
-            if (brain != null && fiHasDestination != null)
-                fiHasDestination.SetValue(brain, false);
+            if (brain != null && TacticalReflectionCache.BrainHasDestRef != null)
+                TacticalReflectionCache.BrainHasDestRef(brain) = false;
         }
 
         public static void ReleaseCover(CombatBrain brain)
         {
-            if (brain != null && miRelease != null)
+            if (brain != null && TacticalReflectionCache.BrainRelease != null)
             {
-                try { miRelease.Invoke(brain, null); }
+                try { TacticalReflectionCache.BrainRelease(brain); }
                 catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.ReleaseCover", ex); }
             }
         }
@@ -551,10 +547,7 @@ namespace DummyWarMod.Tactics
         private void FixedUpdate()
         {
             if (GameMenu.Blocking) return;
-            float dt = Time.fixedDeltaTime;
-            StepPoseArbiterAndBoneShieldFixed(dt);
-            StepNeckWoundsFixed(dt);
-            StepWoundAnimationsFixed(dt);
+            StepAllWoundsAndPosesFixed(Time.fixedDeltaTime);
         }
 
         // =========================================================================
@@ -619,9 +612,9 @@ namespace DummyWarMod.Tactics
                     WeaponDropPickupSystem.DropWeaponToWorld(target.Brain, target.Rifle,
                         (rag.Chest != null ? rag.Chest.transform.right : Vector3.right) * 0.9f + Vector3.up * 0.35f);
                 }
-                if (fiBleeding != null && zone != null)
+                if (TacticalReflectionCache.TargetBleedingRef != null && zone != null)
                 {
-                    WoundBleeding wb = fiBleeding.GetValue(target) as WoundBleeding;
+                    WoundBleeding wb = TacticalReflectionCache.TargetBleedingRef(target);
                     if (wb != null)
                     {
                         wb.RegisterHit(zone, worldPoint, outwardNormal.sqrMagnitude > 0.01f ? outwardNormal : -shotDir, Mathf.Clamp(energy * 30f, 24f, 60f), arterial: true, venous: true);
@@ -640,9 +633,6 @@ namespace DummyWarMod.Tactics
                 }
             }
         }
-
-        private static readonly MethodInfo miTargetEnterPhase = AccessTools.Method(typeof(ArenaTarget), "Enter", new[] { typeof(ActiveRagdollPhase) });
-        private static readonly MethodInfo miTargetDieCause = AccessTools.Method(typeof(ArenaTarget), "Die", new[] { typeof(DeathCause) });
 
         /// <summary>
         /// Full 20-organ anatomical bullet ray trace + localized body deformation + physiological & vocal consequences!
@@ -712,9 +702,9 @@ namespace DummyWarMod.Tactics
                 if (outcome.InstantFatal)
                 {
                     VoiceSoundManager.Instance?.InterruptSpeaker(target.Brain.GetInstanceID());
-                    if (!rag.Dead && miTargetDieCause != null)
+                    if (!rag.Dead && TacticalReflectionCache.TargetDie != null)
                     {
-                        try { miTargetDieCause.Invoke(target, new object[] { DeathCause.Brain }); }
+                        try { TacticalReflectionCache.TargetDie(target, DeathCause.Brain); }
                         catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.DieBrain", ex); }
                     }
                     return;
@@ -724,7 +714,9 @@ namespace DummyWarMod.Tactics
                 if (outcome.JawMouthHitNow)
                 {
                     VoiceSoundManager.Instance?.InterruptSpeaker(target.Brain.GetInstanceID());
-                    SoldierLook sl = target.GetComponent<SoldierLook>();
+                    SoldierLook sl = st != null
+                        ? (st.CachedLook != null ? st.CachedLook : (st.CachedLook = target.GetComponent<SoldierLook>()))
+                        : target.GetComponent<SoldierLook>();
                     if (sl != null && sl.Mouth != null)
                     {
                         sl.MouthOpen = 0.032f;
@@ -759,9 +751,9 @@ namespace DummyWarMod.Tactics
                         for (int k = 0; k < rag.UpperArms.Length; k++) if (rag.UpperArms[k] != null) rag.UpperArms[k].Strength = 0.04f;
                     }
 
-                    if (target.Phase == ActiveRagdollPhase.Walking && miTargetEnterPhase != null)
+                    if (target.Phase == ActiveRagdollPhase.Walking && TacticalReflectionCache.TargetEnterPhase != null)
                     {
-                        try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Collapsing }); }
+                        try { TacticalReflectionCache.TargetEnterPhase(target, ActiveRagdollPhase.Collapsing); }
                         catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.EnterCollapsingSpine", ex); }
                     }
                     if (outcome.DropWeapon && target.Armed && target.Rifle != null && !target.Brain.PlayerControlled)
@@ -823,9 +815,9 @@ namespace DummyWarMod.Tactics
                             if (rag.Shins != null && side < rag.Shins.Length && rag.Shins[side] != null)
                                 rag.Shins[side].Strength = Mathf.Min(rag.Shins[side].Strength, outcome.KneeShatteredNow ? 0.05f : 0.10f);
                         }
-                        if (target.Phase != ActiveRagdollPhase.OnGround && target.Phase != ActiveRagdollPhase.Falling && miTargetEnterPhase != null)
+                        if (target.Phase != ActiveRagdollPhase.OnGround && target.Phase != ActiveRagdollPhase.Falling && TacticalReflectionCache.TargetEnterPhase != null)
                         {
-                            try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Falling }); }
+                            try { TacticalReflectionCache.TargetEnterPhase(target, ActiveRagdollPhase.Falling); }
                             catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.EnterFallingBone", ex); }
                         }
                     }
@@ -858,9 +850,9 @@ namespace DummyWarMod.Tactics
                     {
                         WeaponDropPickupSystem.DropWeaponToWorld(target.Brain, target.Rifle, dir * 0.9f + Vector3.up * 0.35f);
                     }
-                    if (outcome.ImmediateCollapse && target.Phase == ActiveRagdollPhase.Walking && miTargetEnterPhase != null)
+                    if (outcome.ImmediateCollapse && target.Phase == ActiveRagdollPhase.Walking && TacticalReflectionCache.TargetEnterPhase != null)
                     {
-                        try { miTargetEnterPhase.Invoke(target, new object[] { ActiveRagdollPhase.Collapsing }); }
+                        try { TacticalReflectionCache.TargetEnterPhase(target, ActiveRagdollPhase.Collapsing); }
                         catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.EnterCollapsingOrgan", ex); }
                     }
 
@@ -894,13 +886,20 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        private void StepPoseArbiterAndBoneShieldFixed(float dt)
+        private void StepAllWoundsAndPosesFixed(float dt)
         {
             var all = CombatBrain.All;
             int count = all.Count;
-            if (count == 0) return;
+            if (count == 0)
+            {
+                ActiveBrokenArmCount = 0;
+                return;
+            }
 
             float now = Time.time;
+            bool detailedWounds = ModConfig.EnableDetailedWoundAnimations.Value;
+            int brokenArmCnt = 0;
+
             for (int i = 0; i < count; i++)
             {
                 CombatBrain b = all[i];
@@ -910,358 +909,391 @@ namespace DummyWarMod.Tactics
 
                 ArenaTarget target = b.Body;
                 RagdollBody rag = target.Body;
-                bool dead = !b.Alive || rag.Dead;
-                bool unconscious = target.Vitals != null && target.Vitals.Consciousness < 0.24f;
-                bool onGround = target.Phase == ActiveRagdollPhase.OnGround || target.Phase == ActiveRagdollPhase.Falling || target.Phase == ActiveRagdollPhase.Collapsing;
-                bool kneelingOrCrippled = target.KneelingHeld || target.Prone || st.Anatomy.LeftLegOrKneeBroken || st.Anatomy.RightLegOrKneeBroken;
-                bool selfAid = b.Current == CombatBrain.Mode.Aid;
-                // NOTE: CombatBrain.Captured sets Orders.Dragged=true on downed captives even when nobody is dragging them!
-                // Always check b.DraggedBy != null for true physical CASEVAC dragging!
-                bool dragged = b.DraggedBy != null;
-                bool captive = b.Captive != CombatBrain.Captivity.None;
+                bool bodyDead = rag.Dead;
+                bool deadForPose = !b.Alive || bodyDead;
 
-                var poseOut = st.PoseArbiter.Evaluate(now, new PoseArbiterInput
-                {
-                    IsDead = dead,
-                    IsUnconscious = unconscious,
-                    IsBeingDragged = dragged,
-                    IsSurrenderedOrCaptive = captive,
-                    IsPerformingSelfAid = selfAid,
-                    IsOnGround = onGround,
-                    IsKneelingOrCrippled = kneelingOrCrippled,
-                    InjurySeverity = b.Severity,
-                    LegsParalyzed = st.Anatomy.LegsParalyzed,
-                    ArmsParalyzed = st.Anatomy.ArmsParalyzed,
-                    LeftArmBroken = st.Anatomy.LeftArmBroken || (rag.UpperArms != null && rag.UpperArms.Length > 0 && rag.UpperArms[0] != null && (rag.UpperArms[0].Fractured || rag.UpperArms[0].Lost)),
-                    RightArmBroken = st.Anatomy.RightArmBroken || (rag.UpperArms != null && rag.UpperArms.Length > 1 && rag.UpperArms[1] != null && (rag.UpperArms[1].Fractured || rag.UpperArms[1].Lost)),
-                    LeftLegBroken = st.Anatomy.LeftLegOrKneeBroken || (rag.Thighs != null && rag.Thighs.Length > 0 && rag.Thighs[0] != null && rag.Thighs[0].Fractured),
-                    RightLegBroken = st.Anatomy.RightLegOrKneeBroken || (rag.Thighs != null && rag.Thighs.Length > 1 && rag.Thighs[1] != null && rag.Thighs[1].Fractured),
-                    NeckWoundActive = st.NeckWound.Active && st.LastNeck.ClutchingNeck,
-                    ActiveWoundKind = st.WoundAnim.Active ? st.WoundAnim.ActiveKind : WoundAnimKind.None,
-                    ActiveWoundAgeSec = st.WoundAnim.AgeSec,
-                    ActiveBoneAgony = st.PoseArbiter.IsBoneAgonyActive(now),
-                    BoneAgonyAgeSec = st.PoseArbiter.BoneAgonyAge(now),
-                    BoneAgonyLimbSide = st.PoseArbiter.BoneFractureSide,
-                    ActiveHitReactionMove = now < st.HitReactionUntil && st.HasHitReactionGoal,
-                    EnemyApproachingClose = st.EnemyApproachingClose,
-                    EnemyAimingDirectlyAtMe = st.EnemyAimingAtMe,
-                    NearestEnemyDist = st.NearestThreatDist,
-                    HoldingFirearmReadyToShootBack = target.Armed && target.Rifle != null && !target.Rifle.Empty && !captive,
-                    Archetype = st.Traits.Archetype
-                });
-                st.LastPose = poseOut;
+                bool healthyFastPath = !deadForPose && !b.PlayerControlled && b.Captive == CombatBrain.Captivity.None
+                    && b.Current != CombatBrain.Mode.Aid && b.DraggedBy == null
+                    && target.Phase == ActiveRagdollPhase.Walking && !target.KneelingHeld && !target.Prone
+                    && b.Severity < 0.05f && !st.NeckWound.Active && !st.WoundAnim.Active
+                    && !st.Anatomy.AnyKneeShattered && !st.Anatomy.LeftArmBroken && !st.Anatomy.RightArmBroken
+                    && !st.Anatomy.LegsParalyzed && !st.Anatomy.ArmsParalyzed
+                    && !st.EnemyApproachingClose && !st.EnemyAimingAtMe
+                    && st.LastPose.WinningState == ExclusivePoseState.None
+                    && !st.LastPose.LeftArmForceLimp && !st.LastPose.RightArmForceLimp
+                    && !st.PoseArbiter.IsBoneAgonyActive(now)
+                    && (target.Vitals == null || target.Vitals.Consciousness >= 0.24f);
 
-                if (dead || b.PlayerControlled) continue;
-
-                // 1. Keep broken / paralyzed arms genuinely limp so they NEVER raise in surrender, cower, or clutching!
-                if (poseOut.LeftArmForceLimp)
+                if (healthyFastPath)
                 {
-                    if (rag.UpperArms != null && rag.UpperArms.Length > 0 && rag.UpperArms[0] != null)
-                        rag.UpperArms[0].Strength = Mathf.Min(rag.UpperArms[0].Strength, 0.05f);
-                    if (rag.Forearms != null && rag.Forearms.Length > 0 && rag.Forearms[0] != null)
-                        rag.Forearms[0].Strength = Mathf.Min(rag.Forearms[0].Strength, 0.05f);
-                }
-                if (poseOut.RightArmForceLimp)
-                {
-                    if (rag.UpperArms != null && rag.UpperArms.Length > 1 && rag.UpperArms[1] != null)
-                        rag.UpperArms[1].Strength = Mathf.Min(rag.UpperArms[1].Strength, 0.05f);
-                    if (rag.Forearms != null && rag.Forearms.Length > 1 && rag.Forearms[1] != null)
-                        rag.Forearms[1].Strength = Mathf.Min(rag.Forearms[1].Strength, 0.05f);
-                }
-                if (st.Anatomy.AnyKneeShattered)
-                {
-                    bool lk = (st.Anatomy.Fractures & BoneFractureFlags.LeftKneeJoint) != 0;
-                    bool rk = (st.Anatomy.Fractures & BoneFractureFlags.RightKneeJoint) != 0;
-                    float kneeCap = st.PoseArbiter.IsBoneAgonyActive(now) ? 0.08f : 0.36f;
-                    if (lk && rag.Shins != null && rag.Shins.Length > 0 && rag.Shins[0] != null)
-                        rag.Shins[0].Strength = Mathf.Min(rag.Shins[0].Strength, kneeCap);
-                    if (rk && rag.Shins != null && rag.Shins.Length > 1 && rag.Shins[1] != null)
-                        rag.Shins[1].Strength = Mathf.Min(rag.Shins[1].Strength, kneeCap);
+                    if (detailedWounds && st.LastWoundAnim.Active) st.LastWoundAnim = default;
+                    continue;
                 }
 
-                // 2. Cancel conflicting Self-Aid immediately when a higher-priority emergency/threat wins!
-                if (poseOut.CancelActiveSelfAid && selfAid && miEndAid != null)
+                StepPoseArbiterAndBoneShieldForSoldier(b, st, id, target, rag, deadForPose, now);
+                if (st.LastPose.LeftArmForceLimp || st.LastPose.RightArmForceLimp)
                 {
-                    try { miEndAid.Invoke(b, null); }
-                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.CancelSelfAid", ex); }
+                    brokenArmCnt++;
                 }
 
-                if (poseOut.RequestBoneScreamVoice)
+                bool hasNeck = st.NeckWound.Active;
+                bool hasWound = detailedWounds && st.WoundAnim.Active;
+                if (!hasNeck && !hasWound)
                 {
-                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.BoneShatterScream);
-                }
-                if (poseOut.RequestCowerPleadVoice)
-                {
-                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.DefensiveCowerPlead);
+                    if (detailedWounds) st.LastWoundAnim = default;
+                    continue;
                 }
 
-                // 3. Execute exclusive physical pose for BoneFractureAgony OR DefensiveHandShield!
-                bool isCower = poseOut.WinningState == ExclusivePoseState.DefensiveHandShield;
-                if (isCower && !st.WasDefensiveShielding)
+                float heartPhase = target.Vitals != null ? target.Vitals.HeartPhase : (now * 1.8f);
+                float pressure = target.Vitals != null ? target.Vitals.Pressure : 0.75f;
+                float consciousness = target.Vitals != null ? target.Vitals.Consciousness : 0.85f;
+
+                if (hasNeck)
                 {
-                    TacticalTelemetry.DefensiveHandShieldEvents++;
+                    StepNeckWoundForSoldier(b, st, target, rag, bodyDead, dt, now, heartPhase, pressure, consciousness);
                 }
-                st.WasDefensiveShielding = isCower;
-
-                if (st.Lod.Tier > PhysicsLodTier.MidReduced) continue;
-
-                if (poseOut.WinningState == ExclusivePoseState.BoneFractureAgony && poseOut.BonePhase == BoneAgonyPhase.CollapseAndScream)
+                if (hasWound && !st.NeckWound.Active)
                 {
-                    HitZone bz = st.BoneFractureZone != null ? st.BoneFractureZone : rag.Pelvis;
-                    if (bz != null && bz.Body != null && rag.Hands != null && rag.Hands.Length >= 2)
+                    StepWoundAnimationForSoldier(b, st, target, rag, bodyDead, dt, now, heartPhase, pressure, consciousness);
+                }
+                else if (detailedWounds && !st.WoundAnim.Active)
+                {
+                    st.LastWoundAnim = default;
+                }
+            }
+
+            ActiveBrokenArmCount = brokenArmCnt;
+        }
+
+        private void StepPoseArbiterAndBoneShieldForSoldier(CombatBrain b, SoldierTacticalState st, int id, ArenaTarget target, RagdollBody rag, bool dead, float now)
+        {
+            bool unconscious = target.Vitals != null && target.Vitals.Consciousness < 0.24f;
+            bool onGround = target.Phase == ActiveRagdollPhase.OnGround || target.Phase == ActiveRagdollPhase.Falling || target.Phase == ActiveRagdollPhase.Collapsing;
+            bool kneelingOrCrippled = target.KneelingHeld || target.Prone || st.Anatomy.LeftLegOrKneeBroken || st.Anatomy.RightLegOrKneeBroken;
+            bool selfAid = b.Current == CombatBrain.Mode.Aid;
+            // NOTE: CombatBrain.Captured sets Orders.Dragged=true on downed captives even when nobody is dragging them!
+            // Always check b.DraggedBy != null for true physical CASEVAC dragging!
+            bool dragged = b.DraggedBy != null;
+            bool captive = b.Captive != CombatBrain.Captivity.None;
+
+            var poseOut = st.PoseArbiter.Evaluate(now, new PoseArbiterInput
+            {
+                IsDead = dead,
+                IsUnconscious = unconscious,
+                IsBeingDragged = dragged,
+                IsSurrenderedOrCaptive = captive,
+                IsPerformingSelfAid = selfAid,
+                IsOnGround = onGround,
+                IsKneelingOrCrippled = kneelingOrCrippled,
+                InjurySeverity = b.Severity,
+                LegsParalyzed = st.Anatomy.LegsParalyzed,
+                ArmsParalyzed = st.Anatomy.ArmsParalyzed,
+                LeftArmBroken = st.Anatomy.LeftArmBroken || (rag.UpperArms != null && rag.UpperArms.Length > 0 && rag.UpperArms[0] != null && (rag.UpperArms[0].Fractured || rag.UpperArms[0].Lost)),
+                RightArmBroken = st.Anatomy.RightArmBroken || (rag.UpperArms != null && rag.UpperArms.Length > 1 && rag.UpperArms[1] != null && (rag.UpperArms[1].Fractured || rag.UpperArms[1].Lost)),
+                LeftLegBroken = st.Anatomy.LeftLegOrKneeBroken || (rag.Thighs != null && rag.Thighs.Length > 0 && rag.Thighs[0] != null && rag.Thighs[0].Fractured),
+                RightLegBroken = st.Anatomy.RightLegOrKneeBroken || (rag.Thighs != null && rag.Thighs.Length > 1 && rag.Thighs[1] != null && rag.Thighs[1].Fractured),
+                NeckWoundActive = st.NeckWound.Active && st.LastNeck.ClutchingNeck,
+                ActiveWoundKind = st.WoundAnim.Active ? st.WoundAnim.ActiveKind : WoundAnimKind.None,
+                ActiveWoundAgeSec = st.WoundAnim.AgeSec,
+                ActiveBoneAgony = st.PoseArbiter.IsBoneAgonyActive(now),
+                BoneAgonyAgeSec = st.PoseArbiter.BoneAgonyAge(now),
+                BoneAgonyLimbSide = st.PoseArbiter.BoneFractureSide,
+                ActiveHitReactionMove = now < st.HitReactionUntil && st.HasHitReactionGoal,
+                EnemyApproachingClose = st.EnemyApproachingClose,
+                EnemyAimingDirectlyAtMe = st.EnemyAimingAtMe,
+                NearestEnemyDist = st.NearestThreatDist,
+                HoldingFirearmReadyToShootBack = target.Armed && target.Rifle != null && !target.Rifle.Empty && !captive,
+                Archetype = st.Traits.Archetype
+            });
+            st.LastPose = poseOut;
+
+            if (dead || b.PlayerControlled) return;
+
+            // 1. Keep broken / paralyzed arms genuinely limp so they NEVER raise in surrender, cower, or clutching!
+            if (poseOut.LeftArmForceLimp)
+            {
+                if (rag.UpperArms != null && rag.UpperArms.Length > 0 && rag.UpperArms[0] != null)
+                    rag.UpperArms[0].Strength = Mathf.Min(rag.UpperArms[0].Strength, 0.05f);
+                if (rag.Forearms != null && rag.Forearms.Length > 0 && rag.Forearms[0] != null)
+                    rag.Forearms[0].Strength = Mathf.Min(rag.Forearms[0].Strength, 0.05f);
+            }
+            if (poseOut.RightArmForceLimp)
+            {
+                if (rag.UpperArms != null && rag.UpperArms.Length > 1 && rag.UpperArms[1] != null)
+                    rag.UpperArms[1].Strength = Mathf.Min(rag.UpperArms[1].Strength, 0.05f);
+                if (rag.Forearms != null && rag.Forearms.Length > 1 && rag.Forearms[1] != null)
+                    rag.Forearms[1].Strength = Mathf.Min(rag.Forearms[1].Strength, 0.05f);
+            }
+            if (st.Anatomy.AnyKneeShattered)
+            {
+                bool lk = (st.Anatomy.Fractures & BoneFractureFlags.LeftKneeJoint) != 0;
+                bool rk = (st.Anatomy.Fractures & BoneFractureFlags.RightKneeJoint) != 0;
+                float kneeCap = st.PoseArbiter.IsBoneAgonyActive(now) ? 0.08f : 0.36f;
+                if (lk && rag.Shins != null && rag.Shins.Length > 0 && rag.Shins[0] != null)
+                    rag.Shins[0].Strength = Mathf.Min(rag.Shins[0].Strength, kneeCap);
+                if (rk && rag.Shins != null && rag.Shins.Length > 1 && rag.Shins[1] != null)
+                    rag.Shins[1].Strength = Mathf.Min(rag.Shins[1].Strength, kneeCap);
+            }
+
+            // 2. Cancel conflicting Self-Aid immediately when a higher-priority emergency/threat wins!
+            if (poseOut.CancelActiveSelfAid && selfAid && TacticalReflectionCache.BrainEndAid != null)
+            {
+                try { TacticalReflectionCache.BrainEndAid(b); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.CancelSelfAid", ex); }
+            }
+
+            if (poseOut.RequestBoneScreamVoice)
+            {
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.BoneShatterScream);
+            }
+            if (poseOut.RequestCowerPleadVoice)
+            {
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.DefensiveCowerPlead);
+            }
+
+            // 3. Execute exclusive physical pose for BoneFractureAgony OR DefensiveHandShield!
+            bool isCower = poseOut.WinningState == ExclusivePoseState.DefensiveHandShield;
+            if (isCower && !st.WasDefensiveShielding)
+            {
+                TacticalTelemetry.DefensiveHandShieldEvents++;
+            }
+            st.WasDefensiveShielding = isCower;
+
+            if (st.Lod.Tier > PhysicsLodTier.MidReduced) return;
+
+            if (poseOut.WinningState == ExclusivePoseState.BoneFractureAgony && poseOut.BonePhase == BoneAgonyPhase.CollapseAndScream)
+            {
+                HitZone bz = st.BoneFractureZone != null ? st.BoneFractureZone : rag.Pelvis;
+                if (bz != null && bz.Body != null && rag.Hands != null && rag.Hands.Length >= 2)
+                {
+                    Vector3 boneWorld = bz.transform.TransformPoint(st.BoneFractureLocalPoint);
+                    float tremor = Mathf.Sin(now * 26f) * 0.018f;
+                    float w = poseOut.BlendWeight01;
+                    for (int s = 0; s < 2; s++)
                     {
-                        Vector3 boneWorld = bz.transform.TransformPoint(st.BoneFractureLocalPoint);
-                        float tremor = Mathf.Sin(now * 26f) * 0.018f;
-                        float w = poseOut.BlendWeight01;
-                        for (int s = 0; s < 2; s++)
-                        {
-                            bool canUse = (s == 0) ? poseOut.UseLeftArm : poseOut.UseRightArm;
-                            if (!canUse) continue;
-                            // If an arm itself was broken, only the OTHER healthy arm clutches the broken arm!
-                            if (!st.PoseArbiter.BoneFractureIsLeg && st.PoseArbiter.BoneFractureSide == s) continue;
+                        bool canUse = (s == 0) ? poseOut.UseLeftArm : poseOut.UseRightArm;
+                        if (!canUse) continue;
+                        // If an arm itself was broken, only the OTHER healthy arm clutches the broken arm!
+                        if (!st.PoseArbiter.BoneFractureIsLeg && st.PoseArbiter.BoneFractureSide == s) continue;
 
-                            HitZone hand = rag.Hands[s];
-                            if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
-                            float sgn = s == 0 ? -1f : 1f;
-                            Vector3 desired = boneWorld + bz.transform.right * (sgn * 0.045f) + Vector3.up * (0.03f + tremor);
-                            Vector3 err = desired - hand.Body.position;
-                            Vector3 relVel = hand.Body.velocity - bz.Body.velocity;
-                            hand.Body.AddForce(Vector3.ClampMagnitude(err * 120f - relVel * 12f, 36f) * w, ForceMode.Acceleration);
-                        }
+                        HitZone hand = rag.Hands[s];
+                        if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
+                        float sgn = s == 0 ? -1f : 1f;
+                        Vector3 desired = boneWorld + bz.transform.right * (sgn * 0.045f) + Vector3.up * (0.03f + tremor);
+                        Vector3 err = desired - hand.Body.position;
+                        Vector3 relVel = hand.Body.velocity - bz.Body.velocity;
+                        hand.Body.AddForce(Vector3.ClampMagnitude(err * 120f - relVel * 12f, 36f) * w, ForceMode.Acceleration);
                     }
                 }
-                else if (isCower)
+            }
+            else if (isCower)
+            {
+                // Activate native analytical 2-bone IK DriveCower when OnGround (natively checks ArmsWork(0) & ArmsWork(1)!)
+                // Clear vanilla Captured Orders.Dragged flag when not actually dragged so ArenaTarget.DriveGround runs DriveCower!
+                if (!dragged && target.Orders.Dragged)
                 {
-                    // Activate native analytical 2-bone IK DriveCower when OnGround (natively checks ArmsWork(0) & ArmsWork(1)!)
-                    // Clear vanilla Captured Orders.Dragged flag when not actually dragged so ArenaTarget.DriveGround runs DriveCower!
-                    if (!dragged && target.Orders.Dragged)
+                    CombatOrders co = target.Orders;
+                    co.Dragged = false;
+                    co.StayDown = true;
+                    target.Orders = co;
+                }
+                target.FearFrom = st.ThreatAimSourceWorld;
+                target.FearUntil = now + 0.65f;
+
+                // If kneeling / sitting / standing-crippled (not yet OnGround), shield face & chest with intact arm(s)!
+                if (poseOut.ApplyKneelingHandShield && rag.Head != null && rag.Head.Body != null && rag.Hands != null && rag.Hands.Length >= 2)
+                {
+                    Vector3 headPos = rag.Head.Body.position;
+                    Vector3 toThreat = st.ThreatAimSourceWorld - headPos;
+                    if (toThreat.sqrMagnitude < 0.01f) toThreat = rag.Head.transform.forward;
+                    toThreat.Normalize();
+                    Vector3 right = Vector3.Cross(Vector3.up, toThreat).normalized;
+                    if (right.sqrMagnitude < 0.01f) right = rag.Head.transform.right;
+
+                    float tremor = Mathf.Sin(now * 21f + id) * 0.012f;
+                    float w = poseOut.BlendWeight01;
+                    for (int s = 0; s < 2; s++)
                     {
-                        CombatOrders co = target.Orders;
-                        co.Dragged = false;
-                        co.StayDown = true;
-                        target.Orders = co;
+                        bool canUse = (s == 0) ? poseOut.UseLeftArm : poseOut.UseRightArm;
+                        if (!canUse) continue; // Broken arm hangs limp — NEVER shields!
+
+                        HitZone hand = rag.Hands[s];
+                        if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
+                        float sgn = s == 0 ? -1f : 1f;
+                        // Raise palms & forearms in front of face/forehead toward aiming enemy!
+                        Vector3 shieldGoal = headPos + toThreat * 0.16f + right * (sgn * 0.075f) + Vector3.up * (s == 0 ? 0.05f : -0.02f) + Vector3.up * tremor;
+                        Vector3 err = shieldGoal - hand.Body.position;
+                        Vector3 relVel = hand.Body.velocity - rag.Head.Body.velocity;
+                        hand.Body.AddForce(Vector3.ClampMagnitude(err * 115f - relVel * 11f, 34f) * w, ForceMode.Acceleration);
                     }
-                    target.FearFrom = st.ThreatAimSourceWorld;
-                    target.FearUntil = now + 0.65f;
 
-                    // If kneeling / sitting / standing-crippled (not yet OnGround), shield face & chest with intact arm(s)!
-                    if (poseOut.ApplyKneelingHandShield && rag.Head != null && rag.Head.Body != null && rag.Hands != null && rag.Hands.Length >= 2)
-                    {
-                        Vector3 headPos = rag.Head.Body.position;
-                        Vector3 toThreat = st.ThreatAimSourceWorld - headPos;
-                        if (toThreat.sqrMagnitude < 0.01f) toThreat = rag.Head.transform.forward;
-                        toThreat.Normalize();
-                        Vector3 right = Vector3.Cross(Vector3.up, toThreat).normalized;
-                        if (right.sqrMagnitude < 0.01f) right = rag.Head.transform.right;
-
-                        float tremor = Mathf.Sin(now * 21f + id) * 0.012f;
-                        float w = poseOut.BlendWeight01;
-                        for (int s = 0; s < 2; s++)
-                        {
-                            bool canUse = (s == 0) ? poseOut.UseLeftArm : poseOut.UseRightArm;
-                            if (!canUse) continue; // Broken arm hangs limp — NEVER shields!
-
-                            HitZone hand = rag.Hands[s];
-                            if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
-                            float sgn = s == 0 ? -1f : 1f;
-                            // Raise palms & forearms in front of face/forehead toward aiming enemy!
-                            Vector3 shieldGoal = headPos + toThreat * 0.16f + right * (sgn * 0.075f) + Vector3.up * (s == 0 ? 0.05f : -0.02f) + Vector3.up * tremor;
-                            Vector3 err = shieldGoal - hand.Body.position;
-                            Vector3 relVel = hand.Body.velocity - rag.Head.Body.velocity;
-                            hand.Body.AddForce(Vector3.ClampMagnitude(err * 115f - relVel * 11f, 34f) * w, ForceMode.Acceleration);
-                        }
-
-                        // Flinch head slightly away from gun barrel
-                        rag.Head.Body.AddTorque(Vector3.up * ( ((id & 1) == 0 ? 1f : -1f) * 1.4f * w ), ForceMode.Acceleration);
-                    }
+                    // Flinch head slightly away from gun barrel
+                    rag.Head.Body.AddTorque(Vector3.up * (((id & 1) == 0 ? 1f : -1f) * 1.4f * w), ForceMode.Acceleration);
                 }
             }
         }
 
-        private void StepWoundAnimationsFixed(float dt)
+        private void StepWoundAnimationForSoldier(CombatBrain b, SoldierTacticalState st, ArenaTarget target, RagdollBody rag, bool dead, float dt, float now, float heartPhase, float pressure, float consciousness)
         {
-            if (!ModConfig.EnableDetailedWoundAnimations.Value) return;
-            var all = CombatBrain.All;
-            int count = all.Count;
-            if (count == 0) return;
+            var snap = st.WoundAnim.Step(dt, heartPhase, pressure, consciousness, dead);
+            st.LastWoundAnim = snap;
+            if (!snap.Active) return;
 
-            for (int i = 0; i < count; i++)
+            if (!dead && snap.ExtraBleedMlPerSec > 0f && target.Vitals != null && !PlayerSandboxController.IsProtectedPlayer(target))
             {
-                CombatBrain b = all[i];
-                if (b == null || b.Body == null || b.Body.Body == null) continue;
-                int id = b.GetInstanceID();
-                if (!states.TryGetValue(id, out SoldierTacticalState st)) continue;
-                if (!st.WoundAnim.Active) { st.LastWoundAnim = default; continue; }
-                if (st.NeckWound.Active) continue; // NeckArtery takes priority
+                target.Vitals.Bleed(snap.ExtraBleedMlPerSec * dt);
+            }
 
-                ArenaTarget target = b.Body;
-                RagdollBody rag = target.Body;
-                bool dead = rag.Dead;
-                float heartPhase = target.Vitals != null ? target.Vitals.HeartPhase : (Time.time * 1.8f);
-                float pressure = target.Vitals != null ? target.Vitals.Pressure : 0.75f;
-                float consciousness = target.Vitals != null ? target.Vitals.Consciousness : 0.85f;
+            // LOD guard: skip expensive per-hand PD forces for distant bots (> 48m)
+            if (st.Lod.Tier > PhysicsLodTier.MidReduced) return;
 
-                var snap = st.WoundAnim.Step(dt, heartPhase, pressure, consciousness, dead);
-                st.LastWoundAnim = snap;
-                if (!snap.Active) continue;
+            HitZone wz = st.WoundTargetZone;
+            if (wz == null)
+            {
+                if (snap.Kind == WoundAnimKind.FemoralLegArtery || snap.Kind == WoundAnimKind.LegLimpStumble)
+                    wz = (rag.Thighs != null && rag.Thighs.Length >= 2) ? rag.Thighs[snap.TargetSide == 0 ? 0 : 1] : rag.Pelvis;
+                else if (snap.Kind == WoundAnimKind.AbdomenGut)
+                    wz = rag.Pelvis;
+                else if (snap.Kind == WoundAnimKind.HelmetConcussion)
+                    wz = rag.Head;
+                else
+                    wz = rag.Chest;
+            }
+            if (wz == null || wz.Body == null) return;
 
-                if (!dead && snap.ExtraBleedMlPerSec > 0f && target.Vitals != null && !PlayerSandboxController.IsProtectedPlayer(target))
+            Vector3 woundWorld = wz.transform.TransformPoint(st.WoundLocalPoint);
+            Vector3 woundNormal = wz.transform.TransformDirection(st.WoundLocalNormal).normalized;
+            if (woundNormal.sqrMagnitude < 0.01f) woundNormal = wz.transform.forward;
+
+            // Apply physical hand-clutching / spinal paralysis / blind stagger forces ONLY when PoseArbiter grants exclusive ownership!
+            bool ownsPose = st.LastPose.WinningState == ExclusivePoseState.SevereOrganClutch
+                || st.LastPose.WinningState == ExclusivePoseState.SpinalParalysisSprawl;
+            float blendW = Mathf.Max(0.25f, st.LastPose.BlendWeight01);
+            if (!dead && !b.PlayerControlled && ownsPose && rag.Hands != null && rag.Hands.Length >= 2)
+            {
+                if (snap.ParalyzedLegsSprawl)
                 {
-                    target.Vitals.Bleed(snap.ExtraBleedMlPerSec * dt);
-                }
-
-                // LOD guard: skip expensive per-hand PD forces for distant bots (> 48m)
-                if (st.Lod.Tier > PhysicsLodTier.MidReduced) continue;
-
-                HitZone wz = st.WoundTargetZone;
-                if (wz == null)
-                {
-                    if (snap.Kind == WoundAnimKind.FemoralLegArtery || snap.Kind == WoundAnimKind.LegLimpStumble)
-                        wz = (rag.Thighs != null && rag.Thighs.Length >= 2) ? rag.Thighs[snap.TargetSide == 0 ? 0 : 1] : rag.Pelvis;
-                    else if (snap.Kind == WoundAnimKind.AbdomenGut)
-                        wz = rag.Pelvis;
-                    else if (snap.Kind == WoundAnimKind.HelmetConcussion)
-                        wz = rag.Head;
-                    else
-                        wz = rag.Chest;
-                }
-                if (wz == null || wz.Body == null) continue;
-
-                Vector3 woundWorld = wz.transform.TransformPoint(st.WoundLocalPoint);
-                Vector3 woundNormal = wz.transform.TransformDirection(st.WoundLocalNormal).normalized;
-                if (woundNormal.sqrMagnitude < 0.01f) woundNormal = wz.transform.forward;
-
-                // Apply physical hand-clutching / spinal paralysis / blind stagger forces ONLY when PoseArbiter grants exclusive ownership!
-                bool ownsPose = st.LastPose.WinningState == ExclusivePoseState.SevereOrganClutch
-                    || st.LastPose.WinningState == ExclusivePoseState.SpinalParalysisSprawl;
-                float blendW = Mathf.Max(0.25f, st.LastPose.BlendWeight01);
-                if (!dead && !b.PlayerControlled && ownsPose && rag.Hands != null && rag.Hands.Length >= 2)
-                {
-                    if (snap.ParalyzedLegsSprawl)
+                    if (rag.Thighs != null)
                     {
-                        if (rag.Thighs != null)
+                        for (int k = 0; k < rag.Thighs.Length; k++) if (rag.Thighs[k] != null && rag.Thighs[k].Strength > 0.05f) rag.Thighs[k].Strength = 0.04f;
+                    }
+                    if (rag.Shins != null)
+                    {
+                        for (int k = 0; k < rag.Shins.Length; k++) if (rag.Shins[k] != null && rag.Shins[k].Strength > 0.05f) rag.Shins[k].Strength = 0.04f;
+                    }
+                    if ((st.LastPose.UseLeftArm || st.LastPose.UseRightArm) && rag.Chest != null && rag.Chest.Body != null)
+                    {
+                        if (snap.Variant == 0)
                         {
-                            for (int k = 0; k < rag.Thighs.Length; k++) if (rag.Thighs[k] != null && rag.Thighs[k].Strength > 0.05f) rag.Thighs[k].Strength = 0.04f;
+                            rag.Chest.Body.AddForce(Vector3.up * 6.5f, ForceMode.Acceleration);
                         }
-                        if (rag.Shins != null)
+                        else if (snap.Variant == 2 && snap.AgeSec > 1.2f)
                         {
-                            for (int k = 0; k < rag.Shins.Length; k++) if (rag.Shins[k] != null && rag.Shins[k].Strength > 0.05f) rag.Shins[k].Strength = 0.04f;
-                        }
-                        if ((st.LastPose.UseLeftArm || st.LastPose.UseRightArm) && rag.Chest != null && rag.Chest.Body != null)
-                        {
-                            if (snap.Variant == 0)
-                            {
-                                rag.Chest.Body.AddForce(Vector3.up * 6.5f, ForceMode.Acceleration);
-                            }
-                            else if (snap.Variant == 2 && snap.AgeSec > 1.2f)
-                            {
-                                Vector3 crawlDir = -rag.Chest.transform.forward; crawlDir.y = 0f;
-                                if (crawlDir.sqrMagnitude > 0.01f)
-                                    rag.Chest.Body.AddForce(crawlDir.normalized * 5.2f + Vector3.up * 2.5f, ForceMode.Acceleration);
-                            }
+                            Vector3 crawlDir = -rag.Chest.transform.forward; crawlDir.y = 0f;
+                            if (crawlDir.sqrMagnitude > 0.01f)
+                                rag.Chest.Body.AddForce(crawlDir.normalized * 5.2f + Vector3.up * 2.5f, ForceMode.Acceleration);
                         }
                     }
-                    else if (snap.ClutchWithBothHands)
+                }
+                else if (snap.ClutchWithBothHands)
+                {
+                    Vector3 sideAxis = wz.transform.right;
+                    float spread = snap.Kind == WoundAnimKind.HelmetConcussion ? 0.145f
+                        : (snap.Kind == WoundAnimKind.EyesFaceBlind ? 0.068f : 0.055f);
+                    for (int s = 0; s < 2; s++)
                     {
-                        Vector3 sideAxis = wz.transform.right;
-                        float spread = snap.Kind == WoundAnimKind.HelmetConcussion ? 0.145f
-                            : (snap.Kind == WoundAnimKind.EyesFaceBlind ? 0.068f : 0.055f);
-                        for (int s = 0; s < 2; s++)
-                        {
-                            bool armIntact = (s == 0) ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
-                            if (!armIntact) continue; // Broken arm NEVER clutches!
+                        bool armIntact = (s == 0) ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
+                        if (!armIntact) continue; // Broken arm NEVER clutches!
 
-                            HitZone hand = rag.Hands[s];
-                            if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
-                            float sgn = s == 0 ? -1f : 1f;
-                            Vector3 desired;
-                            if (snap.Kind == WoundAnimKind.HelmetConcussion && rag.Head != null && rag.Head.Body != null)
-                                desired = rag.Head.Body.position + rag.Head.transform.right * (sgn * spread) + rag.Head.transform.up * 0.03f;
-                            else if (snap.Kind == WoundAnimKind.EyesFaceBlind && rag.Head != null && rag.Head.Body != null)
-                                desired = rag.Head.Body.position + rag.Head.transform.forward * 0.095f + rag.Head.transform.right * (sgn * spread) + rag.Head.transform.up * 0.01f;
-                            else
-                                desired = woundWorld + sideAxis * (sgn * spread) + woundNormal * 0.04f;
+                        HitZone hand = rag.Hands[s];
+                        if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
+                        float sgn = s == 0 ? -1f : 1f;
+                        Vector3 desired;
+                        if (snap.Kind == WoundAnimKind.HelmetConcussion && rag.Head != null && rag.Head.Body != null)
+                            desired = rag.Head.Body.position + rag.Head.transform.right * (sgn * spread) + rag.Head.transform.up * 0.03f;
+                        else if (snap.Kind == WoundAnimKind.EyesFaceBlind && rag.Head != null && rag.Head.Body != null)
+                            desired = rag.Head.Body.position + rag.Head.transform.forward * 0.095f + rag.Head.transform.right * (sgn * spread) + rag.Head.transform.up * 0.01f;
+                        else
+                            desired = woundWorld + sideAxis * (sgn * spread) + woundNormal * 0.04f;
+                        Vector3 err = desired - hand.Body.position;
+                        Vector3 relVel = hand.Body.velocity - wz.Body.velocity;
+                        hand.Body.AddForce(Vector3.ClampMagnitude(err * 135f - relVel * 12f, 40f) * blendW, ForceMode.Acceleration);
+                    }
+                }
+                else if (snap.ClutchWithOffHand)
+                {
+                    int handIdx = (snap.Kind == WoundAnimKind.ArmShoulder && snap.TargetSide == 0) ? 1 : 0;
+                    bool armIntact = handIdx == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
+                    if (!armIntact)
+                    {
+                        handIdx = 1 - handIdx;
+                        armIntact = handIdx == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
+                    }
+                    if (armIntact)
+                    {
+                        HitZone hand = rag.Hands[handIdx];
+                        if (hand != null && hand.Body != null && !hand.Body.isKinematic && !hand.Lost)
+                        {
+                            Vector3 desired = woundWorld + woundNormal * 0.045f;
                             Vector3 err = desired - hand.Body.position;
                             Vector3 relVel = hand.Body.velocity - wz.Body.velocity;
-                            hand.Body.AddForce(Vector3.ClampMagnitude(err * 135f - relVel * 12f, 40f) * blendW, ForceMode.Acceleration);
+                            hand.Body.AddForce(Vector3.ClampMagnitude(err * 110f - relVel * 11f, 34f) * blendW, ForceMode.Acceleration);
                         }
-                    }
-                    else if (snap.ClutchWithOffHand)
-                    {
-                        int handIdx = (snap.Kind == WoundAnimKind.ArmShoulder && snap.TargetSide == 0) ? 1 : 0;
-                        bool armIntact = handIdx == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
-                        if (!armIntact)
-                        {
-                            handIdx = 1 - handIdx;
-                            armIntact = handIdx == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
-                        }
-                        if (armIntact)
-                        {
-                            HitZone hand = rag.Hands[handIdx];
-                            if (hand != null && hand.Body != null && !hand.Body.isKinematic && !hand.Lost)
-                            {
-                                Vector3 desired = woundWorld + woundNormal * 0.045f;
-                                Vector3 err = desired - hand.Body.position;
-                                Vector3 relVel = hand.Body.velocity - wz.Body.velocity;
-                                hand.Body.AddForce(Vector3.ClampMagnitude(err * 110f - relVel * 11f, 34f) * blendW, ForceMode.Acceleration);
-                            }
-                        }
-                    }
-
-                    if (snap.ForceProne && !target.Prone && target.Phase == ActiveRagdollPhase.Walking)
-                    {
-                        target.HoldKneel(false, default(Vector3));
-                        target.GoProne();
-                    }
-                    else if (snap.ForceKneelOrSit && target.Phase == ActiveRagdollPhase.Walking && !target.KneelingHeld && !target.Prone)
-                    {
-                        target.HoldKneel(true, woundWorld, ArenaTarget.KneelWork.SelfPress, -1);
                     }
                 }
 
-                // Periodic organic vocalizations for sustained severe wounds (throttled cleanly by VoiceDirectorModel!)
-                if (!dead && consciousness >= 0.25f && Time.time >= st.NextWoundVoiceAt)
+                if (snap.ForceProne && !target.Prone && target.Phase == ActiveRagdollPhase.Walking)
                 {
-                    st.NextWoundVoiceAt = Time.time + UnityEngine.Random.Range(4.8f, 8.2f);
-                    if (snap.Kind == WoundAnimKind.SpinalParalysis)
-                    {
-                        VoiceCategory vc = st.Anatomy.BreathingParalyzed
-                            ? VoiceCategory.ThroatChoke
-                            : (UnityEngine.Random.value < 0.55f ? VoiceCategory.SpinalShock : VoiceCategory.MedicHelpCall);
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, vc);
-                    }
-                    else if (snap.Kind == WoundAnimKind.ChestLung)
-                    {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.LungWheezeCough);
-                    }
-                    else if (snap.Kind == WoundAnimKind.FemoralLegArtery || snap.Kind == WoundAnimKind.AbdomenGut || snap.Kind == WoundAnimKind.PelvisCollapse || snap.Kind == WoundAnimKind.KidneyBackSpasm)
-                    {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, UnityEngine.Random.value < 0.5f ? VoiceCategory.MedicHelpCall : VoiceCategory.WoundAgonyGroan);
-                    }
+                    target.HoldKneel(false, default(Vector3));
+                    target.GoProne();
                 }
+                else if (snap.ForceKneelOrSit && target.Phase == ActiveRagdollPhase.Walking && !target.KneelingHeld && !target.Prone)
+                {
+                    target.HoldKneel(true, woundWorld, ArenaTarget.KneelWork.SelfPress, -1);
+                }
+            }
 
-                // Femoral leg artery pulsing bright-crimson blood spurt & drips!
-                if (snap.Kind == WoundAnimKind.FemoralLegArtery)
+            // Periodic organic vocalizations for sustained severe wounds (throttled cleanly by VoiceDirectorModel!)
+            if (!dead && consciousness >= 0.25f && now >= st.NextWoundVoiceAt)
+            {
+                st.NextWoundVoiceAt = now + UnityEngine.Random.Range(4.8f, 8.2f);
+                if (snap.Kind == WoundAnimKind.SpinalParalysis)
                 {
-                    float now = Time.time;
-                    if (snap.PulseIntensity01 > 0.24f && now >= st.WoundNextSprayAt)
-                    {
-                        st.WoundNextSprayAt = now + 0.065f;
-                        EmitNeckBloodBurst(target, woundWorld, woundNormal, woundNormal, initialImpact: false,
-                            pulse: snap.PulseIntensity01, pressure: snap.Pressure01);
-                    }
-                    if (snap.Pressure01 > 0.08f && now >= st.WoundNextDripAt)
-                    {
-                        st.WoundNextDripAt = now + (dead ? 0.26f : 0.12f);
-                        EmitNeckBloodDrip(target, woundWorld, woundNormal, snap.Pressure01);
-                    }
+                    VoiceCategory vc = st.Anatomy.BreathingParalyzed
+                        ? VoiceCategory.ThroatChoke
+                        : (UnityEngine.Random.value < 0.55f ? VoiceCategory.SpinalShock : VoiceCategory.MedicHelpCall);
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, vc);
                 }
-                else if ((snap.Kind == WoundAnimKind.ChestLung || snap.Kind == WoundAnimKind.AbdomenGut)
-                    && !dead && snap.Pressure01 > 0.15f && Time.time >= st.WoundNextDripAt)
+                else if (snap.Kind == WoundAnimKind.ChestLung)
                 {
-                    st.WoundNextDripAt = Time.time + 0.28f;
-                    EmitNeckBloodDrip(target, woundWorld, woundNormal, snap.Pressure01 * 0.65f);
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.LungWheezeCough);
                 }
+                else if (snap.Kind == WoundAnimKind.FemoralLegArtery || snap.Kind == WoundAnimKind.AbdomenGut || snap.Kind == WoundAnimKind.PelvisCollapse || snap.Kind == WoundAnimKind.KidneyBackSpasm)
+                {
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, UnityEngine.Random.value < 0.5f ? VoiceCategory.MedicHelpCall : VoiceCategory.WoundAgonyGroan);
+                }
+            }
+
+            // Femoral leg artery pulsing bright-crimson blood spurt & drips!
+            if (snap.Kind == WoundAnimKind.FemoralLegArtery)
+            {
+                if (snap.PulseIntensity01 > 0.24f && now >= st.WoundNextSprayAt)
+                {
+                    st.WoundNextSprayAt = now + 0.065f;
+                    EmitNeckBloodBurst(target, woundWorld, woundNormal, woundNormal, initialImpact: false,
+                        pulse: snap.PulseIntensity01, pressure: snap.Pressure01);
+                }
+                if (snap.Pressure01 > 0.08f && now >= st.WoundNextDripAt)
+                {
+                    st.WoundNextDripAt = now + (dead ? 0.26f : 0.12f);
+                    EmitNeckBloodDrip(target, woundWorld, woundNormal, snap.Pressure01);
+                }
+            }
+            else if ((snap.Kind == WoundAnimKind.ChestLung || snap.Kind == WoundAnimKind.AbdomenGut)
+                && !dead && snap.Pressure01 > 0.15f && now >= st.WoundNextDripAt)
+            {
+                st.WoundNextDripAt = now + 0.28f;
+                EmitNeckBloodDrip(target, woundWorld, woundNormal, snap.Pressure01 * 0.65f);
             }
         }
 
@@ -1367,16 +1399,15 @@ namespace DummyWarMod.Tactics
 
         private CoverPoint FindNearestSafeCover(CombatBrain b, Vector3 pos, Vector3 threatPos, float radius)
         {
-            List<CoverPoint> cands = new List<CoverPoint>(16);
-            CoverGrid.QueryRadius(pos.x, pos.z, radius, cands);
+            CoverGrid.QueryRadius(pos.x, pos.z, radius, coverScratch);
             CoverPoint best = null;
             float bestScore = float.MaxValue;
             Vector3 toThreat = threatPos - pos; toThreat.y = 0f;
             if (toThreat.sqrMagnitude > 0.01f) toThreat.Normalize();
 
-            for (int i = 0; i < cands.Count; i++)
+            for (int i = 0; i < coverScratch.Count; i++)
             {
-                CoverPoint c = cands[i];
+                CoverPoint c = coverScratch[i];
                 if (c == null) continue;
                 if (c.Occupant != null && c.Occupant != b) continue;
                 Vector3 d = c.Position - pos; d.y = 0f;
@@ -1510,9 +1541,9 @@ namespace DummyWarMod.Tactics
                 b.Body.Rifle = b.Sidearm;
                 method = $"выхватил скрытый {b.Sidearm.Def?.Name ?? "пистолет"}!";
             }
-            else if (!st.CompletelyDisarmed && b.Grenades > 0 && captor != null && miThrowGrenade != null)
+            else if (!st.CompletelyDisarmed && b.Grenades > 0 && captor != null && TacticalReflectionCache.BrainThrowGrenade != null)
             {
-                try { miThrowGrenade.Invoke(b, new object[] { SafePos(captor) }); }
+                try { TacticalReflectionCache.BrainThrowGrenade(b, SafePos(captor)); }
                 catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.PerfidyGrenade", ex); }
                 method = "выхватил спрятанную гранату!";
             }
@@ -1570,9 +1601,9 @@ namespace DummyWarMod.Tactics
             }
 
             // Register heavy arterial wound on Chest/Neck for native decals & bleeding pool
-            if (fiBleeding != null)
+            if (TacticalReflectionCache.TargetBleedingRef != null)
             {
-                WoundBleeding wb = fiBleeding.GetValue(target) as WoundBleeding;
+                WoundBleeding wb = TacticalReflectionCache.TargetBleedingRef(target);
                 if (wb != null)
                 {
                     wb.RegisterHit(target.Body.Chest, chestTf.TransformPoint(localPt), nrm, Mathf.Clamp(energy * 32f, 22f, 65f), arterial: true, venous: true);
@@ -1590,119 +1621,98 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        private void StepNeckWoundsFixed(float dt)
+        private void StepNeckWoundForSoldier(CombatBrain b, SoldierTacticalState st, ArenaTarget target, RagdollBody rag, bool dead, float dt, float now, float heartPhase, float pressure, float consciousness)
         {
-            var all = CombatBrain.All;
-            int count = all.Count;
-            if (count == 0) return;
+            if (rag.Chest == null || rag.Chest.Body == null) return;
 
-            for (int i = 0; i < count; i++)
+            st.LastNeck = st.NeckWound.Step(dt, heartPhase, pressure, consciousness, dead);
+
+            // Stop tracking post-mortem once pressure completely drops out
+            if (dead && st.LastNeck.AgeSec > 10f)
             {
-                CombatBrain b = all[i];
-                if (b == null || b.Body == null || b.Body.Body == null) continue;
-                int id = b.GetInstanceID();
-                if (!states.TryGetValue(id, out SoldierTacticalState st)) continue;
-                if (!st.NeckWound.Active) continue;
+                st.NeckWound.Reset();
+                return;
+            }
 
-                ArenaTarget target = b.Body;
-                RagdollBody rag = target.Body;
-                if (rag.Chest == null || rag.Chest.Body == null) continue;
+            // Drain carotid blood loss into physiology
+            if (!dead && target.Vitals != null && !PlayerSandboxController.IsProtectedPlayer(target))
+            {
+                target.Vitals.Bleed(st.LastNeck.BleedMlPerSec * dt);
+            }
 
-                bool dead = rag.Dead;
-                float heartPhase = target.Vitals != null ? target.Vitals.HeartPhase : (Time.time * 1.8f);
-                float pressure = target.Vitals != null ? target.Vitals.Pressure : 0.7f;
-                float consciousness = target.Vitals != null ? target.Vitals.Consciousness : 0.8f;
+            Transform chestTf = rag.Chest.transform;
+            Vector3 neckWorld = chestTf.TransformPoint(st.NeckLocalPoint);
+            Vector3 neckNormal = chestTf.TransformDirection(st.NeckLocalNormal).normalized;
+            if (neckNormal.sqrMagnitude < 0.01f) neckNormal = chestTf.forward;
+            Vector3 chestRight = chestTf.right;
 
-                st.LastNeck = st.NeckWound.Step(dt, heartPhase, pressure, consciousness, dead);
-
-                // Stop tracking post-mortem once pressure completely drops out
-                if (dead && st.LastNeck.AgeSec > 10f)
+            // Physical throat clutching ONLY with intact, non-broken arms under exclusive NeckArteryClutch state!
+            if (st.LastNeck.ClutchingNeck && !b.PlayerControlled && st.LastPose.WinningState == ExclusivePoseState.NeckArteryClutch)
+            {
+                if (target.Armed && target.Rifle != null)
                 {
-                    st.NeckWound.Reset();
-                    continue;
+                    WeaponDropPickupSystem.DropWeaponToWorld(b, target.Rifle, chestRight * 0.9f + Vector3.up * 0.3f, autoSwitchNext: false);
                 }
 
-                // Drain carotid blood loss into physiology
-                if (!dead && target.Vitals != null && !PlayerSandboxController.IsProtectedPlayer(target))
+                if (rag.Hands != null && rag.Hands.Length >= 2)
                 {
-                    target.Vitals.Bleed(st.LastNeck.BleedMlPerSec * dt);
-                }
-
-                Transform chestTf = rag.Chest.transform;
-                Vector3 neckWorld = chestTf.TransformPoint(st.NeckLocalPoint);
-                Vector3 neckNormal = chestTf.TransformDirection(st.NeckLocalNormal).normalized;
-                if (neckNormal.sqrMagnitude < 0.01f) neckNormal = chestTf.forward;
-                Vector3 chestRight = chestTf.right;
-
-                // Physical throat clutching ONLY with intact, non-broken arms under exclusive NeckArteryClutch state!
-                if (st.LastNeck.ClutchingNeck && !b.PlayerControlled && st.LastPose.WinningState == ExclusivePoseState.NeckArteryClutch)
-                {
-                    if (target.Armed && target.Rifle != null)
+                    for (int side = 0; side < 2; side++)
                     {
-                        WeaponDropPickupSystem.DropWeaponToWorld(b, target.Rifle, chestRight * 0.9f + Vector3.up * 0.3f, autoSwitchNext: false);
-                    }
+                        bool armIntact = side == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
+                        if (!armIntact) continue;
 
-                    if (rag.Hands != null && rag.Hands.Length >= 2)
-                    {
-                        for (int side = 0; side < 2; side++)
-                        {
-                            bool armIntact = side == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
-                            if (!armIntact) continue;
-
-                            HitZone hand = rag.Hands[side];
-                            if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
-                            float sgn = side == 0 ? -1f : 1f;
-                            Vector3 desired = neckWorld + chestRight * (sgn * 0.052f) + neckNormal * 0.042f - chestTf.up * 0.015f;
-                            Vector3 err = desired - hand.Body.position;
-                            Vector3 relVel = hand.Body.velocity - rag.Chest.Body.velocity;
-                            Vector3 force = Vector3.ClampMagnitude(err * 155f - relVel * 14f, 45f);
-                            hand.Body.AddForce(force, ForceMode.Acceleration);
-                        }
-                    }
-
-                    if (rag.Forearms != null && rag.Forearms.Length >= 2)
-                    {
-                        for (int side = 0; side < 2; side++)
-                        {
-                            bool armIntact = side == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
-                            if (!armIntact) continue;
-
-                            HitZone fa = rag.Forearms[side];
-                            if (fa == null || fa.Body == null || fa.Body.isKinematic || fa.Lost) continue;
-                            float sgn = side == 0 ? -1f : 1f;
-                            Vector3 desiredElbow = neckWorld + chestRight * (sgn * 0.16f) + neckNormal * 0.12f - chestTf.up * 0.14f;
-                            Vector3 err = desiredElbow - fa.Body.position;
-                            Vector3 relVel = fa.Body.velocity - rag.Chest.Body.velocity;
-                            fa.Body.AddForce(Vector3.ClampMagnitude(err * 55f - relVel * 8f, 22f), ForceMode.Acceleration);
-                        }
-                    }
-
-                    if (st.LastNeck.CollapsedToKnees && target.Phase == ActiveRagdollPhase.Walking && !target.KneelingHeld)
-                    {
-                        target.HoldKneel(true, neckWorld, ArenaTarget.KneelWork.SelfPress, -1);
-                    }
-
-                    // Periodic ragged throat choking / wheezing / gasping while clutching neck!
-                    if (Time.time >= st.NextWoundVoiceAt)
-                    {
-                        st.NextWoundVoiceAt = Time.time + UnityEngine.Random.Range(3.6f, 5.8f);
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ThroatChoke);
+                        HitZone hand = rag.Hands[side];
+                        if (hand == null || hand.Body == null || hand.Body.isKinematic || hand.Lost) continue;
+                        float sgn = side == 0 ? -1f : 1f;
+                        Vector3 desired = neckWorld + chestRight * (sgn * 0.052f) + neckNormal * 0.042f - chestTf.up * 0.015f;
+                        Vector3 err = desired - hand.Body.position;
+                        Vector3 relVel = hand.Body.velocity - rag.Chest.Body.velocity;
+                        Vector3 force = Vector3.ClampMagnitude(err * 155f - relVel * 14f, 45f);
+                        hand.Body.AddForce(force, ForceMode.Acceleration);
                     }
                 }
 
-                // Pulsing systolic arterial blood spray through fingers + continuous dripping down chest!
-                float now = Time.time;
-                if (st.LastNeck.PulseIntensity01 > 0.22f && now >= st.NeckNextSprayAt)
+                if (rag.Forearms != null && rag.Forearms.Length >= 2)
                 {
-                    st.NeckNextSprayAt = now + 0.055f;
-                    EmitNeckBloodBurst(target, neckWorld, neckNormal, neckNormal, initialImpact: false,
-                        pulse: st.LastNeck.PulseIntensity01, pressure: st.LastNeck.Pressure01);
+                    for (int side = 0; side < 2; side++)
+                    {
+                        bool armIntact = side == 0 ? st.LastPose.UseLeftArm : st.LastPose.UseRightArm;
+                        if (!armIntact) continue;
+
+                        HitZone fa = rag.Forearms[side];
+                        if (fa == null || fa.Body == null || fa.Body.isKinematic || fa.Lost) continue;
+                        float sgn = side == 0 ? -1f : 1f;
+                        Vector3 desiredElbow = neckWorld + chestRight * (sgn * 0.16f) + neckNormal * 0.12f - chestTf.up * 0.14f;
+                        Vector3 err = desiredElbow - fa.Body.position;
+                        Vector3 relVel = fa.Body.velocity - rag.Chest.Body.velocity;
+                        fa.Body.AddForce(Vector3.ClampMagnitude(err * 55f - relVel * 8f, 22f), ForceMode.Acceleration);
+                    }
                 }
-                if (st.LastNeck.Pressure01 > 0.08f && now >= st.NeckNextDripAt)
+
+                if (st.LastNeck.CollapsedToKnees && target.Phase == ActiveRagdollPhase.Walking && !target.KneelingHeld)
                 {
-                    st.NeckNextDripAt = now + (dead ? 0.24f : 0.11f);
-                    EmitNeckBloodDrip(target, neckWorld, neckNormal, st.LastNeck.Pressure01);
+                    target.HoldKneel(true, neckWorld, ArenaTarget.KneelWork.SelfPress, -1);
                 }
+
+                // Periodic ragged throat choking / wheezing / gasping while clutching neck!
+                if (now >= st.NextWoundVoiceAt)
+                {
+                    st.NextWoundVoiceAt = now + UnityEngine.Random.Range(3.6f, 5.8f);
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ThroatChoke);
+                }
+            }
+
+            // Pulsing systolic arterial blood spray through fingers + continuous dripping down chest!
+            if (st.LastNeck.PulseIntensity01 > 0.22f && now >= st.NeckNextSprayAt)
+            {
+                st.NeckNextSprayAt = now + 0.055f;
+                EmitNeckBloodBurst(target, neckWorld, neckNormal, neckNormal, initialImpact: false,
+                    pulse: st.LastNeck.PulseIntensity01, pressure: st.LastNeck.Pressure01);
+            }
+            if (st.LastNeck.Pressure01 > 0.08f && now >= st.NeckNextDripAt)
+            {
+                st.NeckNextDripAt = now + (dead ? 0.24f : 0.11f);
+                EmitNeckBloodDrip(target, neckWorld, neckNormal, st.LastNeck.Pressure01);
             }
         }
 
@@ -1783,13 +1793,13 @@ namespace DummyWarMod.Tactics
             if (victim == null) return;
             int victimTeam = Mathf.Clamp(victim.Team, 0, 1);
 
-            SoldierGrid.QueryRadius(deathPos.x, deathPos.z, 55f, queryScratch);
+            SoldierGrid.QueryRadius(deathPos.x, deathPos.z, 55f, helperQueryScratch);
             int witnessedCount = 0;
             string firstWitnessName = null;
 
-            for (int i = 0; i < queryScratch.Count; i++)
+            for (int i = 0; i < helperQueryScratch.Count; i++)
             {
-                CombatBrain ally = queryScratch[i];
+                CombatBrain ally = helperQueryScratch[i];
                 if (ally == null || ally == victim || !ally.Alive || ally.Team != victimTeam || ally.PlayerControlled)
                     continue;
 
@@ -1830,10 +1840,10 @@ namespace DummyWarMod.Tactics
 
         public void NotifyEnemyMercy(int prisonerTeam, Vector3 releasePos)
         {
-            SoldierGrid.QueryRadius(releasePos.x, releasePos.z, 42f, queryScratch);
-            for (int i = 0; i < queryScratch.Count; i++)
+            SoldierGrid.QueryRadius(releasePos.x, releasePos.z, 42f, helperQueryScratch);
+            for (int i = 0; i < helperQueryScratch.Count; i++)
             {
-                CombatBrain ally = queryScratch[i];
+                CombatBrain ally = helperQueryScratch[i];
                 if (ally == null || !ally.Alive || ally.Team != prisonerTeam) continue;
                 GetState(ally).Memory.RecordEnemyMercy();
             }
@@ -1898,10 +1908,14 @@ namespace DummyWarMod.Tactics
             }
 
             // Compute active commanders per team
-            Vector3[] cmdPos = new Vector3[2];
-            bool[] hasCmd = new bool[2];
-            float[] sumMorale = new float[2];
-            int[] cntMorale = new int[2];
+            Array.Clear(teamCmdPosScratch, 0, 2);
+            Array.Clear(teamHasCmdScratch, 0, 2);
+            Array.Clear(teamSumMoraleScratch, 0, 2);
+            Array.Clear(teamCntMoraleScratch, 0, 2);
+            Vector3[] cmdPos = teamCmdPosScratch;
+            bool[] hasCmd = teamHasCmdScratch;
+            float[] sumMorale = teamSumMoraleScratch;
+            int[] cntMorale = teamCntMoraleScratch;
             TeamPanickedCount[0] = TeamPanickedCount[1] = 0;
             TeamSurrenderedCount[0] = TeamSurrenderedCount[1] = 0;
 
@@ -1951,10 +1965,10 @@ namespace DummyWarMod.Tactics
                     if (morOn)
                     {
                         bool wasCmd = b.Duty == CombatBrain.Role.Commander;
-                        SoldierGrid.QueryRadius(pos.x, pos.z, wasCmd ? 80f : 35f, queryScratch);
-                        for (int k = 0; k < queryScratch.Count; k++)
+                        SoldierGrid.QueryRadius(pos.x, pos.z, wasCmd ? 80f : 35f, helperQueryScratch);
+                        for (int k = 0; k < helperQueryScratch.Count; k++)
                         {
-                            CombatBrain ally = queryScratch[k];
+                            CombatBrain ally = helperQueryScratch[k];
                             if (ally != null && ally != b && ally.Alive && ally.Team == t)
                             {
                                 float d = Vector3.Distance(pos, SafePos(ally));
@@ -2007,10 +2021,10 @@ namespace DummyWarMod.Tactics
                 if (st.Memory.WitnessedPowExecution && Time.time >= st.NextVengeanceSpreadAt)
                 {
                     st.NextVengeanceSpreadAt = Time.time + 4.0f;
-                    SoldierGrid.QueryRadius(pos.x, pos.z, 15f, queryScratch);
-                    for (int k = 0; k < queryScratch.Count; k++)
+                    SoldierGrid.QueryRadius(pos.x, pos.z, 15f, helperQueryScratch);
+                    for (int k = 0; k < helperQueryScratch.Count; k++)
                     {
-                        CombatBrain mate = queryScratch[k];
+                        CombatBrain mate = helperQueryScratch[k];
                         if (mate == null || mate == b || !mate.Alive || mate.Team != t || mate.PlayerControlled) continue;
                         SoldierTacticalState mst = GetState(mate);
                         if (!mst.Memory.WitnessedPowExecution)
@@ -2034,9 +2048,29 @@ namespace DummyWarMod.Tactics
                 Vector3 myChestPos = (b.Body != null && b.Body.Body != null && b.Body.Body.Chest != null)
                     ? b.Body.Body.Chest.Body.position : (pos + Vector3.up * 0.9f);
 
+                bool canCower = false;
+                if (!b.PlayerControlled && b.Body != null)
+                {
+                    bool isDownOrKneeling = b.Body.Phase != ActiveRagdollPhase.Walking || b.Body.KneelingHeld || b.Body.Prone;
+                    canCower = isDownOrKneeling || b.Severity >= 0.14f
+                        || st.Anatomy.LeftLegOrKneeBroken || st.Anatomy.RightLegOrKneeBroken || st.Anatomy.LegsParalyzed
+                        || st.Anatomy.LeftArmBroken || st.Anatomy.RightArmBroken;
+                    if (canCower)
+                    {
+                        bool holdingReady = b.Body.Armed && b.Body.Rifle != null && !b.Body.Rifle.Empty && b.Captive == CombatBrain.Captivity.None;
+                        if (holdingReady && !st.Anatomy.RightArmBroken && !st.Anatomy.ArmsParalyzed)
+                        {
+                            if (st.Traits.Archetype == BotArchetype.Fanatic || st.Traits.Archetype == BotArchetype.Vengeful)
+                                canCower = false;
+                            else if (b.Severity < 0.42f && b.Body.Phase == ActiveRagdollPhase.Walking && !b.Body.KneelingHeld && !b.Body.Prone)
+                                canCower = false;
+                        }
+                    }
+                }
+
                 // Check Player camera/rifle aim first so wounded bots cower & shield face when the player aims at or walks up to them!
                 BattleDirector bd = BattleDirector.Instance;
-                if (bd != null && bd.Mode == BattleDirector.ViewMode.Possessed && bd.Possessed != null && bd.Possessed.Alive && bd.Possessed.Team != t)
+                if (canCower && bd != null && bd.Mode == BattleDirector.ViewMode.Possessed && bd.Possessed != null && bd.Possessed.Alive && bd.Possessed.Team != t)
                 {
                     Vector3 pEye = bd.View != null ? bd.View.transform.position : (SafePos(bd.Possessed) + Vector3.up * 1.5f);
                     Vector3 pFwd = bd.View != null ? bd.View.transform.forward : bd.Possessed.transform.forward;
@@ -2070,7 +2104,7 @@ namespace DummyWarMod.Tactics
                     {
                         if (sqr < 34f * 34f) nearbyEnemies++;
                         if (sqr < 30f * 30f) enemies30++;
-                        if (sqr < 19f * 19f && o.Body != null && o.Body.Armed)
+                        if (canCower && sqr < 19f * 19f && o.Body != null && o.Body.Armed)
                         {
                             float d = Mathf.Sqrt(sqr);
                             Vector3 oEye = (o.Body.Body != null && o.Body.Body.Head != null) ? o.Body.Body.Head.Body.position : (oPos + Vector3.up * 1.45f);
@@ -2099,9 +2133,10 @@ namespace DummyWarMod.Tactics
                     bool directEnemy = b.Enemy != null && b.EnemyVisible;
                     bool distractedByFire = b.Suppression > 0.44f || (b.Body != null && Time.time - b.Body.LastAttackTime < 1.8f);
                     bool heardCloser = false;
-                    if (fiHeardTime != null && fiHeardAt != null && Time.time - (float)fiHeardTime.GetValue(b) < 2.0f)
+                    if (TacticalReflectionCache.BrainHeardTimeRef != null && TacticalReflectionCache.BrainHeardAtRef != null
+                        && Time.time - TacticalReflectionCache.BrainHeardTimeRef(b) < 2.0f)
                     {
-                        Vector3 hAt = (Vector3)fiHeardAt.GetValue(b);
+                        Vector3 hAt = TacticalReflectionCache.BrainHeardAtRef(b);
                         if ((hAt - est).sqrMagnitude > 100f && Vector3.Distance(pos, hAt) < estDist * 0.6f)
                             heardCloser = true;
                     }
@@ -2122,12 +2157,12 @@ namespace DummyWarMod.Tactics
                     {
                         TacticalTelemetry.SquadIntelForgottenEvents++;
                         // Expire stale heardTime so vanilla CombatBrain stops investigating the cleared/forgotten spot!
-                        if (fiHeardTime != null && fiHeardAt != null)
+                        if (TacticalReflectionCache.BrainHeardTimeRef != null && TacticalReflectionCache.BrainHeardAtRef != null)
                         {
-                            Vector3 curHeard = (Vector3)fiHeardAt.GetValue(b);
+                            Vector3 curHeard = TacticalReflectionCache.BrainHeardAtRef(b);
                             if ((curHeard - est).sqrMagnitude < 25f)
                             {
-                                fiHeardTime.SetValue(b, Time.time - 30f);
+                                TacticalReflectionCache.BrainHeardTimeRef(b) = Time.time - 30f;
                             }
                         }
                     }
@@ -2227,7 +2262,7 @@ namespace DummyWarMod.Tactics
                     // Fight-to-the-Death (witnessed POW execution): suppress panic paralysis and turn into fierce last stand!
                     if (st.LastDecision.Intent == TacticalIntent.FightToTheDeath)
                     {
-                        if (fiPanicUntil != null) fiPanicUntil.SetValue(b, 0f);
+                        if (TacticalReflectionCache.BrainPanicUntilRef != null) TacticalReflectionCache.BrainPanicUntilRef(b) = 0f;
                         st.WasPanicked = false;
                         if (b.Body != null && b.Body.Vitals != null) b.Body.Vitals.Stress(0.95f);
                     }
@@ -2266,14 +2301,14 @@ namespace DummyWarMod.Tactics
                     // Situational grenade decision — strictly governed by GrenadeDisciplineModel (NO opening spam!)
                     if (st.LastDecision.WantThrowGrenade && b.Grenades > 0 && b.Enemy != null && b.Enemy.Alive
                         && b.Body != null && !b.Body.Throwing
-                        && miThrowGrenade != null)
+                        && TacticalReflectionCache.BrainThrowGrenade != null)
                     {
                         Vector3 enemyPos = SafePos(b.Enemy);
                         bool targetInCover = GetVanillaCover(b.Enemy) != null;
                         if (CanThrowTacticalGrenade(b, enemyPos, clusterCount: 2, inCover: targetInCover, out _))
                         {
                             st.LastSituationalGrenadeAt = Time.time;
-                            try { miThrowGrenade.Invoke(b, new object[] { enemyPos }); }
+                            try { TacticalReflectionCache.BrainThrowGrenade(b, enemyPos); }
                             catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.TacticalGrenade", ex); }
                         }
                     }
@@ -2326,10 +2361,10 @@ namespace DummyWarMod.Tactics
             // Periodically prune destroyed instance IDs so dictionary never grows unbounded
             if (states.Count > all.Count + 40)
             {
-                HashSet<int> aliveIds = new HashSet<int>();
-                for (int i = 0; i < all.Count; i++) if (all[i] != null) aliveIds.Add(all[i].GetInstanceID());
+                aliveIdsScratch.Clear();
+                for (int i = 0; i < all.Count; i++) if (all[i] != null) aliveIdsScratch.Add(all[i].GetInstanceID());
                 pruneIds.Clear();
-                foreach (int key in states.Keys) if (!aliveIds.Contains(key)) pruneIds.Add(key);
+                foreach (int key in states.Keys) if (!aliveIdsScratch.Contains(key)) pruneIds.Add(key);
                 for (int i = 0; i < pruneIds.Count; i++) states.Remove(pruneIds[i]);
             }
         }
@@ -2553,8 +2588,8 @@ namespace DummyWarMod.Tactics
                             mst.LastSquadReport = mst.SquadIntel.CurrentReport;
 
                             Vector3 fuzzyWorld = ToUnity(mst.LastSquadReport.EstimatedPos);
-                            fiHeardAt?.SetValue(mate, fuzzyWorld);
-                            fiHeardTime?.SetValue(mate, Time.time);
+                            if (TacticalReflectionCache.BrainHeardAtRef != null) TacticalReflectionCache.BrainHeardAtRef(mate) = fuzzyWorld;
+                            if (TacticalReflectionCache.BrainHeardTimeRef != null) TacticalReflectionCache.BrainHeardTimeRef(mate) = Time.time;
                             recipients++;
                         }
                         if (recipients > 0)
@@ -2605,7 +2640,7 @@ namespace DummyWarMod.Tactics
             }
 
             // Bounding overwatch: when flankers are moving, Base-of-Fire units lay down covering fire!
-            if (anyFlankerMoving && miCallCoverFire != null)
+            if (anyFlankerMoving && TacticalReflectionCache.BrainCallCoveringFire != null)
             {
                 for (int i = 0; i < count; i++)
                 {
@@ -2613,7 +2648,7 @@ namespace DummyWarMod.Tactics
                     SoldierTacticalState st = GetState(b);
                     if (st.Role == FireteamRole.BaseOfFire && b.Enemy != null)
                     {
-                        try { miCallCoverFire.Invoke(b, new object[] { 6f }); }
+                        try { TacticalReflectionCache.BrainCallCoveringFire(b, 6f); }
                         catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.CallCoverFire", ex); }
                         break;
                     }

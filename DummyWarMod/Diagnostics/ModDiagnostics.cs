@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
 
@@ -122,15 +123,15 @@ namespace DummyWarMod.Diagnostics
             {
                 "view", "camYaw", "camPitch", "aimBlend", "aimOn", "crouchOn", "runOn", "proneOn",
                 "leanNow", "aimPoint", "lastOwnShot", "shake", "punch", "punchVelocity",
-                "climbPending", "yawPending", "eyes", "eyesVelocity", "eyesLast", "eyesSet",
-                "cheek", "cheekSet", "shoulder", "shoulderSet", "steadyPivot", "pivotVelocity",
-                "pivotLast", "pivotSet", "helmetHead", "helmetSteadySet", "lastHealth",
+                "climbPending", "yawPending", "cheek", "cheekSet", "lastHealth",
                 "bandagePressedAt", "injectPressedAt", "medicPressedAt"
             };
             for (int i = 0; i < bdFields.Length; i++) Field(tBd, bdFields[i]);
             Method(tBd, "ShowOwnHead", new[] { typeof(bool), typeof(bool) });
             Method(tBd, "Pocket", new[] { typeof(RagdollBody), typeof(Vector3), typeof(bool) });
             Method(tBd, "Possess", new[] { typeof(CombatBrain) });
+            Method(tBd, "Control", Type.EmptyTypes);
+            Method(tBd, "DecideSurrender");
 
             // 2. ArenaTarget (Anatomy, Medical, Lethality, Civilians, Sandbox Cheats)
             Type tAt = typeof(ArenaTarget);
@@ -140,6 +141,7 @@ namespace DummyWarMod.Diagnostics
             Method(tAt, "UpdateHealth", Type.EmptyTypes);
             Method(tAt, "Enter", new[] { typeof(ActiveRagdollPhase) });
             Method(tAt, "Die", new[] { typeof(DeathCause) });
+            Method(tAt, "FixedUpdate", Type.EmptyTypes);
 
             // 3. CombatBrain (Tactical AI, Pathfinding, Cover, Suppression, CASEVAC, Prisoners, Self-Aid)
             Type tCb = typeof(CombatBrain);
@@ -166,6 +168,13 @@ namespace DummyWarMod.Diagnostics
             Method(tCb, "CanSee", new[] { typeof(Vector3), typeof(CombatBrain) });
             Method(tCb, "SelfAid", new[] { typeof(CombatOrders).MakeByRefType() });
             Method(tCb, "AidStep", new[] { typeof(float) });
+            string[] cbPatchMethods =
+            {
+                "GoProneWhenPinned", "AimWithError", "Panic", "FindCasualty", "StartDrag",
+                "TryGrenade", "ConsiderSurrender", "Captured", "NextCorner", "Avoid",
+                "Crowded", "Advance", "WantsSelfAid", "Tick", "Shoot"
+            };
+            for (int i = 0; i < cbPatchMethods.Length; i++) Method(tCb, cbPatchMethods[i]);
 
             // 4. Ballistics & Ballistics.Round
             Type tBal = typeof(Ballistics);
@@ -176,21 +185,41 @@ namespace DummyWarMod.Diagnostics
             string[] roundFields = { "Position", "Velocity", "Drag", "Mass", "Done", "End", "Fragment", "Last" };
             for (int i = 0; i < roundFields.Length; i++) Field(tRound, roundFields[i]);
 
-            // 5. Weapons, Optics, Uniforms, FleshDamage & UI
+            // 5. Weapons, Optics, Uniforms, FleshDamage, Optimization & UI Harmony targets
             Field(typeof(CaptureMode), "stuck");
+            Method(typeof(CaptureMode), "Send");
+            Method(typeof(CaptureMode), "Think");
             Field(typeof(SceneFlow), "Maps");
             Method(typeof(SandboxEditor), "Hold", new[] { typeof(bool) });
             Field(typeof(ShotEffects), "flashLight");
+            Method(typeof(ShotEffects), "Impact");
             Field(typeof(ScopeSight), "image");
             Field(typeof(ScopeSight), "view");
             Field(typeof(ScopeSight), "material");
+            Method(typeof(ScopeSight), "LateUpdate");
             Field(typeof(UltraLook), "m");
+            Method(typeof(UltraLook), "OnRenderImage");
             Field(typeof(GameMenu), "settingsPanel");
             Field(typeof(GameMenu), "settingsPages");
             Field(typeof(GameMenu), "settingsTabButtons");
             Method(typeof(GameMenu), "ShowSettingsTab", new[] { typeof(int), typeof(bool) });
             Method(typeof(GameMenu), "RebuildSettings", Type.EmptyTypes);
+            Method(typeof(GameMenu), "Update");
+            Method(typeof(GameMenu), "ApplySettings");
+            Method(typeof(GameMenu), "BuildSettings");
+            Method(typeof(CommandWheel), "Update");
             Method(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) });
+            Method(typeof(FleshDamage), "FixedUpdate");
+            Method(typeof(FleshDamage), "Crater");
+            Method(typeof(RagdollBody), "Part");
+            Method(typeof(Atmosphere), "Start");
+            Method(typeof(Atmosphere), "Update");
+            Method(typeof(DistantWar), "Start");
+            Method(typeof(NearLamp), "LateUpdate");
+            Method(typeof(Acoustics), "Awake");
+            Method(typeof(BattleUI), "Start");
+            Method(typeof(BootSequence), "Start");
+            Method(typeof(CasingSystem), "Update");
 
             Type tWound = AccessTools.Inner(typeof(FleshDamage), "Wound");
             Check("FleshDamage.Wound (InnerType)", tWound);
@@ -206,6 +235,20 @@ namespace DummyWarMod.Diagnostics
             Field(typeof(CarriedRifle), "kit");
             Field(typeof(CarriedRifle), "shapeKnown");
             Field(typeof(CarriedRifle), "drive");
+
+            // 6. Initialize & verify compiled fast reflection cache delegates
+            TacticalReflectionCache.Initialize();
+            Check("TacticalReflectionCache.BrainSteer", TacticalReflectionCache.BrainSteer);
+            Check("TacticalReflectionCache.BrainCanSee", TacticalReflectionCache.BrainCanSee);
+            Check("TacticalReflectionCache.BrainClear", TacticalReflectionCache.BrainClear);
+            Check("TacticalReflectionCache.BrainInCoverFrom", TacticalReflectionCache.BrainInCoverFrom);
+            Check("TacticalReflectionCache.BrainGetDanger", TacticalReflectionCache.BrainGetDanger);
+            Check("TacticalReflectionCache.TargetLookArmour", TacticalReflectionCache.TargetLookArmour);
+            Check("TacticalReflectionCache.TargetEnterPhase", TacticalReflectionCache.TargetEnterPhase);
+            Check("TacticalReflectionCache.TargetDie", TacticalReflectionCache.TargetDie);
+            Check("TacticalReflectionCache.DirectorPossess", TacticalReflectionCache.DirectorPossess);
+            Check("TacticalReflectionCache.SandboxEditorHold", TacticalReflectionCache.SandboxEditorHold);
+            Plugin.Log?.LogInfo($"[ReflectionCheck] Round fast FieldRefs ready={TacticalReflectionCache.RoundRefsReady}");
 
             ReflectionHealthy = MissingBindingsCount == 0;
             if (ReflectionHealthy)

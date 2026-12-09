@@ -404,15 +404,16 @@ namespace DummyWarMod.Optimization
                         AiTickDivisor = 1
                     };
 
-                if (tac != null && t.Brain != null)
+                SoldierTacticalState st = (tac != null && t.Brain != null) ? tac.GetState(t.Brain) : null;
+                if (st != null)
                 {
-                    tac.GetState(t.Brain).Lod = lod;
+                    st.Lod = lod;
                 }
 
                 if (!t.Frozen && !t.Static)
                 {
                     if (lod.Tier <= PhysicsLodTier.MidReduced) activeDynCount++;
-                    ApplyPartPhysicsLod(t, in lod, budget.DisableWoundDecals);
+                    ApplyPartPhysicsLod(t, st, in lod, budget.DisableWoundDecals);
                 }
             }
 
@@ -454,7 +455,7 @@ namespace DummyWarMod.Optimization
                         }
                         else if (!t.Frozen && !t.Static)
                         {
-                            ApplyPartPhysicsLod(t, in lod, true);
+                            ApplyPartPhysicsLod(t, null, in lod, true);
                         }
                     }
                 }
@@ -600,35 +601,46 @@ namespace DummyWarMod.Optimization
             }
         }
 
-        private static void ApplyPartPhysicsLod(ArenaTarget t, in LodAssignment lod, bool disableWoundDecals)
+        private static void ApplyPartPhysicsLod(ArenaTarget t, SoldierTacticalState st, in LodAssignment lod, bool disableWoundDecals)
         {
             if (t.Body == null || t.Body.Parts == null) return;
-            var parts = t.Body.Parts;
-            RigidbodyInterpolation interp = lod.EnableInterpolation ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
+            bool skipPhysics = st != null && st.AppliedLodTier == lod.Tier;
+            bool skipDecals = !disableWoundDecals || (st != null && st.AppliedWoundDecalsDisabled);
+            if (skipPhysics && skipDecals) return;
 
-            for (int i = 0; i < parts.Count; i++)
+            if (!skipPhysics)
             {
-                HitZone hz = parts[i];
-                if (hz == null || hz.Body == null) continue;
-                Rigidbody rb = hz.Body;
-                if (rb.isKinematic) continue;
-                rb.solverIterations = lod.SolverIterations;
-                rb.solverVelocityIterations = lod.SolverVelocityIterations;
-                rb.interpolation = interp;
-                rb.sleepThreshold = lod.SleepThreshold;
-                if (lod.Tier >= PhysicsLodTier.FarSimplified)
+                var parts = t.Body.Parts;
+                RigidbodyInterpolation interp = lod.EnableInterpolation ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
+
+                for (int i = 0; i < parts.Count; i++)
                 {
-                    rb.collisionDetectionMode = CollisionDetectionMode.Discrete;
+                    HitZone hz = parts[i];
+                    if (hz == null || hz.Body == null) continue;
+                    Rigidbody rb = hz.Body;
+                    if (rb.isKinematic) continue;
+                    rb.solverIterations = lod.SolverIterations;
+                    rb.solverVelocityIterations = lod.SolverVelocityIterations;
+                    rb.interpolation = interp;
+                    rb.sleepThreshold = lod.SleepThreshold;
+                    if (lod.Tier >= PhysicsLodTier.FarSimplified)
+                    {
+                        rb.collisionDetectionMode = CollisionDetectionMode.Discrete;
+                    }
                 }
+                if (st != null) st.AppliedLodTier = lod.Tier;
             }
 
-            if (disableWoundDecals)
+            if (!skipDecals)
             {
-                WoundBleeding wb = t.GetComponent<WoundBleeding>();
+                WoundBleeding wb = TacticalReflectionCache.TargetBleedingRef != null
+                    ? TacticalReflectionCache.TargetBleedingRef(t)
+                    : t.GetComponent<WoundBleeding>();
                 if (wb != null && wb.DrawWoundDecals)
                 {
                     wb.DrawWoundDecals = false;
                 }
+                if (st != null) st.AppliedWoundDecalsDisabled = true;
             }
         }
     }

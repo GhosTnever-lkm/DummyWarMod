@@ -127,5 +127,34 @@ namespace DummyWarMod.Simulation
             }
             return false;
         }
+
+        public bool AnyWithin<TState>(float x, float z, float radius, TState state, Func<T, TState, bool> filter)
+        {
+            if (Count == 0 || radius <= 0f) return false;
+            int minX = Coord(x - radius);
+            int maxX = Coord(x + radius);
+            int minZ = Coord(z - radius);
+            int maxZ = Coord(z + radius);
+            float r2 = radius * radius;
+
+            for (int cx = minX; cx <= maxX; cx++)
+            {
+                for (int cz = minZ; cz <= maxZ; cz++)
+                {
+                    if (!buckets.TryGetValue(CellKey(cx, cz), out List<Entry> list)) continue;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Entry e = list[i];
+                        float dx = e.X - x;
+                        float dz = e.Z - z;
+                        if (dx * dx + dz * dz <= r2 && (filter == null || filter(e.Item, state)))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
     }
 }

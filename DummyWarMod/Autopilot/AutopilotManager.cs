@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
@@ -39,6 +40,18 @@ namespace DummyWarMod.Autopilot
 
         // Movement / NavMesh / Cover
         private readonly NavMeshPath navPath = new NavMeshPath();
+        private readonly Vector3[] navCorners = new Vector3[64];
+        private int navCornerCount;
+        private readonly RaycastHit[] losHitsScratch = new RaycastHit[16];
+        private readonly RaycastHit[] ffHitsScratch = new RaycastHit[16];
+        private readonly List<CoverPoint> coverScratch = new List<CoverPoint>(32);
+        private CombatBrain cachedBleedingFor;
+        private WoundBleeding cachedBleeding;
+        private CarriedRifle cachedScopeFor;
+        private ScopeSight cachedScope;
+        private Camera cachedHelmetCamFor;
+        private HelmetCam cachedHelmetCam;
+        private bool autopilotHidEyes;
         private Vector3 moveGoal;
         private bool hasMoveGoal;
         private float nextPathCalc;
@@ -62,43 +75,46 @@ namespace DummyWarMod.Autopilot
         private bool wantProne;
         private bool wantRun;
 
-        // Reflected BattleDirector camera & state fields so camera works identically to native Control()
-        private static readonly FieldInfo fiView = AccessTools.Field(typeof(BattleDirector), "view");
-        private static readonly FieldInfo fiCamYaw = AccessTools.Field(typeof(BattleDirector), "camYaw");
-        private static readonly FieldInfo fiCamPitch = AccessTools.Field(typeof(BattleDirector), "camPitch");
-        private static readonly FieldInfo fiAimBlend = AccessTools.Field(typeof(BattleDirector), "aimBlend");
-        private static readonly FieldInfo fiAimOn = AccessTools.Field(typeof(BattleDirector), "aimOn");
-        private static readonly FieldInfo fiCrouchOn = AccessTools.Field(typeof(BattleDirector), "crouchOn");
-        private static readonly FieldInfo fiRunOn = AccessTools.Field(typeof(BattleDirector), "runOn");
-        private static readonly FieldInfo fiProneOn = AccessTools.Field(typeof(BattleDirector), "proneOn");
-        private static readonly FieldInfo fiLeanNow = AccessTools.Field(typeof(BattleDirector), "leanNow");
-        private static readonly FieldInfo fiAimPoint = AccessTools.Field(typeof(BattleDirector), "aimPoint");
-        private static readonly FieldInfo fiLastOwnShot = AccessTools.Field(typeof(BattleDirector), "lastOwnShot");
-        private static readonly FieldInfo fiShake = AccessTools.Field(typeof(BattleDirector), "shake");
-        private static readonly FieldInfo fiPunch = AccessTools.Field(typeof(BattleDirector), "punch");
-        private static readonly FieldInfo fiPunchVel = AccessTools.Field(typeof(BattleDirector), "punchVelocity");
-        private static readonly FieldInfo fiClimbPending = AccessTools.Field(typeof(BattleDirector), "climbPending");
-        private static readonly FieldInfo fiYawPending = AccessTools.Field(typeof(BattleDirector), "yawPending");
-        private static readonly FieldInfo fiEyes = AccessTools.Field(typeof(BattleDirector), "eyes");
-        private static readonly FieldInfo fiEyesVel = AccessTools.Field(typeof(BattleDirector), "eyesVelocity");
-        private static readonly FieldInfo fiEyesLast = AccessTools.Field(typeof(BattleDirector), "eyesLast");
-        private static readonly FieldInfo fiEyesSet = AccessTools.Field(typeof(BattleDirector), "eyesSet");
-        private static readonly FieldInfo fiCheek = AccessTools.Field(typeof(BattleDirector), "cheek");
-        private static readonly FieldInfo fiCheekSet = AccessTools.Field(typeof(BattleDirector), "cheekSet");
-        private static readonly FieldInfo fiShoulder = AccessTools.Field(typeof(BattleDirector), "shoulder");
-        private static readonly FieldInfo fiShoulderSet = AccessTools.Field(typeof(BattleDirector), "shoulderSet");
-        private static readonly FieldInfo fiSteadyPivot = AccessTools.Field(typeof(BattleDirector), "steadyPivot");
-        private static readonly FieldInfo fiPivotVel = AccessTools.Field(typeof(BattleDirector), "pivotVelocity");
-        private static readonly FieldInfo fiPivotLast = AccessTools.Field(typeof(BattleDirector), "pivotLast");
-        private static readonly FieldInfo fiPivotSet = AccessTools.Field(typeof(BattleDirector), "pivotSet");
-        private static readonly FieldInfo fiHelmetHead = AccessTools.Field(typeof(BattleDirector), "helmetHead");
-        private static readonly FieldInfo fiHelmetSteadySet = AccessTools.Field(typeof(BattleDirector), "helmetSteadySet");
-        private static readonly FieldInfo fiLastHealth = AccessTools.Field(typeof(BattleDirector), "lastHealth");
-        private static readonly FieldInfo fiBandageAt = AccessTools.Field(typeof(BattleDirector), "bandagePressedAt");
-        private static readonly FieldInfo fiInjectAt = AccessTools.Field(typeof(BattleDirector), "injectPressedAt");
-        private static readonly FieldInfo fiMedicAt = AccessTools.Field(typeof(BattleDirector), "medicPressedAt");
-        private static readonly MethodInfo miShowOwnHead = AccessTools.Method(typeof(BattleDirector), "ShowOwnHead");
-        private static readonly MethodInfo miPocket = AccessTools.Method(typeof(BattleDirector), "Pocket");
+        private delegate void DirectorShowHeadFn(BattleDirector instance, bool show, bool hideHelmet);
+        private delegate Vector3 DirectorPocketFn(RagdollBody body, Vector3 fwd, bool prone);
+
+        private static AccessTools.FieldRef<BattleDirector, T> BindFieldRef<T>(string fieldName)
+        {
+            FieldInfo fi = AccessTools.Field(typeof(BattleDirector), fieldName);
+            return fi != null ? AccessTools.FieldRefAccess<BattleDirector, T>(fi) : null;
+        }
+
+        private static TDel BindDelegate<TDel>(string methodName, Type[] argTypes) where TDel : Delegate
+        {
+            MethodInfo mi = AccessTools.Method(typeof(BattleDirector), methodName, argTypes);
+            return mi != null ? (TDel)Delegate.CreateDelegate(typeof(TDel), mi, throwOnBindFailure: false) : null;
+        }
+
+        // Reflected BattleDirector camera & state field refs / delegates (zero-alloc)
+        private static readonly AccessTools.FieldRef<BattleDirector, Camera> refView = BindFieldRef<Camera>("view");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refCamYaw = BindFieldRef<float>("camYaw");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refCamPitch = BindFieldRef<float>("camPitch");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refAimBlend = BindFieldRef<float>("aimBlend");
+        private static readonly AccessTools.FieldRef<BattleDirector, bool> refAimOn = BindFieldRef<bool>("aimOn");
+        private static readonly AccessTools.FieldRef<BattleDirector, bool> refCrouchOn = BindFieldRef<bool>("crouchOn");
+        private static readonly AccessTools.FieldRef<BattleDirector, bool> refRunOn = BindFieldRef<bool>("runOn");
+        private static readonly AccessTools.FieldRef<BattleDirector, bool> refProneOn = BindFieldRef<bool>("proneOn");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refLeanNow = BindFieldRef<float>("leanNow");
+        private static readonly AccessTools.FieldRef<BattleDirector, Vector3> refAimPoint = BindFieldRef<Vector3>("aimPoint");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refLastOwnShot = BindFieldRef<float>("lastOwnShot");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refShake = BindFieldRef<float>("shake");
+        private static readonly AccessTools.FieldRef<BattleDirector, Vector3> refPunch = BindFieldRef<Vector3>("punch");
+        private static readonly AccessTools.FieldRef<BattleDirector, Vector3> refPunchVel = BindFieldRef<Vector3>("punchVelocity");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refClimbPending = BindFieldRef<float>("climbPending");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refYawPending = BindFieldRef<float>("yawPending");
+        private static readonly AccessTools.FieldRef<BattleDirector, Vector3> refCheek = BindFieldRef<Vector3>("cheek");
+        private static readonly AccessTools.FieldRef<BattleDirector, bool> refCheekSet = BindFieldRef<bool>("cheekSet");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refLastHealth = BindFieldRef<float>("lastHealth");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refBandageAt = BindFieldRef<float>("bandagePressedAt");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refInjectAt = BindFieldRef<float>("injectPressedAt");
+        private static readonly AccessTools.FieldRef<BattleDirector, float> refMedicAt = BindFieldRef<float>("medicPressedAt");
+        private static readonly DirectorShowHeadFn fnShowOwnHead = BindDelegate<DirectorShowHeadFn>("ShowOwnHead", new[] { typeof(bool), typeof(bool) });
+        private static readonly DirectorPocketFn fnPocket = BindDelegate<DirectorPocketFn>("Pocket", new[] { typeof(RagdollBody), typeof(Vector3), typeof(bool) });
 
         private const int SolidMask = -261;
         private const int SightMask = -5;
@@ -160,11 +176,11 @@ namespace DummyWarMod.Autopilot
             {
                 // Cleanly zero all held inputs so nothing gets stuck when returning control to player!
                 dir.Possessed.Input = default(PlayerInput);
-                fiAimOn?.SetValue(dir, false);
-                fiCrouchOn?.SetValue(dir, false);
-                fiRunOn?.SetValue(dir, false);
-                fiProneOn?.SetValue(dir, false);
-                fiLeanNow?.SetValue(dir, 0f);
+                if (refAimOn != null) refAimOn(dir) = false;
+                if (refCrouchOn != null) refCrouchOn(dir) = false;
+                if (refRunOn != null) refRunOn(dir) = false;
+                if (refProneOn != null) refProneOn(dir) = false;
+                if (refLeanNow != null) refLeanNow(dir) = 0f;
             }
 
             if (!silent)
@@ -182,6 +198,18 @@ namespace DummyWarMod.Autopilot
             currentDrone = null;
             activeCover = null;
             hasMoveGoal = false;
+            navCornerCount = 0;
+            cachedBleedingFor = null;
+            cachedBleeding = null;
+            cachedScopeFor = null;
+            cachedScope = null;
+            cachedHelmetCamFor = null;
+            cachedHelmetCam = null;
+            if (autopilotHidEyes)
+            {
+                Eyes.Unseen = null;
+                autopilotHidEyes = false;
+            }
             stuckTimer = 0f;
             smoothLean = 0f;
             wantAim = wantCrouch = wantProne = wantRun = false;
@@ -204,7 +232,7 @@ namespace DummyWarMod.Autopilot
                 return;
             }
 
-            Camera view = fiView?.GetValue(dir) as Camera;
+            Camera view = refView != null ? refView(dir) : null;
             if (view == null) return;
 
             // Keep cursor locked nicely during bot watch (unless TreatmentScreen is active)
@@ -229,7 +257,12 @@ namespace DummyWarMod.Autopilot
 
             // --- 1. SELF-PRESERVATION / HEALTH CHECK ---
             Physiology vitals = me.Body.Vitals;
-            WoundBleeding bleeding = me.Body.GetComponent<WoundBleeding>();
+            if (cachedBleedingFor != me)
+            {
+                cachedBleedingFor = me;
+                cachedBleeding = me.Body.GetComponent<WoundBleeding>();
+            }
+            WoundBleeding bleeding = cachedBleeding;
             bool hasOpenWounds = bleeding != null && bleeding.WoundCount > 0;
             bool injured = vitals != null && (vitals.BloodLost > 450f || vitals.Consciousness < 0.78f || me.Body.Health < 72f || hasOpenWounds);
             bool critical = vitals != null && (vitals.BloodLost > 1000f || vitals.Consciousness < 0.55f || me.Body.Health < 45f);
@@ -266,9 +299,9 @@ namespace DummyWarMod.Autopilot
             int desiredWeaponSlot = 0;
             bool wantReload = false;
             bool wantThrowGrenade = false;
-            float bandageAt = (float)(fiBandageAt?.GetValue(dir) ?? -10f);
-            float injectAt = (float)(fiInjectAt?.GetValue(dir) ?? -10f);
-            float medicAt = (float)(fiMedicAt?.GetValue(dir) ?? -10f);
+            float bandageAt = refBandageAt != null ? refBandageAt(dir) : -10f;
+            float injectAt = refInjectAt != null ? refInjectAt(dir) : -10f;
+            float medicAt = refMedicAt != null ? refMedicAt(dir) : -10f;
 
             if (rifle != null)
             {
@@ -308,7 +341,12 @@ namespace DummyWarMod.Autopilot
                 }
 
                 // Auto scope magnification matching target distance!
-                ScopeSight scope = rifle.GetComponentInChildren<ScopeSight>();
+                if (cachedScopeFor != rifle)
+                {
+                    cachedScopeFor = rifle;
+                    cachedScope = rifle.GetComponentInChildren<ScopeSight>();
+                }
+                ScopeSight scope = cachedScope;
                 if (scope != null && rifle.Def.MaxZoom > rifle.Def.MinZoom + 0.1f)
                 {
                     float desiredZoom = bestDist < 35f ? rifle.Def.MinZoom
@@ -326,17 +364,17 @@ namespace DummyWarMod.Autopilot
                 if (hasOpenWounds && (me.Bandages > 0 || me.Tourniquets > 0))
                 {
                     bandageAt = Time.time;
-                    fiBandageAt?.SetValue(dir, bandageAt);
+                    if (refBandageAt != null) refBandageAt(dir) = bandageAt;
                 }
                 else if (me.Injectors > 0 && (me.Body.Health < 70f || (vitals != null && vitals.Consciousness < 0.78f)))
                 {
                     injectAt = Time.time;
-                    fiInjectAt?.SetValue(dir, injectAt);
+                    if (refInjectAt != null) refInjectAt(dir) = injectAt;
                 }
                 if (critical)
                 {
                     medicAt = Time.time;
-                    fiMedicAt?.SetValue(dir, medicAt);
+                    if (refMedicAt != null) refMedicAt(dir) = medicAt;
                 }
             }
 
@@ -454,8 +492,8 @@ namespace DummyWarMod.Autopilot
                 // Choose strategic navigation goal (Capture Point or Flank enemy!)
                 if (!wantThrowGrenade)
                 {
-                    Vector3 goal = ChooseStrategicGoal(me, myPos, out string goalLabel);
-                    if (goal != Vector3.zero)
+                    Vector3 goal = ChooseStrategicGoal(me, myPos, out string goalLabel, out bool hasGoal);
+                    if (hasGoal)
                     {
                         moveDir = ComputeNavDirection(myPos, goal);
                         float dGoal = Flat(goal - myPos).magnitude;
@@ -499,8 +537,8 @@ namespace DummyWarMod.Autopilot
             }
 
             // --- 6. BALLISTIC AIM SOLVER & SMOOTH CAMERA ROTATION ---
-            float camYaw = (float)(fiCamYaw?.GetValue(dir) ?? 0f);
-            float camPitch = (float)(fiCamPitch?.GetValue(dir) ?? 0f);
+            float camYaw = refCamYaw != null ? refCamYaw(dir) : 0f;
+            float camPitch = refCamPitch != null ? refCamPitch(dir) : 0f;
 
             Vector3 desiredLookPoint;
             bool engageTarget = (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !needCoverForHeal;
@@ -610,12 +648,12 @@ namespace DummyWarMod.Autopilot
             }
 
             // Active recoil & muzzle climb cancellation!
-            float lastOwnShot = (float)(fiLastOwnShot?.GetValue(dir) ?? -10f);
-            float shake = (float)(fiShake?.GetValue(dir) ?? 0f);
-            Vector3 punch = (Vector3)(fiPunch?.GetValue(dir) ?? Vector3.zero);
-            Vector3 punchVel = (Vector3)(fiPunchVel?.GetValue(dir) ?? Vector3.zero);
-            float climbPending = (float)(fiClimbPending?.GetValue(dir) ?? 0f);
-            float yawPending = (float)(fiYawPending?.GetValue(dir) ?? 0f);
+            float lastOwnShot = refLastOwnShot != null ? refLastOwnShot(dir) : -10f;
+            float shake = refShake != null ? refShake(dir) : 0f;
+            Vector3 punch = refPunch != null ? refPunch(dir) : Vector3.zero;
+            Vector3 punchVel = refPunchVel != null ? refPunchVel(dir) : Vector3.zero;
+            float climbPending = refClimbPending != null ? refClimbPending(dir) : 0f;
+            float yawPending = refYawPending != null ? refYawPending(dir) : 0f;
 
             if (me.LastShotTime != lastOwnShot)
             {
@@ -645,7 +683,7 @@ namespace DummyWarMod.Autopilot
 
             // --- 8. UPDATE CAMERA & BATTLEDIRECTOR STATE CLEANLY ---
             bool adsActive = wantAim && me.Body.Armed && !reloading && !me.Body.Throwing;
-            float aimBlend = (float)(fiAimBlend?.GetValue(dir) ?? 0f);
+            float aimBlend = refAimBlend != null ? refAimBlend(dir) : 0f;
             float adsSpeed = rifle != null ? Mathf.Clamp(9f / Mathf.Sqrt(Mathf.Max(0.5f, rifle.Def.Mass)), 2.8f, 7.5f) : 5f;
             aimBlend = Mathf.MoveTowards(aimBlend, adsActive ? 1f : 0f, dt * adsSpeed);
             float smoothAim = Mathf.SmoothStep(0f, 1f, aimBlend);
@@ -673,17 +711,17 @@ namespace DummyWarMod.Autopilot
             {
                 Vector3 headEye = myBody.Head.transform.position + Vector3.up * 0.05f + baseRot * Vector3.forward * 0.1f;
                 camPos = headEye;
-                if (smoothAim > 0f && rifle != null && rifle.Held)
+                if (smoothAim > 0f && rifle != null && rifle.Held && fnPocket != null)
                 {
-                    Vector3 pocket = (Vector3)miPocket.Invoke(null, new object[] { myBody, flatFwd, me.Body.Prone });
+                    Vector3 pocket = fnPocket(myBody, flatFwd, me.Body.Prone);
                     Vector3 cheekTarget = rifle.Pistol
                         ? (headEye - baseRot * Vector3.forward * 0.1f)
                         : (pocket + baseRot * rifle.EyeFromButt);
-                    Vector3 prevCheek = (Vector3)(fiCheek?.GetValue(dir) ?? cheekTarget);
-                    bool cheekSet = (bool)(fiCheekSet?.GetValue(dir) ?? false);
+                    Vector3 prevCheek = refCheek != null ? refCheek(dir) : cheekTarget;
+                    bool cheekSet = refCheekSet != null && refCheekSet(dir);
                     Vector3 cheek = cheekSet ? Vector3.Lerp(prevCheek, cheekTarget, 1f - Mathf.Exp(-dt * 40f)) : cheekTarget;
-                    fiCheek?.SetValue(dir, cheek);
-                    fiCheekSet?.SetValue(dir, true);
+                    if (refCheek != null) refCheek(dir) = cheek;
+                    if (refCheekSet != null) refCheekSet(dir) = true;
 
                     camPos = Vector3.Lerp(headEye, cheek, smoothAim);
                     rifle.DriveToEye(cheek, kickedRot);
@@ -696,7 +734,7 @@ namespace DummyWarMod.Autopilot
                 }
                 else
                 {
-                    fiCheekSet?.SetValue(dir, false);
+                    if (refCheekSet != null) refCheekSet(dir) = false;
                 }
 
                 // Prevent clipping inside walls
@@ -720,14 +758,23 @@ namespace DummyWarMod.Autopilot
                 closeThirdPerson = (camPos - pivot).magnitude < 0.7f;
             }
 
-            miShowOwnHead?.Invoke(dir, new object[] { !dir.FirstPerson && !useHelmetCam && !closeThirdPerson, (smoothAim > 0.3f && GameSettings.HelmetMount != 3) || closeThirdPerson });
+            fnShowOwnHead?.Invoke(dir, !dir.FirstPerson && !useHelmetCam && !closeThirdPerson, (smoothAim > 0.3f && GameSettings.HelmetMount != 3) || closeThirdPerson);
             view.transform.SetPositionAndRotation(Vector3.Lerp(view.transform.position, camPos, dir.FirstPerson ? 1f : (1f - Mathf.Exp(-dt * 18f))), camRot);
 
             // Handle HelmetCam if active
-            HelmetCam hc = view.GetComponent<HelmetCam>();
+            if (cachedHelmetCamFor != view)
+            {
+                cachedHelmetCamFor = view;
+                cachedHelmetCam = view.GetComponent<HelmetCam>();
+            }
+            HelmetCam hc = cachedHelmetCam;
             if (useHelmetCam)
             {
-                if (hc == null) hc = view.gameObject.AddComponent<HelmetCam>();
+                if (hc == null)
+                {
+                    hc = view.gameObject.AddComponent<HelmetCam>();
+                    cachedHelmetCam = hc;
+                }
                 Vector3 hPos = CombatSandbox.Demo.HelmetCam.Place(myBody);
                 view.transform.SetPositionAndRotation(hPos, camRot);
                 view.fieldOfView = GameSettings.HelmetFov * Mathf.Lerp(1f, 0.78f, smoothAim);
@@ -736,11 +783,16 @@ namespace DummyWarMod.Autopilot
                 hc.Placed = Time.frameCount;
                 if (!hc.enabled) hc.enabled = true;
                 Eyes.Unseen = me.Body;
+                autopilotHidEyes = true;
             }
             else
             {
                 if (hc != null && hc.enabled) hc.enabled = false;
-                Eyes.Unseen = null;
+                if (autopilotHidEyes)
+                {
+                    Eyes.Unseen = null;
+                    autopilotHidEyes = false;
+                }
             }
 
             // Compute exact aimPoint along view ray
@@ -754,9 +806,9 @@ namespace DummyWarMod.Autopilot
             }
 
             // Drive third-person rifle toward aim point cleanly
-            if (!dir.FirstPerson && me.Body.Armed && !reloading && (adsActive || wantFire) && rifle != null)
+            if (!dir.FirstPerson && me.Body.Armed && !reloading && (adsActive || wantFire) && rifle != null && fnPocket != null)
             {
-                Vector3 pocket = (Vector3)miPocket.Invoke(null, new object[] { myBody, flatFwd, me.Body.Prone });
+                Vector3 pocket = fnPocket(myBody, flatFwd, me.Body.Prone);
                 bool isRifle = !rifle.Pistol && !rifle.Rocket;
                 Vector3 aimVec = computedAimPoint - (pocket + Vector3.up * (isRifle ? (rifle.BoreHeight - 0.02f) : rifle.BoreHeight));
                 if (aimVec.sqrMagnitude > 0.4f)
@@ -767,22 +819,22 @@ namespace DummyWarMod.Autopilot
             }
 
             // Persist updated BattleDirector fields so BattleUI, ScopeSight, Recoil & HUD stay 100% synced!
-            fiCamYaw?.SetValue(dir, camYaw);
-            fiCamPitch?.SetValue(dir, camPitch);
-            fiAimBlend?.SetValue(dir, aimBlend);
-            fiAimOn?.SetValue(dir, wantAim);
-            fiCrouchOn?.SetValue(dir, wantCrouch);
-            fiRunOn?.SetValue(dir, wantRun);
-            fiProneOn?.SetValue(dir, wantProne);
-            fiLeanNow?.SetValue(dir, smoothLean);
-            fiAimPoint?.SetValue(dir, computedAimPoint);
-            fiLastOwnShot?.SetValue(dir, lastOwnShot);
-            fiShake?.SetValue(dir, shake);
-            fiPunch?.SetValue(dir, punch);
-            fiPunchVel?.SetValue(dir, punchVel);
-            fiClimbPending?.SetValue(dir, climbPending);
-            fiYawPending?.SetValue(dir, yawPending);
-            fiLastHealth?.SetValue(dir, me.Body.Health);
+            if (refCamYaw != null) refCamYaw(dir) = camYaw;
+            if (refCamPitch != null) refCamPitch(dir) = camPitch;
+            if (refAimBlend != null) refAimBlend(dir) = aimBlend;
+            if (refAimOn != null) refAimOn(dir) = wantAim;
+            if (refCrouchOn != null) refCrouchOn(dir) = wantCrouch;
+            if (refRunOn != null) refRunOn(dir) = wantRun;
+            if (refProneOn != null) refProneOn(dir) = wantProne;
+            if (refLeanNow != null) refLeanNow(dir) = smoothLean;
+            if (refAimPoint != null) refAimPoint(dir) = computedAimPoint;
+            if (refLastOwnShot != null) refLastOwnShot(dir) = lastOwnShot;
+            if (refShake != null) refShake(dir) = shake;
+            if (refPunch != null) refPunch(dir) = punch;
+            if (refPunchVel != null) refPunchVel(dir) = punchVel;
+            if (refClimbPending != null) refClimbPending(dir) = climbPending;
+            if (refYawPending != null) refYawPending(dir) = yawPending;
+            if (refLastHealth != null) refLastHealth(dir) = me.Body.Health;
 
             // Feed our tactical AI PlayerInput into CombatBrain!
             PlayerInput prev = me.Input;
@@ -950,10 +1002,10 @@ namespace DummyWarMod.Autopilot
             if (d < 0.2f) return true;
             Vector3 dir = vec / d;
 
-            RaycastHit[] hits = Physics.RaycastAll(from, dir, d, SightMask, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < hits.Length; i++)
+            int hitCount = Physics.RaycastNonAlloc(from, dir, losHitsScratch, d, SightMask, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hitCount; i++)
             {
-                RaycastHit h = hits[i];
+                RaycastHit h = losHitsScratch[i];
                 if (h.distance < 0.15f || h.distance >= d - 0.15f) continue;
                 HitZone hz = ShotQuery.ZoneOf(h.collider);
                 if (hz != null)
@@ -975,10 +1027,10 @@ namespace DummyWarMod.Autopilot
             if (d < 0.5f) return true;
             dir /= d;
 
-            RaycastHit[] hits = Physics.SphereCastAll(muzzle, 0.32f, dir, Mathf.Min(d - 0.4f, 120f), 256, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < hits.Length; i++)
+            int hitCount = Physics.SphereCastNonAlloc(muzzle, 0.32f, dir, ffHitsScratch, Mathf.Min(d - 0.4f, 120f), 256, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hitCount; i++)
             {
-                HitZone hz = ShotQuery.ZoneOf(hits[i].collider);
+                HitZone hz = ShotQuery.ZoneOf(ffHitsScratch[i].collider);
                 if (hz == null || hz.Owner == myBody) continue;
                 CombatBrain b = hz.Owner.GetComponent<CombatBrain>();
                 if (b != null && b.Team == me.Team && b.Alive) return false;
@@ -1025,10 +1077,20 @@ namespace DummyWarMod.Autopilot
 
             CoverPoint best = null;
             float bestScore = float.MinValue;
-            CoverPoint[] all = FindObjectsByType<CoverPoint>(FindObjectsSortMode.None);
-            for (int i = 0; i < all.Length; i++)
+            TacticalCombatManager mgr = TacticalCombatManager.Instance;
+            List<CoverPoint> pool;
+            if (mgr != null && mgr.CoverGrid.Count > 0)
             {
-                CoverPoint cp = all[i];
+                mgr.CoverGrid.QueryRadius(myPos.x, myPos.z, radius, coverScratch);
+                pool = coverScratch;
+            }
+            else
+            {
+                pool = CoverPoint.All;
+            }
+            for (int i = 0; i < pool.Count; i++)
+            {
+                CoverPoint cp = pool[i];
                 if (cp == null || !cp.Protects(threatPos)) continue;
                 float d = Flat(cp.Position - myPos).magnitude;
                 if (d > radius) continue;
@@ -1043,9 +1105,10 @@ namespace DummyWarMod.Autopilot
             return best;
         }
 
-        private Vector3 ChooseStrategicGoal(CombatBrain me, Vector3 myPos, out string label)
+        private Vector3 ChooseStrategicGoal(CombatBrain me, Vector3 myPos, out string label, out bool hasGoal)
         {
             label = "ПРОДВИЖЕНИЕ";
+            hasGoal = false;
 
             // 1. Capture Mode objectives!
             if (ModConfig.BotPlayObjectives.Value && CaptureMode.Active && CaptureMode.Instance != null && CaptureMode.Instance.Points != null)
@@ -1068,6 +1131,7 @@ namespace DummyWarMod.Autopilot
                 if (bestPt != null && Flat(bestPt.transform.position - myPos).magnitude > 6f)
                 {
                     label = bestPt.Owner == me.Team ? "ОБОРОНА ТОЧКИ" : "ЗАХВАТ ТОЧКИ";
+                    hasGoal = true;
                     return bestPt.transform.position;
                 }
             }
@@ -1082,6 +1146,7 @@ namespace DummyWarMod.Autopilot
                     Vector3 side = Vector3.Cross(Vector3.up, toLast.normalized) * strafeSign;
                     Vector3 flankPoint = lastEnemyPos - toLast.normalized * 12f + side * Mathf.Min(16f, d * 0.4f);
                     label = "ФЛАНГОВЫЙ МАНЁВР";
+                    hasGoal = true;
                     return flankPoint;
                 }
             }
@@ -1107,6 +1172,7 @@ namespace DummyWarMod.Autopilot
             if (nearest != null)
             {
                 label = "ПОИСК ПРОТИВНИКА";
+                hasGoal = true;
                 return nearest.transform.position;
             }
 
@@ -1123,14 +1189,21 @@ namespace DummyWarMod.Autopilot
 
                 Vector3 start = NavMesh.SamplePosition(from, out NavMeshHit hs, 4f, -1) ? hs.position : from;
                 Vector3 end = NavMesh.SamplePosition(to, out NavMeshHit he, 6f, -1) ? he.position : to;
-                NavMesh.CalculatePath(start, end, -1, navPath);
+                if (NavMesh.CalculatePath(start, end, -1, navPath) && navPath.status != NavMeshPathStatus.PathInvalid)
+                {
+                    navCornerCount = navPath.GetCornersNonAlloc(navCorners);
+                }
+                else
+                {
+                    navCornerCount = 0;
+                }
             }
 
-            if (navPath.status != NavMeshPathStatus.PathInvalid && navPath.corners != null && navPath.corners.Length >= 2)
+            if (navPath.status != NavMeshPathStatus.PathInvalid && navCornerCount >= 2)
             {
-                for (int i = 1; i < navPath.corners.Length; i++)
+                for (int i = 1; i < navCornerCount; i++)
                 {
-                    Vector3 seg = Flat(navPath.corners[i] - from);
+                    Vector3 seg = Flat(navCorners[i] - from);
                     if (seg.sqrMagnitude > 0.65f)
                     {
                         return seg.normalized;
