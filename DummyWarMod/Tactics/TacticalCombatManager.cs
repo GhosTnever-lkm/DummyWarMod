@@ -980,10 +980,16 @@ namespace DummyWarMod.Tactics
                 // 4. Deep Prisoner Liberation / Return-to-Combat check
                 if (b.Captive != CombatBrain.Captivity.None && ModConfig.EnablePrisonerOverhaul.Value)
                 {
-                    // Secured rear-camp POWs (Captivity.Held without player captor) stay held unless armed friendlies actually reach them!
+                    // Secured rear-camp POWs (delivered by escort via Arrive -> Captivity.Held with b.Captor == null
+                    // and escort still alive) stay held unless armed friendlies actually reach the camp!
+                    // Field captives whose captor is still assigned or was just killed ALWAYS evaluate liberation cleanly!
+                    bool captorWasKilled = st.OriginalCaptor != null
+                        && (!st.OriginalCaptor.Alive || st.OriginalCaptor.Captive != CombatBrain.Captivity.None);
                     bool securedRearCampPow = b.Captive == CombatBrain.Captivity.Held
                         && st.PlayerCaptor == null
-                        && st.PowCommand != PrisonerCommand.Released;
+                        && b.Captor == null
+                        && !captorWasKilled
+                        && (st.PowCommand == PrisonerCommand.None || st.PowCommand == PrisonerCommand.MarchToRearPowPoint);
                     if (!securedRearCampPow || armedAllies24 > 0)
                     {
                         CombatBrain curCaptor = st.PlayerCaptor != null ? st.PlayerCaptor : b.Captor;
