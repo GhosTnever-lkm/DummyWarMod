@@ -99,7 +99,10 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<TestRoomBuilder>();
                 runtimeHost.AddComponent<TestLabRunner>();
 
-                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} | Keys: {ModConfig.MenuKey.Value}=Menu, {ModConfig.WorkbenchKey.Value}=Arsenal/Mods/Cheats, {ModConfig.AutopilotKey.Value}=Autopilot, {ModConfig.PrisonerCommandKey.Value}=Prisoners, V=GunCam, {ModConfig.DropWeaponKey.Value}=DropGun, E=PickupGun, {ModConfig.FlashlightKey.Value}=Light, {ModConfig.LaserKey.Value}=Laser, {ModConfig.ThermalModeKey.Value}=Thermal");
+                string reflSummary = ModDiagnostics.ReflectionHealthy
+                    ? $"Reflection={ModDiagnostics.VerifiedBindingsCount}/{ModDiagnostics.VerifiedBindingsCount}"
+                    : $"Reflection=DEGRADED(crit={ModDiagnostics.CriticalMissingCount},opt={ModDiagnostics.NonCriticalMissingCount})";
+                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} {reflSummary} Lighting={ModConfig.LightingMode.Value} JamMode={ModConfig.WeaponJamMode.Value} | Keys: {ModConfig.MenuKey.Value}=Menu, {ModConfig.WorkbenchKey.Value}=Arsenal/Mods/Cheats, {ModConfig.AutopilotKey.Value}=Autopilot, {ModConfig.PrisonerCommandKey.Value}=Prisoners, {ModConfig.SquadCommandKey.Value}=Squad, V=GunCam, {ModConfig.DropWeaponKey.Value}=DropGun, E=PickupGun, R=ClearJam, {ModConfig.FlashlightKey.Value}=Light, {ModConfig.LaserKey.Value}=Laser, {ModConfig.ThermalModeKey.Value}=Thermal");
             }
             catch (Exception ex)
             {
