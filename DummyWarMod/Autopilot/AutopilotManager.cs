@@ -35,6 +35,7 @@ namespace DummyWarMod.Autopilot
         // Tactical state
         private CombatBrain currentTarget;
         private AirDrone currentDrone;
+        private AirDrone lastEngagedDrone;
         private CombatBrain cachedBestEnemy;
         private AirDrone cachedBestDrone;
         private float nextThreatScan;
@@ -212,6 +213,7 @@ namespace DummyWarMod.Autopilot
         {
             currentTarget = null;
             currentDrone = null;
+            lastEngagedDrone = null;
             cachedBestEnemy = null;
             cachedBestDrone = null;
             nextThreatScan = 0f;
@@ -307,6 +309,15 @@ namespace DummyWarMod.Autopilot
             FindBestThreats(me, myBody, myEyePos, out AirDrone bestDrone, out CombatBrain bestEnemy, out Vector3 bestHitPos, out Vector3 bestVel, out float bestDist, out bool hasDirectLos);
 
             currentDrone = bestDrone;
+            if (bestDrone != null && bestDrone != lastEngagedDrone)
+            {
+                lastEngagedDrone = bestDrone;
+                TacticalTelemetry.AutopilotDronesEngaged++;
+            }
+            else if (bestDrone == null)
+            {
+                lastEngagedDrone = null;
+            }
             if (bestEnemy != null)
             {
                 currentTarget = bestEnemy;
@@ -403,11 +414,13 @@ namespace DummyWarMod.Autopilot
                 {
                     bandageAt = Time.time;
                     if (refBandageAt != null) refBandageAt(dir) = bandageAt;
+                    TacticalTelemetry.AutopilotSelfHeals++;
                 }
                 else if (canInject)
                 {
                     injectAt = Time.time;
                     if (refInjectAt != null) refInjectAt(dir) = injectAt;
+                    TacticalTelemetry.AutopilotSelfHeals++;
                 }
                 if (critical && Time.time >= nextMedicCallAt)
                 {
@@ -543,6 +556,7 @@ namespace DummyWarMod.Autopilot
                             grenadeThrowTarget = throwAim;
                             wantThrowGrenade = true;
                             nextGrenadeAt = Time.time + 9f;
+                            TacticalTelemetry.AutopilotGrenadesThrown++;
                             StatusText = "БРОСОК ГРАНАТЫ!";
                             SetTargetInfo(3, gDist);
                         }
@@ -597,6 +611,7 @@ namespace DummyWarMod.Autopilot
                         nextCoverSearch = Time.time + 0.8f;
                         stuckTimer = 0f;
                         nextPathCalc = 0f;
+                        TacticalTelemetry.AutopilotStuckRecoveries++;
                     }
                 }
                 else
@@ -735,6 +750,7 @@ namespace DummyWarMod.Autopilot
             if (me.LastShotTime != lastOwnShot)
             {
                 lastOwnShot = me.LastShotTime;
+                TacticalTelemetry.AutopilotShotsFired++;
                 shake = Mathf.Min(1f, shake + 0.22f);
                 float rec = rifle != null ? rifle.Def.Recoil : 1f;
                 float mult = (1f - recoilCompFactor); // Smart bot actively controls muzzle rise!

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using DummyWarMod.Diagnostics;
 
 namespace DummyWarMod.Tactics
 {
@@ -54,6 +56,12 @@ namespace DummyWarMod.Tactics
         public static int LimbsDismembered;
         public static int DeathPhysicsApplied;
 
+        public static int AutopilotShotsFired;
+        public static int AutopilotGrenadesThrown;
+        public static int AutopilotSelfHeals;
+        public static int AutopilotDronesEngaged;
+        public static int AutopilotStuckRecoveries;
+
         public static int TotalStuckEvents;
         public static int RecoveredStuckCount;
         public static readonly HashSet<int> UniqueStuckNpcIds = new HashSet<int>();
@@ -64,6 +72,8 @@ namespace DummyWarMod.Tactics
         public static int PathCount;
         public static double TotalPathMs;
         public static double MaxPathMs;
+
+        private static readonly object pathSync = new object();
 
         public static event Action<int, string> OnNpcStuckProblem;
 
@@ -114,32 +124,74 @@ namespace DummyWarMod.Tactics
             LimbsDismembered = 0;
             DeathPhysicsApplied = 0;
 
+            AutopilotShotsFired = 0;
+            AutopilotGrenadesThrown = 0;
+            AutopilotSelfHeals = 0;
+            AutopilotDronesEngaged = 0;
+            AutopilotStuckRecoveries = 0;
+
             TotalStuckEvents = 0;
             RecoveredStuckCount = 0;
-            UniqueStuckNpcIds.Clear();
+            lock (UniqueStuckNpcIds)
+            {
+                UniqueStuckNpcIds.Clear();
+            }
 
             OrdersIssued = 0;
             OrdersCompleted = 0;
 
-            PathCount = 0;
-            TotalPathMs = 0.0;
-            MaxPathMs = 0.0;
+            lock (pathSync)
+            {
+                PathCount = 0;
+                TotalPathMs = 0.0;
+                MaxPathMs = 0.0;
+            }
         }
 
         public static void RecordPath(double ms)
         {
-            PathCount++;
-            TotalPathMs += ms;
-            if (ms > MaxPathMs) MaxPathMs = ms;
+            if (double.IsNaN(ms) || double.IsInfinity(ms) || ms < 0.0) return;
+            lock (pathSync)
+            {
+                PathCount++;
+                TotalPathMs += ms;
+                if (ms > MaxPathMs) MaxPathMs = ms;
+            }
         }
 
         public static void RecordStuck(int npcId, string detail)
         {
-            TotalStuckEvents++;
-            UniqueStuckNpcIds.Add(npcId);
-            OnNpcStuckProblem?.Invoke(npcId, detail);
+            Interlocked.Increment(ref TotalStuckEvents);
+            lock (UniqueStuckNpcIds)
+            {
+                UniqueStuckNpcIds.Add(npcId);
+            }
+
+            Action<int, string> handler = OnNpcStuckProblem;
+            if (handler == null) return;
+            Delegate[] list = handler.GetInvocationList();
+            for (int i = 0; i < list.Length; i++)
+            {
+                try
+                {
+                    ((Action<int, string>)list[i]).Invoke(npcId, detail);
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("TacticalTelemetry.OnNpcStuckProblem", ex);
+                }
+            }
         }
 
-        public static double AvgPathMs => PathCount > 0 ? TotalPathMs / PathCount : 0.0;
+        public static double AvgPathMs
+        {
+            get
+            {
+                lock (pathSync)
+                {
+                    return PathCount > 0 ? TotalPathMs / PathCount : 0.0;
+                }
+            }
+        }
     }
 }
