@@ -355,25 +355,25 @@ namespace DummyWarMod.Missions
             switch (def.MapKind)
             {
                 case MissionMapKind.AssaultHouse:
-                    primaryZoneWorld = O + new Vector3(0f, 2.48f, 0f);        // 2nd-floor Command HQ
-                    extractZoneWorld = O + new Vector3(-22.5f, 0.05f, 0f);
+                    primaryZoneWorld = O + new Vector3(0f, 2.65f, 0f);        // 2nd-floor Command HQ
+                    extractZoneWorld = O + new Vector3(-25.0f, 0.05f, 0f);
                     break;
                 case MissionMapKind.HighwayCheckpoint:
                     primaryZoneWorld = def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac
                         ? O + new Vector3(0f, 0.05f, 0f)                       // Stalled highway convoy
-                        : O + new Vector3(2.0f, 0.05f, 11.5f);                 // Guardhouse interior
-                    extractZoneWorld = O + new Vector3(-26.5f, 0.05f, 0f);
+                        : O + new Vector3(2.0f, 0.05f, 11.2f);                 // 4-room Guardhouse interior
+                    extractZoneWorld = O + new Vector3(-28.5f, 0.05f, 0f);
                     break;
                 case MissionMapKind.UrbanCrossroads:
-                    primaryZoneWorld = O + new Vector3(15.5f, 2.45f, 12.0f);   // NE 2nd-floor HVT HQ
-                    extractZoneWorld = O + new Vector3(-26.5f, 0.05f, 0f);
+                    primaryZoneWorld = O + new Vector3(17.0f, 2.55f, 13.5f);   // NE 2nd-floor Hotel HVT HQ
+                    extractZoneWorld = O + new Vector3(-28.5f, 0.05f, 0f);
                     break;
                 case MissionMapKind.WarehouseDepot:
                     primaryZoneWorld = O + new Vector3(0f, 0.05f, 0f);         // Central Hangar
-                    extractZoneWorld = O + new Vector3(-23.5f, 0.05f, 0f);     // West Dock
-                    domZonePos[0] = O + new Vector3(-21.0f, 0.05f, 0f);
+                    extractZoneWorld = O + new Vector3(-26.5f, 0.05f, 0f);     // West Dock
+                    domZonePos[0] = O + new Vector3(-22.5f, 0.05f, 0f);
                     domZonePos[1] = O + new Vector3(0f, 0.05f, 0f);
-                    domZonePos[2] = O + new Vector3(21.0f, 0.05f, 0f);
+                    domZonePos[2] = O + new Vector3(21.5f, 0.05f, 0f);
                     break;
                 case MissionMapKind.TrenchRedoubt:
                     primaryZoneWorld = O + new Vector3(0f, 1.48f, 0f);         // Central Hill Redoubt
@@ -472,14 +472,14 @@ namespace DummyWarMod.Missions
             {
                 Vector3[] houseDef =
                 {
-                    O + new Vector3(-2.0f, 2.48f, 0f),
-                    O + new Vector3(-7.5f, 2.48f, 4.5f),
-                    O + new Vector3(-7.5f, 2.48f, -4.5f),
-                    O + new Vector3(7.5f, 2.48f, 3.5f),
-                    O + new Vector3(-5.0f, 0.05f, 5.2f),
-                    O + new Vector3(-5.0f, 0.05f, -5.2f),
-                    O + new Vector3(5.5f, 0.05f, 3.5f),
-                    O + new Vector3(1.5f, 0.05f, -1.5f)
+                    O + new Vector3(-2.0f, 2.65f, 0f),
+                    O + new Vector3(-8.5f, 2.65f, 7.2f),
+                    O + new Vector3(-8.5f, 2.65f, -7.2f),
+                    O + new Vector3(8.2f, 2.65f, 3.5f),
+                    O + new Vector3(-7.6f, 0.05f, 7.0f),
+                    O + new Vector3(-7.6f, 0.05f, -7.0f),
+                    O + new Vector3(7.6f, 0.05f, 6.2f),
+                    O + new Vector3(2.2f, 0.05f, -1.6f)
                 };
                 return houseDef[i % houseDef.Length];
             }
@@ -525,14 +525,14 @@ namespace DummyWarMod.Missions
                 {
                     Vector3[] assaultTeams =
                     {
-                        O + new Vector3(-21.2f, 0.05f, -1.8f),  // Commander behind west yard crate
-                        O + new Vector3(-19.5f, 0.05f, -4.6f),  // Rifleman south-west cover
-                        O + new Vector3(-22.8f, 0.05f, 1.4f),   // Gunner west overwatch
-                        O + new Vector3(-18.8f, 0.05f, 9.8f),   // North flank lead
-                        O + new Vector3(-22.2f, 0.05f, 12.6f),  // Sniper north-west cover
-                        O + new Vector3(-23.0f, 0.05f, -3.5f),  // Medic behind main group
-                        O + new Vector3(-19.2f, 0.05f, -11.5f), // South flank lead
-                        O + new Vector3(-22.4f, 0.05f, -9.2f)   // South flank wingman
+                        O + new Vector3(-24.2f, 0.05f, -0.8f),  // Commander on main driveway
+                        O + new Vector3(-23.0f, 0.05f, -5.2f),  // Rifleman behind SW assault truck
+                        O + new Vector3(-23.0f, 0.05f, 5.2f),   // Gunner behind NW assault truck
+                        O + new Vector3(-17.8f, 0.05f, 13.8f),  // North flank inside Gatehouse doorway
+                        O + new Vector3(-25.8f, 0.05f, 9.2f),   // Sniper NW lawn cover
+                        O + new Vector3(-25.8f, 0.05f, -2.6f),  // Medic behind main group
+                        O + new Vector3(-17.5f, 0.05f, -13.8f), // South flank by Garage doorway
+                        O + new Vector3(-25.6f, 0.05f, -9.2f)   // South flank wingman
                     };
                     return assaultTeams[i % assaultTeams.Length];
                 }
@@ -646,18 +646,18 @@ namespace DummyWarMod.Missions
                     {
                         Vector3[] spots =
                         {
-                            O + new Vector3(-2.0f, 2.48f, 0f),
-                            O + new Vector3(-8.2f, 2.48f, 4.8f),
-                            O + new Vector3(-8.2f, 2.48f, -4.8f),
-                            O + new Vector3(7.5f, 2.48f, 3.5f),
-                            O + new Vector3(7.5f, 2.48f, -3.5f),
-                            O + new Vector3(-6.0f, 0.05f, 5.2f),
-                            O + new Vector3(-6.0f, 0.05f, -5.2f),
-                            O + new Vector3(2.0f, 0.05f, 3.5f),
-                            O + new Vector3(2.0f, 0.05f, -3.5f),
-                            O + new Vector3(6.5f, 0.05f, 0f),
-                            O + new Vector3(14.5f, 0.05f, 5.5f),
-                            O + new Vector3(14.5f, 0.05f, -5.5f)
+                            O + new Vector3(-2.0f, 2.65f, 0f),     // 2F Command HQ
+                            O + new Vector3(-8.4f, 2.65f, 7.2f),   // 2F NW Bedroom Post
+                            O + new Vector3(-8.4f, 2.65f, -7.2f),  // 2F SW Watch Office
+                            O + new Vector3(-10.0f, 2.65f, 0.5f),  // 2F West Sniper Gallery
+                            O + new Vector3(8.5f, 2.65f, 3.5f),    // 2F East Landing Cover
+                            O + new Vector3(-8.0f, 0.05f, 7.2f),   // 1F NW Living Room
+                            O + new Vector3(-8.0f, 0.05f, -7.2f),  // 1F SW Study
+                            O + new Vector3(0.0f, 0.05f, 7.2f),    // 1F North Kitchen
+                            O + new Vector3(0.0f, 0.05f, -7.2f),   // 1F South Dining
+                            O + new Vector3(8.0f, 0.05f, 7.2f),    // 1F NE Comms Room
+                            O + new Vector3(8.0f, 0.05f, -7.2f),   // 1F SE Armory
+                            O + new Vector3(16.8f, 0.05f, 2.2f)    // East Garden Sandbags
                         };
                         return spots[i % spots.Length];
                     }
@@ -665,16 +665,16 @@ namespace DummyWarMod.Missions
                     {
                         Vector3[] spots =
                         {
-                            O + new Vector3(2.5f, 0.05f, 11.5f),
-                            O + new Vector3(-13.0f, 0.05f, 10.5f),
-                            O + new Vector3(17.5f, 1.60f, 11.5f),
-                            O + new Vector3(-2.0f, 0.05f, 11.2f),
-                            O + new Vector3(6.5f, 0.05f, 11.2f),
-                            O + new Vector3(-6.0f, 0.05f, -9.2f),
-                            O + new Vector3(6.0f, 0.05f, -9.2f),
-                            O + new Vector3(10.5f, 0.05f, 2.0f),
-                            O + new Vector3(16.0f, 0.05f, -2.0f),
-                            O + new Vector3(22.0f, 0.05f, 6.0f)
+                            O + new Vector3(4.5f, 0.05f, 11.2f),   // Guardhouse Radio/Duty
+                            O + new Vector3(-15.5f, 0.05f, 11.2f), // NW Pillbox
+                            O + new Vector3(19.0f, 1.70f, 12.3f),  // NE Overwatch Tower
+                            O + new Vector3(-2.0f, 0.05f, 11.2f),  // Guardhouse West Room
+                            O + new Vector3(-2.0f, 0.05f, 15.2f),  // Guardhouse Barracks
+                            O + new Vector3(-14.0f, 0.05f, -12.5f),// SW Service Cafe
+                            O + new Vector3(4.2f, 0.05f, -10.0f),  // South Sandbag Trench
+                            O + new Vector3(11.5f, 0.05f, 2.2f),   // East Highway Chicane
+                            O + new Vector3(16.5f, 0.05f, -2.2f),  // East Highway Rear
+                            O + new Vector3(12.5f, 0.05f, -10.2f)  // SE Container Terminal
                         };
                         return spots[i % spots.Length];
                     }
@@ -682,18 +682,18 @@ namespace DummyWarMod.Missions
                     {
                         Vector3[] spots =
                         {
-                            O + new Vector3(14.5f, 2.45f, 12.0f), // 0: HVT Commander on NE 2nd floor!
-                            O + new Vector3(11.0f, 2.45f, 9.0f),
-                            O + new Vector3(19.0f, 2.45f, 14.0f),
-                            O + new Vector3(15.5f, 0.05f, 11.5f),
-                            O + new Vector3(10.5f, 0.05f, 13.5f),
-                            O + new Vector3(15.5f, 0.05f, -12.0f),
-                            O + new Vector3(12.0f, 0.05f, -9.5f),
-                            O + new Vector3(-15.5f, 0.05f, 12.0f),
-                            O + new Vector3(-15.5f, 0.05f, -12.0f),
-                            O + new Vector3(4.5f, 0.05f, 0f),
-                            O + new Vector3(0f, 0.05f, 4.8f),
-                            O + new Vector3(22.0f, 0.05f, 0f)
+                            O + new Vector3(17.0f, 2.55f, 13.5f),  // 0: HVT Commander in NE 2F Suite!
+                            O + new Vector3(10.5f, 2.55f, 10.5f),  // NE 2F Sniper Balcony
+                            O + new Vector3(21.0f, 2.55f, 14.5f),  // NE 2F Guard Post
+                            O + new Vector3(17.0f, 0.05f, 11.2f),  // NE 1F Reception
+                            O + new Vector3(11.5f, 0.05f, 15.5f),  // NE 1F Briefing Room
+                            O + new Vector3(17.0f, 0.05f, -13.5f), // SE Bank Hall
+                            O + new Vector3(12.5f, 0.05f, -10.5f), // SE Bank Teller
+                            O + new Vector3(-17.0f, 0.05f, 13.5f), // NW Market
+                            O + new Vector3(-17.0f, 0.05f, -13.5f),// SW Apartments
+                            O + new Vector3(4.8f, 0.05f, 0f),      // Center Square East
+                            O + new Vector3(0f, 0.05f, 4.8f),      // Center Square North
+                            O + new Vector3(23.0f, 0.05f, 0f)      // East Avenue Support
                         };
                         return spots[i % spots.Length];
                     }
@@ -701,22 +701,22 @@ namespace DummyWarMod.Missions
                     {
                         if (def.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination)
                         {
-                            float z = ((i % 8) / 7f * 2f - 1f) * 13f;
-                            return O + new Vector3(24.5f + (i >= 8 ? 1.8f : 0f), 0.05f, z);
+                            float z = ((i % 8) / 7f * 2f - 1f) * 14f;
+                            return O + new Vector3(26.0f + (i >= 8 ? 1.6f : 0f), 0.05f, z);
                         }
                         Vector3[] spots =
                         {
-                            O + new Vector3(0f, 1.45f, 10.5f),
-                            O + new Vector3(-4.0f, 1.45f, 10.5f),
-                            O + new Vector3(-6.5f, 0.05f, 5.5f),
-                            O + new Vector3(6.5f, 0.05f, -5.5f),
-                            O + new Vector3(2.5f, 0.05f, 0f),
-                            O + new Vector3(-2.5f, 0.05f, -5.5f),
-                            O + new Vector3(11.5f, 0.05f, 6.5f),
-                            O + new Vector3(11.5f, 0.05f, -6.5f),
-                            O + new Vector3(20.5f, 0.05f, 4.0f),
-                            O + new Vector3(20.5f, 0.05f, -4.0f),
-                            O + new Vector3(4.0f, 0.05f, -11.0f)
+                            O + new Vector3(0f, 1.50f, 11.2f),     // North Catwalk Control
+                            O + new Vector3(-4.0f, 1.50f, 11.2f),  // North Catwalk West
+                            O + new Vector3(-6.5f, 0.05f, 5.5f),   // Hangar NW Ammo Bay
+                            O + new Vector3(6.5f, 0.05f, -5.5f),   // Hangar SE Ammo Bay
+                            O + new Vector3(2.5f, 0.05f, 0f),      // Central Hangar
+                            O + new Vector3(-3.2f, 0.05f, -11.0f), // South Dispatch Office W
+                            O + new Vector3(3.2f, 0.05f, -11.0f),  // South Dispatch Office E
+                            O + new Vector3(11.5f, 0.05f, 6.5f),   // Hangar East Bay
+                            O + new Vector3(21.5f, 0.05f, 1.5f),   // East Yard Sandbags
+                            O + new Vector3(22.5f, 0.05f, -10.0f), // East Workshop Room
+                            O + new Vector3(22.5f, 0.05f, -15.0f)  // East Office Room
                         };
                         return spots[i % spots.Length];
                     }
