@@ -18,7 +18,7 @@ namespace DummyWarMod.Optimization
     ///   1. During Update() and LateUpdate(), MainCamera keeps targetTexture == null and enabled == true,
     ///      so Camera.main, WorldToScreenPoint (unit nameplates) and ScreenPointToRay (mouse clicks)
     ///      work at 100% native screen coordinates.
-    ///   2. driverCam (depth = mainCam.depth - 10, cullingMask = 0) runs BEFORE mainCam:
+    ///   2. driverCam (depth = mainCam.depth - 0.5, cullingMask = 0) runs BEFORE mainCam:
     ///      - OnPreRender(): assigns mainCam.targetTexture = lowResRT (ARGB32 sRGB), calls mainCam.Render()
     ///        directly (with full UltraLook / HelmetCam / GunnerSight support, zero OnPreCull mutation!),
     ///        restores mainCam.targetTexture = null, and disables mainCam for the rest of this render pass
@@ -33,6 +33,11 @@ namespace DummyWarMod.Optimization
     {
         public static RenderScaleSystem Instance { get; private set; }
 
+        private static int cachedNativeW;
+        private static int cachedNativeH;
+        private static int cachedDisplaySysW;
+        private static int cachedDisplaySysH;
+
         private Camera driverCam;
         private RenderScaleDriver driver;
         private Camera restorerCam;
@@ -40,6 +45,13 @@ namespace DummyWarMod.Optimization
 
         private Canvas displayCanvas;
         private RawImage displayImage;
+
+        private GameMenu cachedGameMenu;
+        private BattleUI cachedBattleUI;
+        private CaptureUI cachedCaptureUI;
+        private DroneView cachedDroneView;
+        private BomberView cachedBomberView;
+        private int uiDiscoveryAttempts;
 
         private Camera hookedCam;
         private Camera disabledCamThisFrame;
@@ -51,6 +63,8 @@ namespace DummyWarMod.Optimization
         private int lastScreenW;
         private int lastScreenH;
         private int rtMsaa;
+        private FilterMode rtFilterMode = FilterMode.Bilinear;
+        private float rtUnusedSince = -1f;
 
         private float nextUiGuardSweep;
         private float nextNativeCheck;
@@ -69,14 +83,14 @@ namespace DummyWarMod.Optimization
 
         public static void GetNativeDisplaySize(out int w, out int h)
         {
-            w = 0;
-            h = 0;
+            int sysW = 0;
+            int sysH = 0;
             try
             {
                 if (Display.main != null && Display.main.systemWidth >= 640 && Display.main.systemHeight >= 360)
                 {
-                    w = Display.main.systemWidth;
-                    h = Display.main.systemHeight;
+                    sysW = Display.main.systemWidth;
+                    sysH = Display.main.systemHeight;
                 }
             }
             catch (Exception ex)
@@ -84,18 +98,35 @@ namespace DummyWarMod.Optimization
                 ModDiagnostics.LogCaught("RenderScale.GetNativeDisplaySize", ex);
             }
 
-            if (w < 640 || h < 360)
+            if (sysW >= 640 && sysH >= 360)
             {
-                Resolution[] all = Screen.resolutions;
-                if (all != null)
+                cachedDisplaySysW = sysW;
+                cachedDisplaySysH = sysH;
+                cachedNativeW = sysW;
+                cachedNativeH = sysH;
+                w = sysW;
+                h = sysH;
+                return;
+            }
+
+            if (cachedNativeW >= 640 && cachedNativeH >= 360 && cachedDisplaySysW == 0 && cachedDisplaySysH == 0)
+            {
+                w = cachedNativeW;
+                h = cachedNativeH;
+                return;
+            }
+
+            w = 0;
+            h = 0;
+            Resolution[] all = Screen.resolutions;
+            if (all != null)
+            {
+                for (int i = 0; i < all.Length; i++)
                 {
-                    for (int i = 0; i < all.Length; i++)
+                    if (all[i].width * all[i].height > w * h)
                     {
-                        if (all[i].width * all[i].height > w * h)
-                        {
-                            w = all[i].width;
-                            h = all[i].height;
-                        }
+                        w = all[i].width;
+                        h = all[i].height;
                     }
                 }
             }
@@ -109,6 +140,9 @@ namespace DummyWarMod.Optimization
                 w = Mathf.Max(1280, Screen.width);
                 h = Mathf.Max(720, Screen.height);
             }
+
+            cachedNativeW = w;
+            cachedNativeH = h;
         }
 
         private void Awake()
@@ -156,9 +190,15 @@ namespace DummyWarMod.Optimization
         {
             RestoreDisabledCamera();
             hookedCam = null;
+            cachedGameMenu = null;
+            cachedBattleUI = null;
+            cachedCaptureUI = null;
+            cachedDroneView = null;
+            cachedBomberView = null;
+            uiDiscoveryAttempts = 0;
             loggedActualPixelSize = false;
             loggedPresenterOnce = false;
-            nextUiGuardSweep = 0f;
+            nextUiGuardSweep = Time.unscaledTime + 0.25f;
             EnforceNativeResolutionForCrispUi(syncFromVanillaSelection: false);
         }
 
@@ -184,7 +224,7 @@ namespace DummyWarMod.Optimization
             if (syncFromVanillaSelection)
             {
                 List<Vector2Int> list = GameSettings.Resolutions();
-                if (GameSettings.Resolution >= 0 && GameSettings.Resolution < list.Count)
+                if (list != null && GameSettings.Resolution >= 0 && GameSettings.Resolution < list.Count)
                 {
                     Vector2Int chosen = list[GameSettings.Resolution];
                     if (chosen.y > 0 && chosen.y < natH - 4 && ModConfig.RenderTargetHeight.Value == 0 && ModConfig.RenderScale.Value >= 0.999f)
@@ -297,6 +337,10 @@ namespace DummyWarMod.Optimization
             {
                 return BattleDirector.Instance.View;
             }
+            if (hookedCam != null && hookedCam.isActiveAndEnabled && hookedCam != driverCam && hookedCam != restorerCam)
+            {
+                return hookedCam;
+            }
             Camera main = Camera.main;
             if (main != null && main.isActiveAndEnabled && main != driverCam && main != restorerCam)
             {
@@ -305,22 +349,28 @@ namespace DummyWarMod.Optimization
             return null;
         }
 
-        private void EnsureAllUiStaysOverlay()
+        private void EnsureAllUiStaysOverlay(float now)
         {
-            GameMenu gm = FindFirstObjectByType<GameMenu>();
-            if (gm != null && gm.RenderWithCamera) gm.RenderWithCamera = false;
+            bool allowSearch = uiDiscoveryAttempts < 3 || now >= nextUiGuardSweep;
+            if (allowSearch)
+            {
+                if (cachedGameMenu == null) cachedGameMenu = FindFirstObjectByType<GameMenu>();
+                if (cachedBattleUI == null) cachedBattleUI = FindFirstObjectByType<BattleUI>();
+                if (cachedCaptureUI == null) cachedCaptureUI = FindFirstObjectByType<CaptureUI>();
+                if (cachedDroneView == null) cachedDroneView = FindFirstObjectByType<DroneView>();
+                if (cachedBomberView == null) cachedBomberView = FindFirstObjectByType<BomberView>();
+                uiDiscoveryAttempts++;
+            }
 
-            BattleUI bu = FindFirstObjectByType<BattleUI>();
-            if (bu != null && bu.RenderWithCamera) bu.RenderWithCamera = false;
+            if (cachedGameMenu != null && cachedGameMenu.RenderWithCamera) cachedGameMenu.RenderWithCamera = false;
+            if (cachedBattleUI != null && cachedBattleUI.RenderWithCamera) cachedBattleUI.RenderWithCamera = false;
+            if (cachedCaptureUI != null && cachedCaptureUI.RenderWithCamera) cachedCaptureUI.RenderWithCamera = false;
+            if (cachedDroneView != null && cachedDroneView.RenderWithCamera) cachedDroneView.RenderWithCamera = false;
+            if (cachedBomberView != null && cachedBomberView.RenderWithCamera) cachedBomberView.RenderWithCamera = false;
 
-            CaptureUI cu = FindFirstObjectByType<CaptureUI>();
-            if (cu != null && cu.RenderWithCamera) cu.RenderWithCamera = false;
-
-            DroneView dv = FindFirstObjectByType<DroneView>();
-            if (dv != null && dv.RenderWithCamera) dv.RenderWithCamera = false;
-
-            BomberView bv = FindFirstObjectByType<BomberView>();
-            if (bv != null && bv.RenderWithCamera) bv.RenderWithCamera = false;
+            bool allFound = cachedGameMenu != null && cachedBattleUI != null && cachedCaptureUI != null
+                && cachedDroneView != null && cachedBomberView != null;
+            nextUiGuardSweep = now + (allFound ? 4.0f : (uiDiscoveryAttempts < 3 ? 1.5f : 10.0f));
         }
 
         private void LateUpdate()
@@ -335,22 +385,23 @@ namespace DummyWarMod.Optimization
             }
 
             float now = Time.unscaledTime;
-            if (now >= nextNativeCheck)
+            int sw = Mathf.Max(1, Screen.width);
+            int sh = Mathf.Max(1, Screen.height);
+            bool screenChanged = (sw != lastScreenW || sh != lastScreenH);
+
+            if (screenChanged || now >= nextNativeCheck)
             {
-                nextNativeCheck = now + 1.5f;
+                nextNativeCheck = now + 3.0f;
                 EnforceNativeResolutionForCrispUi(syncFromVanillaSelection: false);
             }
 
             if (now >= nextUiGuardSweep)
             {
-                nextUiGuardSweep = now + 1.0f;
-                EnsureAllUiStaysOverlay();
+                EnsureAllUiStaysOverlay(now);
             }
 
             ComputeTargetSize(out int targetW, out int targetH);
-            int sw = Mathf.Max(1, Screen.width);
-            int sh = Mathf.Max(1, Screen.height);
-            if (sw != lastScreenW || sh != lastScreenH)
+            if (screenChanged)
             {
                 lastScreenW = sw;
                 lastScreenH = sh;
@@ -360,16 +411,36 @@ namespace DummyWarMod.Optimization
             }
 
             bool shouldScale = (targetW < sw - 2) || (targetH < sh - 2);
-            Camera activeCam = FindActiveMainCamera();
-
-            if (!shouldScale || activeCam == null || activeCam.targetTexture != null)
+            if (!shouldScale)
             {
                 Current3DWidth = sw;
                 Current3DHeight = sh;
                 DisableScalingState();
                 ReleaseRT();
+                rtUnusedSince = -1f;
                 return;
             }
+
+            Camera activeCam = FindActiveMainCamera();
+            if (activeCam == null || activeCam.targetTexture != null)
+            {
+                // Transient camera switch or screenshot capture: pause scaling without immediately thrashing VRAM RT!
+                Current3DWidth = sw;
+                Current3DHeight = sh;
+                DisableScalingState();
+                if (lowResRT != null)
+                {
+                    if (rtUnusedSince < 0f) rtUnusedSince = now;
+                    else if (now - rtUnusedSince >= 3.0f)
+                    {
+                        ReleaseRT();
+                        rtUnusedSince = -1f;
+                    }
+                }
+                return;
+            }
+
+            rtUnusedSince = -1f;
 
             if (hookedCam != activeCam)
             {
@@ -384,9 +455,11 @@ namespace DummyWarMod.Optimization
 
             EnsureRT(targetW, targetH, wantMsaa);
 
-            if (lowResRT != null)
+            FilterMode wantFilter = ModConfig.UpscaleFilter.Value == 1 ? FilterMode.Point : FilterMode.Bilinear;
+            if (lowResRT != null && rtFilterMode != wantFilter)
             {
-                lowResRT.filterMode = ModConfig.UpscaleFilter.Value == 1 ? FilterMode.Point : FilterMode.Bilinear;
+                lowResRT.filterMode = wantFilter;
+                rtFilterMode = wantFilter;
             }
 
             Current3DWidth = targetW;
@@ -417,10 +490,10 @@ namespace DummyWarMod.Optimization
         {
             IsScalingActive = false;
             hookedCam = null;
-            if (driverCam != null) driverCam.enabled = false;
-            if (restorerCam != null) restorerCam.enabled = false;
-            if (displayCanvas != null) displayCanvas.enabled = false;
-            if (displayImage != null) displayImage.texture = null;
+            if (driverCam != null && driverCam.enabled) driverCam.enabled = false;
+            if (restorerCam != null && restorerCam.enabled) restorerCam.enabled = false;
+            if (displayCanvas != null && displayCanvas.enabled) displayCanvas.enabled = false;
+            if (displayImage != null && displayImage.texture != null) displayImage.texture = null;
         }
 
         private void EnsureRT(int w, int h, int msaa)
@@ -435,11 +508,12 @@ namespace DummyWarMod.Optimization
             // Always use ARGB32 (standard display-referred sRGB) for final 3D output RT so RawImage displays
             // exact native gamma/brightness matching screen output (while Unity internally uses HDR temp buffer
             // if MainCam.allowHDR is enabled!).
+            FilterMode initialFilter = ModConfig.UpscaleFilter.Value == 1 ? FilterMode.Point : FilterMode.Bilinear;
             lowResRT = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32)
             {
                 name = "DummyWarMod_3DRenderTarget",
                 antiAliasing = msaa,
-                filterMode = ModConfig.UpscaleFilter.Value == 1 ? FilterMode.Point : FilterMode.Bilinear,
+                filterMode = initialFilter,
                 useMipMap = false,
                 autoGenerateMips = false,
                 hideFlags = HideFlags.HideAndDontSave
@@ -448,6 +522,7 @@ namespace DummyWarMod.Optimization
             rtWidth = w;
             rtHeight = h;
             rtMsaa = msaa;
+            rtFilterMode = initialFilter;
             loggedActualPixelSize = false;
             loggedPresenterOnce = false;
 
@@ -488,12 +563,14 @@ namespace DummyWarMod.Optimization
                 return;
 
             isRenderingMain = true;
+            bool renderedOk = false;
             RenderTexture prevActive = RenderTexture.active;
             try
             {
                 MainPreCullCalls++;
                 hookedCam.targetTexture = lowResRT;
                 hookedCam.Render();
+                renderedOk = true;
                 MainRenderImageCalls++;
                 PresenterRenderImageCalls++;
 
@@ -522,9 +599,9 @@ namespace DummyWarMod.Optimization
                 isRenderingMain = false;
             }
 
-            // Temporarily disable MainCam for this render pass so Unity does NOT re-render 3D at 1080p!
+            // Temporarily disable MainCam ONLY if lowResRT rendered cleanly; if Render() failed, let Unity render natively!
             // restorerCam (depth +50) re-enables it immediately after MainCam's slot.
-            if (hookedCam != null && hookedCam.enabled)
+            if (renderedOk && hookedCam != null && hookedCam.enabled)
             {
                 hookedCam.enabled = false;
                 disabledCamThisFrame = hookedCam;
