@@ -35,6 +35,7 @@ namespace DummyWarMod.Weapons
         private Light spotLight;
         private bool registeredAsActiveFlashlight;
         private int trackedFlashlightOwnerId;
+        private bool lastLaserHit;
 
         private const int SolidMask = -5; // Everything except IgnoreRaycast
 
@@ -212,6 +213,7 @@ namespace DummyWarMod.Weapons
 
         private void CleanupLaser()
         {
+            lastLaserHit = false;
             if (beam != null) { Destroy(beam.gameObject); beam = null; }
             if (dotObj != null) { Destroy(dotObj); dotObj = null; }
             if (beamMat != null) { Destroy(beamMat); beamMat = null; }
@@ -327,10 +329,20 @@ namespace DummyWarMod.Weapons
             SyncActiveFlashlightRegistry(lit);
         }
 
+        private bool ShouldUpdateLaserRaycast()
+        {
+            if (!LaserEnabled || LaserKind == LaserType.None || Rifle == null || !Rifle.Held) return false;
+            // While an NVG/Thermal scope is armed, keep raycasting in LateUpdate so beam & dot positions stay fresh
+            // for the PiP camera pass, while keeping them hidden from the naked-eye main camera!
+            if (LaserKind == LaserType.IR_Tactical && !irVisOverride && !ThermalScopeEffect.IsNightVisionOrThermalActive) return false;
+            return true;
+        }
+
         private bool ShouldRenderLaser()
         {
             if (!LaserEnabled || LaserKind == LaserType.None || Rifle == null || !Rifle.Held) return false;
-            if (LaserKind == LaserType.IR_Tactical && !irVisOverride && !ThermalScopeEffect.IsNightVisionOrThermalActive) return false;
+            // IR laser is strictly visible ONLY inside Thermal/NVG PiP rendering (OnPreRender..OnPostRender), NEVER in naked-eye main camera!
+            if (LaserKind == LaserType.IR_Tactical && !irVisOverride && !ThermalScopeEffect.IsNvgOrThermalRendering) return false;
             return true;
         }
 
@@ -338,7 +350,11 @@ namespace DummyWarMod.Weapons
         {
             bool show = ShouldRenderLaser();
             if (beam != null) beam.enabled = show;
-            if (!show && dotObj != null) dotObj.SetActive(false);
+            if (dotObj != null)
+            {
+                bool showDot = show && lastLaserHit;
+                if (dotObj.activeSelf != showDot) dotObj.SetActive(showDot);
+            }
         }
 
         private void LateUpdate()
@@ -362,10 +378,10 @@ namespace DummyWarMod.Weapons
 
             if (beam == null || LaserEmitter == null) return;
 
-            bool showLaser = ShouldRenderLaser();
-            if (beam.enabled != showLaser) beam.enabled = showLaser;
-            if (!showLaser)
+            if (!ShouldUpdateLaserRaycast())
             {
+                lastLaserHit = false;
+                if (beam.enabled) beam.enabled = false;
                 if (dotObj != null && dotObj.activeSelf) dotObj.SetActive(false);
                 return;
             }
@@ -397,18 +413,23 @@ namespace DummyWarMod.Weapons
                 hitSomething = true;
             }
 
+            lastLaserHit = hitSomething;
             beam.SetPosition(0, origin);
             beam.SetPosition(1, endPos);
 
+            bool showLaser = ShouldRenderLaser();
+            if (beam.enabled != showLaser) beam.enabled = showLaser;
+
             if (dotObj != null)
             {
-                dotObj.SetActive(hitSomething);
                 if (hitSomething)
                 {
                     dotObj.transform.position = endPos;
                     float dotScale = Mathf.Clamp(0.012f + best * 0.0012f, 0.012f, 0.14f);
                     dotObj.transform.localScale = Vector3.one * dotScale;
                 }
+                bool showDot = showLaser && hitSomething;
+                if (dotObj.activeSelf != showDot) dotObj.SetActive(showDot);
             }
         }
     }

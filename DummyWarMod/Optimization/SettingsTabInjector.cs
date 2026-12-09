@@ -266,6 +266,14 @@ namespace DummyWarMod.Optimization
                     ModConfig.MapOptimizationLevel.Value,
                     i => ModConfig.MapOptimizationLevel.Value = i);
 
+                AddSelect(
+                    ru ? "Время суток / Освещение карты" : "Battlefield Lighting (Day / Dusk / Night)",
+                    ru ? "Сумерки и Ночь затемняют небо и свет под ПНВ 1ПН93, тепловизор FLIR, ИК-лазер и тактические фонари." : "Dusk and Night darken sky & ambient lighting for NVG, FLIR thermal, IR laser & flashlights.",
+                    ru ? new[] { "День (Ваниль)", "Сумерки", "Ночь" }
+                       : new[] { "Day (Vanilla)", "Dusk / Twilight", "Night" },
+                    ModConfig.LightingMode != null ? ModConfig.LightingMode.Value : 0,
+                    i => { if (ModConfig.LightingMode != null) ModConfig.LightingMode.Value = i; });
+
                 // === RENDERING & GEOMETRY ===
                 AddSelect(
                     ru ? "Сглаживание камеры (MSAA)" : "Camera MSAA",
