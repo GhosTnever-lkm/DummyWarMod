@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
+using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
+using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -29,6 +31,7 @@ namespace DummyWarMod.Optimization
         public int CulledSceneryCount { get; private set; }
         public int CulledClutterCount { get; private set; }
         public int StrippedShadowCount { get; private set; }
+        public int CurrentLightingMode { get; private set; }
 
         private struct CachedMesh
         {
@@ -37,23 +40,51 @@ namespace DummyWarMod.Optimization
             public ShadowCastingMode OrigShadows;
         }
 
+        private struct OrigAtmosphereState
+        {
+            public Color Zenith;
+            public Color Horizon;
+            public Color Dust;
+            public float Exposure;
+        }
+
+        private struct OrigLightState
+        {
+            public float Intensity;
+            public Color Color;
+        }
+
         private readonly List<GameObject> distantSmokeObjects = new List<GameObject>(32);
         private readonly List<ParticleSystem> distantSmokeParticles = new List<ParticleSystem>(64);
         private readonly List<GameObject> distantSceneryObjects = new List<GameObject>(32);
         private readonly List<ReflectionProbe> skyProbes = new List<ReflectionProbe>(4);
+        private readonly List<Atmosphere> cachedAtmospheres = new List<Atmosphere>(4);
+        private readonly List<Light> cachedSunLights = new List<Light>(4);
         private readonly List<CachedMesh> sceneMeshes = new List<CachedMesh>(512);
 
-        // Persisted per scene (NOT wiped on pass-2 rescan) so original shadows & farClip can always be restored cleanly!
+        // Persisted per scene (NOT wiped on pass-2 rescan) so original shadows, lighting & farClip can always be restored cleanly!
         private readonly Dictionary<int, ShadowCastingMode> originalShadows = new Dictionary<int, ShadowCastingMode>(512);
+        private readonly Dictionary<int, OrigAtmosphereState> origAtmospheres = new Dictionary<int, OrigAtmosphereState>(4);
+        private readonly Dictionary<int, OrigLightState> origLights = new Dictionary<int, OrigLightState>(8);
         private readonly HashSet<int> seenSmokeObjIds = new HashSet<int>();
         private readonly HashSet<int> seenSmokePsIds = new HashSet<int>();
         private readonly HashSet<int> seenSceneryObjIds = new HashSet<int>();
         private readonly HashSet<int> seenProbeIds = new HashSet<int>();
+        private readonly HashSet<int> seenAtmosIds = new HashSet<int>();
+        private readonly HashSet<int> seenSunIds = new HashSet<int>();
 
         private bool scanned;
         private float nextScanAt;
         private int scanPassesRemaining;
         private float vanillaFarClip = -1f;
+
+        private bool hasCapturedDayRenderSettings;
+        private AmbientMode origAmbientMode;
+        private float origAmbientIntensity = 1f;
+        private Color origAmbientLight = new Color(0.5f, 0.5f, 0.5f, 1f);
+        private Color origFogColor = new Color(0.5f, 0.5f, 0.5f, 1f);
+        private bool origFogEnabled;
+        private bool applyingLighting;
 
         private void Awake()
         {
@@ -74,7 +105,11 @@ namespace DummyWarMod.Optimization
         {
             ClearCaches();
             originalShadows.Clear();
+            origAtmospheres.Clear();
+            origLights.Clear();
+            hasCapturedDayRenderSettings = false;
             vanillaFarClip = -1f;
+            CurrentLightingMode = 0;
             scanned = false;
             scanPassesRemaining = 2; // Scan at +0.45s and again at +2.0s after Atmosphere/Panorama finish building!
             nextScanAt = Time.unscaledTime + 0.45f;
@@ -86,11 +121,15 @@ namespace DummyWarMod.Optimization
             distantSmokeParticles.Clear();
             distantSceneryObjects.Clear();
             skyProbes.Clear();
+            cachedAtmospheres.Clear();
+            cachedSunLights.Clear();
             sceneMeshes.Clear();
             seenSmokeObjIds.Clear();
             seenSmokePsIds.Clear();
             seenSceneryObjIds.Clear();
             seenProbeIds.Clear();
+            seenAtmosIds.Clear();
+            seenSunIds.Clear();
             CulledSmokeCount = 0;
             CulledSceneryCount = 0;
             CulledClutterCount = 0;
@@ -129,6 +168,55 @@ namespace DummyWarMod.Optimization
             }
         }
 
+        private void TrackAtmosphere(Atmosphere a)
+        {
+            if (a == null) return;
+            int id = a.GetInstanceID();
+            if (!origAtmospheres.ContainsKey(id))
+            {
+                origAtmospheres[id] = new OrigAtmosphereState
+                {
+                    Zenith = a.Zenith,
+                    Horizon = a.Horizon,
+                    Dust = a.Dust,
+                    Exposure = a.Exposure
+                };
+            }
+            if (seenAtmosIds.Add(id))
+            {
+                cachedAtmospheres.Add(a);
+            }
+        }
+
+        private void TrackSunLight(Light l)
+        {
+            if (l == null || l.type != LightType.Directional) return;
+            int id = l.GetInstanceID();
+            if (!origLights.ContainsKey(id))
+            {
+                origLights[id] = new OrigLightState
+                {
+                    Intensity = l.intensity,
+                    Color = l.color
+                };
+            }
+            if (seenSunIds.Add(id))
+            {
+                cachedSunLights.Add(l);
+            }
+        }
+
+        private void CaptureDayRenderSettingsIfNeeded()
+        {
+            if (hasCapturedDayRenderSettings) return;
+            hasCapturedDayRenderSettings = true;
+            origAmbientMode = RenderSettings.ambientMode;
+            origAmbientIntensity = RenderSettings.ambientIntensity;
+            origAmbientLight = RenderSettings.ambientLight;
+            origFogColor = RenderSettings.fogColor;
+            origFogEnabled = RenderSettings.fog;
+        }
+
         private void Update()
         {
             if (scanPassesRemaining > 0 && Time.unscaledTime >= nextScanAt)
@@ -150,12 +238,24 @@ namespace DummyWarMod.Optimization
             ClearCaches();
             scanned = true;
 
-            // 1. Atmosphere children: "Distant smoke", "Birds", "Distant city", "Sky reflection"
+            // 1. Atmosphere children: "Distant smoke", "Birds", "Distant city", "Sky reflection" + Day sky capture
+            CaptureDayRenderSettingsIfNeeded();
+            if (RenderSettings.sun != null) TrackSunLight(RenderSettings.sun);
+            Light[] allLights = FindObjectsByType<Light>(FindObjectsSortMode.None);
+            for (int i = 0; i < allLights.Length; i++)
+            {
+                if (allLights[i] != null && allLights[i].type == LightType.Directional)
+                {
+                    TrackSunLight(allLights[i]);
+                }
+            }
+
             Atmosphere[] atmos = FindObjectsByType<Atmosphere>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < atmos.Length; i++)
             {
                 Atmosphere a = atmos[i];
                 if (a == null) continue;
+                TrackAtmosphere(a);
                 Transform smokeTf = a.transform.Find("Distant smoke");
                 if (smokeTf != null)
                 {
@@ -297,6 +397,7 @@ namespace DummyWarMod.Optimization
 
         public void ApplyMapOptimization()
         {
+            ApplyLightingMode();
             if (!scanned) return;
 
             int level = ModConfig.MapOptimizationLevel.Value;
@@ -412,13 +513,179 @@ namespace DummyWarMod.Optimization
             TacticalTelemetry.MapObjectsCulled = sceneryCulled + clutterCulled;
         }
 
-        // Prevent Atmosphere.Start from re-expanding farClipPlane to 1600m and immediately trigger rescan
-        [HarmonyPatch(typeof(Atmosphere), "Start")]
+        /// <summary>
+        /// Applies Day (0) / Dusk (1) / Night (2) battlefield lighting safely using ONLY unstripped Unity 2022.3 APIs
+        /// (no RenderSettings.fogDensity/fogStartDistance/fogEndDistance/fogMode/get_skybox!), darkening both
+        /// directional sun lights, ambient/fog, and Atmosphere.SkyMaterial while cleanly restoring vanilla Day on mode=0.
+        /// </summary>
+        public void ApplyLightingMode()
+        {
+            if (applyingLighting || ThermalScopeEffect.IsNvgOrThermalRendering)
+                return;
+
+            int mode = ModConfig.LightingMode != null ? Mathf.Clamp(ModConfig.LightingMode.Value, 0, 2) : 0;
+            if (mode == 0 && !hasCapturedDayRenderSettings && CurrentLightingMode == 0)
+                return;
+
+            applyingLighting = true;
+            try
+            {
+                CaptureDayRenderSettingsIfNeeded();
+                if (RenderSettings.sun != null) TrackSunLight(RenderSettings.sun);
+                if (cachedSunLights.Count == 0)
+                {
+                    Light[] lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
+                    for (int i = 0; i < lights.Length; i++)
+                    {
+                        if (lights[i] != null && lights[i].type == LightType.Directional)
+                            TrackSunLight(lights[i]);
+                    }
+                }
+                if (cachedAtmospheres.Count == 0)
+                {
+                    Atmosphere[] atmos = FindObjectsByType<Atmosphere>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                    for (int i = 0; i < atmos.Length; i++)
+                    {
+                        if (atmos[i] != null) TrackAtmosphere(atmos[i]);
+                    }
+                }
+
+                LightingProfile profile = MapOptModel.GetLightingProfile(mode);
+
+                if (mode == 0)
+                {
+                    RenderSettings.ambientMode = origAmbientMode;
+                    RenderSettings.ambientIntensity = origAmbientIntensity;
+                    RenderSettings.ambientLight = origAmbientLight;
+                    RenderSettings.fogColor = origFogColor;
+                    RenderSettings.fog = origFogEnabled;
+
+                    for (int i = cachedSunLights.Count - 1; i >= 0; i--)
+                    {
+                        Light l = cachedSunLights[i];
+                        if (l == null) { cachedSunLights.RemoveAt(i); continue; }
+                        if (origLights.TryGetValue(l.GetInstanceID(), out OrigLightState orig))
+                        {
+                            l.intensity = orig.Intensity;
+                            l.color = orig.Color;
+                        }
+                    }
+
+                    for (int i = cachedAtmospheres.Count - 1; i >= 0; i--)
+                    {
+                        Atmosphere a = cachedAtmospheres[i];
+                        if (a == null) { cachedAtmospheres.RemoveAt(i); continue; }
+                        if (origAtmospheres.TryGetValue(a.GetInstanceID(), out OrigAtmosphereState orig))
+                        {
+                            a.Zenith = orig.Zenith;
+                            a.Horizon = orig.Horizon;
+                            a.Dust = orig.Dust;
+                            a.Exposure = orig.Exposure;
+                            InvokeApplySky(a);
+                        }
+                    }
+                }
+                else
+                {
+                    RenderSettings.ambientMode = AmbientMode.Flat;
+                    RenderSettings.ambientIntensity = profile.AmbientIntensity;
+                    RenderSettings.ambientLight = new Color(profile.AmbientR, profile.AmbientG, profile.AmbientB, 1f);
+                    RenderSettings.fogColor = new Color(profile.FogR, profile.FogG, profile.FogB, 1f);
+
+                    Color sunTint = new Color(profile.SunR, profile.SunG, profile.SunB, 1f);
+                    for (int i = cachedSunLights.Count - 1; i >= 0; i--)
+                    {
+                        Light l = cachedSunLights[i];
+                        if (l == null) { cachedSunLights.RemoveAt(i); continue; }
+                        float baseInt = origLights.TryGetValue(l.GetInstanceID(), out OrigLightState orig)
+                            ? orig.Intensity
+                            : l.intensity;
+                        l.intensity = Mathf.Clamp(baseInt * profile.SunIntensityMult, profile.SunIntensityMin, profile.SunIntensityMax);
+                        l.color = sunTint;
+                    }
+
+                    Color zenith = new Color(profile.SkyZenithR, profile.SkyZenithG, profile.SkyZenithB, 1f);
+                    Color horizon = new Color(profile.SkyHorizonR, profile.SkyHorizonG, profile.SkyHorizonB, 1f);
+                    Color dust = new Color(profile.SkyDustR, profile.SkyDustG, profile.SkyDustB, 1f);
+
+                    for (int i = cachedAtmospheres.Count - 1; i >= 0; i--)
+                    {
+                        Atmosphere a = cachedAtmospheres[i];
+                        if (a == null) { cachedAtmospheres.RemoveAt(i); continue; }
+                        float baseExp = origAtmospheres.TryGetValue(a.GetInstanceID(), out OrigAtmosphereState orig)
+                            ? orig.Exposure
+                            : a.Exposure;
+                        a.Zenith = zenith;
+                        a.Horizon = horizon;
+                        a.Dust = dust;
+                        a.Exposure = Mathf.Max(0.05f, baseExp * profile.SkyExposureMult);
+                        InvokeApplySky(a);
+                    }
+                }
+
+                CurrentLightingMode = mode;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("MapOptimizer.ApplyLightingMode", ex);
+            }
+            finally
+            {
+                applyingLighting = false;
+            }
+        }
+
+        private static void InvokeApplySky(Atmosphere a)
+        {
+            if (a == null || TacticalReflectionCache.AtmosphereApplySky == null) return;
+            try
+            {
+                TacticalReflectionCache.AtmosphereApplySky(a);
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("MapOptimizer.InvokeApplySky", ex);
+            }
+        }
+
+        // Prevent Atmosphere.Start from re-expanding farClipPlane to 1600m or overwriting Dusk/Night sky
+        [HarmonyPatch(typeof(Atmosphere), "Start", new Type[0])]
         private static class Patch_Atmosphere_Start
+        {
+            private static void Postfix(Atmosphere __instance)
+            {
+                if (Instance == null) return;
+                if (__instance != null) Instance.TrackAtmosphere(__instance);
+                if (ModConfig.LightingMode != null && ModConfig.LightingMode.Value > 0)
+                {
+                    Instance.ApplyLightingMode();
+                }
+                Instance.RequestImmediateRescan();
+            }
+        }
+
+        // Guard Dusk/Night sun & ambient against UltraLook.Sun(bool) / UltraLook.Restore() overwriting lighting back to Day!
+        [HarmonyPatch(typeof(UltraLook), "Sun", new[] { typeof(bool) })]
+        private static class Patch_UltraLook_Sun
         {
             private static void Postfix()
             {
-                Instance?.RequestImmediateRescan();
+                if (Instance != null && ModConfig.LightingMode != null && ModConfig.LightingMode.Value > 0)
+                {
+                    Instance.ApplyLightingMode();
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(UltraLook), "Restore", new Type[0])]
+        private static class Patch_UltraLook_Restore
+        {
+            private static void Postfix()
+            {
+                if (Instance != null && ModConfig.LightingMode != null && ModConfig.LightingMode.Value > 0)
+                {
+                    Instance.ApplyLightingMode();
+                }
             }
         }
 
