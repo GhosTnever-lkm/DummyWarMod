@@ -140,7 +140,33 @@ namespace DummyWarMod.Simulation
                     };
                 }
 
-                // Pistol / SMG / low-energy fragment (energy < 1.32): plate stops up to 4 hits cleanly
+                // Sub-pistol lead buckshot pellets & light shrapnel (energy < 0.80, e.g. 12ga 00 buckshot E=0.40..0.72):
+                // Cannot degrade an intact rifle plate (PlateDamageAdded = 0) so a single 9-pellet shotgun blast
+                // never shatters a Level IV plate, while still transferring blunt backface shock.
+                if (impactEnergy < 0.80f)
+                {
+                    if (plateHits < 4)
+                    {
+                        return new ArmorEvalResult
+                        {
+                            Outcome = ArmorOutcome.StoppedByPlate,
+                            ResidualEnergy = 0f,
+                            BackfaceTrauma = 4f + impactEnergy * 4f,
+                            KnockdownForce = plateHits >= 2 && impactEnergy >= 0.55f && u < 0.30f,
+                            PlateDamageAdded = 0
+                        };
+                    }
+
+                    return new ArmorEvalResult
+                    {
+                        Outcome = ArmorOutcome.PenetratedPlate,
+                        ResidualEnergy = impactEnergy * 0.65f,
+                        BackfaceTrauma = 4f,
+                        PlateDamageAdded = 0
+                    };
+                }
+
+                // Pistol / SMG / heavy 4-gauge buckshot (energy 0.80..1.31): plate stops up to 4 hits cleanly
                 if (plateHits < 4)
                 {
                     return new ArmorEvalResult
@@ -325,9 +351,11 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // Pistol / SMG / fragment
-            float pTrauma = (isChest ? 14f : 10f) * civMult;
-            float pBleed = (isChest ? 55f : 40f) * civMult;
+            // Pistol / SMG / shotgun pellet / fragment (energy < 1.28): scale smoothly with energy so spent
+            // buckshot pellets at 100-200m (E=0.09..0.24) never deal full point-blank 9mm trauma.
+            float lowScale = SimMath.Clamp(energy, 0.20f, 1.25f);
+            float pTrauma = (isChest ? 14f : 10f) * lowScale * civMult;
+            float pBleed = (isChest ? 55f : 40f) * lowScale * civMult;
             return new TorsoLethalityResult
             {
                 ExtraTrauma = pTrauma,
