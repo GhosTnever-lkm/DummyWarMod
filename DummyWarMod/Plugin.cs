@@ -24,7 +24,7 @@ namespace DummyWarMod
     {
         public const string PluginGuid = "com.dummywar.ultimatemod";
         public const string PluginName = "DummyWar Ultimate Pack (Optimization + 31 Weapons + Bone/Organ Anatomy + Through-Holes + Real Audio + Tactical AI + TestLab)";
-        public const string PluginVersion = "2.4.0";
+        public const string PluginVersion = "2.5.0";
 
         public static ManualLogSource Log { get; private set; }
         private Harmony harmony;
@@ -44,26 +44,34 @@ namespace DummyWarMod
                 errorListener = new TestLabErrorListener();
                 BepInEx.Logging.Logger.Listeners.Add(errorListener);
 
-                ModDiagnostics.ValidateStartupReflection();
+                RunStartupStep("Plugin.ValidateStartupReflection", () => ModDiagnostics.ValidateStartupReflection());
 
-                string pluginDir = Path.GetDirectoryName(Info.Location);
+                string pluginDir = Path.GetDirectoryName(Info?.Location);
+                if (string.IsNullOrEmpty(pluginDir)) pluginDir = Paths.PluginPath;
+
                 string modelsDir = Path.Combine(pluginDir, "Models");
-                Directory.CreateDirectory(modelsDir);
                 ObjMeshLoader.ModelsDir = modelsDir;
-                EnsureModelsReadme(modelsDir);
+                RunStartupStep("Plugin.InitModelsDir", () =>
+                {
+                    Directory.CreateDirectory(modelsDir);
+                    EnsureModelsReadme(modelsDir);
+                });
 
                 string voicesDir = Path.Combine(pluginDir, "Audio", "Voices");
-                Directory.CreateDirectory(voicesDir);
                 VoiceSoundManager.VoicesDir = voicesDir;
+                RunStartupStep("Plugin.InitVoicesDir", () => Directory.CreateDirectory(voicesDir));
 
                 string weaponsAudioDir = Path.Combine(pluginDir, "Audio", "Weapons");
-                Directory.CreateDirectory(weaponsAudioDir);
                 WeaponAudioManager.WeaponsDir = weaponsAudioDir;
-                WeaponAudioManager.Initialize();
+                RunStartupStep("Plugin.InitWeaponAudio", () =>
+                {
+                    Directory.CreateDirectory(weaponsAudioDir);
+                    WeaponAudioManager.Initialize();
+                });
 
-                WeaponLoadoutStore.Init(Paths.ConfigPath);
-                CustomWeaponRegistry.RegisterAll();
-                TestRoomBuilder.RegisterInSceneFlowMaps();
+                RunStartupStep("Plugin.InitWeaponLoadoutStore", () => WeaponLoadoutStore.Init(Paths.ConfigPath));
+                RunStartupStep("Plugin.RegisterCustomWeapons", CustomWeaponRegistry.RegisterAll);
+                RunStartupStep("Plugin.RegisterTestRoomMap", TestRoomBuilder.RegisterInSceneFlowMaps);
 
                 harmony = new Harmony(PluginGuid);
                 harmony.PatchAll(typeof(Plugin).Assembly);
@@ -101,14 +109,55 @@ namespace DummyWarMod
 
         private void OnDestroy()
         {
+            if (runtimeHost != null)
+            {
+                try
+                {
+                    Destroy(runtimeHost);
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("Plugin.OnDestroy.RuntimeHost", ex);
+                }
+                runtimeHost = null;
+            }
+
+            if (harmony != null)
+            {
+                try
+                {
+                    harmony.UnpatchSelf();
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("Plugin.OnDestroy.Harmony", ex);
+                }
+                harmony = null;
+            }
+
+            if (errorListener != null)
+            {
+                try
+                {
+                    BepInEx.Logging.Logger.Listeners.Remove(errorListener);
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("Plugin.OnDestroy.ErrorListener", ex);
+                }
+                errorListener = null;
+            }
+        }
+
+        private static void RunStartupStep(string stepKey, Action action)
+        {
             try
             {
-                if (errorListener != null) BepInEx.Logging.Logger.Listeners.Remove(errorListener);
-                harmony?.UnpatchSelf();
+                action();
             }
             catch (Exception ex)
             {
-                ModDiagnostics.LogCaught("Plugin.OnDestroy", ex);
+                ModDiagnostics.LogCaught(stepKey, ex);
             }
         }
 
@@ -122,9 +171,9 @@ namespace DummyWarMod
                 "Drop any Wavefront .obj mesh (in meters, barrel pointing along +Z, up along +Y)\r\n" +
                 "with one of the names below to override the built-in 3D attachment mesh:\r\n\r\n" +
                 "Optics:\r\n" +
-                "  optic_microt2.obj, optic_eotech.obj, optic_okp7.obj, optic_rmr.obj,\r\n" +
-                "  optic_acog.obj, optic_razor.obj, optic_pso1.obj, optic_leupold.obj,\r\n" +
-                "  optic_nightforce.obj, optic_thermal.obj, optic_nvg.obj\r\n\r\n" +
+                "  optic_tritium.obj, optic_microt2.obj, optic_eotech.obj, optic_okp7.obj,\r\n" +
+                "  optic_rmr.obj, optic_acog.obj, optic_razor.obj, optic_pso1.obj,\r\n" +
+                "  optic_leupold.obj, optic_nightforce.obj, optic_thermal.obj, optic_nvg.obj\r\n\r\n" +
                 "Muzzles:\r\n" +
                 "  muzzle_suppressor_socom.obj, muzzle_suppressor_heavy.obj,\r\n" +
                 "  muzzle_compensator_dtk.obj, muzzle_flashhider.obj\r\n";
