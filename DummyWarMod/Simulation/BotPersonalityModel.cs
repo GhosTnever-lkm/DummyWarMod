@@ -152,13 +152,15 @@ namespace DummyWarMod.Simulation
         public float ComputeSurrenderDistrust()
         {
             if (WitnessedPowExecution) return 1.0f;
-            return 0f;
+            return Math.Min(0.45f, WitnessedCivilianHarmCount * 0.18f);
         }
 
         public float ComputeMercyTrustBonus()
         {
             if (WitnessedPowExecution) return 0f;
-            return Math.Min(0.32f, WitnessedEnemyMercyCount * 0.16f);
+            float baseBonus = Math.Min(0.32f, WitnessedEnemyMercyCount * 0.16f);
+            float civPenalty = WitnessedCivilianHarmCount * 0.12f;
+            return Math.Max(0f, baseBonus - civPenalty);
         }
 
         public void Reset()
@@ -475,8 +477,10 @@ namespace DummyWarMod.Simulation
             if (suppression > 0.82f && openBleedingRate < 0.55f)
                 return false;
 
-            // Fanatics/Aggressive on high adrenaline delay bandaging minor scratches until threat subsides
-            if (openBleedingRate < 0.20f && (traits.Archetype == BotArchetype.Fanatic || traits.Aggression > 0.82f) && enemyVisible && enemyDist < 55f)
+            // Fanatics/Vengeful/Aggressive on high adrenaline delay bandaging minor scratches until threat subsides
+            if (openBleedingRate < 0.20f
+                && (traits.Archetype == BotArchetype.Fanatic || traits.Archetype == BotArchetype.Vengeful || traits.Aggression > 0.82f)
+                && enemyVisible && enemyDist < 55f)
                 return false;
 
             return true;
@@ -503,12 +507,15 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // 2. Exposed in the open under fire -> NEVER kneel to bandage! React according to individual character!
-            if (!hit.InCover && (hit.UnderFire || hit.EnemyVisible || hit.Suppression > 0.15f))
+            // 2. Exposed in the open (taking a bullet in the open IS being under fire, even from an unseen sniper!)
+            //    NEVER stand in open field clutching wound "behind cover" — react according to individual character!
+            if (!hit.InCover)
             {
+                bool isVengefulRage = hit.WitnessedPowExecution || traits.Archetype == BotArchetype.Vengeful;
+
                 // Coward / broken Rookie isolated -> Panic flee or desperate surrender
                 if ((traits.Archetype == BotArchetype.Coward || traits.Courage < 0.32f)
-                    && !hit.WitnessedPowExecution)
+                    && !isVengefulRage)
                 {
                     if (hit.NearbyAllies == 0 && hit.NearestEnemyDist < 22f && hit.Morale < 36f && hit.Rng01 < 0.55f)
                     {
@@ -552,16 +559,17 @@ namespace DummyWarMod.Simulation
                 }
 
                 // Fanatic / Aggressive / Stoic / Vengeful on adrenaline -> snarl & return suppressive fire while backing to cover!
+                float minPainTol = isVengefulRage ? 0.20f : 0.58f;
                 if ((traits.Archetype == BotArchetype.Fanatic
                     || traits.Archetype == BotArchetype.Aggressive
                     || traits.Archetype == BotArchetype.Stoic
-                    || hit.WitnessedPowExecution)
-                    && traits.PainTolerance >= 0.58f && hit.InjurySeverity < 0.72f)
+                    || isVengefulRage)
+                    && traits.PainTolerance >= minPainTol && hit.InjurySeverity < 0.72f)
                 {
                     return new HitReactionResult
                     {
                         Kind = HitReactionKind.AdrenalineReturnFire,
-                        Emotion = hit.WitnessedPowExecution ? BotEmotion.Rage : BotEmotion.Adrenaline,
+                        Emotion = isVengefulRage ? BotEmotion.Rage : BotEmotion.Adrenaline,
                         DurationSec = 2.6f,
                         ForbidImmediateBandage = true,
                         DropWeapon = false,
@@ -621,9 +629,12 @@ namespace DummyWarMod.Simulation
             float forceRatio = (sit.NearbyAllies + 1f) / Math.Max(1f, sit.NearbyEnemies);
             bool heavilyOutnumbered = sit.NearbyEnemies >= 2 && forceRatio < 0.45f;
             bool hasAdvantage = sit.NearbyEnemies > 0 && forceRatio >= 1.35f;
+            bool canFight = !sit.Unarmed && !sit.OutOfAmmo;
 
-            // 1. Witnessed POW execution OR Fanatic -> NEVER surrender; cornered triggers FightToTheDeath!
-            if (neverSurrender && (sit.Morale < 38f || sit.OutOfAmmo || sit.Unarmed || heavilyOutnumbered))
+            // 1. Witnessed POW execution OR Fanatic -> NEVER surrender; cornered with active enemies triggers FightToTheDeath!
+            bool corneredOutOfAmmo = sit.OutOfAmmo && (sit.NearbyAllies == 0 || sit.NearestEnemyDist < 22f);
+            if (neverSurrender && sit.NearbyEnemies > 0
+                && (sit.Morale < 38f || corneredOutOfAmmo || sit.Unarmed || heavilyOutnumbered))
             {
                 return new SituationalDecision
                 {
@@ -638,10 +649,11 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // 2. Coward / Rookie / Broken & isolated -> ConsiderSurrender or flee
+            // 2. Coward / Rookie / Broken & isolated -> ConsiderSurrender (unarmed with healthy buddies nearby withdraws instead!)
+            bool isolatedOrBrokenUnarmed = sit.Unarmed && traits.SelfPreservation > 0.52f && (sit.NearbyAllies == 0 || sit.Morale < 42f);
             if (!neverSurrender && sit.NearbyEnemies > 0 && sit.NearestEnemyDist < 28f
                 && ((sit.Morale < (20f + (1f - traits.Courage) * 18f) && sit.NearbyAllies == 0)
-                    || (sit.Unarmed && traits.SelfPreservation > 0.52f)))
+                    || isolatedOrBrokenUnarmed))
             {
                 BotEmotion em = traits.Deception >= 0.70f ? BotEmotion.DeceptiveCalm : BotEmotion.Despair;
                 return new SituationalDecision
@@ -657,9 +669,16 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // 3. Heavily outnumbered or injured & cautious/coward -> Tactical Withdrawal
-            if ((heavilyOutnumbered || (sit.InjurySeverity > 0.45f && sit.CautionThresholdCheck(traits)))
-                && sit.Morale < 58f && traits.Aggression < 0.80f && !neverSurrender)
+            // 3. Unarmed, exposed empty-mag, breaking morale (<34), or heavily outnumbered/injured cautious -> Tactical Withdrawal
+            bool breakingMorale = sit.Morale < 34f && sit.NearbyEnemies > 0 && traits.Courage < 0.82f;
+            bool unarmedFallback = sit.Unarmed && sit.NearbyEnemies > 0;
+            bool exposedReloadFallback = sit.OutOfAmmo && !sit.HasCover && sit.NearbyEnemies > 0 && sit.NearestEnemyDist < 22f;
+            if (!neverSurrender
+                && (unarmedFallback
+                    || exposedReloadFallback
+                    || breakingMorale
+                    || ((heavilyOutnumbered || (sit.InjurySeverity > 0.45f && sit.CautionThresholdCheck(traits)))
+                        && sit.Morale < 58f && traits.Aggression < 0.80f)))
             {
                 return new SituationalDecision
                 {
@@ -670,16 +689,20 @@ namespace DummyWarMod.Simulation
                     WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist < 20f && traits.Discipline > 0.55f,
                     SpeedMult = 1.15f,
                     AggressionBoost = -0.22f,
-                    Reason = "tactical_withdraw"
+                    Reason = unarmedFallback ? "unarmed_withdraw" : (exposedReloadFallback ? "reload_withdraw" : "tactical_withdraw")
                 };
             }
 
             // 4. Close quarters (indoors / CQB) or enemy suppressed/reloading -> Aggressive Push or Flank!
-            bool boldCqbCharge = sit.InCloseQuarters && sit.NearestEnemyDist <= 18f && sit.Morale >= 45f && sit.Suppression < 0.45f
+            //    Requires a loaded weapon; Stoic/Fanatic/Vengeful push through higher suppression; Deceiver holds CQB ambush unless enemy weak.
+            float maxPushSup = (effArch == BotArchetype.Stoic || effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful) ? 0.60f : 0.45f;
+            bool boldCqbCharge = sit.InCloseQuarters && sit.NearestEnemyDist <= 18f && sit.Morale >= 45f && sit.Suppression < maxPushSup
                 && (effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful
                     || (effArch == BotArchetype.Aggressive && traits.Aggression >= 0.78f));
+            bool deceiverHoldsAmbush = effArch == BotArchetype.Deceiver && sit.InCloseQuarters && sit.HasCover && !sit.EnemySuppressedOrReloading;
 
-            if (sit.NearbyEnemies > 0 && (sit.EnemySuppressedOrReloading || hasAdvantage || boldCqbCharge) && sit.Suppression < 0.45f)
+            if (canFight && !deceiverHoldsAmbush && sit.NearbyEnemies > 0
+                && (sit.EnemySuppressedOrReloading || hasAdvantage || boldCqbCharge) && sit.Suppression < maxPushSup)
             {
                 if (traits.Aggression >= 0.62f || traits.Initiative >= 0.76f || effArch == BotArchetype.Vengeful || effArch == BotArchetype.Fanatic)
                 {
@@ -698,8 +721,9 @@ namespace DummyWarMod.Simulation
                 }
             }
 
-            // 5. Cautious / Deceiver in CQB cover -> hold corner ambush!
-            if (sit.InCloseQuarters && sit.HasCover && (traits.Caution >= 0.68f || traits.Archetype == BotArchetype.Deceiver) && sit.NearestEnemyDist < 22f)
+            // 5. Cautious / Deceiver in CQB cover with loaded weapon & active enemy -> hold corner ambush!
+            if (canFight && sit.NearbyEnemies > 0 && sit.InCloseQuarters && sit.HasCover
+                && (traits.Caution >= 0.68f || traits.Archetype == BotArchetype.Deceiver) && sit.NearestEnemyDist < 22f)
             {
                 return new SituationalDecision
                 {
@@ -714,8 +738,8 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // 6. Suppress for squad when allies are maneuvering
-            if (sit.NearbyAllies >= 2 && sit.NearbyEnemies > 0 && sit.HasCover && sit.Suppression < 0.55f && traits.Discipline >= 0.65f)
+            // 6. Suppress for squad when allies are maneuvering (requires loaded weapon!)
+            if (canFight && sit.NearbyAllies >= 2 && sit.NearbyEnemies > 0 && sit.HasCover && sit.Suppression < 0.55f && traits.Discipline >= 0.65f)
             {
                 return new SituationalDecision
                 {

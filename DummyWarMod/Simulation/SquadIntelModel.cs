@@ -50,6 +50,7 @@ namespace DummyWarMod.Simulation
         private int lockedTargetId;
         private float targetLockedUntil;
         private SimVec3 smoothedFaceDir = new SimVec3(0f, 0f, 1f);
+        private bool hasSmoothedFaceDir;
 
         public void Reset()
         {
@@ -61,6 +62,7 @@ namespace DummyWarMod.Simulation
             lockedTargetId = 0;
             targetLockedUntil = 0f;
             smoothedFaceDir = new SimVec3(0f, 0f, 1f);
+            hasSmoothedFaceDir = false;
         }
 
         /// <summary>
@@ -69,7 +71,7 @@ namespace DummyWarMod.Simulation
         public bool TryEmitSpotCallout(in SpotCalloutInput inp, out float maxVocalRangeM)
         {
             maxVocalRangeM = 0f;
-            if (!inp.SpotterAlive || !inp.SpotterConscious || !inp.EnemyCurrentlyVisible)
+            if (!inp.SpotterAlive || !inp.SpotterConscious || !inp.EnemyCurrentlyVisible || float.IsNaN(inp.NowSec))
                 return false;
 
             // Wounded in mouth, jaw, throat, or wind knocked out -> CANNOT shout enemy callout!
@@ -84,8 +86,11 @@ namespace DummyWarMod.Simulation
                     return false;
             }
 
-            // Punctured lung severely limits vocal range (short breathless warning to immediate buddy within 11m only)
-            maxVocalRangeM = inp.LungDamaged ? 11.0f : 38.0f;
+            // Punctured lung severely limits vocal range (short breathless warning to immediate buddy within 11m only);
+            // heavy suppression/stress mildly attenuates clear shout reach.
+            float stress = float.IsNaN(inp.SpotterStress01) ? 0f : SimMath.Clamp01(inp.SpotterStress01);
+            float baseRange = inp.LungDamaged ? 11.0f : 38.0f;
+            maxVocalRangeM = baseRange * SimMath.Lerp(1.0f, 0.74f, stress);
             nextSpotBroadcastAllowedAt = inp.NowSec + 8.5f;
             lastBroadcastTargetPos = inp.EnemyActualPos;
             return true;
@@ -93,6 +98,7 @@ namespace DummyWarMod.Simulation
 
         /// <summary>
         /// Receives a squadmate's directional contact callout as an approximate sector (NEVER exact GPS lock!).
+        /// Preserves a fresher, significantly closer active threat report from another reporter instead of overwriting it.
         /// </summary>
         public void ReceiveSquadCallout(
             int reporterId,
@@ -104,12 +110,27 @@ namespace DummyWarMod.Simulation
             float nowSec,
             int deterministicSeed)
         {
-            float dist = (enemyActualPos - receiverPos).Magnitude;
-            // Realistic human bearing/range estimation error: 3.5m .. 11.5m
-            float errRadius = SimMath.Clamp(3.2f + dist * 0.085f + receiverStress01 * 4.8f - receiverComposure01 * 1.6f, 2.8f, 12.0f);
+            if (float.IsNaN(nowSec)) return;
+
+            float dist = SimVec3.FlatDistance(enemyActualPos, receiverPos);
+            if (CurrentReport.Active && nowSec < CurrentReport.ExpiresAtSec && reporterId != CurrentReport.ReporterId)
+            {
+                float existingDist = SimVec3.FlatDistance(CurrentReport.EstimatedPos, receiverPos);
+                float existingAge = nowSec - CurrentReport.ReportedAtSec;
+                if (existingAge >= 0f && existingAge < 3.5f && existingDist < dist * 0.65f && CurrentReport.Confidence01 >= 0.45f)
+                {
+                    return;
+                }
+            }
+
+            float stress = float.IsNaN(receiverStress01) ? 0f : SimMath.Clamp01(receiverStress01);
+            float composure = float.IsNaN(receiverComposure01) ? 0.5f : SimMath.Clamp01(receiverComposure01);
+
+            // Realistic human bearing/range estimation error: 2.8m .. 12.0m
+            float errRadius = SimMath.Clamp(3.2f + dist * 0.085f + stress * 4.8f - composure * 1.6f, 2.8f, 12.0f);
 
             // Deterministic pseudo-random offset on XZ plane
-            uint h = (uint)(deterministicSeed * 747796405 + reporterId * 2891336453u);
+            uint h = unchecked((uint)deterministicSeed * 747796405u + (uint)reporterId * 2891336453u);
             float ang = ((h & 0xFFFFu) / 65535f) * 6.2831853f;
             float mag = (((h >> 16) & 0xFFFFu) / 65535f * 0.65f + 0.35f) * errRadius;
             SimVec3 fuzzyPos = new SimVec3(
@@ -117,8 +138,8 @@ namespace DummyWarMod.Simulation
                 enemyActualPos.Y,
                 enemyActualPos.Z + (float)Math.Sin(ang) * mag);
 
-            // Fast combat memory window (7.5s under heavy stress .. 12.5s when calm; never infinite!)
-            float memorySec = SimMath.Clamp(11.5f - receiverStress01 * 4.0f + receiverComposure01 * 1.5f, 6.5f, 13.0f);
+            // Fast combat memory window (6.5s under heavy stress .. 13.0s when calm; never infinite!)
+            float memorySec = SimMath.Clamp(11.5f - stress * 4.0f + composure * 1.5f, 6.5f, 13.0f);
 
             CurrentReport = new SquadContactReport
             {
@@ -147,6 +168,7 @@ namespace DummyWarMod.Simulation
             bool hasClearLineOfSightToReportedSpot)
         {
             if (!CurrentReport.Active) return default;
+            if (float.IsNaN(nowSec)) return CurrentReport;
 
             // 1. Time expiration
             if (nowSec >= CurrentReport.ExpiresAtSec)
@@ -162,16 +184,24 @@ namespace DummyWarMod.Simulation
                 return default;
             }
 
-            // 3. Sector checked & empty: if looking directly at the reported area or standing right near it and nobody is there -> forget fast!
-            float distSq = (CurrentReport.EstimatedPos - myPos).SqrMagnitude;
-            if (hasClearLineOfSightToReportedSpot || distSq < 9.5f * 9.5f)
+            // 3. Sector checked & empty: only clear when actively looking with LOS OR standing right on top of the spot
+            //    (tight 3.5m radius + same floor avoids forgetting CQB room callouts through solid walls!).
+            float safeDt = (float.IsNaN(dt) || dt < 0f) ? 0f : dt;
+            float flatDistSq = (CurrentReport.EstimatedPos - myPos).FlatSqrMagnitude;
+            float vertDelta = Math.Abs(CurrentReport.EstimatedPos.Y - myPos.Y);
+            bool rightOnSpot = flatDistSq < 3.5f * 3.5f && vertDelta < 2.2f;
+            if (hasClearLineOfSightToReportedSpot || rightOnSpot)
             {
-                CurrentReport.LookedAtSectorSec += SimMath.Max(0f, dt);
+                CurrentReport.LookedAtSectorSec += safeDt;
                 if (CurrentReport.LookedAtSectorSec >= 2.2f)
                 {
                     CurrentReport = default;
                     return default;
                 }
+            }
+            else if (CurrentReport.LookedAtSectorSec > 0f)
+            {
+                CurrentReport.LookedAtSectorSec = Math.Max(0f, CurrentReport.LookedAtSectorSec - safeDt * 0.5f);
             }
 
             float totalDur = SimMath.Max(0.5f, CurrentReport.ExpiresAtSec - CurrentReport.ReportedAtSec);
@@ -181,41 +211,61 @@ namespace DummyWarMod.Simulation
 
         /// <summary>
         /// Eliminates left-right obstacle-avoidance tangent flipping when moving nearly perpendicular to a wall/cover!
+        /// Uses Schmitt-trigger hysteresis and sliding lease renewal so long wall slides never flip mid-way.
         /// </summary>
         public int StabilizeAvoidTangentSign(float dotTangWithGoalDir, float nowSec, int fallbackInstanceId)
         {
-            // Strong directional alignment (> 0.22): follow natural tangent and refresh lock
-            if (Math.Abs(dotTangWithGoalDir) > 0.22f)
-            {
-                lockedAvoidSide = dotTangWithGoalDir >= 0f ? 1 : -1;
-                avoidSideLockedUntil = nowSec + 1.35f;
-                return lockedAvoidSide;
-            }
+            if (float.IsNaN(dotTangWithGoalDir)) dotTangWithGoalDir = 0f;
+            if (float.IsNaN(nowSec)) nowSec = 0f;
 
-            // Inside deadband [-0.22, +0.22]: keep locked side so puppet NEVER waddles left-right-left-right!
+            // Active lock: require strong opposing signal (< -0.35) to flip sides; renew lease while sliding along obstacle
             if (lockedAvoidSide != 0 && nowSec < avoidSideLockedUntil)
             {
+                if (dotTangWithGoalDir * lockedAvoidSide < -0.35f)
+                {
+                    lockedAvoidSide = dotTangWithGoalDir >= 0f ? 1 : -1;
+                    avoidSideLockedUntil = nowSec + 1.35f;
+                    return lockedAvoidSide;
+                }
+
+                avoidSideLockedUntil = Math.Max(avoidSideLockedUntil, nowSec + 0.65f);
                 return lockedAvoidSide;
             }
 
-            lockedAvoidSide = ((fallbackInstanceId & 1) == 0) ? 1 : -1;
+            // Fresh acquisition: follow clear goal lean (> 0.06), falling back to deterministic parity only when dead-on
+            if (Math.Abs(dotTangWithGoalDir) > 0.06f)
+                lockedAvoidSide = dotTangWithGoalDir >= 0f ? 1 : -1;
+            else
+                lockedAvoidSide = ((fallbackInstanceId & 1) == 0) ? 1 : -1;
+
             avoidSideLockedUntil = nowSec + 1.35f;
             return lockedAvoidSide;
         }
 
         /// <summary>
-        /// Target switching hysteresis: prevents rapid 10Hz target flickering between two equidistant enemies.
+        /// Target switching hysteresis: prevents rapid 10Hz target flickering between two equidistant enemies
+        /// without creating an infinite lock when re-checking the current target.
         /// </summary>
         public bool ShouldAcceptNewTarget(int candidateId, float candidateDist, float currentTargetDist, bool currentTargetVisible, float nowSec)
         {
-            if (lockedTargetId == 0 || candidateId == lockedTargetId)
+            if (candidateId == 0 || float.IsNaN(nowSec)) return false;
+            if (float.IsNaN(candidateDist)) candidateDist = 999f;
+            if (float.IsNaN(currentTargetDist)) currentTargetDist = 999f;
+
+            // Re-evaluating the currently locked target is always valid, but must NOT push targetLockedUntil forever!
+            if (candidateId == lockedTargetId)
+            {
+                return true;
+            }
+
+            if (lockedTargetId == 0)
             {
                 lockedTargetId = candidateId;
                 targetLockedUntil = nowSec + 1.25f;
                 return true;
             }
 
-            // Always switch if current target lost visibility and new one is much closer, or new threat is point-blank!
+            // Always switch immediately when a point-blank threat (< 8m) rushes much closer than current target
             if (candidateDist < 8.0f && candidateDist < currentTargetDist * 0.65f)
             {
                 lockedTargetId = candidateId;
@@ -235,21 +285,41 @@ namespace DummyWarMod.Simulation
 
         /// <summary>
         /// Angular deadband filter for look/facing vector to stop micro-oscillation of active-ragdoll trunk.
+        /// Uses shortest-arc XZ angular rotation (eliminates 180-degree linear-lerp deadlock and cold-start snap).
         /// </summary>
         public SimVec3 FilterFacingDirection(SimVec3 desiredDir, float dt)
         {
+            if (float.IsNaN(desiredDir.X) || float.IsNaN(desiredDir.Z)) return smoothedFaceDir;
+
             SimVec3 flat = new SimVec3(desiredDir.X, 0f, desiredDir.Z);
             if (flat.SqrMagnitude < 1e-4f) return smoothedFaceDir;
             flat = flat.Normalized();
 
-            float dot = SimVec3.Dot(smoothedFaceDir, flat);
-            // Ignore tiny < 5.5 degree jitter
+            if (!hasSmoothedFaceDir)
+            {
+                smoothedFaceDir = flat;
+                hasSmoothedFaceDir = true;
+                return smoothedFaceDir;
+            }
+
+            if (float.IsNaN(dt) || dt <= 0f) return smoothedFaceDir;
+
+            float dot = SimMath.Clamp(SimVec3.Dot(smoothedFaceDir, flat), -1f, 1f);
+            // Ignore tiny < 5.7 degree jitter
             if (dot > 0.995f) return smoothedFaceDir;
 
+            float crossY = smoothedFaceDir.Z * flat.X - smoothedFaceDir.X * flat.Z;
+            double angle = Math.Atan2(crossY, dot);
             float alpha = SimMath.Clamp01(dt * 8.5f);
-            SimVec3 blended = (smoothedFaceDir * (1f - alpha) + flat * alpha);
-            if (blended.SqrMagnitude > 1e-5f)
-                smoothedFaceDir = blended.Normalized();
+            double step = angle * alpha;
+            float cos = (float)Math.Cos(step);
+            float sin = (float)Math.Sin(step);
+            SimVec3 rotated = new SimVec3(
+                smoothedFaceDir.X * cos + smoothedFaceDir.Z * sin,
+                0f,
+                -smoothedFaceDir.X * sin + smoothedFaceDir.Z * cos);
+            if (rotated.SqrMagnitude > 1e-5f)
+                smoothedFaceDir = rotated.Normalized();
             return smoothedFaceDir;
         }
     }
