@@ -121,7 +121,7 @@ namespace DummyWarMod.Maps
             new Vector3(4.0f, 0.05f, 10.5f),
             new Vector3(-2.0f, 1.50f, 3.0f),
             new Vector3(0.0f, 1.50f, 1.5f),
-            new Vector3(0.0f, 1.50f, 0.0f),
+            new Vector3(-1.4f, 1.50f, 0.0f),
             new Vector3(0.0f, 1.50f, -1.5f),
             new Vector3(-2.0f, 1.50f, -3.0f),
             new Vector3(4.0f, 0.05f, -10.5f),
@@ -190,6 +190,20 @@ namespace DummyWarMod.Maps
         private Material matTrenchBerm;
         private Material matSandbag;
         private Material matDarkWood;
+        private readonly List<Light> arenaLights = new List<Light>(4);
+        private readonly List<Collider> navIgnoredColliders = new List<Collider>(8);
+
+        private static readonly Color DayFloorColor = new Color(0.42f, 0.44f, 0.47f);
+        private static readonly Color DayOuterWallColor = new Color(0.64f, 0.67f, 0.70f);
+        private static readonly Color DayInnerWallColor = new Color(0.73f, 0.71f, 0.66f);
+        private static readonly Color DayBarricadeColor = new Color(0.54f, 0.56f, 0.59f);
+        private static readonly Color DayWoodColor = new Color(0.56f, 0.40f, 0.26f);
+        private static readonly Color DayDrywallColor = new Color(0.83f, 0.81f, 0.76f);
+        private static readonly Color DayCrateColor = new Color(0.45f, 0.36f, 0.25f);
+        private static readonly Color DayTrenchEarthColor = new Color(0.30f, 0.25f, 0.19f);
+        private static readonly Color DayTrenchBermColor = new Color(0.34f, 0.37f, 0.24f);
+        private static readonly Color DaySandbagColor = new Color(0.60f, 0.54f, 0.41f);
+        private static readonly Color DayDarkWoodColor = new Color(0.31f, 0.22f, 0.14f);
 
         public static void RegisterInSceneFlowMaps()
         {
@@ -260,11 +274,13 @@ namespace DummyWarMod.Maps
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
             SceneManager.sceneLoaded += OnSceneLoaded;
+            ModConfig.OnOptimizationChanged += ApplyArenaLighting;
         }
 
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            ModConfig.OnOptimizationChanged -= ApplyArenaLighting;
             CleanupRoom();
             DestroyMaterials();
             if (Instance == this) Instance = null;
@@ -325,6 +341,8 @@ namespace DummyWarMod.Maps
                 Destroy(roomRoot);
                 roomRoot = null;
             }
+            arenaLights.Clear();
+            navIgnoredColliders.Clear();
         }
 
         private void DestroyMaterials()
@@ -373,19 +391,98 @@ namespace DummyWarMod.Maps
                 return m;
             }
 
-            if (matFloor == null) matFloor = Make("TestRoom_ConcreteFloor", new Color(0.42f, 0.44f, 0.47f), 0.12f);
-            if (matOuterWall == null) matOuterWall = Make("TestRoom_ConcreteOuter", new Color(0.64f, 0.67f, 0.70f), 0.06f);
-            if (matInnerWall == null) matInnerWall = Make("TestRoom_ConcreteInner", new Color(0.73f, 0.71f, 0.66f), 0.06f);
-            if (matBarricade == null) matBarricade = Make("TestRoom_ConcreteBarricade", new Color(0.54f, 0.56f, 0.59f), 0.08f);
-            if (matWood == null) matWood = Make("TestRoom_WoodPartition", new Color(0.56f, 0.40f, 0.26f), 0.10f);
-            if (matDrywall == null) matDrywall = Make("TestRoom_DrywallPartition", new Color(0.83f, 0.81f, 0.76f), 0.05f);
-            if (matCrate == null) matCrate = Make("TestRoom_WoodCrate", new Color(0.45f, 0.36f, 0.25f), 0.12f);
+            if (matFloor == null) matFloor = Make("TestRoom_ConcreteFloor", DayFloorColor, 0.12f);
+            if (matOuterWall == null) matOuterWall = Make("TestRoom_ConcreteOuter", DayOuterWallColor, 0.06f);
+            if (matInnerWall == null) matInnerWall = Make("TestRoom_ConcreteInner", DayInnerWallColor, 0.06f);
+            if (matBarricade == null) matBarricade = Make("TestRoom_ConcreteBarricade", DayBarricadeColor, 0.08f);
+            if (matWood == null) matWood = Make("TestRoom_WoodPartition", DayWoodColor, 0.10f);
+            if (matDrywall == null) matDrywall = Make("TestRoom_DrywallPartition", DayDrywallColor, 0.05f);
+            if (matCrate == null) matCrate = Make("TestRoom_WoodCrate", DayCrateColor, 0.12f);
             if (matAccentAlpha == null) matAccentAlpha = Make("TestRoom_AlphaMarker", new Color(0.22f, 0.48f, 0.82f), 0.10f);
             if (matAccentBravo == null) matAccentBravo = Make("TestRoom_BravoMarker", new Color(0.80f, 0.26f, 0.24f), 0.10f);
-            if (matTrenchEarth == null) matTrenchEarth = Make("TestRoom_TrenchEarth", new Color(0.30f, 0.25f, 0.19f), 0.05f);
-            if (matTrenchBerm == null) matTrenchBerm = Make("TestRoom_TrenchBerm", new Color(0.34f, 0.37f, 0.24f), 0.04f);
-            if (matSandbag == null) matSandbag = Make("TestRoom_Sandbag", new Color(0.60f, 0.54f, 0.41f), 0.05f);
-            if (matDarkWood == null) matDarkWood = Make("TestRoom_TrenchTimber", new Color(0.31f, 0.22f, 0.14f), 0.08f);
+            if (matTrenchEarth == null) matTrenchEarth = Make("TestRoom_TrenchEarth", DayTrenchEarthColor, 0.05f);
+            if (matTrenchBerm == null) matTrenchBerm = Make("TestRoom_TrenchBerm", DayTrenchBermColor, 0.04f);
+            if (matSandbag == null) matSandbag = Make("TestRoom_Sandbag", DaySandbagColor, 0.05f);
+            if (matDarkWood == null) matDarkWood = Make("TestRoom_TrenchTimber", DayDarkWoodColor, 0.08f);
+        }
+
+        private void ApplyArenaLighting()
+        {
+            int mode = ModConfig.LightingMode != null ? Mathf.Clamp(ModConfig.LightingMode.Value, 0, 2) : 0;
+            float scale = mode == 2 ? 0.78f : (mode == 1 ? 0.90f : 1.0f);
+
+            static void ScaleMat(Material mat, Color baseCol, float s)
+            {
+                if (mat != null) mat.color = new Color(baseCol.r * s, baseCol.g * s, baseCol.b * s, 1f);
+            }
+
+            ScaleMat(matFloor, DayFloorColor, scale);
+            ScaleMat(matOuterWall, DayOuterWallColor, scale);
+            ScaleMat(matInnerWall, DayInnerWallColor, scale);
+            ScaleMat(matBarricade, DayBarricadeColor, scale);
+            ScaleMat(matWood, DayWoodColor, scale);
+            ScaleMat(matDrywall, DayDrywallColor, scale);
+            ScaleMat(matCrate, DayCrateColor, scale);
+            ScaleMat(matTrenchEarth, DayTrenchEarthColor, scale);
+            ScaleMat(matTrenchBerm, DayTrenchBermColor, scale);
+            ScaleMat(matSandbag, DaySandbagColor, scale);
+            ScaleMat(matDarkWood, DayDarkWoodColor, scale);
+
+            bool wantLights = IsTestRoomActive
+                && roomRoot != null
+                && mode > 0
+                && !DummyWarMod.TestLab.TestLabConfig.IsHeadless
+                && (ModConfig.DisableDynamicLights == null || !ModConfig.DisableDynamicLights.Value);
+
+            if (!wantLights)
+            {
+                for (int i = 0; i < arenaLights.Count; i++)
+                {
+                    if (arenaLights[i] != null) arenaLights[i].enabled = false;
+                }
+                return;
+            }
+
+            if (arenaLights.Count == 0)
+            {
+                Vector3[] offsets = ActiveArenaKind == PendingArenaKind.TrenchRedoubt
+                    ? new[]
+                    {
+                        new Vector3(-16f, 2.80f, 0f),
+                        new Vector3(0f, 3.60f, 0f),
+                        new Vector3(16f, 2.80f, 0f)
+                    }
+                    : new[]
+                    {
+                        new Vector3(-11f, 3.45f, 0f),
+                        new Vector3(0f, 3.45f, 0f),
+                        new Vector3(11f, 3.45f, 0f)
+                    };
+
+                for (int i = 0; i < offsets.Length; i++)
+                {
+                    var go = new GameObject("TestRoom_ArenaLight_" + i);
+                    go.transform.SetParent(roomRoot.transform, false);
+                    go.transform.localPosition = offsets[i];
+                    Light l = go.AddComponent<Light>();
+                    l.type = LightType.Point;
+                    l.shadows = LightShadows.None;
+                    arenaLights.Add(l);
+                }
+            }
+
+            Color lightCol = mode == 2 ? new Color(1.00f, 0.80f, 0.52f) : new Color(1.00f, 0.86f, 0.66f);
+            float range = ActiveArenaKind == PendingArenaKind.TrenchRedoubt ? 22f : 18f;
+            float intensity = mode == 2 ? 1.55f : 0.90f;
+            for (int i = 0; i < arenaLights.Count; i++)
+            {
+                Light l = arenaLights[i];
+                if (l == null) continue;
+                l.color = lightCol;
+                l.range = range;
+                l.intensity = intensity;
+                l.enabled = true;
+            }
         }
 
         private IEnumerator BuildArenaRoutine(PendingArenaKind kind, bool spawnDefaultSquads)
@@ -530,6 +627,7 @@ namespace DummyWarMod.Maps
             }
 
             TacticalCombatManager.Instance?.RebuildSpatialGrids();
+            ApplyArenaLighting();
             Plugin.Log?.LogInfo($"[TestRoom] Arena '{kind}' built at {RoomOrigin} | NavMeshReady={NavMeshReady} | Covers={CoverPoint.All.Count}");
         }
 
@@ -879,7 +977,12 @@ namespace DummyWarMod.Maps
 
                         // Overhead covered firing bunker roof spanning from front wall (+-11.2) to rear bank (+-16.2)
                         float roofY = BunkerClearH + RoofThick * 0.5f;
-                        AddBox($"DugoutRoof_{tag}_{bi}", new Vector3(side * 13.7f, roofY, zc), new Vector3(5.0f, RoofThick, 3.8f), matDarkWood);
+                        GameObject dugoutRoof = AddBox($"DugoutRoof_{tag}_{bi}", new Vector3(side * 13.7f, roofY, zc), new Vector3(5.0f, RoofThick, 3.8f), matDarkWood);
+                        if (dugoutRoof != null)
+                        {
+                            Collider roofCol = dugoutRoof.GetComponent<Collider>();
+                            if (roofCol != null) navIgnoredColliders.Add(roofCol);
+                        }
                         AddBox($"DugoutRoofEarth_{tag}_{bi}", new Vector3(side * 13.7f, BunkerClearH + RoofThick + 0.11f, zc), new Vector3(4.6f, 0.22f, 3.5f), matTrenchBerm, withCollider: false);
                         // Corner timber support posts framing the embrasure (visual, inset into traverses)
                         AddBox($"BunkerPost_{tag}_{bi}_S", new Vector3(side * 12.55f, BunkerClearH * 0.5f, zc - 1.95f), new Vector3(0.18f, BunkerClearH, 0.18f), matWood, withCollider: false);
@@ -905,11 +1008,11 @@ namespace DummyWarMod.Maps
                     }
                 }
 
-                // Exit jamb covers at the 3 deep communication trenches (Z = +-10.5, 0)
-                AddCover(new Vector3(side * 11.25f, 0f, 2.25f), faceOut, low: false);
-                AddCover(new Vector3(side * 11.25f, 0f, -2.25f), faceOut, low: false);
-                AddCover(new Vector3(side * 11.25f, 0f, 8.25f), faceOut, low: false);
-                AddCover(new Vector3(side * 11.25f, 0f, -8.25f), faceOut, low: false);
+                // Exit jamb covers at the 3 deep communication trenches (Z = +-10.5, 0), clear of FrontTraverse colliders
+                AddCover(new Vector3(side * 11.9f, 0f, 1.15f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.9f, 0f, -1.15f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.9f, 0f, 9.35f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.9f, 0f, -9.35f), faceOut, low: false);
                 AddCover(new Vector3(side * 10.65f, 0f, 4.8f), faceIn, low: true);   // Reverse-side cover for attackers
                 AddCover(new Vector3(side * 10.65f, 0f, -4.8f), faceIn, low: true);
             }
@@ -978,7 +1081,12 @@ namespace DummyWarMod.Maps
                 // Center flank berm (X: -2.1 .. +2.1): full 2.08m earth wall + covered timber dugout tunnel roof (2.24m headroom)
                 AddBox($"FlankBerm_{ns}_Mid", new Vector3(0f, TrenchWallH * 0.5f, bermZ), new Vector3(4.2f, TrenchWallH, 1.25f), matTrenchBerm);
                 AddBox($"FlankTimber_{ns}_Mid", new Vector3(0f, TrenchWallH * 0.5f, innerRevetZ), new Vector3(4.2f, TrenchWallH, 0.08f), matDarkWood, withCollider: false);
-                AddBox($"FlankDugoutRoof_{ns}", new Vector3(0f, BunkerClearH + RoofThick * 0.5f, zSign * 16.0f), new Vector3(3.6f, RoofThick, 4.1f), matDarkWood);
+                GameObject flankRoof = AddBox($"FlankDugoutRoof_{ns}", new Vector3(0f, BunkerClearH + RoofThick * 0.5f, zSign * 16.0f), new Vector3(3.6f, RoofThick, 4.1f), matDarkWood);
+                if (flankRoof != null)
+                {
+                    Collider roofCol = flankRoof.GetComponent<Collider>();
+                    if (roofCol != null) navIgnoredColliders.Add(roofCol);
+                }
                 AddBox($"FlankDugoutEarth_{ns}", new Vector3(0f, BunkerClearH + RoofThick + 0.10f, zSign * 16.0f), new Vector3(3.3f, 0.20f, 3.8f), matTrenchBerm, withCollider: false);
 
                 // East flank berm (X: +5.5 .. +11.2): mirrored 2.08m walls + 2.4m sandbag firing notch
@@ -1053,7 +1161,11 @@ namespace DummyWarMod.Maps
                 : new Vector3(54f, 10f, 42f);
             Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), boundsSize);
 
+            for (int i = 0; i < navIgnoredColliders.Count; i++)
+                if (navIgnoredColliders[i] != null) navIgnoredColliders[i].enabled = false;
             NavMeshBuilder.CollectSources(worldBounds, 1 << 0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
+            for (int i = 0; i < navIgnoredColliders.Count; i++)
+                if (navIgnoredColliders[i] != null) navIgnoredColliders[i].enabled = true;
 
             NavMeshBuildSettings settings = NavMesh.GetSettingsByID(0);
             settings.agentRadius = 0.36f;
