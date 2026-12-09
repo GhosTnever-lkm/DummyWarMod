@@ -680,9 +680,8 @@ namespace DummyWarMod.TestLab
                     break;
 
                 case "trenches":
-                    // DeadGround trench front: opposing lines placed near trench cover clusters
-                    spawnedA = SpawnNearCovers(dir, 0, mid - axis * 26f, 28f, 12, mid + axis * 24f, true);
-                    spawnedB = SpawnNearCovers(dir, 1, mid + axis * 26f, 28f, 12, mid - axis * 24f, true);
+                    // DeadGround trench front: opposing lines placed near trench cover clusters (interleaved & facing each other)
+                    SpawnOpposingNearCovers(dir, mid - axis * 26f, mid + axis * 26f, 28f, 12, mid + axis * 24f, mid - axis * 24f, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "hills":
@@ -695,8 +694,7 @@ namespace DummyWarMod.TestLab
 
                 case "buildings":
                     // Urban CQB on EasternBattle across panel blocks / courtyards
-                    spawnedA = SpawnNearCovers(dir, 0, mid - axis * 22f, 26f, 12, mid + axis * 18f, true);
-                    spawnedB = SpawnNearCovers(dir, 1, mid + axis * 22f, 26f, 12, mid - axis * 18f, true);
+                    SpawnOpposingNearCovers(dir, mid - axis * 22f, mid + axis * 22f, 26f, 12, mid + axis * 18f, mid - axis * 18f, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "cqb_room":
@@ -740,8 +738,7 @@ namespace DummyWarMod.TestLab
 
                 case "cover":
                     // Close cover-to-cover suppression & morale/surrender fight
-                    spawnedA = SpawnNearCovers(dir, 0, mid - axis * 20f, 22f, 12, mid + axis * 20f, true);
-                    spawnedB = SpawnNearCovers(dir, 1, mid + axis * 20f, 22f, 12, mid - axis * 20f, true);
+                    SpawnOpposingNearCovers(dir, mid - axis * 20f, mid + axis * 20f, 22f, 12, mid + axis * 20f, mid - axis * 20f, true, true, out spawnedA, out spawnedB);
                     // Put 2 Bravo units low on ammo/morale to test organic surrender + escort
                     int weakened = 0;
                     foreach (CombatBrain b in CombatBrain.All)
@@ -1572,6 +1569,36 @@ namespace DummyWarMod.TestLab
             ModConfig.RenderTargetHeight.Value = prevRenderH;
         }
 
+        private static float YawFromDirection(Vector3 dir)
+        {
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 1e-4f) return 0f;
+            return Mathf.Atan2(dir.x, dir.z) * 57.29578f;
+        }
+
+        private static Vector3 SampleNavMeshPosition(Vector3 candidate, Vector3 fallbackCenter, int col, int row)
+        {
+            if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 14f, -1))
+                return hit.position;
+            if (NavMesh.SamplePosition(fallbackCenter, out NavMeshHit hit2, 24f, -1))
+            {
+                Vector3 fb = hit2.position + new Vector3((col % 5 - 2) * 1.4f, 0f, (row % 5 - 2) * 1.4f);
+                if (NavMesh.SamplePosition(fb, out NavMeshHit hit3, 4f, -1))
+                    return hit3.position;
+                return hit2.position;
+            }
+            return candidate;
+        }
+
+        private static CombatBrain.Role RoleForFormationSlot(int index, int totalCount)
+        {
+            if (index == 0) return CombatBrain.Role.Commander;
+            if (index % 7 == 6 || (totalCount >= 4 && totalCount < 7 && index == totalCount - 1)) return CombatBrain.Role.Medic;
+            if (index % 6 == 3) return CombatBrain.Role.Gunner;
+            if (index % 9 == 4) return CombatBrain.Role.Sniper;
+            return CombatBrain.Role.Rifleman;
+        }
+
         private static void SpawnOpposingFormations(
             BattleDirector dir,
             Vector3 centerA,
@@ -1593,19 +1620,19 @@ namespace DummyWarMod.TestLab
             Vector3 fwdA = Vector3.Cross(rightA, Vector3.up).normalized;
             Vector3 rightB = -rightA;
             Vector3 fwdB = -fwdA;
+            float yawA = YawFromDirection(objectiveA - centerA);
+            float yawB = YawFromDirection(objectiveB - centerB);
             int cols = Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(count * 1.6f)), 4, 16);
+            int rows = Mathf.Max(1, Mathf.CeilToInt(count / (float)cols));
 
             for (int i = 0; i < count; i++)
             {
                 int col = i % cols;
                 int row = i / cols;
-                float xOff = (col - cols * 0.5f) * 3.0f;
-                float zOff = (row - (count / (float)cols) * 0.5f) * 3.1f;
+                float xOff = (col - (cols - 1) * 0.5f) * 3.0f;
+                float zOff = (row - (rows - 1) * 0.5f) * 3.1f;
 
-                CombatBrain.Role role = (i == 0) ? CombatBrain.Role.Commander
-                    : ((i % 7 == 6 || (count >= 4 && count < 7 && i == count - 1)) ? CombatBrain.Role.Medic
-                    : (i % 6 == 3 ? CombatBrain.Role.Gunner
-                    : (i % 9 == 4 ? CombatBrain.Role.Sniper : CombatBrain.Role.Rifleman)));
+                CombatBrain.Role role = RoleForFormationSlot(i, count);
 
                 bool spawnAFirst = (i & 1) == 0;
                 for (int step = 0; step < 2; step++)
@@ -1616,14 +1643,11 @@ namespace DummyWarMod.TestLab
                     Vector3 fw = team == 0 ? fwdA : fwdB;
                     Vector3 obj = team == 0 ? objectiveA : objectiveB;
                     bool atk = team == 0 ? attackA : attackB;
+                    float yaw = team == 0 ? yawA : yawB;
 
-                    Vector3 candidate = ctr + rt * xOff + fw * zOff;
-                    if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 14f, -1))
-                        candidate = hit.position;
-                    else if (NavMesh.SamplePosition(ctr, out NavMeshHit hit2, 24f, -1))
-                        candidate = hit2.position + new Vector3((col % 5 - 2) * 1.4f, 0f, (row % 5 - 2) * 1.4f);
+                    Vector3 candidate = SampleNavMeshPosition(ctr + rt * xOff + fw * zOff, ctr, col, row);
 
-                    CombatBrain b = dir.Spawn(team, candidate, role);
+                    CombatBrain b = dir.Spawn(team, candidate, role, yaw);
                     if (b != null)
                     {
                         if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
@@ -1644,28 +1668,22 @@ namespace DummyWarMod.TestLab
         private static int SpawnFormation(BattleDirector dir, int team, Vector3 center, Vector3 right, int count, Vector3 objective, bool attack)
         {
             Vector3 fwd = Vector3.Cross(right, Vector3.up).normalized;
+            float yaw = YawFromDirection(objective - center);
             int cols = Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(count * 1.6f)), 4, 16);
+            int rows = Mathf.Max(1, Mathf.CeilToInt(count / (float)cols));
             int spawned = 0;
 
             for (int i = 0; i < count; i++)
             {
                 int col = i % cols;
                 int row = i / cols;
-                float xOff = (col - cols * 0.5f) * 3.0f;
-                float zOff = (row - (count / (float)cols) * 0.5f) * 3.1f;
-                Vector3 candidate = center + right * xOff + fwd * zOff;
+                float xOff = (col - (cols - 1) * 0.5f) * 3.0f;
+                float zOff = (row - (rows - 1) * 0.5f) * 3.1f;
+                Vector3 candidate = SampleNavMeshPosition(center + right * xOff + fwd * zOff, center, col, row);
 
-                if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 14f, -1))
-                    candidate = hit.position;
-                else if (NavMesh.SamplePosition(center, out NavMeshHit hit2, 24f, -1))
-                    candidate = hit2.position + new Vector3((col % 5 - 2) * 1.4f, 0f, (row % 5 - 2) * 1.4f);
+                CombatBrain.Role role = RoleForFormationSlot(i, count);
 
-                CombatBrain.Role role = (i == 0) ? CombatBrain.Role.Commander
-                    : ((i % 7 == 6 || (count >= 4 && count < 7 && i == count - 1)) ? CombatBrain.Role.Medic
-                    : (i % 6 == 3 ? CombatBrain.Role.Gunner
-                    : (i % 9 == 4 ? CombatBrain.Role.Sniper : CombatBrain.Role.Rifleman)));
-
-                CombatBrain b = dir.Spawn(team, candidate, role);
+                CombatBrain b = dir.Spawn(team, candidate, role, yaw);
                 if (b != null)
                 {
                     if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
@@ -1683,49 +1701,103 @@ namespace DummyWarMod.TestLab
             return spawned;
         }
 
-        private static int SpawnNearCovers(BattleDirector dir, int team, Vector3 center, float radius, int count, Vector3 objective, bool attack)
+        private static List<Vector3> SelectSortedCoverPositions(Vector3 center, Vector3 enemyCenter, float radius, int count)
         {
-            List<CoverPoint> nearby = new List<CoverPoint>();
+            var candidates = new List<(CoverPoint cp, float distSq)>();
+            float radSq = radius * radius;
             foreach (CoverPoint cp in CoverPoint.All)
             {
-                if (cp != null && Vector3.Distance(cp.Position, center) <= radius)
-                    nearby.Add(cp);
+                if (cp == null) continue;
+                float dA = (cp.Position - center).sqrMagnitude;
+                if (dA > radSq) continue;
+                float dB = (cp.Position - enemyCenter).sqrMagnitude;
+                if (dB < dA) continue; // Keep opposing cover clusters strictly separated
+                candidates.Add((cp, dA));
             }
+            candidates.Sort((a, b) => a.distSq.CompareTo(b.distSq));
 
-            int spawned = 0;
+            var chosen = new List<Vector3>(count);
+            const float minSpacingSq = 1.2f * 1.2f;
+            for (int i = 0; i < candidates.Count && chosen.Count < count; i++)
+            {
+                Vector3 p = candidates[i].cp.Position;
+                bool tooClose = false;
+                for (int j = 0; j < chosen.Count; j++)
+                {
+                    if ((chosen[j] - p).sqrMagnitude < minSpacingSq) { tooClose = true; break; }
+                }
+                if (!tooClose) chosen.Add(p);
+            }
+            return chosen;
+        }
+
+        private static void SpawnOpposingNearCovers(
+            BattleDirector dir,
+            Vector3 centerA,
+            Vector3 centerB,
+            float radius,
+            int count,
+            Vector3 objectiveA,
+            Vector3 objectiveB,
+            bool attackA,
+            bool attackB,
+            out int spawnedA,
+            out int spawnedB)
+        {
+            spawnedA = 0;
+            spawnedB = 0;
+            List<Vector3> coversA = SelectSortedCoverPositions(centerA, centerB, radius, count);
+            List<Vector3> coversB = SelectSortedCoverPositions(centerB, centerA, radius, count);
+            float yawA = YawFromDirection(objectiveA - centerA);
+            float yawB = YawFromDirection(objectiveB - centerB);
+
             for (int i = 0; i < count; i++)
             {
-                Vector3 pos;
-                if (i < nearby.Count)
-                {
-                    pos = nearby[i].Position;
-                }
-                else
-                {
-                    float ang = i * 2.39996f;
-                    float r = 2f + (i % 5) * 2.5f;
-                    pos = center + new Vector3(Mathf.Cos(ang) * r, 0f, Mathf.Sin(ang) * r);
-                }
-
-                if (NavMesh.SamplePosition(pos, out NavMeshHit hit, 8f, -1))
-                    pos = hit.position;
-
                 CombatBrain.Role role = (i == 0) ? CombatBrain.Role.Commander
-                    : (i % 5 == 4 ? CombatBrain.Role.Medic
-                    : (i % 4 == 2 ? CombatBrain.Role.Gunner : CombatBrain.Role.Rifleman));
+                    : ((i % 5 == 4) ? CombatBrain.Role.Medic
+                    : ((i % 4 == 2) ? CombatBrain.Role.Gunner : CombatBrain.Role.Rifleman));
 
-                CombatBrain b = dir.Spawn(team, pos, role);
-                if (b != null)
+                bool spawnAFirst = (i & 1) == 0;
+                for (int step = 0; step < 2; step++)
                 {
-                    b.Attack = attack;
-                    b.Objective = objective;
-                    b.HasObjective = true;
-                    b.HomeBase = center;
-                    b.HasHome = true;
-                    spawned++;
+                    int team = ((step == 0) == spawnAFirst) ? 0 : 1;
+                    Vector3 ctr = team == 0 ? centerA : centerB;
+                    Vector3 obj = team == 0 ? objectiveA : objectiveB;
+                    bool atk = team == 0 ? attackA : attackB;
+                    float yaw = team == 0 ? yawA : yawB;
+                    List<Vector3> covers = team == 0 ? coversA : coversB;
+
+                    Vector3 pos;
+                    if (i < covers.Count)
+                    {
+                        pos = covers[i];
+                    }
+                    else
+                    {
+                        float ang = i * 2.39996f + (team == 1 ? 3.1415926f : 0f);
+                        float r = 2f + (i % 5) * 2.5f;
+                        pos = ctr + new Vector3(Mathf.Cos(ang) * r, 0f, Mathf.Sin(ang) * r);
+                    }
+
+                    if (NavMesh.SamplePosition(pos, out NavMeshHit hit, 8f, -1))
+                        pos = hit.position;
+                    else
+                        pos = SampleNavMeshPosition(pos, ctr, i % 4, i / 4);
+
+                    CombatBrain b = dir.Spawn(team, pos, role, yaw);
+                    if (b != null)
+                    {
+                        if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
+                            b.RosterIndex = i;
+                        b.Attack = atk;
+                        b.Objective = obj;
+                        b.HasObjective = true;
+                        b.HomeBase = ctr;
+                        b.HasHome = true;
+                        if (team == 0) spawnedA++; else spawnedB++;
+                    }
                 }
             }
-            return spawned;
         }
 
         private static int SpawnWoundedScenario(BattleDirector dir, Vector3 center, Vector3 right, Vector3 threatPos)
