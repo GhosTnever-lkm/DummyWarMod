@@ -100,7 +100,9 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch]
         private static class Patch_Ballistics_Draw
         {
-            private static MethodBase TargetMethod() => AccessTools.Method(typeof(Ballistics), "Draw");
+            private static MethodBase TargetMethod() => TacticalReflectionCache.RoundType != null
+                ? AccessTools.Method(typeof(Ballistics), "Draw", new[] { TacticalReflectionCache.RoundType, typeof(Transform) })
+                : AccessTools.Method(typeof(Ballistics), "Draw");
 
             private static void Postfix(Ballistics __instance, object r, Transform view)
             {
