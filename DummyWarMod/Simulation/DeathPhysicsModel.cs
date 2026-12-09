@@ -47,7 +47,7 @@ namespace DummyWarMod.Simulation
             bool fromBlastOrDismember,
             float rng01)
         {
-            float u = SimMath.Clamp01(rng01);
+            float u = (float.IsNaN(rng01) || float.IsInfinity(rng01)) ? 0.5f : SimMath.Clamp01(rng01);
 
             // 1. Close-range blast / traumatic limb dismemberment collapse
             if (fromBlastOrDismember)
@@ -166,7 +166,8 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static HitImpulseSpec EvaluateHitImpulse(AnatomicalRegion region, float bulletEnergy, bool lethalHit)
         {
-            float e = SimMath.Clamp(bulletEnergy, 0.20f, 12.0f);
+            float safeEnergy = (float.IsNaN(bulletEnergy) || float.IsInfinity(bulletEnergy)) ? 1.0f : bulletEnergy;
+            float e = SimMath.Clamp(safeEnergy, 0.20f, 12.0f);
             float eScale = SimMath.Sqrt(e);
             float lethalMult = lethalHit ? 1.18f : 1.0f;
 

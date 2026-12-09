@@ -22,6 +22,7 @@ namespace DummyWarMod.Tactics
             public bool HitBrainstemOrUpperNeck;
             public bool HitHeartOrAorta;
             public bool FromBlastOrDismember;
+            public bool FromDismemberment;
             public float Energy;
             public float RecordedAt;
         }
@@ -36,7 +37,7 @@ namespace DummyWarMod.Tactics
             pruneKeysScratch.Clear();
         }
 
-        public static void RecordBlastOrDismemberContext(ArenaTarget target, AnatomicalRegion region)
+        public static void RecordBlastOrDismemberContext(ArenaTarget target, AnatomicalRegion region, bool isDismemberment = true)
         {
             if (target == null) return;
             PruneIfNeeded();
@@ -47,6 +48,7 @@ namespace DummyWarMod.Tactics
                 HitBrainstemOrUpperNeck = region == AnatomicalRegion.Head,
                 HitHeartOrAorta = false,
                 FromBlastOrDismember = true,
+                FromDismemberment = isDismemberment,
                 Energy = 4.0f,
                 RecordedAt = Time.time
             };
@@ -109,9 +111,12 @@ namespace DummyWarMod.Tactics
         {
             private static void Prefix(ArenaTarget __instance, float strength)
             {
-                if (!ModConfig.EnableEnhancedDeathPhysics.Value || __instance == null || strength <= 0.05f) return;
+                if (!ModConfig.EnableEnhancedDeathPhysics.Value || __instance == null || __instance.Body == null || __instance.Body.Dead)
+                    return;
+                if (float.IsNaN(strength) || float.IsInfinity(strength) || strength < 0.35f)
+                    return;
                 if (PlayerSandboxController.IsProtectedPlayer(__instance)) return;
-                RecordBlastOrDismemberContext(__instance, AnatomicalRegion.Chest);
+                RecordBlastOrDismemberContext(__instance, AnatomicalRegion.Chest, isDismemberment: false);
             }
         }
 
@@ -121,15 +126,16 @@ namespace DummyWarMod.Tactics
             private static void Prefix(ArenaTarget __instance, HitZone zone, Vector3 point, Vector3 direction, float energy, out bool __state)
             {
                 __state = __instance != null && __instance.Body != null && !__instance.Body.Dead;
-                if (!ModConfig.EnableEnhancedDeathPhysics.Value || __instance == null || __instance.Body == null || zone == null)
+                if (!__state || !ModConfig.EnableEnhancedDeathPhysics.Value || zone == null)
                     return;
                 if (PlayerSandboxController.IsProtectedPlayer(__instance))
                     return;
 
+                float safeEnergy = (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f) ? 0.5f : energy;
                 PruneIfNeeded();
                 int id = __instance.GetInstanceID();
                 AnatomicalRegion reg = BodyDeformationSystem.MapRegion(zone.Region);
-                bool brainstem = IsBrainstemOrUpperNeckHit(zone, point, energy);
+                bool brainstem = IsBrainstemOrUpperNeckHit(zone, point, safeEnergy);
                 bool heartApprox = IsApproxHeartOrAortaHit(zone, point);
 
                 lastHits[id] = new LastHitContext
@@ -138,7 +144,8 @@ namespace DummyWarMod.Tactics
                     HitBrainstemOrUpperNeck = brainstem,
                     HitHeartOrAorta = heartApprox,
                     FromBlastOrDismember = false,
-                    Energy = energy,
+                    FromDismemberment = false,
+                    Energy = safeEnergy,
                     RecordedAt = Time.time
                 };
             }
@@ -150,12 +157,13 @@ namespace DummyWarMod.Tactics
                 if (PlayerSandboxController.IsProtectedPlayer(__instance))
                     return;
 
+                float safeEnergy = (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f) ? 0.5f : energy;
                 int id = __instance.GetInstanceID();
                 AnatomicalRegion reg = BodyDeformationSystem.MapRegion(zone.Region);
                 Organ organs = __instance.LastOrgans;
 
                 // Refresh context with exact post-Hit traced organs for delayed deaths (e.g. heartFailsAt or bleedout)
-                if (lastHits.TryGetValue(id, out LastHitContext ctx))
+                if (__state && lastHits.TryGetValue(id, out LastHitContext ctx))
                 {
                     if ((organs & Organ.CervicalSpine) != 0) ctx.HitBrainstemOrUpperNeck = true;
                     if ((organs & (Organ.Heart | Organ.Aorta)) != 0) ctx.HitHeartOrAorta = true;
@@ -168,7 +176,7 @@ namespace DummyWarMod.Tactics
                 if (rb == null || rb.isKinematic) return;
 
                 bool lethalNow = __state && __instance.Body.Dead;
-                HitImpulseSpec imp = DeathPhysicsModel.EvaluateHitImpulse(reg, energy, lethalNow);
+                HitImpulseSpec imp = DeathPhysicsModel.EvaluateHitImpulse(reg, safeEnergy, lethalNow);
 
                 Vector3 dir = direction.sqrMagnitude > 1e-6f ? direction.normalized : zone.transform.forward;
                 Vector3 impulseDir = dir + Vector3.up * (imp.UpwardBias - imp.DownwardBuckle);
@@ -225,7 +233,8 @@ namespace DummyWarMod.Tactics
 
                 int id = __instance.GetInstanceID();
                 bool hasCtx = lastHits.TryGetValue(id, out LastHitContext ctx);
-                if (hasCtx && Time.time - ctx.RecordedAt > 30f)
+                float ctxAge = hasCtx ? Mathf.Max(0f, Time.time - ctx.RecordedAt) : 999f;
+                if (hasCtx && ctxAge > 30f)
                 {
                     hasCtx = false;
                 }
@@ -242,24 +251,32 @@ namespace DummyWarMod.Tactics
                 bool hitHeart = (hasCtx && ctx.HitHeartOrAorta)
                     || (__instance.LastOrgans & (Organ.Heart | Organ.Aorta)) != 0;
                 bool bledOut = cause == DeathCause.BloodLoss || cause == DeathCause.Hypoxia;
-                bool fromBlast = hasCtx && ctx.FromBlastOrDismember;
+                // Only classify as BlastTraumaCollapse if blast/dismemberment is acute/fresh (late bleed-out after surviving a blast -> ExsanguinationSlump!)
+                bool fromBlast = hasCtx && ctx.FromBlastOrDismember
+                    && (!bledOut || ctxAge <= 3.5f)
+                    && (ctx.FromDismemberment || ctxAge <= 4.0f);
 
                 DeathPhysicsSpec spec = DeathPhysicsModel.EvaluateDeathProfile(
                     lastRegion, hitBrainstem, hitHeart, bledOut, fromBlast, UnityEngine.Random.value);
 
                 // Strictly guard deathFade >= 0.03f because ArenaTarget.DriveDeath divides by deathFade!
+                float safeFade = float.IsNaN(spec.DeathFadeSeconds) ? 0.5f : Mathf.Max(0.03f, spec.DeathFadeSeconds);
+                float safeSpasm = float.IsNaN(spec.SpasmSeconds) ? 0f : Mathf.Max(0f, spec.SpasmSeconds);
+                float safeFirstTwitch = float.IsNaN(spec.FirstTwitchDelaySeconds) ? 0.25f : Mathf.Max(0.05f, spec.FirstTwitchDelaySeconds);
+                float safeResidual = float.IsNaN(spec.ResidualReflexWindowSeconds) ? 0f : Mathf.Max(0f, spec.ResidualReflexWindowSeconds);
+
                 if (TacticalReflectionCache.TargetDeathFadeRef != null)
-                    TacticalReflectionCache.TargetDeathFadeRef(__instance) = Mathf.Max(0.03f, spec.DeathFadeSeconds);
+                    TacticalReflectionCache.TargetDeathFadeRef(__instance) = safeFade;
                 if (TacticalReflectionCache.TargetSpasmRef != null)
-                    TacticalReflectionCache.TargetSpasmRef(__instance) = Mathf.Max(0f, spec.SpasmSeconds);
+                    TacticalReflectionCache.TargetSpasmRef(__instance) = safeSpasm;
                 if (TacticalReflectionCache.TargetFencingRef != null)
                     TacticalReflectionCache.TargetFencingRef(__instance) = spec.FencingPosture;
                 if (TacticalReflectionCache.TargetTwitchesRef != null)
                     TacticalReflectionCache.TargetTwitchesRef(__instance) = Math.Max(0, spec.ResidualTwitchCount);
                 if (TacticalReflectionCache.TargetNextTwitchRef != null)
-                    TacticalReflectionCache.TargetNextTwitchRef(__instance) = Mathf.Max(0.05f, spec.FirstTwitchDelaySeconds);
+                    TacticalReflectionCache.TargetNextTwitchRef(__instance) = safeFirstTwitch;
                 if (TacticalReflectionCache.TargetResidualRef != null)
-                    TacticalReflectionCache.TargetResidualRef(__instance) = Mathf.Max(0f, spec.ResidualReflexWindowSeconds);
+                    TacticalReflectionCache.TargetResidualRef(__instance) = safeResidual;
 
                 // Instant CNS collapse / fatal blast: drop held weapon immediately out of limp fingers
                 if (spec.DropWeaponImmediately && __instance.Armed && __instance.Rifle != null)
