@@ -94,6 +94,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-003]: DismembermentModel all 7 limb regions, blastPower scaling & wall attenuation", TestRegressionDismembermentAllRegionsAndWallAttenuation);
             Run("Reg[REG-003]: DeformationModel head<=1.6cm, armor dent & distant cluster separation", TestRegressionDeformationHeadCapArmorAndClusterSplit);
             Run("Reg[REG-003]: WoundAnim ArmShoulder/ChestLung & PoseArbiter non-overlapping organ clutch", TestRegressionWoundAnimAndPoseArbiterSeparation);
+            Run("Reg[REG-005]: MED-001 limb vs torso hemostasis, tourniquet reset, commutativity & NaN safety", TestRegressionMed001HemostasisAndSafety);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2408,6 +2409,62 @@ namespace DummyWarMod.Tests
             });
             Assert(afterClutch.WinningState == ExclusivePoseState.HitReactionRetreat,
                 $"After 2.6s ChestLung acute phase, HitReactionRetreat must resume cleanly (got {afterClutch.WinningState})");
+        }
+
+        private static void TestRegressionMed001HemostasisAndSafety()
+        {
+            // 1. Tourniquet must NOT occlude torso/chest/head arterial bleeding!
+            var torsoBleed = new MedicalModel();
+            torsoBleed.InflictWound(WoundZoneKind.Chest, 1.2f, arterial: true, venous: false);
+            float beforeTq = torsoBleed.TorsoArterialRate;
+            torsoBleed.ApplyTourniquet();
+            Assert(!torsoBleed.TourniquetApplied && torsoBleed.TorsoArterialRate == beforeTq && torsoBleed.HasUncontrolledArterialBleed,
+                $"Tourniquet must NOT stop chest arterial bleed (tq={torsoBleed.TourniquetApplied}, rate={torsoBleed.TorsoArterialRate:0.0})");
+
+            // 2. Second extremity arterial wound MUST reset TourniquetApplied (cannot be masked by old tourniquet!)
+            var reWounded = new MedicalModel();
+            reWounded.InflictWound(WoundZoneKind.Leg, 1.0f, arterial: true, venous: false);
+            reWounded.ApplyTourniquet();
+            Assert(reWounded.TourniquetApplied && !reWounded.HasUncontrolledArterialBleed,
+                "First leg arterial bleed must be controlled by tourniquet");
+            reWounded.InflictWound(WoundZoneKind.Arm, 1.0f, arterial: true, venous: false);
+            Assert(!reWounded.TourniquetApplied && reWounded.HasUncontrolledArterialBleed,
+                "New extremity arterial wound MUST clear TourniquetApplied and mark uncontrolled arterial bleed!");
+
+            // 3. Commutativity: Tourniquet+Bandage vs Bandage+Tourniquet produce identical full extremity arterial hemostasis
+            var tqThenBand = new MedicalModel();
+            tqThenBand.InflictWound(WoundZoneKind.Leg, 1.2f, arterial: true, venous: false);
+            tqThenBand.ApplyTourniquet();
+            tqThenBand.ApplyBandage();
+
+            var bandThenTq = new MedicalModel();
+            bandThenTq.InflictWound(WoundZoneKind.Leg, 1.2f, arterial: true, venous: false);
+            bandThenTq.ApplyBandage();
+            bandThenTq.ApplyTourniquet();
+
+            Assert(tqThenBand.ExtremityArterialRate == 0f && bandThenTq.ExtremityArterialRate == 0f
+                && !tqThenBand.HasUncontrolledArterialBleed && !bandThenTq.HasUncontrolledArterialBleed,
+                $"Tourniquet+Bandage must be commutative (A={tqThenBand.ExtremityArterialRate:0.0}, B={bandThenTq.ExtremityArterialRate:0.0})");
+
+            // 4. NaN/Inf/negative input sanitization + zero bleed rate on death tick + corpse treatment blocked
+            var safety = new MedicalModel();
+            safety.InflictWound(WoundZoneKind.Leg, float.NaN, arterial: false, venous: true);
+            safety.SyncExternalBloodLoss(float.NegativeInfinity, dead: false);
+            safety.ApplyMedicTreatment(float.NaN);
+            var safeSnap = safety.Step(float.NaN, false, true);
+            Assert(!float.IsNaN(safeSnap.BloodLostMl) && !float.IsNaN(safeSnap.BleedRateMlPerSec) && !float.IsNaN(safeSnap.Shock),
+                "NaN/Inf inputs must never poison MedicalModel state");
+
+            var lethal = new MedicalModel();
+            lethal.InflictWound(WoundZoneKind.Chest, 1.5f, arterial: true, venous: false);
+            lethal.SyncExternalBloodLoss(MedicalModel.FatalBloodLossMl + 100f, dead: false);
+            var deadSnap = lethal.Step(0.1f, false, true);
+            Assert(lethal.IsDead && deadSnap.Status == EvacStatus.Deceased && deadSnap.BleedRateMlPerSec == 0f,
+                $"Dead soldier must report BleedRateMlPerSec == 0 (got {deadSnap.BleedRateMlPerSec:0.00})");
+            float lostAtDeath = deadSnap.BloodLostMl;
+            lethal.ApplyMedicTreatment(1000f);
+            Assert(lethal.IsDead && lethal.BloodLostMl == lostAtDeath && !lethal.Stabilized,
+                "Dead corpse must reject ApplyMedicTreatment");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
