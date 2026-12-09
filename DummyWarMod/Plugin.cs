@@ -9,6 +9,7 @@ using DummyWarMod.CameraFx;
 using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Maps;
+using DummyWarMod.Missions;
 using DummyWarMod.Optimization;
 using DummyWarMod.Tactics;
 using DummyWarMod.TestLab;
@@ -97,6 +98,7 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<CivilianManager>();
                 runtimeHost.AddComponent<PlayerSandboxController>();
                 runtimeHost.AddComponent<TestRoomBuilder>();
+                runtimeHost.AddComponent<MissionDirector>();
                 runtimeHost.AddComponent<TestLabRunner>();
 
                 string reflSummary = ModDiagnostics.ReflectionHealthy

@@ -22,7 +22,7 @@ namespace DummyWarMod.TestLab
     {
         public static readonly string[] AllScenarios =
         {
-            "10v10", "50v50", "100v100", "trenches", "hills", "buildings", "cqb_room", "trench_lab", "wounded", "cover", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit", "optics_audit", "stability"
+            "10v10", "50v50", "100v100", "trenches", "hills", "buildings", "cqb_room", "trench_lab", "missions_audit", "wounded", "cover", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit", "optics_audit", "stability"
         };
 
         public static readonly string[] SmokeScenarios =

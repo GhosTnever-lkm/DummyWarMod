@@ -4,6 +4,7 @@ using DummyWarMod.Autopilot;
 using DummyWarMod.CameraFx;
 using DummyWarMod.Civilians;
 using DummyWarMod.Maps;
+using DummyWarMod.Missions;
 using DummyWarMod.Optimization;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
@@ -25,8 +26,9 @@ namespace DummyWarMod.UI
     public sealed class ModUI : MonoBehaviour
     {
         public static ModUI Instance { get; private set; }
-        public static bool IsAnyWindowOpen => Instance != null && (Instance.showMenu || Instance.showWorkbench);
+        public static bool IsAnyWindowOpen => Instance != null && (Instance.showMenu || Instance.showWorkbench || Instance.IsMissionResultVisible);
         public static int LastEscConsumedFrame { get; private set; } = -1;
+        private bool IsMissionResultVisible => MissionDirector.Instance != null && MissionDirector.Instance.IsResultCardVisible;
 
         private Canvas canvas;
         private RectTransform root;
@@ -48,13 +50,19 @@ namespace DummyWarMod.UI
         private Text gunCamHudText;
         private GameObject labHudObj;
         private Text labHudText;
+        private GameObject missionHudObj;
+        private Text missionHudTitle;
+        private Text missionHudBody;
+        private GameObject missionResultObj;
+        private string lastResultMissionId;
+        private MissionStatus lastResultStatus;
 
         // Windows
         private GameObject menuPanelObj;
         private GameObject workbenchPanelObj;
         private bool showMenu;
         private bool showWorkbench;
-        private int menuTab;      // 0 = Optimization, 1 = Combat/TestLab, 2 = Autopilot, 3 = Keys
+        private int menuTab;      // 0 = Optimization, 1 = Combat/TestLab, 2 = Missions (10), 3 = Autopilot, 4 = Keys
         private int arsenalTab;   // 0 = Weapons/Grenades, 1 = Attachments/Mods, 2 = Player/Cheats/Spawn
 
         private bool cursorOverridden;
@@ -159,6 +167,20 @@ namespace DummyWarMod.UI
             gunCamHudObj = gcBox.gameObject;
             gunCamHudObj.SetActive(false);
 
+            // 6. Tactical Mission Objective HUD (Top-Left, below GunCam bar)
+            Image misBox = UIKit.Box(root, "MissionHud", new Color(0.04f, 0.06f, 0.09f, 0.86f));
+            misBox.raycastTarget = false;
+            Place(misBox.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -110f), new Vector2(560f, 64f));
+            missionHudTitle = UIKit.Label(misBox.transform, "", 15, UIKit.Accent, TextAnchor.MiddleLeft, true);
+            missionHudTitle.raycastTarget = false;
+            Place(missionHudTitle.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(536f, 24f));
+            missionHudBody = UIKit.Label(misBox.transform, "", 13, UIKit.Text, TextAnchor.UpperLeft);
+            missionHudBody.raycastTarget = false;
+            missionHudBody.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(missionHudBody.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -30f), new Vector2(536f, 30f));
+            missionHudObj = misBox.gameObject;
+            missionHudObj.SetActive(false);
+
             UIKit.ApplyFont(root);
         }
 
@@ -180,10 +202,16 @@ namespace DummyWarMod.UI
                 }
             }
 
-            if ((showMenu || showWorkbench) && Input.GetKeyDown(KeyCode.Escape))
+            if ((showMenu || showWorkbench || IsMissionResultVisible) && Input.GetKeyDown(KeyCode.Escape))
             {
                 LastEscConsumedFrame = Time.frameCount;
-                SetWindows(false, false);
+                if (showMenu || showWorkbench) SetWindows(false, false);
+                else if (MissionDirector.Instance != null && MissionDirector.Instance.IsResultCardVisible)
+                {
+                    MissionDirector.Instance.DismissResultCard();
+                    DestroyMissionResultCard();
+                    SyncCursor();
+                }
             }
 
             // Refresh Workbench if player's rifle changed while open
@@ -302,10 +330,13 @@ namespace DummyWarMod.UI
 
             if (pickupHudObj != null)
             {
+                string missionPrompt = MissionDirector.Instance != null ? MissionDirector.Instance.InteractPromptText : null;
                 string jamPrompt = WeaponModSystem.ActiveJamPromptText();
-                string prompt = !string.IsNullOrEmpty(jamPrompt)
-                    ? jamPrompt
-                    : (WeaponDropPickupSystem.Instance != null ? WeaponDropPickupSystem.Instance.PickupPromptText : null);
+                string prompt = !string.IsNullOrEmpty(missionPrompt)
+                    ? missionPrompt
+                    : (!string.IsNullOrEmpty(jamPrompt)
+                        ? jamPrompt
+                        : (WeaponDropPickupSystem.Instance != null ? WeaponDropPickupSystem.Instance.PickupPromptText : null));
                 bool showPick = !string.IsNullOrEmpty(prompt) && !IsAnyWindowOpen;
                 if (pickupHudObj.activeSelf != showPick) pickupHudObj.SetActive(showPick);
                 if (showPick) pickupHudText.text = prompt;
@@ -318,6 +349,118 @@ namespace DummyWarMod.UI
                 if (gunCamHudObj.activeSelf != showGc) gunCamHudObj.SetActive(showGc);
                 if (showGc) gunCamHudText.text = gcLabel;
             }
+
+            RefreshMissionHudAndResultCard();
+        }
+
+        private void RefreshMissionHudAndResultCard()
+        {
+            MissionDirector md = MissionDirector.Instance;
+            bool active = md != null && md.IsMissionActive && md.ActiveDef != null;
+
+            if (missionHudObj != null)
+            {
+                bool showHud = active && !showMenu && !showWorkbench;
+                if (missionHudObj.activeSelf != showHud) missionHudObj.SetActive(showHud);
+                if (showHud)
+                {
+                    MissionDefinition def = md.ActiveDef;
+                    MissionRuntimeState st = md.State;
+                    int mins = Mathf.FloorToInt(st.ElapsedSec / 60f);
+                    int secs = Mathf.FloorToInt(st.ElapsedSec % 60f);
+                    string badge = st.Status == MissionStatus.Victory ? " [ПОБЕДА]"
+                        : (st.Status == MissionStatus.Defeat ? " [ПОРАЖЕНИЕ]" : "");
+                    missionHudTitle.color = st.Status == MissionStatus.Victory ? UIKit.Good
+                        : (st.Status == MissionStatus.Defeat ? UIKit.Bad : UIKit.Accent);
+                    string banner = string.IsNullOrEmpty(st.StatusBannerRu) ? $"{def.TitleRu}{badge}" : st.StatusBannerRu;
+                    missionHudTitle.text = $"{banner}  •  {mins:00}:{secs:00}";
+                    missionHudBody.text = string.IsNullOrEmpty(st.ProgressLineRu) ? def.ObjectiveShortRu : st.ProgressLineRu;
+                }
+            }
+
+            bool wantResult = md != null && md.IsResultCardVisible;
+            if (wantResult)
+            {
+                string curId = md.ActiveDef.Id;
+                MissionStatus curSt = md.State.Status;
+                if (missionResultObj == null || lastResultMissionId != curId || lastResultStatus != curSt)
+                {
+                    RebuildMissionResultCard(md.ActiveDef, md.State);
+                    lastResultMissionId = curId;
+                    lastResultStatus = curSt;
+                    SyncCursor();
+                }
+            }
+            else if (missionResultObj != null)
+            {
+                DestroyMissionResultCard();
+                SyncCursor();
+            }
+        }
+
+        private void DestroyMissionResultCard()
+        {
+            if (missionResultObj != null)
+            {
+                Destroy(missionResultObj);
+                missionResultObj = null;
+            }
+            lastResultMissionId = null;
+            lastResultStatus = MissionStatus.NotStarted;
+        }
+
+        private void RebuildMissionResultCard(MissionDefinition def, MissionRuntimeState st)
+        {
+            DestroyMissionResultCard();
+
+            bool win = st.Status == MissionStatus.Victory;
+            Color headerCol = win ? UIKit.Good : UIKit.Bad;
+            Image card = UIKit.Box(root, "MissionResultCard", new Color(0.04f, 0.055f, 0.075f, 0.96f));
+            card.raycastTarget = true;
+            Place(card.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(540f, 250f));
+            missionResultObj = card.gameObject;
+
+            Place(UIKit.Label(card.transform, win ? "МИССИЯ ВЫПОЛНЕНА!" : "МИССИЯ ПРОВАЛЕНА", 26, headerCol, TextAnchor.MiddleCenter, true).rectTransform,
+                new Vector2(0.5f, 1f), new Vector2(0f, -20f), new Vector2(500f, 36f));
+
+            Place(UIKit.Label(card.transform, def.TitleRu, 18, UIKit.Accent, TextAnchor.MiddleCenter, true).rectTransform,
+                new Vector2(0.5f, 1f), new Vector2(0f, -60f), new Vector2(500f, 26f));
+
+            int mins = Mathf.FloorToInt(st.ElapsedSec / 60f);
+            int secs = Mathf.FloorToInt(st.ElapsedSec % 60f);
+            string summary = $"{st.ResultReasonRu}\nВремя: {mins:00}:{secs:00}  •  Карта: {def.MapNameRu}";
+            Text body = UIKit.Label(card.transform, summary, 14, UIKit.Text, TextAnchor.UpperCenter);
+            body.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(body.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -94f), new Vector2(490f, 76f));
+
+            var replayBtn = UIKit.MakeButton(card.transform, "Повторить", "", UIKit.Accent, () =>
+            {
+                UISound.Click();
+                DestroyMissionResultCard();
+                SyncCursor();
+                MissionDirector.Instance?.ReplayCurrentMission();
+            }, 15, true);
+            Place((RectTransform)replayBtn.Button.transform, new Vector2(0f, 0f), new Vector2(22f, 22f), new Vector2(154f, 44f));
+
+            var nextBtn = UIKit.MakeButton(card.transform, "Следующая →", "", UIKit.Good, () =>
+            {
+                UISound.Click();
+                DestroyMissionResultCard();
+                SyncCursor();
+                MissionDirector.Instance?.LaunchNextMission();
+            }, 15, true);
+            Place((RectTransform)nextBtn.Button.transform, new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(168f, 44f));
+
+            var closeBtn = UIKit.MakeButton(card.transform, "Закрыть", "", UIKit.Muted, () =>
+            {
+                UISound.Click();
+                MissionDirector.Instance?.DismissResultCard();
+                DestroyMissionResultCard();
+                SyncCursor();
+            }, 15);
+            Place((RectTransform)closeBtn.Button.transform, new Vector2(1f, 0f), new Vector2(-22f, 22f), new Vector2(142f, 44f));
+
+            UIKit.ApplyFont(card.transform);
         }
 
         private void SetWindows(bool menu, bool workbench)
@@ -337,7 +480,7 @@ namespace DummyWarMod.UI
 
         private void SyncCursor()
         {
-            bool any = showMenu || showWorkbench;
+            bool any = showMenu || showWorkbench || IsMissionResultVisible;
             if (any && !cursorOverridden)
             {
                 Cursor.lockState = CursorLockMode.None;
@@ -390,17 +533,18 @@ namespace DummyWarMod.UI
             var closeBtn = UIKit.MakeButton(panel.transform, "Закрыть", "close", UIKit.Bad, () => SetWindows(false, false), 15);
             Place((RectTransform)closeBtn.Button.transform, new Vector2(1f, 1f), new Vector2(-16f, -14f), new Vector2(130f, 36f));
 
-            // Tab buttons (4 tabs!)
-            string[] tabNames = { "Оптимизация+LOD", "Бой / AI Test Lab", $"Автопилот ({ModConfig.AutopilotKey.Value})", "Оружие / Клавиши" };
-            for (int t = 0; t < 4; t++)
+            // Tab buttons (5 tabs!)
+            string[] tabNames = { "Оптимизация+LOD", "Бой / Test Lab", "Миссии (10)", $"Автопилот ({ModConfig.AutopilotKey.Value})", "Оружие / Клавиши" };
+            for (int t = 0; t < 5; t++)
             {
                 int idx = t;
-                var tb = UIKit.MakeButton(panel.transform, tabNames[t], "", menuTab == t ? UIKit.Good : UIKit.Muted, () =>
+                Color tabCol = menuTab == t ? UIKit.Good : (t == 2 ? UIKit.Accent : UIKit.Muted);
+                var tb = UIKit.MakeButton(panel.transform, tabNames[t], "", tabCol, () =>
                 {
                     menuTab = idx;
                     RebuildMenu();
-                }, 14);
-                Place((RectTransform)tb.Button.transform, new Vector2(0f, 1f), new Vector2(18f + t * 182f, -62f), new Vector2(176f, 40f));
+                }, 13);
+                Place((RectTransform)tb.Button.transform, new Vector2(0f, 1f), new Vector2(18f + t * 146f, -62f), new Vector2(140f, 40f));
             }
 
             // Scroll viewport
@@ -416,6 +560,10 @@ namespace DummyWarMod.UI
                 y = BuildTacticsAndTestLabMenuContent(content, y);
             }
             else if (menuTab == 2)
+            {
+                y = BuildMissionsMenuContent(content, y);
+            }
+            else if (menuTab == 3)
             {
                 y = BuildAutopilotMenuContent(content, y);
             }
@@ -671,6 +819,112 @@ namespace DummyWarMod.UI
             cliInfo.horizontalOverflow = HorizontalWrapMode.Wrap;
             Place(cliInfo.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(690f, 38f));
             y -= 44f;
+
+            return y;
+        }
+
+        private float BuildMissionsMenuContent(RectTransform content, float y)
+        {
+            MissionDirector md = MissionDirector.Instance;
+            if (md != null && md.IsMissionActive && md.ActiveDef != null)
+            {
+                y = AddSection(content, y, $"АКТИВНАЯ МИССИЯ: {md.ActiveDef.TitleRu}");
+                Text activeLbl = UIKit.Label(content,
+                    string.IsNullOrEmpty(md.State.ProgressLineRu) ? md.ActiveDef.ObjectiveShortRu : md.State.ProgressLineRu,
+                    13, UIKit.Good, TextAnchor.UpperLeft);
+                activeLbl.horizontalOverflow = HorizontalWrapMode.Wrap;
+                Place(activeLbl.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(420f, 38f));
+
+                var repBtn = UIKit.MakeButton(content, "Повторить", "", UIKit.Accent, () =>
+                {
+                    SetWindows(false, false);
+                    md.ReplayCurrentMission();
+                }, 13, true);
+                Place((RectTransform)repBtn.Button.transform, new Vector2(0f, 1f), new Vector2(442f, y), new Vector2(124f, 36f));
+
+                var stopBtn = UIKit.MakeButton(content, "Завершить", "", UIKit.Bad, () =>
+                {
+                    MissionDirector.StopActiveMission();
+                    DestroyMissionResultCard();
+                    RebuildMenu();
+                }, 13);
+                Place((RectTransform)stopBtn.Button.transform, new Vector2(0f, 1f), new Vector2(574f, y), new Vector2(124f, 36f));
+                y -= 48f;
+            }
+
+            y = AddSection(content, y, "10 ТАКТИЧЕСКИХ МИССИЙ С ЦЕЛЯМИ (1 КЛИК — БОЙ)");
+            Text intro = UIKit.Label(content,
+                "Каждая миссия запускается на оптимизированной карте с живой целью, маяками, авто-выдачей бойца и учётом победы/поражения. Нажми [U] для команд отряду, [E] для закладки C4.",
+                12, UIKit.Muted, TextAnchor.UpperLeft);
+            intro.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(intro.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(688f, 34f));
+            y -= 40f;
+
+            for (int i = 0; i < MissionCatalog.All.Length; i++)
+            {
+                MissionDefinition m = MissionCatalog.All[i];
+                string mId = m.Id;
+                bool isCur = md != null && md.IsMissionActive && md.ActiveDef != null && md.ActiveDef.Id == m.Id;
+
+                Image card = UIKit.Box(content, "MissionRow_" + i,
+                    isCur ? new Color(0.08f, 0.14f, 0.10f, 0.90f) : new Color(0.08f, 0.095f, 0.12f, 0.84f));
+                card.raycastTarget = false;
+                Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(692f, 76f));
+
+                string mapRu = m.MapNameRu;
+                string lightRu = MissionCatalog.LightingLabelRu(m.RecommendedLighting);
+                string forceStr = m.TotalWaves > 1
+                    ? $"{m.AllyCount} союзн. vs {m.EnemyCount} ({m.TotalWaves} волны)"
+                    : $"{m.AllyCount} союзн. vs {m.EnemyCount} врагов";
+
+                Text title = UIKit.Label(card.transform, m.TitleRu, 15, isCur ? UIKit.Good : UIKit.Accent, TextAnchor.MiddleLeft, true);
+                title.raycastTarget = false;
+                Place(title.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(540f, 22f));
+
+                Text meta = UIKit.Label(card.transform, $"Карта: {mapRu}  •  {lightRu}  •  {forceStr}", 12, UIKit.Muted, TextAnchor.MiddleLeft);
+                meta.raycastTarget = false;
+                Place(meta.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -29f), new Vector2(540f, 18f));
+
+                Text obj = UIKit.Label(card.transform, m.ObjectiveShortRu, 12, UIKit.Text, TextAnchor.UpperLeft);
+                obj.raycastTarget = false;
+                obj.horizontalOverflow = HorizontalWrapMode.Wrap;
+                Place(obj.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -49f), new Vector2(540f, 22f));
+
+                var playBtn = UIKit.MakeButton(card.transform, isCur ? "ПОВТОРИТЬ" : "ИГРАТЬ", "", isCur ? UIKit.Accent : UIKit.Good, () =>
+                {
+                    SetWindows(false, false);
+                    MissionDirector.LaunchMission(mId);
+                }, 14, true);
+                Place((RectTransform)playBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-12f, 0f), new Vector2(118f, 44f));
+
+                y -= 84f;
+            }
+
+            y -= 6f;
+            y = AddSection(content, y, "ВСЕ 6 ОПТИМИЗИРОВАННЫХ КАРТ (СВОБОДНАЯ СХВАТКА)");
+            (PendingArenaKind kind, string label)[] arenas =
+            {
+                (PendingArenaKind.AssaultHouse, "Штурмовой дом (2 эт., 54×40м)"),
+                (PendingArenaKind.HighwayCheckpoint, "Блокпост на шоссе (64×36м)"),
+                (PendingArenaKind.UrbanCrossroads, "Городской перекрёсток (62×44м)"),
+                (PendingArenaKind.WarehouseDepot, "Склад / Промзона (58×40м)"),
+                (PendingArenaKind.TrenchRedoubt, "Окопный редут (56×36м)"),
+                (PendingArenaKind.CqbRoom, "Комната CQB (44×32м)")
+            };
+            for (int i = 0; i < arenas.Length; i++)
+            {
+                PendingArenaKind ak = arenas[i].kind;
+                int col = i % 2;
+                int row = i / 2;
+                var ab = UIKit.MakeButton(content, arenas[i].label, "", UIKit.Accent, () =>
+                {
+                    SetWindows(false, false);
+                    MissionDirector.StopActiveMission();
+                    TestRoomBuilder.LaunchArena(ak, suppressDefaultSquads: false);
+                }, 13, true);
+                Place((RectTransform)ab.Button.transform, new Vector2(0f, 1f), new Vector2(8f + col * 350f, y - row * 44f), new Vector2(340f, 38f));
+            }
+            y -= 142f;
 
             return y;
         }
@@ -1029,22 +1283,38 @@ namespace DummyWarMod.UI
             y -= 46f;
 
             y -= 8f;
-            y = AddSection(content, y, "УЛЬТРАЛЁГКИЕ ТЕСТОВЫЕ АРЕНЫ (CQB / ОКОПНЫЙ РЕДУТ)");
-            var roomBtn = UIKit.MakeButton(content, "Загрузить карту «Комната CQB (Тест)» (дом 44×32 м)", "", UIKit.Accent, () =>
+            y = AddSection(content, y, "10 ТАКТИЧЕСКИХ МИССИЙ И 6 ОПТИМИЗИРОВАННЫХ КАРТ");
+            var misBtn = UIKit.MakeButton(content, "Открыть 10 Тактических Миссий с целями (Штурм дома, Оборона, Заложники, HVT, C4...)", "", UIKit.Good, () =>
             {
-                SetWindows(false, false);
-                TestRoomBuilder.LaunchTestRoom();
-            }, 15, true);
-            Place((RectTransform)roomBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 42f));
-            y -= 48f;
+                menuTab = 2;
+                SetWindows(true, false);
+            }, 14, true);
+            Place((RectTransform)misBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 44f));
+            y -= 50f;
 
-            var trenchBtn = UIKit.MakeButton(content, "Загрузить карту «Окопный редут 56×36 м» (две линии окопов)", "", UIKit.Good, () =>
+            (PendingArenaKind kind, string lbl)[] quickArenas =
             {
-                SetWindows(false, false);
-                TestRoomBuilder.LaunchTrenchRedoubt();
-            }, 15, true);
-            Place((RectTransform)trenchBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 42f));
-            y -= 52f;
+                (PendingArenaKind.AssaultHouse, "Штурмовой дом (2 эт.)"),
+                (PendingArenaKind.HighwayCheckpoint, "Блокпост на шоссе"),
+                (PendingArenaKind.UrbanCrossroads, "Городской перекрёсток"),
+                (PendingArenaKind.WarehouseDepot, "Склад / Промзона"),
+                (PendingArenaKind.TrenchRedoubt, "Окопный редут"),
+                (PendingArenaKind.CqbRoom, "Комната CQB (дом)")
+            };
+            for (int i = 0; i < quickArenas.Length; i++)
+            {
+                PendingArenaKind ak = quickArenas[i].kind;
+                int col = i % 2;
+                int row = i / 2;
+                var ab = UIKit.MakeButton(content, quickArenas[i].lbl, "", UIKit.Accent, () =>
+                {
+                    SetWindows(false, false);
+                    MissionDirector.StopActiveMission();
+                    TestRoomBuilder.LaunchArena(ak, suppressDefaultSquads: false);
+                }, 13, true);
+                Place((RectTransform)ab.Button.transform, new Vector2(0f, 1f), new Vector2(8f + col * 294f, y - row * 42f), new Vector2(286f, 36f));
+            }
+            y -= 136f;
 
             return y;
         }

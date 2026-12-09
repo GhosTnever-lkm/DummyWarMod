@@ -106,6 +106,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-010]: TAC-001..005 & IDEA-001A SquadIntel, Personality, Coordinator, Morale & Suppression", TestRegressionTac001To005AndPlayerSquadOrders);
             Run("Reg[REG-011]: CIV-001/005, AG-003..006 PoseArbiter/Dismember/Neck & WeaponReliability 0.90/22s", TestRegressionCiv001005Ag003006AndReliability);
             Run("Reg[REG-012]: IDEA-002C lighting profiles, WPN-007 IR PiP, REF-013 POW & TAC-006 autopilot", TestRegressionLightingPowConvoyAutopilotAndIrLaser);
+            Run("Missions: 10 tactical missions catalog across 6 maps & all 7 objective state machines", TestMissionCatalogAndAllTenMissions);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -3567,6 +3568,134 @@ namespace DummyWarMod.Tests
             Assert(endA.respawns >= 20, $"Expected sustained wave reinforcements over 30m battle, got {endA.respawns}");
             Assert(sw.ElapsedMilliseconds < 6500, $"2x 30-min (1800s) endurance runs should finish <6.5s, took {sw.ElapsedMilliseconds}ms");
             Console.WriteLine($"         [ENDURANCE 30m] 2x 1800s (30 min) wave sims finished in {sw.ElapsedMilliseconds}ms | alive={endA.aliveA}v{endA.aliveB}, treated={endA.treated}, waves={endA.respawns}, POW={endA.surrendered}");
+        }
+
+        private static void TestMissionCatalogAndAllTenMissions()
+        {
+            // 1. Catalog integrity: 10 unique missions covering all 6 maps & all 7 objective types
+            Assert(MissionCatalog.All.Length == 10, $"Expected 10 tactical missions, got {MissionCatalog.All.Length}");
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var maps = new HashSet<MissionMapKind>();
+            var kinds = new HashSet<MissionObjectiveKind>();
+            for (int i = 0; i < MissionCatalog.All.Length; i++)
+            {
+                MissionDefinition m = MissionCatalog.All[i];
+                Assert(m != null && !string.IsNullOrEmpty(m.Id) && ids.Add(m.Id), $"Duplicate or empty mission id at {i}");
+                Assert(m.Number == i + 1, $"Mission numbering gap at {m.Id}: {m.Number}");
+                Assert(!string.IsNullOrEmpty(m.TitleRu) && !string.IsNullOrEmpty(m.MapNameRu) && !string.IsNullOrEmpty(m.ObjectiveShortRu),
+                    $"Missing RU text on {m.Id}");
+                Assert(m.AllyCount >= 4 && m.EnemyCount >= 4, $"Invalid squad counts on {m.Id}");
+                maps.Add(m.MapKind);
+                kinds.Add(m.ObjectiveKind);
+            }
+            Assert(maps.Count == 6, $"All 6 maps must be represented in MissionCatalog (got {maps.Count})");
+            Assert(kinds.Count == 7, $"All 7 objective types must be represented in MissionCatalog (got {kinds.Count})");
+            Assert(MissionCatalog.GetNext("m10_last_stand").Id == "m01_house_assault", "GetNext must wrap m10 -> m01");
+            Assert(MissionCatalog.LightingLabelRu(0) == "День" && MissionCatalog.LightingLabelRu(1) == "Сумерки" && MissionCatalog.LightingLabelRu(2) == "Ночь",
+                "LightingLabelRu labels mismatch");
+
+            // 2. AssaultAndHold (m01_house_assault & m06_hill_redoubt counterattack wave)
+            var m01 = MissionCatalog.FindById("m01_house_assault");
+            var st = MissionModel.CreateInitialState(m01);
+            // Contested zone does not advance
+            st = MissionModel.Step(m01, st, new MissionTickInput { Dt = 1.0f, AliveAllies = 6, AliveEnemies = 6, AlliesInPrimaryZone = 2, EnemiesInPrimaryZone = 2 });
+            Assert(st.HoldProgressSec == 0f && st.Status == MissionStatus.Active, "Contested zone must not advance hold");
+            // Uncontested ally hold reaches Victory
+            for (int i = 0; i < 22 && st.Status == MissionStatus.Active; i++)
+                st = MissionModel.Step(m01, st, new MissionTickInput { Dt = 1.0f, AliveAllies = 6, AliveEnemies = 4, AlliesInPrimaryZone = 3, EnemiesInPrimaryZone = 0 });
+            Assert(st.Status == MissionStatus.Victory && st.PrimaryComplete, $"m01 should reach Victory (status={st.Status})");
+
+            // m06 counterattack wave fires at 45% progress
+            var m06 = MissionCatalog.FindById("m06_hill_redoubt");
+            var st6 = MissionModel.CreateInitialState(m06);
+            bool waveFired = false;
+            for (int i = 0; i < 15; i++)
+            {
+                st6 = MissionModel.Step(m06, st6, new MissionTickInput { Dt = 1.0f, AliveAllies = 10, AliveEnemies = 5, AlliesInPrimaryZone = 4, EnemiesInPrimaryZone = 0 });
+                if (st6.SpawnWaveRequested) waveFired = true;
+            }
+            Assert(waveFired && st6.CurrentWave == 2, "m06_hill_redoubt must spawn counterattack wave 2 at >=45% capture");
+
+            // 3. WaveDefense (m02_house_defense): 3 waves -> Victory; enemy holding zone -> Defeat
+            var m02 = MissionCatalog.FindById("m02_house_defense");
+            var st2 = MissionModel.CreateInitialState(m02);
+            int waveSpawns = 0;
+            for (int i = 0; i < 40 && st2.Status == MissionStatus.Active; i++)
+            {
+                st2 = MissionModel.Step(m02, st2, new MissionTickInput { Dt = 1.0f, AliveAllies = 6, AliveEnemies = 0, AlliesInPrimaryZone = 4, EnemiesInPrimaryZone = 0 });
+                if (st2.SpawnWaveRequested) waveSpawns++;
+            }
+            Assert(st2.Status == MissionStatus.Victory && waveSpawns == 2 && st2.CurrentWave == 3,
+                $"m02 WaveDefense must spawn waves 2 & 3 then win (status={st2.Status}, spawns={waveSpawns}, wave={st2.CurrentWave})");
+
+            var st2Fail = MissionModel.CreateInitialState(m02);
+            for (int i = 0; i < 30 && st2Fail.Status == MissionStatus.Active; i++)
+                st2Fail = MissionModel.Step(m02, st2Fail, new MissionTickInput { Dt = 1.0f, AliveAllies = 3, AliveEnemies = 5, AlliesInPrimaryZone = 0, EnemiesInPrimaryZone = 2 });
+            Assert(st2Fail.Status == MissionStatus.Defeat, "WaveDefense must lose when enemies hold defense zone uncontested");
+
+            // 4. HostageRescue (m03_hostage_rescue): excessive losses -> Defeat; clear enemies -> Victory
+            var m03 = MissionCatalog.FindById("m03_hostage_rescue");
+            var st3Fail = MissionModel.Step(m03, MissionModel.CreateInitialState(m03),
+                new MissionTickInput { Dt = 1.0f, AliveAllies = 6, AliveEnemies = 4, AliveHostages = 2, DeadHostages = 2 });
+            Assert(st3Fail.Status == MissionStatus.Defeat, "HostageRescue must fail when DeadHostages >= MaxCivilianLosses");
+
+            var st3Win = MissionModel.CreateInitialState(m03);
+            for (int i = 0; i < 12 && st3Win.Status == MissionStatus.Active; i++)
+                st3Win = MissionModel.Step(m03, st3Win, new MissionTickInput { Dt = 1.0f, AliveAllies = 5, AliveEnemies = 0, AliveHostages = 4, DeadHostages = 0 });
+            Assert(st3Win.Status == MissionStatus.Victory, "HostageRescue must win when enemies cleared and hostages saved");
+
+            // 5. HvtElimination (m05_hvt_crossroads): alive POW capture bonus + extraction
+            var m05 = MissionCatalog.FindById("m05_hvt_crossroads");
+            var st5 = MissionModel.CreateInitialState(m05);
+            st5 = MissionModel.Step(m05, st5, new MissionTickInput { Dt = 1.0f, AliveAllies = 6, AliveEnemies = 4, HvtAlive = true, HvtCaptured = true, PlayerInExtractZone = false });
+            Assert(st5.PrimaryComplete && st5.HvtCapturedAliveBonus && st5.Status == MissionStatus.Active,
+                "Capturing HVT alive must complete primary with bonus and require extraction");
+            for (int i = 0; i < 4 && st5.Status == MissionStatus.Active; i++)
+                st5 = MissionModel.Step(m05, st5, new MissionTickInput { Dt = 1.0f, AliveAllies = 6, AliveEnemies = 4, HvtAlive = true, HvtCaptured = true, PlayerInExtractZone = true });
+            Assert(st5.Status == MissionStatus.Victory && st5.ResultReasonRu.Contains("ЖИВЫМ"),
+                "Extracting after HVT capture must yield Victory with alive-capture bonus");
+
+            // 6. DemolitionRaid (m07_depot_sabotage): 1/2 cannot win on extract; 2/2 + extract wins
+            var m07 = MissionCatalog.FindById("m07_depot_sabotage");
+            var st7 = MissionModel.CreateInitialState(m07);
+            for (int i = 0; i < 5; i++)
+                st7 = MissionModel.Step(m07, st7, new MissionTickInput { Dt = 1.0f, AliveAllies = 5, AliveEnemies = 4, TargetsDestroyed = 1, PlayerInExtractZone = true });
+            Assert(st7.Status == MissionStatus.Active && !st7.PrimaryComplete, "1/2 demolition targets must not allow extraction victory");
+            for (int i = 0; i < 4 && st7.Status == MissionStatus.Active; i++)
+                st7 = MissionModel.Step(m07, st7, new MissionTickInput { Dt = 1.0f, AliveAllies = 5, AliveEnemies = 4, TargetsDestroyed = 2, PlayerInExtractZone = true });
+            Assert(st7.Status == MissionStatus.Victory, "2/2 demolition + extraction must yield Victory");
+
+            // 7. AmbushCasevac (m08_convoy_ambush): VIP wipe -> Defeat; hold perimeter with alive VIPs -> Victory
+            var m08 = MissionCatalog.FindById("m08_convoy_ambush");
+            var st8Fail = MissionModel.CreateInitialState(m08);
+            for (int i = 0; i < 5 && st8Fail.Status == MissionStatus.Active; i++)
+                st8Fail = MissionModel.Step(m08, st8Fail, new MissionTickInput { Dt = 1.0f, AliveAllies = 5, AliveEnemies = 6, AliveWoundedVips = 0 });
+            Assert(st8Fail.Status == MissionStatus.Defeat, "AmbushCasevac must fail if both wounded VIPs die");
+
+            var st8Win = MissionModel.CreateInitialState(m08);
+            for (int i = 0; i < 50 && st8Win.Status == MissionStatus.Active; i++)
+                st8Win = MissionModel.Step(m08, st8Win, new MissionTickInput { Dt = 1.0f, AliveAllies = 6, AliveEnemies = 5, AlliesInPrimaryZone = 4, EnemiesInPrimaryZone = 2, AliveWoundedVips = 2, StabilizedVips = 2 });
+            Assert(st8Win.Status == MissionStatus.Victory, "AmbushCasevac must win after holding perimeter for 45s");
+
+            // 8. ThreeZoneDomination (m09_industrial_dom) + wipeout + NaN Dt safety
+            var m09 = MissionCatalog.FindById("m09_industrial_dom");
+            var st9 = MissionModel.CreateInitialState(m09);
+            st9 = MissionModel.Step(m09, st9, new MissionTickInput { Dt = float.NaN, AliveAllies = 8, AliveEnemies = 8, Zone0Owner = 0, Zone1Owner = 0, Zone2Owner = 0 });
+            Assert(!float.IsNaN(st9.ElapsedSec) && !float.IsNaN(st9.AlphaScore), "NaN Dt must never corrupt mission state");
+            for (int i = 0; i < 35 && st9.Status == MissionStatus.Active; i++)
+                st9 = MissionModel.Step(m09, st9, new MissionTickInput { Dt = 1.0f, AliveAllies = 8, AliveEnemies = 8, Zone0Owner = 0, Zone1Owner = 0, Zone2Owner = 0 });
+            Assert(st9.Status == MissionStatus.Victory && st9.AlphaScore >= 100f, "Holding 3/3 zones must win Domination");
+
+            var st9Lose = MissionModel.CreateInitialState(m09);
+            for (int i = 0; i < 35 && st9Lose.Status == MissionStatus.Active; i++)
+                st9Lose = MissionModel.Step(m09, st9Lose, new MissionTickInput { Dt = 1.0f, AliveAllies = 8, AliveEnemies = 8, Zone0Owner = 1, Zone1Owner = 1, Zone2Owner = 1 });
+            Assert(st9Lose.Status == MissionStatus.Defeat && st9Lose.BravoScore >= 100f, "Bravo holding 3/3 zones must cause Domination Defeat");
+
+            // Universal wipeout check after 3s grace
+            var stWipe = MissionModel.CreateInitialState(m01);
+            for (int i = 0; i < 4 && stWipe.Status == MissionStatus.Active; i++)
+                stWipe = MissionModel.Step(m01, stWipe, new MissionTickInput { Dt = 1.0f, AliveAllies = 0, AliveEnemies = 5 });
+            Assert(stWipe.Status == MissionStatus.Defeat, "Allies wipeout after 3s grace must cause Defeat");
         }
     }
 }

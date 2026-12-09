@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox.Demo;
+using DummyWarMod.Audio;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
@@ -983,7 +984,7 @@ namespace DummyWarMod.Weapons
                         if (isPlayerManual && !TestLab.TestLabConfig.IsHeadless && Time.unscaledTime - lastJamClickSoundAt >= 0.35f)
                         {
                             lastJamClickSoundAt = Time.unscaledTime;
-                            try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClick", ex); }
+                            try { WeaponAudioManager.PlayDryFireJamClick(r.transform.position); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClick", ex); }
                         }
                         return false;
                     }
@@ -1062,7 +1063,10 @@ namespace DummyWarMod.Weapons
                         {
                             suppressReloadKeyFrame = Time.frameCount;
                         }
-                        try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClearClick", ex); }
+                        if (!TestLab.TestLabConfig.IsHeadless)
+                        {
+                            try { WeaponAudioManager.PlayJamClearClick(rifle.transform.position); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClearClick", ex); }
+                        }
                     }
                 }
             }

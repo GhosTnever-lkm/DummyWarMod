@@ -16,17 +16,23 @@ namespace DummyWarMod.Maps
     {
         None = 0,
         CqbRoom = 1,
-        TrenchRedoubt = 2
+        TrenchRedoubt = 2,
+        AssaultHouse = 3,
+        HighwayCheckpoint = 4,
+        UrbanCrossroads = 5,
+        WarehouseDepot = 6
     }
 
     /// <summary>
     /// Procedural lightweight matte arenas on CombatZone (y=80, town hidden for max FPS):
-    /// 1. "Комната CQB (Тест)" (44x32m Multi-Room CQB Killhouse, 13 rooms, 45 CoverPoints, 7v7)
-    /// 2. "Окопный редут (Тест)" (56x36m Mirrored Trench Redoubt with central elevated plateau & >=3.4m trenches, 10v10)
-    /// - Real runtime-baked NavMesh via NavMeshBuilder.UpdateNavMeshDataAsync
-    /// - Registered directly into SceneFlow.Maps AND launchable in 1 click from F8 / F7 menus!
+    /// 1. "Комната CQB (Тест)" (44x32m Multi-Room CQB Killhouse)
+    /// 2. "Окопный редут (Тест)" (56x36m Full-Profile 2.08m Trench Redoubt)
+    /// 3. "2-этажный особняк" (54x40m Assault/Defense 2-Story House)
+    /// 4. "Блокпост на шоссе" (64x36m Highway Checkpoint, Pillbox & Depot)
+    /// 5. "Городской перекрёсток" (62x44m 4 City Blocks & 2-Story NE HQ)
+    /// 6. "Склад / Промзона" (58x40m Industrial Hangar, Catwalk & 3 Sectors)
     /// </summary>
-    public sealed class TestRoomBuilder : MonoBehaviour
+    public sealed partial class TestRoomBuilder : MonoBehaviour
     {
         public static TestRoomBuilder Instance { get; private set; }
 
@@ -162,6 +168,8 @@ namespace DummyWarMod.Maps
         }
 
         public static PendingArenaKind PendingArena { get; set; } = PendingArenaKind.None;
+        public static bool SuppressNextDefaultSquads { get; set; }
+        public static event Action<PendingArenaKind> OnArenaReady;
         public static bool PendingTestRoom
         {
             get => PendingArena == PendingArenaKind.CqbRoom;
@@ -170,6 +178,7 @@ namespace DummyWarMod.Maps
         public static PendingArenaKind ActiveArenaKind { get; private set; } = PendingArenaKind.None;
         public static bool IsTestRoomActive { get; private set; }
         public static bool NavMeshReady { get; private set; }
+        public Transform RoomRootTransform => roomRoot != null ? roomRoot.transform : null;
 
         private static bool mapsRegistered;
         private int buildGeneration;
@@ -215,41 +224,60 @@ namespace DummyWarMod.Maps
                 var existing = fi.GetValue(null) as (string Scene, string Name, string Blurb)[];
                 if (existing == null) return;
 
-                bool hasCqb = false;
-                bool hasTrench = false;
-                for (int i = 0; i < existing.Length; i++)
-                {
-                    if (existing[i].Scene == MapSceneId) hasCqb = true;
-                    else if (existing[i].Scene == TrenchMapSceneId) hasTrench = true;
-                }
+                var existingSet = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 0; i < existing.Length; i++) existingSet.Add(existing[i].Scene);
 
-                if (hasCqb && hasTrench)
+                var customEntries = new (string Scene, string Name, string Blurb)[]
                 {
-                    mapsRegistered = true;
-                    return;
-                }
-
-                var list = new List<(string Scene, string Name, string Blurb)>(existing.Length + 2);
-                list.AddRange(existing);
-                if (!hasCqb)
-                {
-                    list.Add((
+                    (
                         MapSceneId,
                         "Комната CQB (Тест)",
-                        "Тактический CQB-комплекс 44x32 м без тяжёлых текстур (макс. FPS): 13 связанных комнат, фланговые коридоры с L-углами, пробитые окна, бетонные колонны, простреливаемые стены (дерево/гипсокартон), укрытия и чистый NavMesh для тестов ИИ, пленных, ранений и оружия."
-                    ));
-                }
-                if (!hasTrench)
-                {
-                    list.Add((
+                        "Тактический CQB-комплекс 44x32 м без тяжёлых текстур (макс. FPS): 13 связанных комнат, пробитые окна, простреливаемые стены и чистый NavMesh."
+                    ),
+                    (
                         TrenchMapSceneId,
                         "Окопный редут (Тест)",
-                        "Ультралёгкая окопная арена 56x36 м (макс. FPS): две зеркальные линии окопов, широкие ходы сообщения (>=3.4 м), центральный холм-редут с пологими подъёмами (20°), фланговые траншеи, брустверы и чистый NavMesh для тестов СВД, подавления, флангов и CASEVAC."
-                    ));
+                        "Окопная арена 56x36 м полного профиля (2.08 м): глубокие траншеи с настилами, перекрытые блиндажные бойницы, центральный холм 1.45 м и 66 укрытий."
+                    ),
+                    (
+                        AssaultHouseSceneId,
+                        "2-этажный особняк",
+                        "Укреплённый двухэтажный дом 54x40 м с двором, простреливаемыми комнатами, двумя пологими лестницами на 2-й этаж и командным штабом (для штурма и обороны дома)."
+                    ),
+                    (
+                        HighwayCheckpointSceneId,
+                        "Блокпост на шоссе",
+                        "Дорожный блокпост 64x36 м: шоссе со змейкой бетонных блоков и грузовиками, караулка, пулемётный ДОТ, смотровая вышка и южный контейнерный двор (отлично для ночных рейдов)."
+                    ),
+                    (
+                        UrbanCrossroadsSceneId,
+                        "Городской перекрёсток",
+                        "Городской квартал 62x44 м: пересечение двух проспектов, центральные баррикады и 4 угловых здания, включая 2-этажный штаб с балконом для снайперов и охоты на HVT."
+                    ),
+                    (
+                        WarehouseDepotSceneId,
+                        "Склад / Промзона",
+                        "Промышленный комплекс 58x40 м: большой ангар с 6 воротами, ряды контейнеров и стеллажей, северная эстакада 1.4 м и 3 сектора для диверсий и встречного боя."
+                    )
+                };
+
+                var list = new List<(string Scene, string Name, string Blurb)>(existing.Length + customEntries.Length);
+                list.AddRange(existing);
+                int added = 0;
+                for (int i = 0; i < customEntries.Length; i++)
+                {
+                    if (existingSet.Add(customEntries[i].Scene))
+                    {
+                        list.Add(customEntries[i]);
+                        added++;
+                    }
                 }
-                fi.SetValue(null, list.ToArray());
+                if (added > 0)
+                {
+                    fi.SetValue(null, list.ToArray());
+                }
                 mapsRegistered = true;
-                Plugin.Log?.LogInfo("[TestRoom] Registered 'Комната CQB (Тест)' and 'Окопный редут (Тест)' in SceneFlow.Maps!");
+                Plugin.Log?.LogInfo($"[TestRoom] Registered {customEntries.Length} custom tactical maps in SceneFlow.Maps (added={added})!");
             }
             catch (Exception ex)
             {
@@ -294,11 +322,15 @@ namespace DummyWarMod.Maps
             {
                 PendingArenaKind kind = PendingArena;
                 PendingArena = PendingArenaKind.None;
-                StartCoroutine(BuildArenaRoutine(kind, spawnDefaultSquads: !DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled));
+                bool suppress = SuppressNextDefaultSquads;
+                SuppressNextDefaultSquads = false;
+                bool spawnDefault = !suppress && !DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled;
+                StartCoroutine(BuildArenaRoutine(kind, spawnDefaultSquads: spawnDefault));
             }
             else if (scene.name != "CombatZone" && scene.name.IndexOf("Load", StringComparison.OrdinalIgnoreCase) < 0)
             {
                 PendingArena = PendingArenaKind.None;
+                SuppressNextDefaultSquads = false;
             }
         }
 
@@ -360,6 +392,7 @@ namespace DummyWarMod.Maps
             DestroyMaterial(ref matTrenchBerm);
             DestroyMaterial(ref matSandbag);
             DestroyMaterial(ref matDarkWood);
+            DestroyExtraMissionMaterials();
         }
 
         private static void DestroyMaterial(ref Material mat)
@@ -404,6 +437,7 @@ namespace DummyWarMod.Maps
             if (matTrenchBerm == null) matTrenchBerm = Make("TestRoom_TrenchBerm", DayTrenchBermColor, 0.04f);
             if (matSandbag == null) matSandbag = Make("TestRoom_Sandbag", DaySandbagColor, 0.05f);
             if (matDarkWood == null) matDarkWood = Make("TestRoom_TrenchTimber", DayDarkWoodColor, 0.08f);
+            EnsureExtraMissionMaterials(std);
         }
 
         private void ApplyArenaLighting()
@@ -427,6 +461,7 @@ namespace DummyWarMod.Maps
             ScaleMat(matTrenchBerm, DayTrenchBermColor, scale);
             ScaleMat(matSandbag, DaySandbagColor, scale);
             ScaleMat(matDarkWood, DayDarkWoodColor, scale);
+            ApplyExtraMissionLighting(scale);
 
             bool wantLights = IsTestRoomActive
                 && roomRoot != null
@@ -445,19 +480,7 @@ namespace DummyWarMod.Maps
 
             if (arenaLights.Count == 0)
             {
-                Vector3[] offsets = ActiveArenaKind == PendingArenaKind.TrenchRedoubt
-                    ? new[]
-                    {
-                        new Vector3(-16f, 2.80f, 0f),
-                        new Vector3(0f, 3.60f, 0f),
-                        new Vector3(16f, 2.80f, 0f)
-                    }
-                    : new[]
-                    {
-                        new Vector3(-11f, 3.45f, 0f),
-                        new Vector3(0f, 3.45f, 0f),
-                        new Vector3(11f, 3.45f, 0f)
-                    };
+                Vector3[] offsets = GetArenaLightOffsets(ActiveArenaKind);
 
                 for (int i = 0; i < offsets.Length; i++)
                 {
@@ -522,13 +545,26 @@ namespace DummyWarMod.Maps
                 mr.enabled = false;
             }
 
-            if (kind == PendingArenaKind.TrenchRedoubt)
+            switch (kind)
             {
-                BuildTrenchRedoubtGeometry();
-            }
-            else
-            {
-                BuildCqbKillhouseGeometry();
+                case PendingArenaKind.TrenchRedoubt:
+                    BuildTrenchRedoubtGeometry();
+                    break;
+                case PendingArenaKind.AssaultHouse:
+                    BuildAssaultHouseGeometry();
+                    break;
+                case PendingArenaKind.HighwayCheckpoint:
+                    BuildHighwayCheckpointGeometry();
+                    break;
+                case PendingArenaKind.UrbanCrossroads:
+                    BuildUrbanCrossroadsGeometry();
+                    break;
+                case PendingArenaKind.WarehouseDepot:
+                    BuildWarehouseDepotGeometry();
+                    break;
+                default:
+                    BuildCqbKillhouseGeometry();
+                    break;
             }
 
             // Let PhysX register all new BoxColliders cleanly
@@ -543,7 +579,7 @@ namespace DummyWarMod.Maps
             if (gen != buildGeneration) yield break;
 
             // 5. Point BattleDirector team bases & camera directly into the arena!
-            float spawnX = kind == PendingArenaKind.TrenchRedoubt ? TrenchSpawnXOffset : SpawnXOffset;
+            float spawnX = GetArenaSpawnX(kind);
             BattleDirector dir = BattleDirector.Instance;
             if (dir != null)
             {
@@ -582,7 +618,8 @@ namespace DummyWarMod.Maps
                 {
                     Vector3 westBase = RoomOrigin + new Vector3(-spawnX, 0.05f, 0f);
                     Vector3 eastBase = RoomOrigin + new Vector3(spawnX, 0.05f, 0f);
-                    int perTeam = kind == PendingArenaKind.TrenchRedoubt ? TrenchDefaultSkirmishPerTeam : DefaultSkirmishPerTeam;
+                    int perTeam = kind == PendingArenaKind.TrenchRedoubt ? TrenchDefaultSkirmishPerTeam
+                        : (kind == PendingArenaKind.CqbRoom ? DefaultSkirmishPerTeam : 8);
                     for (int i = 0; i < perTeam; i++)
                     {
                         bool spawnAFirst = (i & 1) == 0;
@@ -594,8 +631,10 @@ namespace DummyWarMod.Maps
                             CombatBrain.Role role;
                             if (kind == PendingArenaKind.TrenchRedoubt)
                                 GetTrenchSpawnSlot(team, i, out p, out yaw, out role, out laneObj);
-                            else
+                            else if (kind == PendingArenaKind.CqbRoom)
                                 GetDefaultSpawnSlot(team, i, out p, out yaw, out role, out laneObj);
+                            else
+                                GetExtraArenaSkirmishSpawn(kind, team, i, out p, out yaw, out role, out laneObj);
 
                             if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
                             if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
@@ -614,21 +653,30 @@ namespace DummyWarMod.Maps
                     }
                 }
 
-                if (kind == PendingArenaKind.TrenchRedoubt)
+                if (spawnDefaultSquads)
                 {
-                    dir.LookFrom(RoomOrigin + new Vector3(0f, 26f, -32f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
-                    dir.Notice?.Invoke($"Окопный редут 56x36м готов! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал/лечение/спавн, {ModConfig.PrisonerCommandKey.Value} — команды пленным");
-                }
-                else
-                {
-                    dir.LookFrom(RoomOrigin + new Vector3(0f, 24f, -28f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
-                    dir.Notice?.Invoke($"CQB-комплекс 44x32м готов! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал/лечение/спавн, {ModConfig.PrisonerCommandKey.Value} — команды пленным");
+                    if (kind == PendingArenaKind.TrenchRedoubt)
+                    {
+                        dir.LookFrom(RoomOrigin + new Vector3(0f, 26f, -32f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
+                        dir.Notice?.Invoke($"Окопный редут 56x36м готов! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал, {ModConfig.MenuKey.Value} — миссии/меню");
+                    }
+                    else if (kind == PendingArenaKind.CqbRoom)
+                    {
+                        dir.LookFrom(RoomOrigin + new Vector3(0f, 24f, -28f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
+                        dir.Notice?.Invoke($"CQB-комплекс 44x32м готов! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал, {ModConfig.MenuKey.Value} — миссии/меню");
+                    }
+                    else
+                    {
+                        dir.LookFrom(RoomOrigin + new Vector3(0f, 28f, -34f), RoomOrigin + new Vector3(0f, 1.4f, 0f));
+                        dir.Notice?.Invoke($"Арена «{kind}» готова! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал, {ModConfig.MenuKey.Value} — миссии/меню");
+                    }
                 }
             }
 
             TacticalCombatManager.Instance?.RebuildSpatialGrids();
             ApplyArenaLighting();
             Plugin.Log?.LogInfo($"[TestRoom] Arena '{kind}' built at {RoomOrigin} | NavMeshReady={NavMeshReady} | Covers={CoverPoint.All.Count}");
+            OnArenaReady?.Invoke(kind);
         }
 
         private void BuildCqbKillhouseGeometry()
@@ -1156,10 +1204,8 @@ namespace DummyWarMod.Maps
 
             List<NavMeshBuildMarkup> markups = new List<NavMeshBuildMarkup>();
             List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>(160);
-            Vector3 boundsSize = kind == PendingArenaKind.TrenchRedoubt
-                ? new Vector3(68f, 16f, 48f)
-                : new Vector3(54f, 10f, 42f);
-            Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), boundsSize);
+            Vector3 boundsSize = GetArenaNavBounds(kind);
+            Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2.5f, 0f), boundsSize);
 
             for (int i = 0; i < navIgnoredColliders.Count; i++)
                 if (navIgnoredColliders[i] != null) navIgnoredColliders[i].enabled = false;
@@ -1170,7 +1216,7 @@ namespace DummyWarMod.Maps
             NavMeshBuildSettings settings = NavMesh.GetSettingsByID(0);
             settings.agentRadius = 0.36f;
             settings.agentHeight = 1.8f;
-            settings.agentClimb = kind == PendingArenaKind.TrenchRedoubt ? 0.24f : 0.16f;
+            settings.agentClimb = kind == PendingArenaKind.CqbRoom ? 0.16f : 0.24f;
             settings.agentSlope = 35f;
             settings.minRegionArea = 0.5f;
 
@@ -1216,6 +1262,10 @@ namespace DummyWarMod.Maps
                     pathHill = NavMesh.CalculatePath(westHit.position, centerHit.position, -1, p2)
                         && p2.status == NavMeshPathStatus.PathComplete;
                 }
+            }
+            else if (ValidateExtraArenaNavMesh(kind, out centerOk, out westOk, out eastOk, out northOk, out southOk, out pathWE, out pathHill))
+            {
+                // Validated via TestRoomBuilder.MissionMaps.cs
             }
             else
             {
@@ -1331,14 +1381,9 @@ namespace DummyWarMod.Maps
         {
             private static void Prefix(ref string scene)
             {
-                if (scene == TestRoomBuilder.MapSceneId)
+                if (TestRoomBuilder.TryResolveSceneId(scene, out PendingArenaKind kind))
                 {
-                    TestRoomBuilder.PendingArena = PendingArenaKind.CqbRoom;
-                    scene = "CombatZone";
-                }
-                else if (scene == TestRoomBuilder.TrenchMapSceneId)
-                {
-                    TestRoomBuilder.PendingArena = PendingArenaKind.TrenchRedoubt;
+                    TestRoomBuilder.PendingArena = kind;
                     scene = "CombatZone";
                 }
                 else
@@ -1353,14 +1398,9 @@ namespace DummyWarMod.Maps
         {
             private static void Prefix(ref string scene)
             {
-                if (scene == TestRoomBuilder.MapSceneId)
+                if (TestRoomBuilder.TryResolveSceneId(scene, out PendingArenaKind kind))
                 {
-                    TestRoomBuilder.PendingArena = PendingArenaKind.CqbRoom;
-                    scene = "CombatZone";
-                }
-                else if (scene == TestRoomBuilder.TrenchMapSceneId)
-                {
-                    TestRoomBuilder.PendingArena = PendingArenaKind.TrenchRedoubt;
+                    TestRoomBuilder.PendingArena = kind;
                     scene = "CombatZone";
                 }
                 else if (scene != "CombatZone")

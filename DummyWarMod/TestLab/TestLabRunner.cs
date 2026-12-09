@@ -10,6 +10,7 @@ using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Maps;
+using DummyWarMod.Missions;
 using DummyWarMod.Optimization;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
@@ -281,6 +282,33 @@ namespace DummyWarMod.TestLab
                     if (!TestRoomBuilder.NavMeshReady)
                     {
                         TestLabErrorListener.Record("Trench Redoubt runtime NavMesh failed to bake!", false);
+                    }
+                }
+                else if (scenario == "missions_audit" && TestRoomBuilder.Instance != null)
+                {
+                    PendingArenaKind[] auditArenas =
+                    {
+                        PendingArenaKind.HighwayCheckpoint,
+                        PendingArenaKind.UrbanCrossroads,
+                        PendingArenaKind.WarehouseDepot,
+                        PendingArenaKind.AssaultHouse
+                    };
+                    for (int ai = 0; ai < auditArenas.Length; ai++)
+                    {
+                        PendingArenaKind ak = auditArenas[ai];
+                        yield return TestRoomBuilder.Instance.BuildArenaForTestLab(ak);
+                        if (!TestRoomBuilder.NavMeshReady)
+                        {
+                            TestLabErrorListener.Record($"Mission map '{ak}' runtime NavMesh failed to bake!", false);
+                        }
+                    }
+                    if (MissionDirector.Instance != null)
+                    {
+                        yield return MissionDirector.Instance.StartMissionForTestLab("m01_house_assault");
+                    }
+                    else
+                    {
+                        TestLabErrorListener.Record("missions_audit: MissionDirector.Instance is null!", false);
                     }
                 }
 
@@ -736,6 +764,10 @@ namespace DummyWarMod.TestLab
                 Time.timeScale = 1f;
                 PlayerSandboxController.GodModeEnabled = prevGodMode;
                 activeReport = null;
+                if (scenario == "missions_audit")
+                {
+                    MissionDirector.StopActiveMission();
+                }
                 DummyWarMod.Autopilot.AutopilotManager.Instance?.SetActive(false, silent: true);
                 if (modifiedLargeScaleLod)
                 {
@@ -1014,6 +1046,23 @@ namespace DummyWarMod.TestLab
                             }
                         }
                         dir.LookFrom(tOrg + new Vector3(0f, 26f, -32f), tOrg + new Vector3(0f, 1.0f, -1.0f));
+                    }
+                    break;
+
+                case "missions_audit":
+                    {
+                        var all = CombatBrain.All;
+                        for (int i = 0; i < all.Count; i++)
+                        {
+                            CombatBrain b = all[i];
+                            if (b == null || !b.Alive) continue;
+                            if (b.Team == 0) spawnedA++;
+                            else if (b.Team == 1) spawnedB++;
+                        }
+                        if (MissionDirector.Instance == null || !MissionDirector.Instance.IsMissionActive)
+                        {
+                            TestLabErrorListener.Record("missions_audit: Mission 01 failed to activate!", false);
+                        }
                     }
                     break;
 

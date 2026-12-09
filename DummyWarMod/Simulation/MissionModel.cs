@@ -1,0 +1,694 @@
+using System;
+
+namespace DummyWarMod.Simulation
+{
+    public enum MissionMapKind
+    {
+        CqbRoom = 0,
+        TrenchRedoubt = 1,
+        AssaultHouse = 2,
+        HighwayCheckpoint = 3,
+        UrbanCrossroads = 4,
+        WarehouseDepot = 5
+    }
+
+    public enum MissionObjectiveKind
+    {
+        AssaultAndHold = 0,
+        WaveDefense = 1,
+        HostageRescue = 2,
+        HvtElimination = 3,
+        DemolitionRaid = 4,
+        AmbushCasevac = 5,
+        ThreeZoneDomination = 6
+    }
+
+    public enum MissionStatus
+    {
+        NotStarted = 0,
+        Active = 1,
+        Victory = 2,
+        Defeat = 3
+    }
+
+    public sealed class MissionDefinition
+    {
+        public string Id;
+        public int Number;
+        public string TitleRu;
+        public string MapNameRu;
+        public string BriefRu;
+        public string ObjectiveShortRu;
+        public MissionMapKind MapKind;
+        public MissionObjectiveKind ObjectiveKind;
+        /// <summary>0 = Day, 1 = Dusk, 2 = Night.</summary>
+        public int RecommendedLighting;
+        public int AllyCount;
+        public int EnemyCount;
+        public int TotalWaves;
+        public int WaveEnemyAdd;
+        public int HostageCount;
+        public int MaxCivilianLosses;
+        public int DemolitionTargets;
+        public int WoundedVipCount;
+        public float HoldTargetSec;
+        public float CaptureRadiusM;
+        public float ExtractionRadiusM;
+        public int DominationScoreTarget;
+        public bool GiveNightGearToAllies;
+        public bool GiveDefenseBonus;
+    }
+
+    public struct MissionTickInput
+    {
+        public float Dt;
+        public int AliveAllies;
+        public int AliveEnemies;
+        public int CapturedEnemies;
+        public int AlliesInPrimaryZone;
+        public int EnemiesInPrimaryZone;
+        public int AlliesInExtractZone;
+        public bool PlayerInExtractZone;
+        public bool PlayerAlive;
+        public int AliveHostages;
+        public int DeadHostages;
+        public bool HvtAlive;
+        public bool HvtCaptured;
+        public int TargetsDestroyed;
+        public int AliveWoundedVips;
+        public int StabilizedVips;
+        /// <summary>Per-zone owner for 3-Zone Domination: 0 = Alpha, 1 = Bravo, -1 = Contested/Neutral.</summary>
+        public int Zone0Owner;
+        public int Zone1Owner;
+        public int Zone2Owner;
+    }
+
+    public struct MissionRuntimeState
+    {
+        public MissionStatus Status;
+        public float ElapsedSec;
+        public float HoldProgressSec;
+        public float EnemyHoldSec;
+        public int CurrentWave;
+        public float NextWaveCountdownSec;
+        public bool SpawnWaveRequested;
+        public int WaveSpawnSize;
+        public bool PrimaryComplete;
+        public bool HvtCapturedAliveBonus;
+        public float AlphaScore;
+        public float BravoScore;
+        public int EnemiesRemainingAtCheck;
+        public string StatusBannerRu;
+        public string ProgressLineRu;
+        public string ResultReasonRu;
+    }
+
+    /// <summary>
+    /// Pure deterministic catalog and objective state machine for 10 Tactical Missions across 6 optimized maps.
+    /// Zero UnityEngine dependency so every mission transition is 100% unit-testable.
+    /// </summary>
+    public static class MissionCatalog
+    {
+        public static readonly MissionDefinition[] All =
+        {
+            new MissionDefinition
+            {
+                Id = "m01_house_assault",
+                Number = 1,
+                TitleRu = "01. Штурм особняка",
+                MapNameRu = "2-эт. особняк (54×40 м)",
+                BriefRu = "Штурмовая группа (8 бойцов) прорывается во двор и 2-этажный особняк, занятый гарнизоном из 12 боевиков с пулемётчиком на втором этаже.",
+                ObjectiveShortRu = "Захватить и удержать штаб на 2-м этаже (20 с)",
+                MapKind = MissionMapKind.AssaultHouse,
+                ObjectiveKind = MissionObjectiveKind.AssaultAndHold,
+                RecommendedLighting = 0,
+                AllyCount = 8,
+                EnemyCount = 12,
+                TotalWaves = 1,
+                HoldTargetSec = 20f,
+                CaptureRadiusM = 5.5f
+            },
+            new MissionDefinition
+            {
+                Id = "m02_house_defense",
+                Number = 2,
+                TitleRu = "02. Оборона особняка",
+                MapNameRu = "2-эт. особняк (54×40 м)",
+                BriefRu = "Ваш отряд (8 защитников) занял круговую оборону в 2-этажном доме в сумерках. Отбейте 3 нарастающие волны штурма с флангов.",
+                ObjectiveShortRu = "Отбить 3 волны штурма и не сдать 2-й этаж",
+                MapKind = MissionMapKind.AssaultHouse,
+                ObjectiveKind = MissionObjectiveKind.WaveDefense,
+                RecommendedLighting = 1,
+                AllyCount = 8,
+                EnemyCount = 6,
+                TotalWaves = 3,
+                WaveEnemyAdd = 2,
+                HoldTargetSec = 25f,
+                CaptureRadiusM = 5.5f,
+                GiveDefenseBonus = true
+            },
+            new MissionDefinition
+            {
+                Id = "m03_hostage_rescue",
+                Number = 3,
+                TitleRu = "03. Спасение заложников",
+                MapNameRu = "Комплекс CQB (44×32 м)",
+                BriefRu = "В 13-комнатном здании удерживают 4 мирных заложников. Зачистите 10 боевиков в тесном бою и сохраните мирных жителей.",
+                ObjectiveShortRu = "Ликвидировать боевиков и спасти заложников (потерь < 2)",
+                MapKind = MissionMapKind.CqbRoom,
+                ObjectiveKind = MissionObjectiveKind.HostageRescue,
+                RecommendedLighting = 0,
+                AllyCount = 7,
+                EnemyCount = 10,
+                TotalWaves = 1,
+                HostageCount = 4,
+                MaxCivilianLosses = 2,
+                HoldTargetSec = 10f,
+                CaptureRadiusM = 5.0f
+            },
+            new MissionDefinition
+            {
+                Id = "m04_night_checkpoint",
+                Number = 4,
+                TitleRu = "04. Ночной рейд на блокпост",
+                MapNameRu = "Блокпост на шоссе (64×36 м)",
+                BriefRu = "Ночная вылазка на укреплённый дорожный блокпост с бетонными змейками, ДОТом и вышкой. Включайте фонарь (J), ЛЦУ (K) или ПНВ/FLIR!",
+                ObjectiveShortRu = "Захватить караульный пункт ночью (20 с)",
+                MapKind = MissionMapKind.HighwayCheckpoint,
+                ObjectiveKind = MissionObjectiveKind.AssaultAndHold,
+                RecommendedLighting = 2,
+                AllyCount = 8,
+                EnemyCount = 10,
+                TotalWaves = 1,
+                HoldTargetSec = 20f,
+                CaptureRadiusM = 5.5f,
+                GiveNightGearToAllies = true
+            },
+            new MissionDefinition
+            {
+                Id = "m05_hvt_crossroads",
+                Number = 5,
+                TitleRu = "05. Охота на командира (HVT)",
+                MapNameRu = "Городской перекрёсток (62×44 м)",
+                BriefRu = "Вражеский офицер укрывается в квартале под охраной 12 бойцов и снайперов на 2-м этаже. Устраните его (или возьмите живым на Y!) и уйдите к эвакуации.",
+                ObjectiveShortRu = "Убить или взять в плен HVT + выход к эвакуации",
+                MapKind = MissionMapKind.UrbanCrossroads,
+                ObjectiveKind = MissionObjectiveKind.HvtElimination,
+                RecommendedLighting = 0,
+                AllyCount = 8,
+                EnemyCount = 12,
+                TotalWaves = 1,
+                ExtractionRadiusM = 6.0f
+            },
+            new MissionDefinition
+            {
+                Id = "m06_hill_redoubt",
+                Number = 6,
+                TitleRu = "06. Штурм высоты-редута",
+                MapNameRu = "Окопный редут (56×36 м)",
+                BriefRu = "Прорвите окопы полного профиля и блиндажи, ворвитесь на центральный холм-редут и удержите высоту против контратаки.",
+                ObjectiveShortRu = "Захватить и удержать центральный холм (25 с)",
+                MapKind = MissionMapKind.TrenchRedoubt,
+                ObjectiveKind = MissionObjectiveKind.AssaultAndHold,
+                RecommendedLighting = 0,
+                AllyCount = 12,
+                EnemyCount = 12,
+                TotalWaves = 2,
+                WaveEnemyAdd = 6,
+                HoldTargetSec = 25f,
+                CaptureRadiusM = 5.2f
+            },
+            new MissionDefinition
+            {
+                Id = "m07_depot_sabotage",
+                Number = 7,
+                TitleRu = "07. Диверсия на складе БК",
+                MapNameRu = "Склад / Промзона (58×40 м)",
+                BriefRu = "Проникните в ангар промзоны, заминируйте на [E] и подорвите 2 склада боеприпасов, затем прорвитесь в зону эвакуации.",
+                ObjectiveShortRu = "Подорвать 2 склада БК ([E]) + эвакуация",
+                MapKind = MissionMapKind.WarehouseDepot,
+                ObjectiveKind = MissionObjectiveKind.DemolitionRaid,
+                RecommendedLighting = 1,
+                AllyCount = 7,
+                EnemyCount = 11,
+                TotalWaves = 1,
+                DemolitionTargets = 2,
+                ExtractionRadiusM = 6.0f,
+                GiveNightGearToAllies = true
+            },
+            new MissionDefinition
+            {
+                Id = "m08_convoy_ambush",
+                Number = 8,
+                TitleRu = "08. Засада и эвакуация (CASEVAC)",
+                MapNameRu = "Блокпост на шоссе (64×36 м)",
+                BriefRu = "Ваш конвой попал в засаду с обоих флангов! В центре дороги двое тяжелораненых — прикройте медиков и удержите точку эвакуации 45 с.",
+                ObjectiveShortRu = "Сохранить раненых и удержать периметр (45 с)",
+                MapKind = MissionMapKind.HighwayCheckpoint,
+                ObjectiveKind = MissionObjectiveKind.AmbushCasevac,
+                RecommendedLighting = 1,
+                AllyCount = 8,
+                EnemyCount = 14,
+                TotalWaves = 1,
+                WoundedVipCount = 2,
+                HoldTargetSec = 45f,
+                CaptureRadiusM = 7.5f
+            },
+            new MissionDefinition
+            {
+                Id = "m09_industrial_dom",
+                Number = 9,
+                TitleRu = "09. Промзона: 3 сектора",
+                MapNameRu = "Склад / Промзона (58×40 м)",
+                BriefRu = "Встречный тактический бой 12 на 12 с подкреплениями за 3 сектора промзоны: Западный док, Центральный ангар и Восточный офис.",
+                ObjectiveShortRu = "Набрать 100 очков контроля 3 секторов",
+                MapKind = MissionMapKind.WarehouseDepot,
+                ObjectiveKind = MissionObjectiveKind.ThreeZoneDomination,
+                RecommendedLighting = 0,
+                AllyCount = 12,
+                EnemyCount = 12,
+                TotalWaves = 1,
+                DominationScoreTarget = 100,
+                CaptureRadiusM = 6.0f
+            },
+            new MissionDefinition
+            {
+                Id = "m10_last_stand",
+                Number = 10,
+                TitleRu = "10. Последний рубеж",
+                MapNameRu = "Окопный редут (56×36 м)",
+                BriefRu = "Массированный штурм окопного редута в сумерках: 10 защитников держат линию траншей и холм против 3 волн (8 → 10 → 12 врагов).",
+                ObjectiveShortRu = "Выдержать 3 волны штурма на редуте",
+                MapKind = MissionMapKind.TrenchRedoubt,
+                ObjectiveKind = MissionObjectiveKind.WaveDefense,
+                RecommendedLighting = 1,
+                AllyCount = 10,
+                EnemyCount = 8,
+                TotalWaves = 3,
+                WaveEnemyAdd = 2,
+                HoldTargetSec = 28f,
+                CaptureRadiusM = 5.2f,
+                GiveDefenseBonus = true
+            }
+        };
+
+        public static MissionDefinition FindById(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            for (int i = 0; i < All.Length; i++)
+            {
+                if (string.Equals(All[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    return All[i];
+            }
+            return null;
+        }
+
+        public static MissionDefinition GetNext(string currentId)
+        {
+            for (int i = 0; i < All.Length; i++)
+            {
+                if (string.Equals(All[i].Id, currentId, StringComparison.OrdinalIgnoreCase))
+                    return All[(i + 1) % All.Length];
+            }
+            return All[0];
+        }
+
+        public static string LightingLabelRu(int mode)
+        {
+            if (mode == 1) return "Сумерки";
+            if (mode == 2) return "Ночь";
+            return "День";
+        }
+    }
+
+    public static class MissionModel
+    {
+        public static MissionRuntimeState CreateInitialState(MissionDefinition def)
+        {
+            var st = new MissionRuntimeState
+            {
+                Status = MissionStatus.Active,
+                CurrentWave = 1,
+                NextWaveCountdownSec = 0f,
+                StatusBannerRu = def != null ? def.TitleRu : "Миссия",
+                ProgressLineRu = def != null ? def.ObjectiveShortRu : ""
+            };
+            return st;
+        }
+
+        public static MissionRuntimeState Step(MissionDefinition def, MissionRuntimeState st, in MissionTickInput inp)
+        {
+            st.SpawnWaveRequested = false;
+            st.WaveSpawnSize = 0;
+
+            if (def == null || st.Status == MissionStatus.Victory || st.Status == MissionStatus.Defeat)
+                return st;
+
+            float dt = (inp.Dt > 0f && !float.IsNaN(inp.Dt) && !float.IsInfinity(inp.Dt)) ? SimMath.Clamp(inp.Dt, 0f, 2f) : 0f;
+            st.ElapsedSec += dt;
+            st.EnemiesRemainingAtCheck = Math.Max(0, inp.AliveEnemies);
+
+            // Universal wipeout defeat check (after 3s grace for initial spawn settling)
+            if (st.ElapsedSec >= 3.0f && inp.AliveAllies <= 0)
+            {
+                st.Status = MissionStatus.Defeat;
+                st.ResultReasonRu = "Весь ваш отряд выведен из строя";
+                st.StatusBannerRu = "ПОРАЖЕНИЕ — ОТРЯД ПОГИБ";
+                st.ProgressLineRu = st.ResultReasonRu;
+                return st;
+            }
+
+            switch (def.ObjectiveKind)
+            {
+                case MissionObjectiveKind.AssaultAndHold:
+                    StepAssaultAndHold(def, ref st, in inp, dt);
+                    break;
+                case MissionObjectiveKind.WaveDefense:
+                    StepWaveDefense(def, ref st, in inp, dt);
+                    break;
+                case MissionObjectiveKind.HostageRescue:
+                    StepHostageRescue(def, ref st, in inp, dt);
+                    break;
+                case MissionObjectiveKind.HvtElimination:
+                    StepHvtElimination(def, ref st, in inp, dt);
+                    break;
+                case MissionObjectiveKind.DemolitionRaid:
+                    StepDemolitionRaid(def, ref st, in inp, dt);
+                    break;
+                case MissionObjectiveKind.AmbushCasevac:
+                    StepAmbushCasevac(def, ref st, in inp, dt);
+                    break;
+                case MissionObjectiveKind.ThreeZoneDomination:
+                    StepThreeZoneDomination(def, ref st, in inp, dt);
+                    break;
+            }
+
+            return st;
+        }
+
+        private static void StepAssaultAndHold(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
+        {
+            float targetSec = Math.Max(5f, def.HoldTargetSec);
+            bool alliesControl = inp.AlliesInPrimaryZone > 0 && inp.AlliesInPrimaryZone > inp.EnemiesInPrimaryZone;
+            bool contested = inp.AlliesInPrimaryZone > 0 && inp.EnemiesInPrimaryZone > 0 && inp.AlliesInPrimaryZone <= inp.EnemiesInPrimaryZone;
+
+            // Optional counterattack wave at 45% capture progress
+            if (def.TotalWaves > 1 && st.CurrentWave < def.TotalWaves && st.HoldProgressSec >= targetSec * 0.45f)
+            {
+                st.CurrentWave++;
+                st.SpawnWaveRequested = true;
+                st.WaveSpawnSize = Math.Max(4, def.WaveEnemyAdd);
+            }
+
+            if (alliesControl)
+            {
+                float speed = inp.AliveEnemies <= 0 ? 2.5f : 1.0f;
+                st.HoldProgressSec = Math.Min(targetSec, st.HoldProgressSec + dt * speed);
+            }
+            else if (!contested && st.HoldProgressSec > 0f && inp.EnemiesInPrimaryZone > 0)
+            {
+                st.HoldProgressSec = Math.Max(0f, st.HoldProgressSec - dt * 0.45f);
+            }
+
+            if (st.HoldProgressSec >= targetSec)
+            {
+                st.PrimaryComplete = true;
+                st.Status = MissionStatus.Victory;
+                st.ResultReasonRu = $"Ключевая позиция захвачена и удержана за {FormatTime(st.ElapsedSec)}!";
+                st.StatusBannerRu = "ПОБЕДА — ОБЪЕКТ ЗАХВАЧЕН!";
+                st.ProgressLineRu = st.ResultReasonRu;
+                return;
+            }
+
+            // If all enemies eliminated/captured, fast-track victory once zone touched or immediately after brief clearance
+            if (st.ElapsedSec >= 5f && inp.AliveEnemies <= 0 && st.CurrentWave >= def.TotalWaves)
+            {
+                st.HoldProgressSec = Math.Min(targetSec, st.HoldProgressSec + dt * 3.5f);
+                if (st.HoldProgressSec >= targetSec)
+                {
+                    st.PrimaryComplete = true;
+                    st.Status = MissionStatus.Victory;
+                    st.ResultReasonRu = $"Гарнизон уничтожен, объект под контролем ({FormatTime(st.ElapsedSec)})!";
+                    st.StatusBannerRu = "ПОБЕДА — РАЙОН ЗАЧИЩЕН!";
+                    st.ProgressLineRu = st.ResultReasonRu;
+                    return;
+                }
+            }
+
+            string zoneState = alliesControl ? "ЗАХВАТ ИДЁТ" : (contested ? "ОСПАРИВАЕТСЯ" : "ВОЙДИТЕ В ЗОНУ");
+            st.StatusBannerRu = $"{def.TitleRu}  |  {zoneState}";
+            st.ProgressLineRu = $"Удержание цели: {st.HoldProgressSec:0}/{targetSec:0} с  •  Союзники: {inp.AliveAllies}  •  Враги: {inp.AliveEnemies}";
+        }
+
+        private static void StepWaveDefense(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
+        {
+            int totalWaves = Math.Max(1, def.TotalWaves);
+            float enemyCapSec = Math.Max(15f, def.HoldTargetSec);
+
+            bool enemiesCapturing = inp.EnemiesInPrimaryZone > 0 && inp.AlliesInPrimaryZone == 0;
+            if (enemiesCapturing)
+            {
+                st.EnemyHoldSec += dt;
+                if (st.EnemyHoldSec >= enemyCapSec)
+                {
+                    st.Status = MissionStatus.Defeat;
+                    st.ResultReasonRu = "Противник захватил и удержал обороняемую позицию!";
+                    st.StatusBannerRu = "ПОРАЖЕНИЕ — ПОЗИЦИЯ СДАНА";
+                    st.ProgressLineRu = st.ResultReasonRu;
+                    return;
+                }
+            }
+            else if (st.EnemyHoldSec > 0f)
+            {
+                st.EnemyHoldSec = Math.Max(0f, st.EnemyHoldSec - dt * 1.2f);
+            }
+
+            // Wave cleared -> countdown to next wave or victory
+            if (st.ElapsedSec >= 5f && inp.AliveEnemies <= 0)
+            {
+                if (st.CurrentWave >= totalWaves)
+                {
+                    st.PrimaryComplete = true;
+                    st.Status = MissionStatus.Victory;
+                    st.ResultReasonRu = $"Все {totalWaves} волны штурма отбиты за {FormatTime(st.ElapsedSec)}!";
+                    st.StatusBannerRu = "ПОБЕДА — ОБОРОНА ВЫСТОЯЛА!";
+                    st.ProgressLineRu = st.ResultReasonRu;
+                    return;
+                }
+
+                if (st.NextWaveCountdownSec <= 0f)
+                {
+                    st.NextWaveCountdownSec = 8.0f;
+                }
+                else
+                {
+                    st.NextWaveCountdownSec -= dt;
+                    if (st.NextWaveCountdownSec <= 0f)
+                    {
+                        st.NextWaveCountdownSec = 0f;
+                        st.CurrentWave++;
+                        st.SpawnWaveRequested = true;
+                        st.WaveSpawnSize = def.EnemyCount + (st.CurrentWave - 1) * Math.Max(1, def.WaveEnemyAdd);
+                    }
+                }
+            }
+
+            string warn = st.EnemyHoldSec > 1f ? $"  ⚠ ВРАГ В ЗОНЕ ({st.EnemyHoldSec:0}/{enemyCapSec:0}с)" : "";
+            string waveInfo = st.NextWaveCountdownSec > 0.1f
+                ? $"Волна {st.CurrentWave}/{totalWaves} отбита — следующая через {st.NextWaveCountdownSec:0} с"
+                : $"Волна {st.CurrentWave}/{totalWaves}  •  Врагов: {inp.AliveEnemies}  •  Защитников: {inp.AliveAllies}{warn}";
+            st.StatusBannerRu = $"{def.TitleRu}  |  ВОЛНА {st.CurrentWave}/{totalWaves}";
+            st.ProgressLineRu = waveInfo;
+        }
+
+        private static void StepHostageRescue(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
+        {
+            int maxLosses = Math.Max(1, def.MaxCivilianLosses);
+            if (inp.DeadHostages >= maxLosses)
+            {
+                st.Status = MissionStatus.Defeat;
+                st.ResultReasonRu = $"Погибло слишком много мирных заложников ({inp.DeadHostages}/{def.HostageCount})!";
+                st.StatusBannerRu = "ПОРАЖЕНИЕ — ПОТЕРИ СРЕДИ ЗАЛОЖНИКОВ";
+                st.ProgressLineRu = st.ResultReasonRu;
+                return;
+            }
+
+            if (st.ElapsedSec >= 5f && inp.AliveEnemies <= 0)
+            {
+                st.PrimaryComplete = true;
+                st.HoldProgressSec += dt;
+                if (st.HoldProgressSec >= 3.0f)
+                {
+                    st.Status = MissionStatus.Victory;
+                    st.ResultReasonRu = $"Здание зачищено! Спасено заложников: {inp.AliveHostages}/{def.HostageCount} ({FormatTime(st.ElapsedSec)})";
+                    st.StatusBannerRu = "ПОБЕДА — ЗАЛОЖНИКИ СПАСЕНЫ!";
+                    st.ProgressLineRu = st.ResultReasonRu;
+                    return;
+                }
+            }
+
+            st.StatusBannerRu = $"{def.TitleRu}  |  ЗАЛОЖНИКИ: {inp.AliveHostages}/{def.HostageCount}";
+            st.ProgressLineRu = st.PrimaryComplete
+                ? $"Боевики нейтрализованы — закрепление периметра ({st.HoldProgressSec:0}/3 с)"
+                : $"Боевиков осталось: {inp.AliveEnemies}  •  Потерь мирных: {inp.DeadHostages} (макс < {maxLosses})  •  Бойцов: {inp.AliveAllies}";
+        }
+
+        private static void StepHvtElimination(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
+        {
+            bool hvtDone = !inp.HvtAlive || inp.HvtCaptured;
+            if (hvtDone && !st.PrimaryComplete)
+            {
+                st.PrimaryComplete = true;
+                st.HvtCapturedAliveBonus = inp.HvtCaptured;
+            }
+
+            if (st.PrimaryComplete)
+            {
+                bool extracted = inp.PlayerInExtractZone || inp.AlliesInExtractZone >= 2 || (inp.AliveEnemies <= 0 && inp.AlliesInExtractZone >= 1);
+                if (extracted)
+                {
+                    st.HoldProgressSec += dt;
+                    if (st.HoldProgressSec >= 3.0f)
+                    {
+                        st.Status = MissionStatus.Victory;
+                        string bonus = st.HvtCapturedAliveBonus ? " [БОНУС: ВЗЯТ ЖИВЫМ В ПЛЕН!]" : "";
+                        st.ResultReasonRu = $"Цель HVT нейтрализована, отряд эвакуирован ({FormatTime(st.ElapsedSec)})!{bonus}";
+                        st.StatusBannerRu = "ПОБЕДА — ЦЕЛЬ HVT ВЫПОЛНЕНА!";
+                        st.ProgressLineRu = st.ResultReasonRu;
+                        return;
+                    }
+                }
+                else if (inp.AliveEnemies <= 0 && st.ElapsedSec >= 8f)
+                {
+                    st.HoldProgressSec += dt * 0.75f;
+                    if (st.HoldProgressSec >= 4.0f)
+                    {
+                        st.Status = MissionStatus.Victory;
+                        string bonus = st.HvtCapturedAliveBonus ? " [БОНУС: ВЗЯТ ЖИВЫМ В ПЛЕН!]" : "";
+                        st.ResultReasonRu = $"Цель HVT и охрана полностью нейтрализованы ({FormatTime(st.ElapsedSec)})!{bonus}";
+                        st.StatusBannerRu = "ПОБЕДА — РАЙОН ЗАЧИЩЕН!";
+                        st.ProgressLineRu = st.ResultReasonRu;
+                        return;
+                    }
+                }
+
+                st.StatusBannerRu = $"{def.TitleRu}  |  ЭВАКУАЦИЯ К ЗЕЛЁНОМУ МАЯКУ";
+                st.ProgressLineRu = $"HVT {(st.HvtCapturedAliveBonus ? "В ПЛЕНУ!" : "ЛИКВИДИРОВАН!")}  •  Отходите в зону эвакуации ({st.HoldProgressSec:0}/3 с)  •  Врагов: {inp.AliveEnemies}";
+                return;
+            }
+
+            st.StatusBannerRu = $"{def.TitleRu}  |  НАЙТИ КОМАНДИРА (HVT)";
+            st.ProgressLineRu = $"Цель: Командир (красный маяк; можно взять живым на Y!)  •  Охрана: {inp.AliveEnemies}  •  Отряд: {inp.AliveAllies}";
+        }
+
+        private static void StepDemolitionRaid(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
+        {
+            int req = Math.Max(1, def.DemolitionTargets);
+            if (inp.TargetsDestroyed >= req)
+            {
+                st.PrimaryComplete = true;
+            }
+
+            if (st.PrimaryComplete)
+            {
+                bool extracted = inp.PlayerInExtractZone || inp.AlliesInExtractZone >= 2 || inp.AliveEnemies <= 0;
+                if (extracted)
+                {
+                    st.HoldProgressSec += dt;
+                    if (st.HoldProgressSec >= 3.0f)
+                    {
+                        st.Status = MissionStatus.Victory;
+                        st.ResultReasonRu = $"Оба склада боеприпасов уничтожены, группа вышла из зоны ({FormatTime(st.ElapsedSec)})!";
+                        st.StatusBannerRu = "ПОБЕДА — ДИВЕРСИЯ УСПЕШНА!";
+                        st.ProgressLineRu = st.ResultReasonRu;
+                        return;
+                    }
+                }
+                st.StatusBannerRu = $"{def.TitleRu}  |  УХОД В ТОЧКУ ЭВАКУАЦИИ";
+                st.ProgressLineRu = $"Склады БК: {inp.TargetsDestroyed}/{req} ПОДОРВАНЫ  •  Отходите к зелёному маяку ({st.HoldProgressSec:0}/3 с)";
+                return;
+            }
+
+            st.StatusBannerRu = $"{def.TitleRu}  |  СКЛАДЫ БК: {inp.TargetsDestroyed}/{req}";
+            st.ProgressLineRu = $"Подойдите к жёлтым ящикам БК и нажмите [E] (минирование 5 с)  •  Охрана: {inp.AliveEnemies}  •  Отряд: {inp.AliveAllies}";
+        }
+
+        private static void StepAmbushCasevac(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
+        {
+            float targetSec = Math.Max(15f, def.HoldTargetSec);
+            if (st.ElapsedSec >= 3.0f && def.WoundedVipCount > 0 && inp.AliveWoundedVips <= 0)
+            {
+                st.Status = MissionStatus.Defeat;
+                st.ResultReasonRu = "Оба тяжелораненых бойца погибли до эвакуации!";
+                st.StatusBannerRu = "ПОРАЖЕНИЕ — РАНЕНЫЕ ПОГИБЛИ";
+                st.ProgressLineRu = st.ResultReasonRu;
+                return;
+            }
+
+            bool perimeterHeld = inp.AlliesInPrimaryZone > 0 && inp.AlliesInPrimaryZone >= inp.EnemiesInPrimaryZone;
+            if (perimeterHeld)
+            {
+                float speed = inp.AliveEnemies <= 0 ? 3.0f : 1.0f;
+                st.HoldProgressSec = Math.Min(targetSec, st.HoldProgressSec + dt * speed);
+            }
+
+            if (st.HoldProgressSec >= targetSec)
+            {
+                st.PrimaryComplete = true;
+                st.Status = MissionStatus.Victory;
+                st.ResultReasonRu = $"Засада отбита! Эвакуировано раненых: {inp.AliveWoundedVips}/{def.WoundedVipCount} ({FormatTime(st.ElapsedSec)})";
+                st.StatusBannerRu = "ПОБЕДА — ЭВАКУАЦИЯ ЗАВЕРШЕНА!";
+                st.ProgressLineRu = st.ResultReasonRu;
+                return;
+            }
+
+            st.StatusBannerRu = $"{def.TitleRu}  |  ЭВАКУАЦИЯ: {st.HoldProgressSec:0}/{targetSec:0} с";
+            st.ProgressLineRu = $"Живых раненых: {inp.AliveWoundedVips}/{def.WoundedVipCount} (стабил.: {inp.StabilizedVips})  •  Врагов: {inp.AliveEnemies}  •  Бойцов: {inp.AliveAllies}";
+        }
+
+        private static void StepThreeZoneDomination(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
+        {
+            int targetScore = Math.Max(50, def.DominationScoreTarget);
+            int alphaZones = (inp.Zone0Owner == 0 ? 1 : 0) + (inp.Zone1Owner == 0 ? 1 : 0) + (inp.Zone2Owner == 0 ? 1 : 0);
+            int bravoZones = (inp.Zone0Owner == 1 ? 1 : 0) + (inp.Zone1Owner == 1 ? 1 : 0) + (inp.Zone2Owner == 1 ? 1 : 0);
+
+            // Points accrue proportionally to held sectors (1 sector = 0.8/s, 2 = 1.9/s, 3 = 3.5/s)
+            float alphaRate = alphaZones == 3 ? 3.5f : (alphaZones == 2 ? 1.9f : (alphaZones == 1 ? 0.8f : 0f));
+            float bravoRate = bravoZones == 3 ? 3.5f : (bravoZones == 2 ? 1.9f : (bravoZones == 1 ? 0.8f : 0f));
+            st.AlphaScore = Math.Min(targetScore, st.AlphaScore + alphaRate * dt);
+            st.BravoScore = Math.Min(targetScore, st.BravoScore + bravoRate * dt);
+
+            if (st.AlphaScore >= targetScore || (st.ElapsedSec >= 10f && inp.AliveEnemies <= 0 && alphaZones >= bravoZones))
+            {
+                st.PrimaryComplete = true;
+                st.Status = MissionStatus.Victory;
+                st.ResultReasonRu = $"Промзона под контролем Альфы ({st.AlphaScore:0} : {st.BravoScore:0}) за {FormatTime(st.ElapsedSec)}!";
+                st.StatusBannerRu = "ПОБЕДА — СЕКТОРА ЗАХВАЧЕНЫ!";
+                st.ProgressLineRu = st.ResultReasonRu;
+                return;
+            }
+            if (st.BravoScore >= targetScore)
+            {
+                st.Status = MissionStatus.Defeat;
+                st.ResultReasonRu = $"Противник набрал {targetScore} очков контроля ({st.AlphaScore:0} : {st.BravoScore:0})!";
+                st.StatusBannerRu = "ПОРАЖЕНИЕ — ПРОМЗОНА ПОТЕРЯНА";
+                st.ProgressLineRu = st.ResultReasonRu;
+                return;
+            }
+
+            string z0 = ZoneTag(inp.Zone0Owner);
+            string z1 = ZoneTag(inp.Zone1Owner);
+            string z2 = ZoneTag(inp.Zone2Owner);
+            st.StatusBannerRu = $"{def.TitleRu}  |  АЛЬФА {st.AlphaScore:0} : {st.BravoScore:0} БРАВО (до {targetScore})";
+            st.ProgressLineRu = $"Сектора [A:{z0}] [B:{z1}] [C:{z2}]  •  Альфа: {inp.AliveAllies}  •  Браво: {inp.AliveEnemies}";
+        }
+
+        private static string ZoneTag(int owner) => owner == 0 ? "А" : (owner == 1 ? "Б" : "—");
+
+        public static string FormatTime(float sec)
+        {
+            int s = Math.Max(0, (int)sec);
+            return $"{s / 60:00}:{s % 60:00}";
+        }
+    }
+}
