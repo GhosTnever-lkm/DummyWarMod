@@ -293,8 +293,9 @@ namespace DummyWarMod.Simulation
             float civMult = isCivilian ? 1.25f : 1.0f;
 
             // Anti-materiel & magnum sniper rounds (.338 Lapua AWM, .50 BMG Barrett M82)
-            // Catastrophic hydrostatic shock: chest hit is always 1-shot lethal; .50 BMG (>= 7.5) or vital pelvis hit is also 1-shot lethal.
-            if (energy >= 5.2f)
+            // Catastrophic hydrostatic shock: chest hit is always 1-shot lethal (threshold 4.80 covers .338 post-plate ~4.89..5.19 while staying above 7.62x54R max ~4.77);
+            // .50 BMG (>= 7.5) or vital pelvis hit is also 1-shot lethal.
+            if (energy >= 4.80f)
             {
                 float scale = SimMath.Clamp(energy / 6.0f, 0.95f, 1.85f);
                 float extraTrauma = (isChest ? 155f : 115f) * scale * civMult;
