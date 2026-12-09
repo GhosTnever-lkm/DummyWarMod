@@ -34,7 +34,9 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch]
         private static class Patch_Ballistics_Step
         {
-            private static MethodBase TargetMethod() => AccessTools.Method(typeof(Ballistics), "Step");
+            private static MethodBase TargetMethod() => TacticalReflectionCache.RoundType != null
+                ? AccessTools.Method(typeof(Ballistics), "Step", new[] { TacticalReflectionCache.RoundType, typeof(float) })
+                : AccessTools.Method(typeof(Ballistics), "Step");
 
             private static void Prefix(object r)
             {
@@ -56,7 +58,9 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch]
         private static class Patch_Ballistics_Segment
         {
-            private static MethodBase TargetMethod() => AccessTools.Method(typeof(Ballistics), "Segment");
+            private static MethodBase TargetMethod() => TacticalReflectionCache.RoundType != null
+                ? AccessTools.Method(typeof(Ballistics), "Segment", new[] { TacticalReflectionCache.RoundType, typeof(Vector3), typeof(Vector3), typeof(Vector3).MakeByRefType() })
+                : AccessTools.Method(typeof(Ballistics), "Segment");
 
             private static void Postfix(object r, Vector3 a, Vector3 b, ref Vector3 velocity, ref bool __result)
             {

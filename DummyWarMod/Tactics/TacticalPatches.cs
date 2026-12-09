@@ -450,7 +450,7 @@ namespace DummyWarMod.Tactics
             private static bool Prefix(ArenaTarget __instance) => !PlayerSandboxController.IsProtectedPlayer(__instance);
         }
 
-        [HarmonyPatch(typeof(ArenaTarget), "Die")]
+        [HarmonyPatch(typeof(ArenaTarget), "Die", new[] { typeof(DeathCause) })]
         private static class Patch_GodMode_Die
         {
             private static bool Prefix(ArenaTarget __instance) => !PlayerSandboxController.IsProtectedPlayer(__instance);
