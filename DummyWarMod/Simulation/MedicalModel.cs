@@ -268,6 +268,7 @@ namespace DummyWarMod.Simulation
                 ExtremityArterialRate = Bandaged ? 0f : SimMath.Min(ExtremityArterialRate * 0.04f, 1.8f);
             }
             ExtremityVenousRate *= 0.25f;
+            TryAutoStabilize();
         }
 
         public void ApplyBandage()
@@ -285,6 +286,7 @@ namespace DummyWarMod.Simulation
 
             // Hemostatic gauze packing slows non-extremity arterial bleed (cannot be tourniqueted)
             TorsoArterialRate = TorsoArterialRate <= 2.0f ? 0f : TorsoArterialRate * 0.40f;
+            TryAutoStabilize();
         }
 
         /// <summary>

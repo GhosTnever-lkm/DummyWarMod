@@ -78,8 +78,8 @@ namespace DummyWarMod.Optimization
                 PlaceDirect(title.rectTransform, new Vector2(0f, 1f), new Vector2(4f, 0f), new Vector2(900f, 30f));
 
                 Text blurb = UIKit.Label(page,
-                    ru ? "Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими! (Быстрое меню в бою: F8)"
-                       : "Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution! (In-game quick menu: F8)",
+                    ru ? $"Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими! (Быстрое меню в бою: {ModConfig.MenuKey.Value})"
+                       : $"Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution! (In-game quick menu: {ModConfig.MenuKey.Value})",
                     14, UIKit.Muted);
                 PlaceDirect(blurb.rectTransform, new Vector2(0f, 1f), new Vector2(4f, -30f), new Vector2(1120f, 22f));
 

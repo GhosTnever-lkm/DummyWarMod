@@ -2833,10 +2833,11 @@ namespace DummyWarMod.Tests
                 string keyName = matches[i].Groups[2].Value;
                 Assert(seenModKeys.Add(keyName), $"Duplicate mod hotkey KeyCode.{keyName} on {entryName}");
                 Assert(!vanillaOccupied.Contains(keyName), $"Mod hotkey {entryName}=KeyCode.{keyName} collides with vanilla Keys.Defaults!");
+                Assert(!Regex.IsMatch(keyName, @"^F\d+$"), $"Mod hotkey {entryName}=KeyCode.{keyName} must not use F-keys (user requested letter keys only)");
             }
 
-            Assert(configSrc.Contains("KeybindLayoutVersion.Value < 2") && configSrc.Contains("KeybindLayoutVersion.Value = 2;"),
-                "ModConfig must include one-time KeybindLayoutVersion v2 migration");
+            Assert(configSrc.Contains("KeybindLayoutVersion.Value < 3") && configSrc.Contains("KeybindLayoutVersion.Value = 3;"),
+                "ModConfig must include one-time KeybindLayoutVersion v3 migration");
 
             // 2. Zero Cyrillic hotkey labels or hidden K->U alias anywhere in UI / notices / startup log
             string[] forbiddenLabels = { "F8 Л", "Л (K)", "(Л)", "Л / K", "K(Л)" };
