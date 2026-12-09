@@ -266,8 +266,8 @@ namespace DummyWarMod.TestLab
                 TestLabErrorListener.Reset();
                 TacticalCombatManager.Instance?.ResetAll();
 
-                // If running the CQB Test Room scenario, build the procedural house & bake its runtime NavMesh!
-                if (scenario == "cqb_room" && TestRoomBuilder.Instance != null)
+                // If running a procedural CQB scenario, build the house & bake its runtime NavMesh!
+                if ((scenario == "cqb_room" || scenario == "playtest_cqb") && TestRoomBuilder.Instance != null)
                 {
                     yield return TestRoomBuilder.Instance.BuildRoomForTestLab();
                     if (!TestRoomBuilder.NavMeshReady)
@@ -333,6 +333,11 @@ namespace DummyWarMod.TestLab
                     Directory.CreateDirectory(activeScreenshotDir);
                     yield return RunLiveV24RealismAndVisualAudit(dir, report);
                 }
+                else if (scenario == "v25_audit")
+                {
+                    Directory.CreateDirectory(activeScreenshotDir);
+                    yield return RunLiveV25Audit(dir, report);
+                }
                 else if (scenario == "optics_audit" && !TestLabConfig.IsHeadless)
                 {
                     // Exit SandboxEditor pause (Time.timeScale = 0 -> 1) so CarriedRifle.LateUpdate() drives rifle up to eye!
@@ -344,6 +349,23 @@ namespace DummyWarMod.TestLab
                     LiveStatusLine = "AI_TEST_LAB [optics_audit] проверка всех 7 прицелов в ADS...";
                     Directory.CreateDirectory(activeScreenshotDir);
                     yield return RunVisualOpticsAdsAudit(dir, report);
+                }
+
+                bool isPlaytest = IsPlaytestScenario(scenario);
+                int playtestPossessions = 0;
+                if (isPlaytest)
+                {
+                    if (SandboxEditor.Instance != null)
+                    {
+                        try { TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.PlaytestHoldFalse", ex); }
+                    }
+                    EnsureAutopilotComponent();
+                    if (TryPossessAliveAlpha(dir))
+                    {
+                        playtestPossessions++;
+                        DummyWarMod.Autopilot.AutopilotManager.Instance?.SetActive(true, silent: true);
+                    }
                 }
 
                 TacticalTelemetry.OnNpcStuckProblem += HandleStuckProblem;
@@ -407,6 +429,21 @@ namespace DummyWarMod.TestLab
                 {
                     nextStabilityCheck += 15.0f;
                     EnsureContinuousStabilityBattle(dir, duration);
+                }
+                else if (isPlaytest)
+                {
+                    if (dir.Possessed == null || !dir.Possessed.Alive)
+                    {
+                        if (TryPossessAliveAlpha(dir))
+                        {
+                            playtestPossessions++;
+                            DummyWarMod.Autopilot.AutopilotManager.Instance?.SetActive(true, silent: true);
+                        }
+                    }
+                    else if (DummyWarMod.Autopilot.AutopilotManager.Instance != null && !DummyWarMod.Autopilot.AutopilotManager.IsActive)
+                    {
+                        DummyWarMod.Autopilot.AutopilotManager.Instance.SetActive(true, silent: true);
+                    }
                 }
 
                 if (duration >= 600f && simElapsed >= nextHeartbeatLog)
@@ -606,6 +643,28 @@ namespace DummyWarMod.TestLab
                 if (TacticalTelemetry.SquadIntelCalloutsShared <= 0)
                     TestLabErrorListener.Record("v24_audit: SquadIntelCalloutsShared == 0!", false);
             }
+            else if (scenario == "v25_audit")
+            {
+                if (ModConfig.EnableBlastDismemberment.Value && TacticalTelemetry.LimbsDismembered <= 0)
+                    TestLabErrorListener.Record("v25_audit: LimbsDismembered == 0!", false);
+                if (ModConfig.EnableEnhancedDeathPhysics.Value && TacticalTelemetry.DeathPhysicsApplied <= 0)
+                    TestLabErrorListener.Record("v25_audit: DeathPhysicsApplied == 0!", false);
+                if (ModConfig.EnablePrisonerOverhaul.Value && TacticalTelemetry.PrisonersLiberated <= 0)
+                    TestLabErrorListener.Record("v25_audit: PrisonersLiberated == 0!", false);
+                if (ModConfig.EnableFriendlyDeserterResponse.Value && TacticalTelemetry.FriendlyDesertersShot <= 0)
+                    TestLabErrorListener.Record("v25_audit: FriendlyDesertersShot == 0!", false);
+                if (!TestLabConfig.IsHeadless && ModConfig.EnableEnhancedTracers.Value && TacticalTelemetry.EnhancedTracersFired <= 0)
+                    TestLabErrorListener.Record("v25_audit: EnhancedTracersFired == 0 in graphical mode!", false);
+            }
+            else if (isPlaytest)
+            {
+                var ap = DummyWarMod.Autopilot.AutopilotManager.Instance;
+                Plugin.Log.LogInfo($"[AI_TEST_LAB] PLAYTEST '{scenario}': Possessions={playtestPossessions} | Status='{ap?.StatusText}' | Target='{ap?.TargetInfo}' | Alive={dir.Alive(0)}v{dir.Alive(1)}");
+                if (playtestPossessions <= 0)
+                {
+                    TestLabErrorListener.Record($"Playtest '{scenario}' failed to possess any Alpha soldier for Autopilot!", false);
+                }
+            }
 
             report.ErrorCount = TestLabErrorListener.ErrorCount;
             report.ExceptionCount = TestLabErrorListener.ExceptionCount;
@@ -691,11 +750,58 @@ namespace DummyWarMod.TestLab
             {
                 case "trenches":
                 case "hills":
+                case "playtest_trench":
                     return "DeadGround";
                 case "buildings":
+                case "playtest_urban":
                     return "EasternBattle";
                 default:
                     return "CombatZone";
+            }
+        }
+
+        private static bool IsPlaytestScenario(string scenario)
+        {
+            return scenario == "playtest"
+                || scenario == "autopilot"
+                || scenario == "playtest_cqb"
+                || scenario == "playtest_trench"
+                || scenario == "playtest_urban";
+        }
+
+        private void EnsureAutopilotComponent()
+        {
+            if (DummyWarMod.Autopilot.AutopilotManager.Instance == null)
+            {
+                gameObject.AddComponent<DummyWarMod.Autopilot.AutopilotManager>();
+            }
+        }
+
+        private static bool TryPossessAliveAlpha(BattleDirector dir)
+        {
+            if (dir == null || TacticalReflectionCache.DirectorPossess == null) return false;
+            CombatBrain candidate = null;
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || !b.Alive || b.Team != 0 || b.Captive != CombatBrain.Captivity.None) continue;
+                if (b.Duty == CombatBrain.Role.Rifleman || candidate == null)
+                {
+                    candidate = b;
+                    if (b.Duty == CombatBrain.Role.Rifleman) break;
+                }
+            }
+            if (candidate == null) return false;
+            try
+            {
+                TacticalReflectionCache.DirectorPossess(dir, candidate);
+                return dir.Possessed != null && dir.Possessed.Alive;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("TestLab.PlaytestPossess", ex);
+                return false;
             }
         }
 
@@ -745,6 +851,7 @@ namespace DummyWarMod.TestLab
                     break;
 
                 case "cqb_room":
+                case "playtest_cqb":
                     // Procedural CQB Test Room (44x32m multi-room indoor killhouse at RoomOrigin with runtime-baked NavMesh)
                     {
                         Vector3 rOrg = TestRoomBuilder.RoomOrigin;
@@ -869,10 +976,23 @@ namespace DummyWarMod.TestLab
                     SpawnOpposingFormations(dir, mid - axis * 26f, mid + axis * 26f, right, 8, mid + axis * 26f, mid - axis * 26f, true, true, out spawnedA, out spawnedB);
                     break;
 
+                case "playtest":
+                case "autopilot":
+                    SpawnOpposingFormations(dir, mid - axis * 30f, mid + axis * 30f, right, 10, baseB, baseA, true, true, out spawnedA, out spawnedB);
+                    break;
+
+                case "playtest_trench":
+                    SpawnOpposingNearCovers(dir, mid - axis * 26f, mid + axis * 26f, 28f, 12, mid + axis * 24f, mid - axis * 24f, true, true, out spawnedA, out spawnedB);
+                    break;
+
+                case "playtest_urban":
+                    SpawnOpposingNearCovers(dir, mid - axis * 22f, mid + axis * 22f, 26f, 12, mid + axis * 18f, mid - axis * 18f, true, true, out spawnedA, out spawnedB);
+                    break;
+
                 case "anatomy_audio":
                 case "v24_audit":
-                    // Live verification of 31-weapon arsenal, 20-organ anatomy (spinal paralysis without instant death),
-                    // localized body deformation, voice director anti-spam & opening-second grenade discipline!
+                case "v25_audit":
+                    // Live verification of 31-weapon arsenal, 20-organ anatomy, v2.4 and v2.5 mechanics!
                     SpawnOpposingFormations(dir, mid - axis * 24f, mid + axis * 24f, right, 6, mid + axis * 24f, mid - axis * 24f, true, true, out spawnedA, out spawnedB);
                     break;
 
@@ -910,8 +1030,8 @@ namespace DummyWarMod.TestLab
                     break;
             }
 
-            // Position observer camera nicely over the battle (except cqb_room & civilians which set custom framing)
-            if (scenario != "cqb_room" && scenario != "civilians")
+            // Position observer camera nicely over the battle (except cqb_room, playtest_cqb & civilians which set custom framing)
+            if (scenario != "cqb_room" && scenario != "playtest_cqb" && scenario != "civilians")
             {
                 Vector3 lookAt = mid + Vector3.up * 1.5f;
                 dir.LookFrom(mid - right * 28f + Vector3.up * 18f, lookAt);
@@ -1100,6 +1220,200 @@ namespace DummyWarMod.TestLab
             {
                 TestLabErrorListener.Record($"Anatomy/Arsenal audit exception: {ex.Message}", true);
             }
+        }
+
+        private IEnumerator RunLiveV25Audit(BattleDirector dir, ScenarioReport report)
+        {
+            if (SandboxEditor.Instance != null)
+            {
+                try { TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.v25HoldFalse", ex); }
+            }
+            Time.timeScale = 1f;
+
+            Vector3 baseA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-40f, 0f, -40f);
+            Vector3 stageOrigin = FindClearOpenPlazaOnNavMesh(baseA);
+            var mgr = TacticalCombatManager.Instance;
+
+            // 1. Blast Dismemberment + Death Physics + Distance Safety
+            Vector3 blastPos = stageOrigin + new Vector3(0.35f, 0.25f, 0.15f);
+            CombatBrain blastVictim = dir.Spawn(1, stageOrigin, CombatBrain.Role.Rifleman, 180f);
+            CombatBrain safeFar = dir.Spawn(1, stageOrigin + new Vector3(10.5f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
+            if (blastVictim != null) blastVictim.Attack = false;
+            if (safeFar != null) safeFar.Attack = false;
+            yield return null;
+            yield return null;
+
+            if (ReconstructionDemo.Instance != null)
+            {
+                ReconstructionDemo.Instance.Detonate(blastPos, null, 2.4f, 1.0f);
+            }
+            yield return null;
+            yield return null;
+
+            bool farIntact = safeFar == null || safeFar.Body == null || safeFar.Body.Body == null
+                || (safeFar.Body.Body.Head != null && !safeFar.Body.Body.Head.Lost);
+            if (!farIntact)
+            {
+                TestLabErrorListener.Record("v25_audit BLAST SAFETY FAILED: distant target (>10m) lost a limb!", false);
+            }
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] v2.5 BLAST DISMEMBER AUDIT: Dismembered={TacticalTelemetry.LimbsDismembered} DeathPhys={TacticalTelemetry.DeathPhysicsApplied} FarIntact={farIntact}");
+
+            if (!TestLabConfig.IsHeadless && TestLabConfig.CaptureScreenshots && blastVictim != null)
+            {
+                Camera cam = dir.View != null ? dir.View : Camera.main;
+                if (cam != null)
+                {
+                    Vector3 vPos = TacticalCombatManager.SafePos(blastVictim);
+                    dir.LookFrom(vPos + new Vector3(-2.6f, 1.8f, -2.6f), vPos + Vector3.up * 0.4f);
+                    yield return null;
+                    cam.transform.position = vPos + new Vector3(-2.6f, 1.8f, -2.6f);
+                    cam.transform.LookAt(vPos + Vector3.up * 0.4f);
+                    string dPath = Path.Combine(activeScreenshotDir, "v25_dismember_closeup.png");
+                    if (PngWriter.CaptureCameraToPng(cam, dPath, 1280, 720))
+                        report?.Screenshots.Add(dPath);
+                }
+            }
+
+            // 2. Prisoner Liberation when Captor is Neutralized + Mercy Release Safety
+            Vector3 powSpot = stageOrigin + new Vector3(-18f, 0f, 6f);
+            if (NavMesh.SamplePosition(powSpot, out NavMeshHit ph, 10f, -1)) powSpot = ph.position;
+            CombatBrain captor = dir.Spawn(0, powSpot + new Vector3(-1.8f, 0f, 0f), CombatBrain.Role.Rifleman, 90f);
+            CombatBrain boldPow = dir.Spawn(1, powSpot, CombatBrain.Role.Rifleman, -90f);
+            CombatBrain mercyPow = dir.Spawn(1, powSpot + new Vector3(0f, 0f, 3.2f), CombatBrain.Role.Rifleman, -90f);
+            yield return null;
+
+            if (captor != null) captor.Attack = false;
+            if (boldPow != null)
+            {
+                boldPow.Attack = false;
+                if (boldPow.Primary != null) WeaponDropPickupSystem.DropWeaponToWorld(boldPow, boldPow.Primary, Vector3.right * 0.4f);
+                boldPow.Surrender();
+                boldPow.Captor = captor;
+                boldPow.Captive = CombatBrain.Captivity.Held;
+                boldPow.CaptivityDecided = true;
+                var bst = mgr?.GetState(boldPow);
+                if (bst != null)
+                {
+                    bst.Traits.Archetype = BotArchetype.Fanatic;
+                    bst.OriginalCaptor = captor;
+                    bst.CaptorWasAlive = true;
+                    bst.CaptorNeutralizedAt = -100f;
+                    bst.PowCommand = PrisonerCommand.KneelDown;
+                }
+            }
+            if (mercyPow != null)
+            {
+                mercyPow.Attack = false;
+                mercyPow.Surrender();
+                mercyPow.Captor = captor;
+                mercyPow.Captive = CombatBrain.Captivity.Held;
+                mercyPow.CaptivityDecided = true;
+                var mst = mgr?.GetState(mercyPow);
+                if (mst != null)
+                {
+                    mst.Traits.Archetype = BotArchetype.Fanatic;
+                    mst.OriginalCaptor = captor;
+                    mst.CaptorWasAlive = true;
+                    mst.CaptorNeutralizedAt = -100f;
+                    mst.PowCommand = PrisonerCommand.Released;
+                }
+            }
+
+            if (captor != null && captor.Body != null && captor.Body.Body != null) captor.Body.Body.Kill();
+            float libDeadline = Time.time + 2.0f;
+            while (Time.time < libDeadline && TacticalTelemetry.PrisonersLiberated == 0)
+            {
+                yield return null;
+            }
+            if (mercyPow != null && mercyPow.Captive == CombatBrain.Captivity.None)
+            {
+                TestLabErrorListener.Record("v25_audit MERCY RELEASE FAILED: PrisonerCommand.Released turned hostile after captor death!", false);
+            }
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] v2.5 PRISONER LIBERATION AUDIT: Freed={TacticalTelemetry.PrisonersLiberated} BoldCaptive={boldPow?.Captive} MercyCaptive={mercyPow?.Captive}");
+
+            // 3. Friendly Commissar / Teammate Reaction to Deserter (without false POW war crime)
+            Vector3 desSpot = stageOrigin + new Vector3(20f, 0f, -12f);
+            if (NavMesh.SamplePosition(desSpot, out NavMeshHit dh, 10f, -1)) desSpot = dh.position;
+            CombatBrain deserter = dir.Spawn(1, desSpot, CombatBrain.Role.Rifleman, 0f);
+            var witnesses = new List<CombatBrain>(4);
+            for (int wi = 0; wi < 4; wi++)
+            {
+                float ang = (wi - 1.5f) * 0.45f;
+                Vector3 wp = desSpot + new Vector3(Mathf.Sin(ang) * 4.5f, 0f, Mathf.Cos(ang) * 4.5f);
+                if (NavMesh.SamplePosition(wp, out NavMeshHit wh, 6f, -1)) wp = wh.position;
+                float yawToDes = YawFromDirection(desSpot - wp);
+                CombatBrain w = dir.Spawn(1, wp, CombatBrain.Role.Rifleman, yawToDes);
+                if (w != null)
+                {
+                    w.Attack = false;
+                    var wst = mgr?.GetState(w);
+                    if (wst != null)
+                    {
+                        wst.Traits.Archetype = BotArchetype.Vengeful;
+                        wst.Traits.Empathy = 0.1f;
+                        wst.Traits.Aggression = 0.92f;
+                    }
+                    witnesses.Add(w);
+                }
+            }
+
+            float armUntil = Time.time + 1.2f;
+            while (Time.time < armUntil)
+            {
+                bool allArmed = true;
+                for (int wi = 0; wi < witnesses.Count; wi++)
+                {
+                    if (witnesses[wi] != null && (witnesses[wi].Body == null || !witnesses[wi].Body.Armed))
+                    {
+                        allArmed = false;
+                        break;
+                    }
+                }
+                if (allArmed) break;
+                yield return null;
+            }
+            mgr?.RebuildSpatialGrids();
+
+            if (deserter != null && mgr != null)
+            {
+                TacticalCombatManager.DisarmCompletely(deserter);
+                deserter.Attack = false;
+                var dst = mgr.GetState(deserter);
+                if (dst != null)
+                {
+                    dst.Traits.Archetype = BotArchetype.Coward;
+                    dst.CommissarDeterrenceUntil = -100f;
+                }
+                deserter.Surrender();
+                if (dst != null && !dst.TargetedByFriendlyCommissar)
+                {
+                    // Deterministic fallback retry if the random roll missed across witnesses on a particular seed
+                    mgr.HandleAllyWitnessedSurrender(deserter);
+                }
+            }
+
+            float execDeadline = Time.time + 5.0f;
+            while (Time.time < execDeadline && TacticalTelemetry.FriendlyDesertersShot == 0)
+            {
+                yield return null;
+            }
+            if (TacticalTelemetry.PowExecutionsWitnessed > 0)
+            {
+                TestLabErrorListener.Record($"v25_audit DESERTER CRIME MISCOUNT: PowExecutionsWitnessed={TacticalTelemetry.PowExecutionsWitnessed} (must be 0 for friendly commissar)!", false);
+            }
+            Plugin.Log.LogInfo($"[AI_TEST_LAB] v2.5 DESERTER AUDIT: DeserterShot={TacticalTelemetry.FriendlyDesertersShot} PowCrime={TacticalTelemetry.PowExecutionsWitnessed}");
+
+            // Clean up audit actors and respawn clean 6v6 squads for live combat telemetry (tracers/impacts)
+            ClearAllSoldiers(dir);
+            yield return null;
+            Vector3 bA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-40f, 0f, -40f);
+            Vector3 bB = dir.Teams[1].Base != null ? dir.Teams[1].Base.position : new Vector3(40f, 0f, 40f);
+            Vector3 ax = bB - bA; ax.y = 0f; if (ax.sqrMagnitude < 1f) ax = Vector3.forward; ax.Normalize();
+            Vector3 rt = Vector3.Cross(Vector3.up, ax).normalized;
+            Vector3 midPt = (bA + bB) * 0.5f;
+            SpawnOpposingFormations(dir, midPt - ax * 22f, midPt + ax * 22f, rt, 6, bB, bA, true, true, out _, out _);
+            mgr?.RebuildSpatialGrids();
         }
 
         private IEnumerator RunLiveV24RealismAndVisualAudit(BattleDirector dir, ScenarioReport report)
