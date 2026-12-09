@@ -178,11 +178,12 @@ namespace DummyWarMod.Autopilot
 
         private void Update()
         {
-            // Auto-disable cleanly if player left soldier or died (even if a menu/UI is open)
+            // Auto-disable cleanly if player left soldier, died, or was taken captive (even if a menu/UI is open)
             if (active)
             {
                 BattleDirector dir = BattleDirector.Instance;
-                if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
+                if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null
+                    || !dir.Possessed.Alive || dir.Possessed.Captive != CombatBrain.Captivity.None)
                 {
                     SetActive(false, silent: true);
                 }
@@ -286,7 +287,7 @@ namespace DummyWarMod.Autopilot
         internal void TickControl(BattleDirector dir)
         {
             CombatBrain me = dir.Possessed;
-            if (me == null || !me.Alive || me.Body == null || me.Body.Body == null)
+            if (me == null || !me.Alive || me.Captive != CombatBrain.Captivity.None || me.Body == null || me.Body.Body == null)
             {
                 SetActive(false, silent: true);
                 return;
@@ -344,6 +345,9 @@ namespace DummyWarMod.Autopilot
             bool hasOpenWounds = bleeding != null && bleeding.OpenWounds > 0;
             bool injured = vitals != null && (vitals.BloodLost > 450f || vitals.Consciousness < 0.78f || me.Body.Health < 72f || hasOpenWounds);
             bool critical = vitals != null && (vitals.BloodLost > 1000f || vitals.Consciousness < 0.55f || me.Body.Health < 45f);
+            bool unconsciousOrDown = (vitals != null && vitals.Consciousness < 0.35f)
+                || me.Body.Phase == ActiveRagdollPhase.Collapsing
+                || me.Body.Phase == ActiveRagdollPhase.Falling;
             bool reloading = rifle != null && rifle.ReloadProgress > 0f;
             bool isJammed = rifle != null && Weapons.WeaponModSystem.IsWeaponJammed(rifle);
             if (!isJammed || jamClearingFor != rifle)
@@ -379,7 +383,7 @@ namespace DummyWarMod.Autopilot
             // React immediately if we just got shot at by someone!
             if (bestEnemy == null && me.Body.LastAttacker != null && Time.time - me.Body.LastAttackTime < 3.5f)
             {
-                CombatBrain attackerBrain = me.Body.LastAttacker.GetComponent<CombatBrain>();
+                CombatBrain attackerBrain = me.Body.LastAttacker.Brain;
                 if (attackerBrain != null && attackerBrain.Alive && attackerBrain.Team != me.Team
                     && attackerBrain.Body != null && attackerBrain.Body.Body != null)
                 {
@@ -731,9 +735,17 @@ namespace DummyWarMod.Autopilot
             float camPitch = refCamPitch != null ? refCamPitch(dir) : 0f;
 
             Vector3 desiredLookPoint;
-            bool engageTarget = (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !isJammed && !needCoverForHeal;
+            bool engageTarget = !unconsciousOrDown && (bestDrone != null || (hasDirectLos && bestEnemy != null)) && !reloading && !isJammed && !needCoverForHeal;
 
-            if (wantThrowGrenade || me.Body.Throwing)
+            if (unconsciousOrDown)
+            {
+                desiredLookPoint = myEyePos + Quaternion.Euler(0f, camYaw, 0f) * Vector3.forward * 20f;
+                wantAim = false;
+                moveDir = Vector3.zero;
+                wantRun = false;
+                StatusText = (vitals != null && vitals.Consciousness < 0.35f) ? "БЕЗ СОЗНАНИЯ" : "ПАДЕНИЕ";
+            }
+            else if (wantThrowGrenade || me.Body.Throwing)
             {
                 desiredLookPoint = grenadeThrowTarget != Vector3.zero
                     ? grenadeThrowTarget
@@ -798,7 +810,7 @@ namespace DummyWarMod.Autopilot
 
             // --- 7. CONTROLLED TRIGGER DISCIPLINE & RECOIL COMPENSATION ---
             bool wantFire = false;
-            if (engageTarget && rifle != null && me.Body.Armed && !isJammed && rifle.Loaded > 0 && angleError <= fireAngleTol)
+            if (!unconsciousOrDown && engageTarget && rifle != null && me.Body.Armed && !isJammed && rifle.Loaded > 0 && angleError <= fireAngleTol)
             {
                 bool friendSafe = bestDrone != null || IsClearOfFriends(me, myBody, rifle.Muzzle, desiredLookPoint);
                 if (friendSafe)
@@ -1480,6 +1492,11 @@ namespace DummyWarMod.Autopilot
 
         private Vector3 ComputeNavDirection(Vector3 from, Vector3 to)
         {
+            if (float.IsNaN(from.x) || float.IsNaN(from.z) || float.IsNaN(to.x) || float.IsNaN(to.z)
+                || float.IsInfinity(to.x) || float.IsInfinity(to.z))
+            {
+                return Vector3.zero;
+            }
             if (Time.time >= nextPathCalc || !hasMoveGoal || (moveGoal - to).sqrMagnitude > 4f)
             {
                 nextPathCalc = Time.time + 0.55f;
