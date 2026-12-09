@@ -76,6 +76,7 @@ namespace DummyWarMod.Simulation
         public int VariantIndex;
         public int Priority;
         public int PreemptChannelIndex;
+        public int AssignedChannelIndex;
         public float EstimatedDurationSec;
         public float VolumeMultiplier;   // Reduced for lung/wind/mouth injuries
         public float RangeMultiplier;
@@ -115,6 +116,7 @@ namespace DummyWarMod.Simulation
         private readonly Dictionary<int, SpeakerMemory> speakers = new Dictionary<int, SpeakerMemory>(128);
         private readonly Dictionary<VoiceCategory, float> globalCategoryNextAt = new Dictionary<VoiceCategory, float>();
         private readonly Dictionary<VoiceCategory, Queue<int>> recentVariants = new Dictionary<VoiceCategory, Queue<int>>();
+        private readonly List<int> pruneKeysScratch = new List<int>(64);
 
         public int ApprovedCount { get; private set; }
         public int ThrottledCount { get; private set; }
@@ -231,6 +233,13 @@ namespace DummyWarMod.Simulation
             }
         }
 
+        public static float GetEffectiveMaxDistance(VoiceCategory category, float rangeMult)
+        {
+            if (float.IsNaN(rangeMult) || float.IsInfinity(rangeMult)) rangeMult = 1f;
+            float nearR = GetNearReferenceDistance(category);
+            return SimMath.Max(nearR + 4f, GetMaxDistance(category) * SimMath.Clamp(rangeMult, 0.35f, 1.25f));
+        }
+
         /// <summary>
         /// Computes physically realistic 3D voice attenuation, air HF absorption, wall occlusion, and speed-of-sound delay.
         /// Guarantees that a voice at 40m is faint (~2-4% amplitude) and warm/muffled (~1700 Hz), NEVER sounding point-blank!
@@ -242,8 +251,24 @@ namespace DummyWarMod.Simulation
             float volumeMult = 1f,
             float rangeMult = 1f)
         {
+            if (float.IsNaN(volumeMult) || float.IsInfinity(volumeMult)) volumeMult = 1f;
+            if (float.IsNaN(rangeMult) || float.IsInfinity(rangeMult)) rangeMult = 1f;
+
             float nearR = GetNearReferenceDistance(category);
-            float maxR = SimMath.Max(nearR + 4f, GetMaxDistance(category) * SimMath.Clamp(rangeMult, 0.35f, 1.25f));
+            float maxR = GetEffectiveMaxDistance(category, rangeMult);
+
+            if (float.IsNaN(distanceMeters) || float.IsInfinity(distanceMeters))
+            {
+                return new VoiceAcoustics3D
+                {
+                    DirectGain = 0f,
+                    LowPassCutoffHz = 700f,
+                    PropagationDelaySec = 0.25f,
+                    NearReferenceMeters = nearR,
+                    MaxAudibleMeters = maxR
+                };
+            }
+
             float d = SimMath.Max(0f, distanceMeters);
 
             if (d >= maxR)
@@ -252,7 +277,7 @@ namespace DummyWarMod.Simulation
                 {
                     DirectGain = 0f,
                     LowPassCutoffHz = 700f,
-                    PropagationDelaySec = d / 343f,
+                    PropagationDelaySec = SimMath.Clamp(d / 343f, 0f, 0.25f),
                     NearReferenceMeters = nearR,
                     MaxAudibleMeters = maxR
                 };
@@ -368,8 +393,47 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.ThroatChoke:
                 case VoiceCategory.LungWheezeCough: return 2.2f;
                 case VoiceCategory.WoundAgonyGroan: return 2.1f;
+                case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowCmdFollow:
+                case VoiceCategory.PowCmdKneel:
+                case VoiceCategory.PowCmdProne:
+                case VoiceCategory.PowCmdDisarm:
+                case VoiceCategory.PowCmdRear:
+                case VoiceCategory.PowCmdRelease:
+                    return 1.5f;
                 default: return 2.0f;
             }
+        }
+
+        public static bool IsPlayerCommandCategory(VoiceCategory c)
+        {
+            return c >= VoiceCategory.PowDemandSurrender && c <= VoiceCategory.PowCmdRelease;
+        }
+
+        /// <summary>
+        /// Returns true if an actively playing vocalization MUST be cut off mid-sentence
+        /// because the speaker died, lost consciousness, or sustained vocal-tract/lung trauma
+        /// incompatible with the active vocalization category.
+        /// </summary>
+        public static bool ShouldInterruptForPhysiology(
+            VoiceCategory activeCategory,
+            bool isDead,
+            bool isUnconscious,
+            bool throatDamaged,
+            bool mouthDamaged,
+            bool lungDamaged,
+            bool windKnockedOut)
+        {
+            if (isDead || isUnconscious) return true;
+            if (throatDamaged)
+                return activeCategory != VoiceCategory.ThroatChoke;
+            if (mouthDamaged)
+                return activeCategory != VoiceCategory.MouthMuffledGroan
+                    && activeCategory != VoiceCategory.ThroatChoke
+                    && activeCategory != VoiceCategory.LungWheezeCough;
+            if (lungDamaged || windKnockedOut)
+                return IsLoudShoutOrScreamCategory(activeCategory);
+            return false;
         }
 
         public static bool IsArticulateSpeechCategory(VoiceCategory c)
@@ -430,6 +494,11 @@ namespace DummyWarMod.Simulation
                 if (req.Category == VoiceCategory.ThroatChoke)
                 {
                     volMult = 0.85f;
+                    if (req.LungDamaged || req.WindKnockedOut)
+                    {
+                        volMult *= 0.65f;
+                        rangeMult *= 0.72f;
+                    }
                     return true;
                 }
                 if (IsDistressOrPainCategory(req.Category))
@@ -437,6 +506,11 @@ namespace DummyWarMod.Simulation
                     effectiveCat = VoiceCategory.ThroatChoke;
                     volMult = 0.85f;
                     rangeMult = 0.65f;
+                    if (req.LungDamaged || req.WindKnockedOut)
+                    {
+                        volMult *= 0.65f;
+                        rangeMult *= 0.72f;
+                    }
                     return true;
                 }
                 blockReason = "throat_damaged_cannot_speak";
@@ -450,6 +524,11 @@ namespace DummyWarMod.Simulation
                 {
                     volMult = 0.78f;
                     rangeMult = 0.70f;
+                    if (req.LungDamaged || req.WindKnockedOut)
+                    {
+                        volMult *= 0.62f;
+                        rangeMult *= 0.68f;
+                    }
                     return true;
                 }
                 if (IsDistressOrPainCategory(req.Category))
@@ -457,6 +536,11 @@ namespace DummyWarMod.Simulation
                     effectiveCat = VoiceCategory.MouthMuffledGroan;
                     volMult = 0.78f;
                     rangeMult = 0.68f;
+                    if (req.LungDamaged || req.WindKnockedOut)
+                    {
+                        volMult *= 0.62f;
+                        rangeMult *= 0.68f;
+                    }
                     return true;
                 }
                 blockReason = "mouth_damaged_cannot_articulate";
@@ -503,10 +587,64 @@ namespace DummyWarMod.Simulation
             }
         }
 
+        public void UpdateChannelEndTime(int channelIndex, int speakerId, float actualEndsAt)
+        {
+            if (channelIndex < 0 || channelIndex >= MaxChannels) return;
+            if (channels[channelIndex].SpeakerId == speakerId && !float.IsNaN(actualEndsAt) && !float.IsInfinity(actualEndsAt))
+            {
+                channels[channelIndex].EndsAt = actualEndsAt;
+            }
+        }
+
+        public void ReleaseChannel(int channelIndex, int speakerId)
+        {
+            if (channelIndex < 0 || channelIndex >= MaxChannels) return;
+            if (channels[channelIndex].SpeakerId == speakerId)
+            {
+                channels[channelIndex].SpeakerId = 0;
+                channels[channelIndex].EndsAt = 0f;
+            }
+        }
+
+        private void PruneExpiredSpeakers(float nowSec)
+        {
+            if (speakers.Count <= 256) return;
+            pruneKeysScratch.Clear();
+            foreach (var kv in speakers)
+            {
+                int id = kv.Key;
+                SpeakerMemory m = kv.Value;
+                if (nowSec < m.NextAllowedAt || nowSec - m.LastPlayedAt < 20f) continue;
+
+                bool inActiveChannel = false;
+                for (int i = 0; i < MaxChannels; i++)
+                {
+                    if (channels[i].SpeakerId == id && channels[i].EndsAt > nowSec)
+                    {
+                        inActiveChannel = true;
+                        break;
+                    }
+                }
+                if (!inActiveChannel) pruneKeysScratch.Add(id);
+            }
+            for (int i = 0; i < pruneKeysScratch.Count; i++)
+            {
+                speakers.Remove(pruneKeysScratch[i]);
+            }
+        }
+
         public VoicePlayDecision TryRequest(in VoiceRequest req)
         {
             if (req.VariantCount <= 0)
                 return Reject("no_variants");
+
+            if (float.IsNaN(req.NowSec) || float.IsInfinity(req.NowSec))
+                return Reject("invalid_time");
+
+            if (float.IsNaN(req.DistanceToListener) || float.IsInfinity(req.DistanceToListener))
+                return Reject("invalid_distance");
+
+            float dist = SimMath.Max(0f, req.DistanceToListener);
 
             if (req.IsDead || req.IsUnconscious)
                 return Reject("dead_or_unconscious");
@@ -516,12 +654,14 @@ namespace DummyWarMod.Simulation
 
             bool transmuted = effCat != req.Category;
 
-            float maxDist = GetMaxDistance(effCat) * rangeMult;
-            if (req.DistanceToListener > maxDist)
+            float maxDist = GetEffectiveMaxDistance(effCat, rangeMult);
+            if (dist > maxDist)
                 return Reject("too_far");
 
             if (globalCategoryNextAt.TryGetValue(effCat, out float globNext) && req.NowSec < globNext)
                 return Reject("global_category_cooldown");
+
+            PruneExpiredSpeakers(req.NowSec);
 
             if (!speakers.TryGetValue(req.SpeakerId, out SpeakerMemory mem))
             {
@@ -531,6 +671,7 @@ namespace DummyWarMod.Simulation
 
             int priority = GetPriority(effCat);
             bool emergencyOverride = priority >= 85;
+            bool isPlayerCmd = IsPlayerCommandCategory(effCat);
 
             if (req.NowSec < mem.NextAllowedAt && !emergencyOverride)
                 return Reject("speaker_general_cooldown");
@@ -543,7 +684,13 @@ namespace DummyWarMod.Simulation
             {
                 if (channels[i].SpeakerId == req.SpeakerId && channels[i].EndsAt > req.NowSec)
                 {
-                    if (!emergencyOverride || channels[i].Priority >= priority)
+                    bool activeInvalidated = ShouldInterruptForPhysiology(
+                        channels[i].Category, false, false,
+                        req.ThroatDamaged, req.MouthDamaged, req.LungDamaged, req.WindKnockedOut);
+                    bool allowSwitchPlayerCmd = isPlayerCmd
+                        && IsPlayerCommandCategory(channels[i].Category)
+                        && channels[i].Category != effCat;
+                    if (!activeInvalidated && !allowSwitchPlayerCmd && (!emergencyOverride || channels[i].Priority >= priority))
                         return Reject("speaker_already_talking");
                     existingOwnSlot = i;
                     break;
@@ -567,7 +714,7 @@ namespace DummyWarMod.Simulation
             {
                 int worstIdx = -1;
                 float worstScore = float.MaxValue;
-                float reqScore = priority * 1.5f - req.DistanceToListener * 0.8f;
+                float reqScore = priority * 1.5f - dist * 0.8f;
                 for (int i = 0; i < MaxChannels; i++)
                 {
                     float chScore = channels[i].Priority * 1.5f - channels[i].Distance * 0.8f;
@@ -596,7 +743,7 @@ namespace DummyWarMod.Simulation
                 SpeakerId = req.SpeakerId,
                 Category = effCat,
                 Priority = priority,
-                Distance = req.DistanceToListener,
+                Distance = dist,
                 EndsAt = req.NowSec + dur
             };
 
@@ -616,6 +763,7 @@ namespace DummyWarMod.Simulation
                 VariantIndex = variant,
                 Priority = priority,
                 PreemptChannelIndex = preemptSlot,
+                AssignedChannelIndex = slot,
                 EstimatedDurationSec = dur,
                 VolumeMultiplier = volMult,
                 RangeMultiplier = rangeMult,
@@ -633,15 +781,25 @@ namespace DummyWarMod.Simulation
                 recentVariants[cat] = history;
             }
 
+            int lastGlobalVar = -1;
+            foreach (int r in history) lastGlobalVar = r;
+
             uint h = (uint)(seed * 747796405 + (int)cat * 2654435761u + ApprovedCount * 1013904223u);
             h = ((h >> 16) ^ h) * 0x45d9f3bu;
             h = (h >> 16) ^ h;
             int start = (int)(h % (uint)count);
 
-            int chosen = start;
+            int chosen = -1;
+            int fallbackNoRepeat = -1;
+            int fallbackNotLastGlobal = -1;
             for (int step = 0; step < count; step++)
             {
                 int cand = (start + step) % count;
+                if (fallbackNotLastGlobal < 0 && cand != lastGlobalVar)
+                    fallbackNotLastGlobal = cand;
+                if (fallbackNoRepeat < 0 && cand != lastGlobalVar && cand != speakerLastVar)
+                    fallbackNoRepeat = cand;
+
                 if (cand == speakerLastVar && count > 2) continue;
                 bool inRecent = false;
                 foreach (int r in history)
@@ -653,6 +811,12 @@ namespace DummyWarMod.Simulation
                     chosen = cand;
                     break;
                 }
+            }
+
+            if (chosen < 0)
+            {
+                chosen = fallbackNoRepeat >= 0 ? fallbackNoRepeat
+                    : (fallbackNotLastGlobal >= 0 ? fallbackNotLastGlobal : start);
             }
 
             int maxKeep = Math.Min(3, count - 1);
@@ -670,6 +834,7 @@ namespace DummyWarMod.Simulation
                 Approved = false,
                 VariantIndex = -1,
                 PreemptChannelIndex = -1,
+                AssignedChannelIndex = -1,
                 VolumeMultiplier = 0f,
                 RangeMultiplier = 0f,
                 RejectReason = reason
