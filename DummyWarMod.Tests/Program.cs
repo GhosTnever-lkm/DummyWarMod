@@ -96,6 +96,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-003]: WoundAnim ArmShoulder/ChestLung & PoseArbiter non-overlapping organ clutch", TestRegressionWoundAnimAndPoseArbiterSeparation);
             Run("Reg[REG-005]: MED-001 limb vs torso hemostasis, tourniquet reset, commutativity & NaN safety", TestRegressionMed001HemostasisAndSafety);
             Run("Reg[REG-006]: BAL-001..003 .338/.50 BMG AP, buckshot plate protection, SVD curve & NaN safety", TestRegressionBal001To003LethalityCurvesAndSafety);
+            Run("Reg[REG-007]: MED-002..003 chest seal, tension pneumothorax, splint, analgesic, fluid & CASEVAC", TestRegressionMed002And003InterventionsAndCasevac);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2517,6 +2518,104 @@ namespace DummyWarMod.Tests
                 && negArmor.Outcome == ArmorOutcome.NoArmor && negArmor.ResidualEnergy == 0f
                 && nanTorso.ExtraTrauma == 0f && !nanTorso.InstantLethal,
                 "NaN/Inf/negative energy inputs must degrade safely to zero effect");
+        }
+
+        private static void TestRegressionMed002And003InterventionsAndCasevac()
+        {
+            // 1. ApplyChestSeal clears early HasChestTrauma and stops tension pneumothorax progression;
+            //    unsealed chest trauma progresses to HasTensionPneumothorax -> resolved by ApplyNeedleDecompression
+            var sealedChest = new MedicalModel();
+            sealedChest.InflictWound(WoundZoneKind.Chest, 0.9f, arterial: false, venous: false);
+            Assert(sealedChest.HasChestTrauma && !sealedChest.HasTensionPneumothorax, "Initial chest hit should cause open chest trauma");
+            sealedChest.ApplyChestSeal();
+            var sealedSnap = sealedChest.Step(70f, false, true);
+            Assert(!sealedSnap.HasChestTrauma && !sealedSnap.HasTensionPneumothorax && sealedSnap.ChestSealApplied,
+                "Chest seal applied before tension pneumothorax must clear chest trauma and prevent progression");
+
+            var unsealedChest = new MedicalModel();
+            unsealedChest.InflictWound(WoundZoneKind.Chest, 0.9f, arterial: false, venous: false);
+            MedicalSnapshot tpSnap = default;
+            for (int i = 0; i < 80; i++) tpSnap = unsealedChest.Step(1.0f, false, true);
+            Assert(tpSnap.HasTensionPneumothorax && tpSnap.HasChestTrauma,
+                $"Unsealed chest trauma must progress to tension pneumothorax (sev={unsealedChest.ChestTraumaSeverity:0.00})");
+            unsealedChest.ApplyNeedleDecompression();
+            var needleSnap = unsealedChest.Step(0.1f, false, true);
+            Assert(!needleSnap.HasTensionPneumothorax && !needleSnap.HasChestTrauma,
+                "Needle decompression must relieve tension pneumothorax and chest trauma");
+
+            // 2. ApplySplint clears HasLegFracture while preserving realistic post-splint limp (LegDamage > 0, Mobility < 1)
+            var legMed = new MedicalModel();
+            legMed.InflictWound(WoundZoneKind.Leg, 1.30f, arterial: false, venous: false); // LegDamage = 0.624 >= 0.60
+            var beforeSplint = legMed.Step(0.1f, exposedToEnemy: true, inCover: false);
+            Assert(beforeSplint.HasLegFracture && beforeSplint.NeedsCasevacDrag && beforeSplint.Status == EvacStatus.NeedsCasevacDrag,
+                $"LegDamage >= 0.60 ({beforeSplint.LegDamage:0.00}) must set HasLegFracture and NeedsCasevacDrag when exposed");
+            legMed.ApplySplint();
+            var afterSplint = legMed.Step(0.1f, exposedToEnemy: false, inCover: true);
+            Assert(!afterSplint.HasLegFracture && afterSplint.SplintApplied && afterSplint.LegDamage > 0.2f && afterSplint.MobilityMultiplier < 0.92f,
+                $"Splint must clear fracture while preserving realistic limp (legDmg={afterSplint.LegDamage:0.00}, mob={afterSplint.MobilityMultiplier:0.00})");
+
+            // 3. ApplyAnalgesic reduces EffectivePain & AimPenaltyDeg without stopping bleeding
+            var painMed = new MedicalModel();
+            painMed.InflictWound(WoundZoneKind.Arm, 1.0f, arterial: false, venous: true);
+            var prePain = painMed.Step(0.1f, false, true);
+            painMed.ApplyAnalgesic(0.80f);
+            var postPain = painMed.Step(0.1f, false, true);
+            Assert(postPain.EffectivePain < prePain.EffectivePain * 0.5f && postPain.AimPenaltyDeg < prePain.AimPenaltyDeg && postPain.BleedRateMlPerSec > 5f,
+                "Analgesic must lower EffectivePain & AimPenaltyDeg while leaving active bleeding untouched");
+
+            // 4. ApplyFluidResuscitation restores blood volume & lowers shock without healing pneumothorax or leg fracture
+            unsealedChest.InflictWound(WoundZoneKind.Chest, 0.9f, arterial: false, venous: false);
+            unsealedChest.InflictWound(WoundZoneKind.Leg, 1.30f, arterial: false, venous: false);
+            unsealedChest.SyncExternalBloodLoss(1400f, dead: false);
+            unsealedChest.ApplyFluidResuscitation(750f);
+            var fluidSnap = unsealedChest.Step(0.1f, false, true);
+            Assert(fluidSnap.BloodLostMl < 700f && fluidSnap.HasChestTrauma && fluidSnap.HasLegFracture,
+                "Fluid resuscitation must restore volume without magically healing chest trauma or leg fracture");
+
+            // 5. CriticalUnconscious in open has NeedsCasevacDrag=true & MobilityMultiplier=0; Stabilized triage stays <= 18
+            var unc = new MedicalModel();
+            unc.SyncExternalBloodLoss(1850f, dead: false);
+            var uncSnap = unc.Step(0.1f, exposedToEnemy: true, inCover: false);
+            Assert(uncSnap.Status == EvacStatus.CriticalUnconscious && uncSnap.NeedsCasevacDrag && uncSnap.MobilityMultiplier == 0f,
+                $"Exposed CriticalUnconscious must have NeedsCasevacDrag=true & Mobility=0 (got {uncSnap.Status}, drag={uncSnap.NeedsCasevacDrag}, mob={uncSnap.MobilityMultiplier:0.00})");
+
+            var stableMinor = new MedicalModel();
+            stableMinor.InflictWound(WoundZoneKind.Arm, 0.9f, arterial: false, venous: false);
+            stableMinor.ApplyMedicTreatment(500f);
+            var stableSnap = stableMinor.Step(0.1f, false, true);
+            var activeBleeder = new MedicalModel();
+            activeBleeder.InflictWound(WoundZoneKind.Leg, 1.0f, arterial: true, venous: false);
+            var bleedSnap = activeBleeder.Step(0.1f, true, false);
+            Assert(stableSnap.TriagePriority <= 18f && bleedSnap.TriagePriority > stableSnap.TriagePriority + 40f,
+                $"Stabilized casualty ({stableSnap.TriagePriority:0.0}) must never outrank active arterial bleeder ({bleedSnap.TriagePriority:0.0})");
+
+            // 6. EvaluateCasevacScore: rejects captive / inCover / alreadyDragged / deceased; medic beats rifleman range & suppression
+            var baseCasevac = new CasevacEvalInput
+            {
+                CasualtyMedical = uncSnap,
+                VanillaNeedsRescue = true,
+                CasualtyInCover = false,
+                CasualtyIsCaptive = false,
+                CasualtyAlreadyDragged = false,
+                DistanceM = 34f,
+                BaseRescueRadiusM = 18f,
+                RescuerIsMedic = true,
+                RescuerSuppression = 0.25f,
+                RescuerSeverity = 0.1f
+            };
+            float medicScore34m = MedicalModel.EvaluateCasevacScore(in baseCasevac);
+            var rifleman34m = baseCasevac; rifleman34m.RescuerIsMedic = false;
+            var captive = baseCasevac; captive.CasualtyIsCaptive = true;
+            var covered = baseCasevac; covered.CasualtyInCover = true;
+            var dragged = baseCasevac; dragged.CasualtyAlreadyDragged = true;
+            var highSupp = baseCasevac; highSupp.RescuerSuppression = 0.92f;
+            Assert(medicScore34m > 0f && MedicalModel.EvaluateCasevacScore(in rifleman34m) == 0f,
+                $"Medic must rescue at 34m ({medicScore34m:0.0}) while rifleman stops at 30m ({MedicalModel.EvaluateCasevacScore(in rifleman34m):0.0})");
+            Assert(MedicalModel.EvaluateCasevacScore(in captive) == 0f
+                && MedicalModel.EvaluateCasevacScore(in covered) == 0f
+                && MedicalModel.EvaluateCasevacScore(in dragged) == 0f
+                && MedicalModel.EvaluateCasevacScore(in highSupp) == 0f,
+                "EvaluateCasevacScore must strictly reject captive, in-cover, already-dragged, and heavily suppressed rescuers");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
