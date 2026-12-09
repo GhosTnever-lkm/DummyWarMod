@@ -105,6 +105,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-009]: VoiceDirector physiology cutoff, channels/LRU, Ballistics tokens/normal, Grenade & MapOpt", TestRegressionAud002Wpn001002AndMapOptWords);
             Run("Reg[REG-010]: TAC-001..005 & IDEA-001A SquadIntel, Personality, Coordinator, Morale & Suppression", TestRegressionTac001To005AndPlayerSquadOrders);
             Run("Reg[REG-011]: CIV-001/005, AG-003..006 PoseArbiter/Dismember/Neck & WeaponReliability 0.90/22s", TestRegressionCiv001005Ag003006AndReliability);
+            Run("Reg[REG-012]: IDEA-002C lighting profiles, WPN-007 IR PiP, REF-013 POW & TAC-006 autopilot", TestRegressionLightingPowConvoyAutopilotAndIrLaser);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -3179,6 +3180,68 @@ namespace DummyWarMod.Tests
             WeaponReliabilityModel.ClearJam(ref wState, reduceDirt: true, nowSec: 50f, graceSec: WeaponReliabilityModel.PostClearGraceRareSec);
             Assert(!wState.IsJammed && wState.JamGraceUntilSec >= 71.9f && wState.Dirtiness01 < WeaponReliabilityModel.CleanDirtThreshold,
                 "ClearJam must grant 22s grace window and shake dirt below CleanDirtThreshold");
+        }
+
+        private static void TestRegressionLightingPowConvoyAutopilotAndIrLaser()
+        {
+            // 1. IDEA-002C (MapOptModel): Day / Dusk / Night profiles, clamped bounds, MinPixelLightCount & visibility multipliers
+            var day = MapOptModel.GetLightingProfile(0);
+            var dusk = MapOptModel.GetLightingProfile(1);
+            var night = MapOptModel.GetLightingProfile(2);
+            var clampedNeg = MapOptModel.GetLightingProfile(-5);
+            var clampedHigh = MapOptModel.GetLightingProfile(99);
+            Assert(day.Mode == BattlefieldLightingMode.Day && day.AiSightRangeMult == 1.0f && day.MinPixelLightCount == 0,
+                "Mode 0 must be full-brightness Day");
+            Assert(dusk.Mode == BattlefieldLightingMode.Dusk && dusk.MinPixelLightCount >= 2 && dusk.AiSightRangeMult < 1.0f && dusk.AiSightRangeMult > night.AiSightRangeMult,
+                $"Dusk sight ({dusk.AiSightRangeMult:0.00}) must lie between Day and Night ({night.AiSightRangeMult:0.00})");
+            Assert(night.Mode == BattlefieldLightingMode.Night && night.MinPixelLightCount >= 2 && night.SunIntensityMult < 0.25f,
+                "Night mode must dim sun and require >=2 pixel lights for flashlights");
+            Assert(clampedNeg.Mode == BattlefieldLightingMode.Day && clampedHigh.Mode == BattlefieldLightingMode.Night,
+                "GetLightingProfile must clamp out-of-range modes cleanly");
+
+            float nightDark = MapOptModel.EvaluateLightingVisibilityMultiplier(2, false, false, false);
+            float nightFlashlight = MapOptModel.EvaluateLightingVisibilityMultiplier(2, true, false, false);
+            float nightMuzzle = MapOptModel.EvaluateLightingVisibilityMultiplier(2, false, true, false);
+            float nightNvg = MapOptModel.EvaluateLightingVisibilityMultiplier(2, false, false, true);
+            Assert(nightDark < 0.45f && nightFlashlight == 1.0f && nightMuzzle >= 0.80f && nightNvg >= 0.85f,
+                $"Night visibility mults invalid: dark={nightDark:0.00}, flash={nightFlashlight:0.00}, muzzle={nightMuzzle:0.00}, nvg={nightNvg:0.00}");
+
+            // 2. Source-invariant checks for WPN-007 (IR laser PiP), REF-013 (POW carousel/escort), TAC-006 (Autopilot) & stripped RenderSettings
+            string modDir = FindModSourceDirectory();
+            string modulesSrc = File.ReadAllText(Path.Combine(modDir, "Weapons", "TacticalModules.cs"));
+            string prisonersTcmSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalCombatManager.Prisoners.cs"));
+            string prisonersPatchesSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalPatches.Prisoners.cs"));
+            string autopilotSrc = File.ReadAllText(Path.Combine(modDir, "Autopilot", "AutopilotManager.cs"));
+
+            Assert(modulesSrc.Contains("ThermalScopeEffect.IsNvgOrThermalRendering") && modulesSrc.Contains("ShouldUpdateLaserRaycast("),
+                "WPN-007: IR laser must gate visibility strictly on ThermalScopeEffect.IsNvgOrThermalRendering");
+            Assert(!modulesSrc.Contains("ThermalScopeEffect.IsNvgOrThermalArmed"),
+                "WPN-007: IR laser must NOT be visible to naked eye via IsNvgOrThermalArmed");
+
+            Assert(prisonersTcmSrc.Contains("NextSurrenderCheck = Time.time + 28f")
+                && prisonersTcmSrc.Contains("RecentlyLiberated")
+                && prisonersPatchesSrc.Contains("RecentlyLiberated")
+                && prisonersPatchesSrc.Contains("TacticalCombatManager.DisarmCompletely"),
+                "REF-013: Prisoner system must enforce 28s post-liberation resolve & auto-disarm on DecideSurrender");
+
+            Assert(autopilotSrc.Contains("ModDiagnostics.LogCaught(\"Autopilot.BindFieldRef.")
+                && autopilotSrc.Contains("SceneManager.sceneLoaded +=")
+                && autopilotSrc.Contains("CivilianAgent")
+                && autopilotSrc.Contains("Time.deltaTime"),
+                "TAC-006: AutopilotManager must guard reflection bindings, subscribe to sceneLoaded, protect civilians, and use Time.deltaTime");
+
+            string[] allCs = Directory.GetFiles(modDir, "*.cs", SearchOption.AllDirectories);
+            var fogStripped = new Regex(@"\bRenderSettings\.(fogDensity|fogStartDistance|fogEndDistance|fogMode)\b", RegexOptions.Compiled);
+            for (int i = 0; i < allCs.Length; i++)
+            {
+                string[] lines = File.ReadAllLines(allCs[i]);
+                for (int ln = 0; ln < lines.Length; ln++)
+                {
+                    string codeOnly = Regex.Replace(lines[ln], @"//.*$", string.Empty);
+                    var m = fogStripped.Match(codeOnly);
+                    Assert(!m.Success, $"Forbidden stripped RenderSettings API `{m.Value}` at {Path.GetFileName(allCs[i])}:{ln + 1}");
+                }
+            }
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
