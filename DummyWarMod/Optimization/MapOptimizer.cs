@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Civilians;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using HarmonyLib;
@@ -17,8 +18,8 @@ namespace DummyWarMod.Optimization
     ///   (properly calling StopEmittingAndClear + disabling renderers/objects so ZERO prewarmed billboards remain!).
     /// - Removes unneeded distant horizon clutter (Distant city, Panorama town/country) & tiny non-collider clutter in Aggressive mode.
     /// - Strips shadow casting from small decorative props (<1.75m) while keeping all tactical cover, walls, buildings,
-    ///   vehicles, smoke grenades (SmokeScreen), and map boundaries ("Map edge (invisible)") 100% intact!
-    /// - Caps Camera.farClipPlane cleanly after Atmosphere.Start tries to force 1600m!
+    ///   vehicles, capture zones, civilians, smoke grenades (SmokeScreen), and map boundaries ("Map edge (invisible)") 100% intact!
+    /// - Caps Camera.farClipPlane cleanly after Atmosphere.Start tries to force 1600m, and restores original shadows/probes/clip in Vanilla!
     /// </summary>
     public sealed class MapOptimizer : MonoBehaviour
     {
@@ -39,11 +40,20 @@ namespace DummyWarMod.Optimization
         private readonly List<GameObject> distantSmokeObjects = new List<GameObject>(32);
         private readonly List<ParticleSystem> distantSmokeParticles = new List<ParticleSystem>(64);
         private readonly List<GameObject> distantSceneryObjects = new List<GameObject>(32);
+        private readonly List<ReflectionProbe> skyProbes = new List<ReflectionProbe>(4);
         private readonly List<CachedMesh> sceneMeshes = new List<CachedMesh>(512);
+
+        // Persisted per scene (NOT wiped on pass-2 rescan) so original shadows & farClip can always be restored cleanly!
+        private readonly Dictionary<int, ShadowCastingMode> originalShadows = new Dictionary<int, ShadowCastingMode>(512);
+        private readonly HashSet<int> seenSmokeObjIds = new HashSet<int>();
+        private readonly HashSet<int> seenSmokePsIds = new HashSet<int>();
+        private readonly HashSet<int> seenSceneryObjIds = new HashSet<int>();
+        private readonly HashSet<int> seenProbeIds = new HashSet<int>();
 
         private bool scanned;
         private float nextScanAt;
         private int scanPassesRemaining;
+        private float vanillaFarClip = -1f;
 
         private void Awake()
         {
@@ -63,6 +73,8 @@ namespace DummyWarMod.Optimization
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
         {
             ClearCaches();
+            originalShadows.Clear();
+            vanillaFarClip = -1f;
             scanned = false;
             scanPassesRemaining = 2; // Scan at +0.45s and again at +2.0s after Atmosphere/Panorama finish building!
             nextScanAt = Time.unscaledTime + 0.45f;
@@ -73,11 +85,48 @@ namespace DummyWarMod.Optimization
             distantSmokeObjects.Clear();
             distantSmokeParticles.Clear();
             distantSceneryObjects.Clear();
+            skyProbes.Clear();
             sceneMeshes.Clear();
+            seenSmokeObjIds.Clear();
+            seenSmokePsIds.Clear();
+            seenSceneryObjIds.Clear();
+            seenProbeIds.Clear();
             CulledSmokeCount = 0;
             CulledSceneryCount = 0;
             CulledClutterCount = 0;
             StrippedShadowCount = 0;
+        }
+
+        private void AddSmokeObject(GameObject go)
+        {
+            if (go != null && seenSmokeObjIds.Add(go.GetInstanceID()))
+            {
+                distantSmokeObjects.Add(go);
+            }
+        }
+
+        private void AddSmokeParticle(ParticleSystem ps)
+        {
+            if (ps != null && seenSmokePsIds.Add(ps.GetInstanceID()))
+            {
+                distantSmokeParticles.Add(ps);
+            }
+        }
+
+        private void AddSceneryObject(GameObject go)
+        {
+            if (go != null && seenSceneryObjIds.Add(go.GetInstanceID()))
+            {
+                distantSceneryObjects.Add(go);
+            }
+        }
+
+        private void AddSkyProbe(ReflectionProbe rp)
+        {
+            if (rp != null && seenProbeIds.Add(rp.GetInstanceID()))
+            {
+                skyProbes.Add(rp);
+            }
         }
 
         private void Update()
@@ -102,7 +151,7 @@ namespace DummyWarMod.Optimization
             scanned = true;
 
             // 1. Atmosphere children: "Distant smoke", "Birds", "Distant city", "Sky reflection"
-            Atmosphere[] atmos = FindObjectsByType<Atmosphere>(FindObjectsSortMode.None);
+            Atmosphere[] atmos = FindObjectsByType<Atmosphere>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < atmos.Length; i++)
             {
                 Atmosphere a = atmos[i];
@@ -110,101 +159,135 @@ namespace DummyWarMod.Optimization
                 Transform smokeTf = a.transform.Find("Distant smoke");
                 if (smokeTf != null)
                 {
-                    distantSmokeObjects.Add(smokeTf.gameObject);
+                    AddSmokeObject(smokeTf.gameObject);
                     ParticleSystem[] pss = smokeTf.GetComponentsInChildren<ParticleSystem>(true);
-                    for (int k = 0; k < pss.Length; k++) if (pss[k] != null) distantSmokeParticles.Add(pss[k]);
+                    for (int k = 0; k < pss.Length; k++) AddSmokeParticle(pss[k]);
                 }
 
                 Transform birdsTf = a.transform.Find("Birds");
-                if (birdsTf != null) distantSceneryObjects.Add(birdsTf.gameObject);
+                if (birdsTf != null) AddSceneryObject(birdsTf.gameObject);
 
                 Transform cityTf = a.transform.Find("Distant city");
-                if (cityTf != null) distantSceneryObjects.Add(cityTf.gameObject);
+                if (cityTf != null) AddSceneryObject(cityTf.gameObject);
 
                 Transform reflTf = a.transform.Find("Sky reflection");
-                if (reflTf != null && ModConfig.DisableReflectionProbe.Value)
+                if (reflTf != null)
                 {
-                    ReflectionProbe rp = reflTf.GetComponent<ReflectionProbe>();
-                    if (rp != null) rp.enabled = false;
+                    AddSkyProbe(reflTf.GetComponent<ReflectionProbe>());
                 }
             }
 
             // 2. DistantWar (1200-particle "Distant dust and smoke", "Ash", "Distant flashes", distant rockets!)
+            // Use FindObjectsInactive.Include so objects disabled by Patch_DistantWar_Start or Pass 1 stay tracked!
             // NOTE: Never call StopAllCoroutines (stripped in Unity 2022.3.22f1); disabling GameObject halts coroutines cleanly!
-            DistantWar[] dws = FindObjectsByType<DistantWar>(FindObjectsSortMode.None);
+            DistantWar[] dws = FindObjectsByType<DistantWar>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < dws.Length; i++)
             {
                 if (dws[i] == null) continue;
-                distantSmokeObjects.Add(dws[i].gameObject);
+                AddSmokeObject(dws[i].gameObject);
                 ParticleSystem[] pss = dws[i].GetComponentsInChildren<ParticleSystem>(true);
-                for (int k = 0; k < pss.Length; k++) if (pss[k] != null) distantSmokeParticles.Add(pss[k]);
+                for (int k = 0; k < pss.Length; k++) AddSmokeParticle(pss[k]);
             }
 
-            // 3. RoomDust
-            RoomDust[] dusts = FindObjectsByType<RoomDust>(FindObjectsSortMode.None);
+            // 3. RoomDust & standalone FlyingBird objects (include inactive so Pass 2 never loses them)
+            RoomDust[] dusts = FindObjectsByType<RoomDust>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < dusts.Length; i++)
             {
                 if (dusts[i] == null) continue;
-                distantSceneryObjects.Add(dusts[i].gameObject);
+                AddSceneryObject(dusts[i].gameObject);
                 ParticleSystem[] pss = dusts[i].GetComponentsInChildren<ParticleSystem>(true);
-                for (int k = 0; k < pss.Length; k++) if (pss[k] != null) distantSmokeParticles.Add(pss[k]);
+                for (int k = 0; k < pss.Length; k++) AddSmokeParticle(pss[k]);
+            }
+
+            FlyingBird[] birds = FindObjectsByType<FlyingBird>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < birds.Length; i++)
+            {
+                if (birds[i] != null) AddSceneryObject(birds[i].gameObject);
             }
 
             // 4. Panorama distant town & country meshes (NEVER touch "Map edge (invisible)" or "Panorama land"!)
-            Panorama[] pans = FindObjectsByType<Panorama>(FindObjectsSortMode.None);
+            Panorama[] pans = FindObjectsByType<Panorama>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < pans.Length; i++)
             {
                 if (pans[i] == null) continue;
                 Transform pt = pans[i].transform.Find("Panorama town");
-                if (pt != null) distantSceneryObjects.Add(pt.gameObject);
+                if (pt != null) AddSceneryObject(pt.gameObject);
                 Transform pc = pans[i].transform.Find("Panorama country");
-                if (pc != null) distantSceneryObjects.Add(pc.gameObject);
+                if (pc != null) AddSceneryObject(pc.gameObject);
             }
 
             // 5. Any remaining environmental smoke/plume ParticleSystems (strictly sparing ShotEffects, RocketEffects, SmokeScreen!)
-            ParticleSystem[] allPs = FindObjectsByType<ParticleSystem>(FindObjectsSortMode.None);
+            ParticleSystem[] allPs = FindObjectsByType<ParticleSystem>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < allPs.Length; i++)
             {
                 ParticleSystem ps = allPs[i];
-                if (ps == null || distantSmokeParticles.Contains(ps)) continue;
-                bool isCombatVfx = ps.GetComponentInParent<ShotEffects>() != null || ps.GetComponentInParent<RocketEffects>() != null;
-                bool isSmokeGrenade = ps.GetComponentInParent<SmokeScreen>() != null;
+                if (ps == null || seenSmokePsIds.Contains(ps.GetInstanceID())) continue;
+                bool isCombatVfx = false;
+                bool isSmokeGrenade = false;
+                for (Transform cur = ps.transform; cur != null; cur = cur.parent)
+                {
+                    if (cur.GetComponent<ShotEffects>() != null || cur.GetComponent<RocketEffects>() != null)
+                    {
+                        isCombatVfx = true;
+                        break;
+                    }
+                    if (cur.GetComponent<SmokeScreen>() != null)
+                    {
+                        isSmokeGrenade = true;
+                        break;
+                    }
+                }
                 string parentName = ps.transform.parent != null ? ps.transform.parent.name : "";
                 MapOptCategory cat = MapOptModel.ClassifyParticleSystem(ps.name, parentName, isCombatVfx, isSmokeGrenade);
                 if (cat == MapOptCategory.CullDistantSmoke || cat == MapOptCategory.CullDistantScenery)
                 {
-                    distantSmokeParticles.Add(ps);
+                    AddSmokeParticle(ps);
                 }
             }
 
-            // 6. Scene MeshRenderers (clutter & small-prop shadow stripping — never touching units/weapons/vehicles/TestRoom!)
+            // 6. Scene MeshRenderers (active GameObjects only so pooled inactive markers/stumps are untouched;
+            //    mr.enabled = false keeps GameObject active so Pass 2 always finds them!)
             MeshRenderer[] renderers = FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
             for (int i = 0; i < renderers.Length; i++)
             {
                 MeshRenderer mr = renderers[i];
                 if (mr == null) continue;
+                string mrName = mr.name;
+                if (mrName.StartsWith("Mod", StringComparison.Ordinal)) continue;
+
+                Transform rootTf = mr.transform;
+                while (rootTf.parent != null) rootTf = rootTf.parent;
+                if (rootTf != null && rootTf.name.StartsWith("DummyWar", StringComparison.Ordinal))
+                    continue;
+
                 if (mr.GetComponentInParent<RagdollBody>() != null
                     || mr.GetComponentInParent<CarriedRifle>() != null
                     || mr.GetComponentInParent<Vehicle>() != null
-                    || mr.GetComponentInParent<AirDrone>() != null)
+                    || mr.GetComponentInParent<AirDrone>() != null
+                    || mr.GetComponentInParent<CapturePoint>() != null
+                    || mr.GetComponentInParent<Grenade>() != null
+                    || mr.GetComponentInParent<CivilianAgent>() != null)
                     continue;
 
                 string pName = mr.transform.parent != null ? mr.transform.parent.name : "";
-                Transform rootTf = mr.transform;
-                while (rootTf.parent != null) rootTf = rootTf.parent;
-                bool isTestRoom = rootTf != null && rootTf.name == "DummyWar_CqbTestRoom";
                 bool hasCol = mr.GetComponent<Collider>() != null;
                 Vector3 sz = mr.bounds.size;
                 float maxExt = Mathf.Max(sz.x, Mathf.Max(sz.y, sz.z));
 
-                MapOptCategory cat = MapOptModel.ClassifySceneMesh(mr.name, pName, hasCol, maxExt, false, isTestRoom);
+                MapOptCategory cat = MapOptModel.ClassifySceneMesh(mrName, pName, hasCol, maxExt, false, false);
                 if (cat != MapOptCategory.KeepTactical)
                 {
+                    int mrId = mr.GetInstanceID();
+                    if (!originalShadows.TryGetValue(mrId, out ShadowCastingMode origShadows))
+                    {
+                        origShadows = mr.shadowCastingMode;
+                        originalShadows[mrId] = origShadows;
+                    }
                     sceneMeshes.Add(new CachedMesh
                     {
                         Renderer = mr,
                         Category = cat,
-                        OrigShadows = mr.shadowCastingMode
+                        OrigShadows = origShadows
                     });
                 }
             }
@@ -225,6 +308,14 @@ namespace DummyWarMod.Optimization
             int sceneryCulled = 0;
             int clutterCulled = 0;
             int shadowStripped = 0;
+
+            bool disableProbe = ModConfig.DisableReflectionProbe.Value;
+            for (int i = skyProbes.Count - 1; i >= 0; i--)
+            {
+                ReflectionProbe rp = skyProbes[i];
+                if (rp == null) { skyProbes.RemoveAt(i); continue; }
+                if (rp.enabled == disableProbe) rp.enabled = !disableProbe;
+            }
 
             bool killSmoke = MapOptModel.ShouldDisableCategory(MapOptCategory.CullDistantSmoke, effLevel, hideGrass);
             for (int i = distantSmokeParticles.Count - 1; i >= 0; i--)
@@ -298,14 +389,19 @@ namespace DummyWarMod.Optimization
                 }
             }
 
-            // Override Atmosphere.Start's forced 1600m farClipPlane!
-            float recFar = MapOptModel.RecommendedFarClip(effLevel, ModConfig.FarClipPlane.Value);
-            if (recFar >= 150f)
+            // Override Atmosphere.Start's forced 1600m farClipPlane (and restore vanilla clip when returning to Level 0 / Auto)!
+            Camera main = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
+                ? BattleDirector.Instance.View
+                : Camera.main;
+            if (main != null)
             {
-                Camera main = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
-                    ? BattleDirector.Instance.View
-                    : Camera.main;
-                if (main != null) main.farClipPlane = recFar;
+                if (vanillaFarClip < 0f) vanillaFarClip = main.farClipPlane;
+                float recFar = MapOptModel.RecommendedFarClip(effLevel, ModConfig.FarClipPlane.Value);
+                float targetFar = recFar >= 150f ? recFar : vanillaFarClip;
+                if (targetFar >= 150f && Mathf.Abs(main.farClipPlane - targetFar) > 0.5f)
+                {
+                    main.farClipPlane = targetFar;
+                }
             }
 
             CulledSmokeCount = smokeCulled;

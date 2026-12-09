@@ -17,6 +17,22 @@ namespace DummyWarMod.Simulation
     /// </summary>
     public static class MapOptModel
     {
+        private static bool ContainsWord(string text, string word)
+        {
+            int idx = 0;
+            int len = text.Length;
+            int wlen = word.Length;
+            while ((idx = text.IndexOf(word, idx, StringComparison.Ordinal)) >= 0)
+            {
+                bool leftOk = idx == 0 || !char.IsLetter(text[idx - 1]);
+                int end = idx + wlen;
+                bool rightOk = end >= len || !char.IsLetter(text[end]);
+                if (leftOk && rightOk) return true;
+                idx += wlen;
+            }
+            return false;
+        }
+
         public static MapOptCategory ClassifyParticleSystem(
             string objectName,
             string parentChainNames,
@@ -27,8 +43,9 @@ namespace DummyWarMod.Simulation
                 return MapOptCategory.KeepTactical;
 
             string combined = ((objectName ?? "") + " " + (parentChainNames ?? "")).ToLowerInvariant();
-            if (combined.Contains("distant") || combined.Contains("smoke column") || combined.Contains("far")
-                || combined.Contains("ash") || combined.Contains("plume") || combined.Contains("flashes"))
+            if (combined.Contains("distant") || combined.Contains("smoke column") || ContainsWord(combined, "far")
+                || ContainsWord(combined, "ash") || ContainsWord(combined, "ashes")
+                || combined.Contains("plume") || combined.Contains("flashes"))
             {
                 return MapOptCategory.CullDistantSmoke;
             }
@@ -55,8 +72,9 @@ namespace DummyWarMod.Simulation
             string n = (objectName ?? "").ToLowerInvariant();
             string p = (parentName ?? "").ToLowerInvariant();
 
-            // NEVER touch invisible map borders or gameplay zones
-            if (n.Contains("map edge") || n.Contains("capture") || n.Contains("cover"))
+            // NEVER touch invisible map borders, gameplay zones, or spawn markers
+            if (n.Contains("map edge") || n.Contains("capture") || n.Contains("cover")
+                || n.Contains("spawn") || n.Contains("navmesh"))
                 return MapOptCategory.KeepTactical;
 
             // Distant horizon scenery (keeps Panorama land floor so horizon doesn't look void, removes dense city/town/country boxes!)
