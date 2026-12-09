@@ -58,7 +58,7 @@ namespace DummyWarMod.Simulation
             if (isGunnerOrSniper) return FireteamRole.BaseOfFire;
             if (squadSize <= 2) return FireteamRole.AssaultCap;
 
-            int slot = indexInSquad % 5;
+            int slot = ((indexInSquad % 5) + 5) % 5;
             switch (slot)
             {
                 case 0: return FireteamRole.BaseOfFire;
@@ -70,14 +70,14 @@ namespace DummyWarMod.Simulation
         }
 
         /// <summary>
-        /// Computes a flanking staging waypoint orthogonal to the line from teamCenter to targetPos.
-        /// Ensures left/right flanking teams actually envelop enemy positions instead of marching straight in.
+        /// Computes a flanking staging waypoint orthogonal to the line from unitPos to targetPos.
+        /// Supports both outdoor engagements and close CQB swings (>= 6m), preserving slope/floor Y elevation.
         /// </summary>
         public static SimVec3 ComputeFlankWaypoint(SimVec3 unitPos, SimVec3 targetPos, FireteamRole role, float flankOffsetMeters = 24f)
         {
             SimVec3 toTarget = (targetPos - unitPos).Flat();
             float dist = toTarget.Magnitude;
-            if (dist < 10f) return targetPos;
+            if (float.IsNaN(dist) || dist < 6f) return targetPos;
 
             SimVec3 fwd = toTarget / dist;
             // Perpendicular right vector in XZ plane: (fwd.Z, 0, -fwd.X)
@@ -85,9 +85,12 @@ namespace DummyWarMod.Simulation
             float side = role == FireteamRole.FlankLeft ? -1f : (role == FireteamRole.FlankRight ? 1f : 0f);
             if (side == 0f) return targetPos;
 
-            float lateral = Math.Min(flankOffsetMeters, dist * 0.48f);
-            float forwardFrac = SimMath.Clamp(0.62f, 0.45f, 0.78f);
-            return unitPos + fwd * (dist * forwardFrac) + right * (lateral * side);
+            float safeOffset = float.IsNaN(flankOffsetMeters) ? 24f : Math.Max(0f, flankOffsetMeters);
+            float lateral = Math.Min(safeOffset, dist * 0.48f);
+            float forwardFrac = dist < 14f ? 0.56f : 0.62f;
+            SimVec3 wp = unitPos + fwd * (dist * forwardFrac) + right * (lateral * side);
+            wp.Y = SimMath.Lerp(unitPos.Y, targetPos.Y, forwardFrac);
+            return wp;
         }
 
         /// <summary>
@@ -96,11 +99,12 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float KillzonePenalty(SimVec3 pos, IList<KillzoneEntry> killzones, float now, float memorySeconds = 45f)
         {
-            if (killzones == null || killzones.Count == 0) return 0f;
+            if (killzones == null || killzones.Count == 0 || memorySeconds <= 0f || float.IsNaN(now)) return 0f;
             float penalty = 0f;
             for (int i = 0; i < killzones.Count; i++)
             {
                 KillzoneEntry kz = killzones[i];
+                if (float.IsNaN(kz.DangerWeight) || kz.DangerWeight <= 0f) continue;
                 float age = now - kz.Timestamp;
                 if (age < 0f || age > memorySeconds) continue;
                 float d = SimVec3.FlatDistance(pos, kz.Position);
@@ -116,10 +120,10 @@ namespace DummyWarMod.Simulation
 
         /// <summary>
         /// Scores cover candidates (lower = better). Accounts for:
-        /// - Protection arc against threat
-        /// - Flanking angle bonus for flankers
+        /// - Protection arc against threat (rejects degenerate zero-facing covers)
+        /// - Signed flanking side bonus (FlankLeft vs FlankRight actually diverge to opposite sides!)
         /// - High ground elevation bonus (hills/trenches)
-        /// - Distance & approach toward objective
+        /// - Distance, medic/overwatch standoff safety & approach toward objective
         /// - Avoiding crowded cover and recent killzones
         /// </summary>
         public static int ChooseBestCover(
@@ -132,15 +136,20 @@ namespace DummyWarMod.Simulation
             IList<KillzoneEntry> killzones,
             float now)
         {
+            if (candidates == null || candidates.Count == 0 || maxRadius <= 0f || float.IsNaN(maxRadius))
+                return -1;
+
             int bestIndex = -1;
             float bestScore = float.MaxValue;
             SimVec3 toThreatFromUnit = (threatPos - unitPos).FlatNormalized();
+            SimVec3 rightOfUnit = new SimVec3(toThreatFromUnit.Z, 0f, -toThreatFromUnit.X);
             float curObjDist = SimVec3.FlatDistance(unitPos, objectivePos);
 
             for (int i = 0; i < candidates.Count; i++)
             {
                 CoverCandidate c = candidates[i];
                 if (c.OccupiedByOther || c.Crowded) continue;
+                if (c.Facing.FlatSqrMagnitude < 1e-6f) continue;
 
                 float dist = SimVec3.FlatDistance(unitPos, c.Position);
                 if (dist > maxRadius) continue;
@@ -154,13 +163,17 @@ namespace DummyWarMod.Simulation
 
                 float score = dist * 0.85f;
 
-                // Moving toward enemy in open penalty
+                // Moving toward enemy in open penalty for overwatch & support medics
                 if (dist > 0.8f)
                 {
                     float forwardDot = SimVec3.Dot((c.Position - unitPos).FlatNormalized(), toThreatFromUnit);
-                    if (forwardDot > 0.3f && role == FireteamRole.BaseOfFire)
-                        score += forwardDot * 5f;
+                    if (forwardDot > 0.3f && (role == FireteamRole.BaseOfFire || role == FireteamRole.SupportMedic))
+                        score += forwardDot * (role == FireteamRole.SupportMedic ? 7.5f : 5f);
                 }
+
+                // Tall cover slight survival edge for overwatch & medics
+                if (!c.Low && (role == FireteamRole.SupportMedic || role == FireteamRole.BaseOfFire))
+                    score -= 0.75f;
 
                 // Objective progress bonus for attackers
                 float newObjDist = SimVec3.FlatDistance(c.Position, objectivePos);
@@ -169,11 +182,16 @@ namespace DummyWarMod.Simulation
                     score += (newObjDist - curObjDist) * 0.45f;
                 }
 
-                // Flank angle reward for flankers (prefer covers that open a 25..75 deg angle on the threat)
+                // Signed flank angle reward: FlankLeft prefers left flank, FlankRight prefers right flank
                 if (role == FireteamRole.FlankLeft || role == FireteamRole.FlankRight)
                 {
+                    float expectedSide = role == FireteamRole.FlankLeft ? -1f : 1f;
+                    float lateralDot = SimVec3.Dot((c.Position - unitPos).Flat(), rightOfUnit);
                     float flankAngle = SimVec3.FlatAngleDeg(c.Position - threatPos, unitPos - threatPos);
-                    score -= Math.Min(flankAngle, 65f) * 0.28f;
+                    if (lateralDot * expectedSide > 0.25f)
+                        score -= Math.Min(flankAngle, 65f) * 0.28f;
+                    else if (lateralDot * expectedSide < -0.25f)
+                        score += Math.Min(flankAngle, 45f) * 0.14f;
                 }
 
                 // High ground bonus (hills / trench parapets)
@@ -198,10 +216,12 @@ namespace DummyWarMod.Simulation
 
         /// <summary>
         /// Fixes capture-point stalling: chooses best target point to attack, breaks deadlocks early
-        /// (>25s stuck instead of vanilla 120s), and computes a target point strictly INSIDE cap radius.
+        /// (>25s stuck instead of vanilla 120s), accounts for active defenders on point, and avoids null crashes.
         /// </summary>
         public static int ChooseCapturePriority(int team, SimVec3 teamCenter, IList<CapturePointState> points)
         {
+            if (points == null || points.Count == 0) return -1;
+
             int bestIdx = -1;
             float bestScore = float.MaxValue;
 
@@ -216,6 +236,9 @@ namespace DummyWarMod.Simulation
                 if (p.Owner >= 0) score += 22f;
                 if (p.HomeBase) score += 55f;
                 score += p.NearbyEnemies * 14f;
+                // Account for active enemy garrison inside the capture zone itself
+                int netEnemyOnPoint = Math.Max(0, p.EnemyPresent - p.FriendlyPresent);
+                score += netEnemyOnPoint * 10f;
                 // Big bonus if we already have soldiers contesting/capping it!
                 if (p.FriendlyPresent > 0) score -= 35f;
                 // Break stalemate quickly if stalled for >25s!
@@ -232,12 +255,18 @@ namespace DummyWarMod.Simulation
         }
 
         /// <summary>
-        /// Returns an interior push position inside a capture zone (at 35-65% radius) spread by soldier index
-        /// so bots actually enter and flip the flag instead of halting outside the ring.
+        /// Returns an interior push position strictly INSIDE a capture zone (even for small CQB radii)
+        /// spread by golden angle so bots actually enter and flip the flag instead of halting outside the ring.
         /// </summary>
         public static SimVec3 ComputeCaptureInteriorSlot(SimVec3 pointCenter, float radius, int soldierSlotIndex)
         {
-            float r = Math.Max(1.2f, radius * (0.30f + (soldierSlotIndex % 3) * 0.16f));
+            if (float.IsNaN(radius) || radius <= 0.05f) return pointCenter;
+
+            int slot = ((soldierSlotIndex % 3) + 3) % 3;
+            float desired = radius * (0.30f + slot * 0.16f);
+            float minR = Math.Min(1.2f, radius * 0.50f);
+            float maxR = Math.Max(minR, radius * 0.72f);
+            float r = SimMath.Clamp(desired, minR, maxR);
             float angle = soldierSlotIndex * 2.399963f; // Golden angle spread
             return new SimVec3(
                 pointCenter.X + (float)Math.Cos(angle) * r,
