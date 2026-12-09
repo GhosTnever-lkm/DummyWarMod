@@ -121,7 +121,7 @@ namespace DummyWarMod.Maps
             new Vector3(4.0f, 0.05f, 10.5f),
             new Vector3(-2.0f, 1.50f, 3.0f),
             new Vector3(0.0f, 1.50f, 1.5f),
-            new Vector3(0.0f, 1.50f, 0.0f),
+            new Vector3(-1.4f, 1.50f, 0.0f),
             new Vector3(0.0f, 1.50f, -1.5f),
             new Vector3(-2.0f, 1.50f, -3.0f),
             new Vector3(4.0f, 0.05f, -10.5f),
@@ -191,6 +191,7 @@ namespace DummyWarMod.Maps
         private Material matSandbag;
         private Material matDarkWood;
         private readonly List<Light> arenaLights = new List<Light>(4);
+        private readonly List<Collider> navIgnoredColliders = new List<Collider>(8);
 
         private static readonly Color DayFloorColor = new Color(0.42f, 0.44f, 0.47f);
         private static readonly Color DayOuterWallColor = new Color(0.64f, 0.67f, 0.70f);
@@ -341,6 +342,7 @@ namespace DummyWarMod.Maps
                 roomRoot = null;
             }
             arenaLights.Clear();
+            navIgnoredColliders.Clear();
         }
 
         private void DestroyMaterials()
@@ -975,7 +977,12 @@ namespace DummyWarMod.Maps
 
                         // Overhead covered firing bunker roof spanning from front wall (+-11.2) to rear bank (+-16.2)
                         float roofY = BunkerClearH + RoofThick * 0.5f;
-                        AddBox($"DugoutRoof_{tag}_{bi}", new Vector3(side * 13.7f, roofY, zc), new Vector3(5.0f, RoofThick, 3.8f), matDarkWood);
+                        GameObject dugoutRoof = AddBox($"DugoutRoof_{tag}_{bi}", new Vector3(side * 13.7f, roofY, zc), new Vector3(5.0f, RoofThick, 3.8f), matDarkWood);
+                        if (dugoutRoof != null)
+                        {
+                            Collider roofCol = dugoutRoof.GetComponent<Collider>();
+                            if (roofCol != null) navIgnoredColliders.Add(roofCol);
+                        }
                         AddBox($"DugoutRoofEarth_{tag}_{bi}", new Vector3(side * 13.7f, BunkerClearH + RoofThick + 0.11f, zc), new Vector3(4.6f, 0.22f, 3.5f), matTrenchBerm, withCollider: false);
                         // Corner timber support posts framing the embrasure (visual, inset into traverses)
                         AddBox($"BunkerPost_{tag}_{bi}_S", new Vector3(side * 12.55f, BunkerClearH * 0.5f, zc - 1.95f), new Vector3(0.18f, BunkerClearH, 0.18f), matWood, withCollider: false);
@@ -1001,11 +1008,11 @@ namespace DummyWarMod.Maps
                     }
                 }
 
-                // Exit jamb covers at the 3 deep communication trenches (Z = +-10.5, 0)
-                AddCover(new Vector3(side * 11.25f, 0f, 2.25f), faceOut, low: false);
-                AddCover(new Vector3(side * 11.25f, 0f, -2.25f), faceOut, low: false);
-                AddCover(new Vector3(side * 11.25f, 0f, 8.25f), faceOut, low: false);
-                AddCover(new Vector3(side * 11.25f, 0f, -8.25f), faceOut, low: false);
+                // Exit jamb covers at the 3 deep communication trenches (Z = +-10.5, 0), clear of FrontTraverse colliders
+                AddCover(new Vector3(side * 11.9f, 0f, 1.15f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.9f, 0f, -1.15f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.9f, 0f, 9.35f), faceOut, low: false);
+                AddCover(new Vector3(side * 11.9f, 0f, -9.35f), faceOut, low: false);
                 AddCover(new Vector3(side * 10.65f, 0f, 4.8f), faceIn, low: true);   // Reverse-side cover for attackers
                 AddCover(new Vector3(side * 10.65f, 0f, -4.8f), faceIn, low: true);
             }
@@ -1074,7 +1081,12 @@ namespace DummyWarMod.Maps
                 // Center flank berm (X: -2.1 .. +2.1): full 2.08m earth wall + covered timber dugout tunnel roof (2.24m headroom)
                 AddBox($"FlankBerm_{ns}_Mid", new Vector3(0f, TrenchWallH * 0.5f, bermZ), new Vector3(4.2f, TrenchWallH, 1.25f), matTrenchBerm);
                 AddBox($"FlankTimber_{ns}_Mid", new Vector3(0f, TrenchWallH * 0.5f, innerRevetZ), new Vector3(4.2f, TrenchWallH, 0.08f), matDarkWood, withCollider: false);
-                AddBox($"FlankDugoutRoof_{ns}", new Vector3(0f, BunkerClearH + RoofThick * 0.5f, zSign * 16.0f), new Vector3(3.6f, RoofThick, 4.1f), matDarkWood);
+                GameObject flankRoof = AddBox($"FlankDugoutRoof_{ns}", new Vector3(0f, BunkerClearH + RoofThick * 0.5f, zSign * 16.0f), new Vector3(3.6f, RoofThick, 4.1f), matDarkWood);
+                if (flankRoof != null)
+                {
+                    Collider roofCol = flankRoof.GetComponent<Collider>();
+                    if (roofCol != null) navIgnoredColliders.Add(roofCol);
+                }
                 AddBox($"FlankDugoutEarth_{ns}", new Vector3(0f, BunkerClearH + RoofThick + 0.10f, zSign * 16.0f), new Vector3(3.3f, 0.20f, 3.8f), matTrenchBerm, withCollider: false);
 
                 // East flank berm (X: +5.5 .. +11.2): mirrored 2.08m walls + 2.4m sandbag firing notch
@@ -1149,7 +1161,11 @@ namespace DummyWarMod.Maps
                 : new Vector3(54f, 10f, 42f);
             Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), boundsSize);
 
+            for (int i = 0; i < navIgnoredColliders.Count; i++)
+                if (navIgnoredColliders[i] != null) navIgnoredColliders[i].enabled = false;
             NavMeshBuilder.CollectSources(worldBounds, 1 << 0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
+            for (int i = 0; i < navIgnoredColliders.Count; i++)
+                if (navIgnoredColliders[i] != null) navIgnoredColliders[i].enabled = true;
 
             NavMeshBuildSettings settings = NavMesh.GetSettingsByID(0);
             settings.agentRadius = 0.36f;
