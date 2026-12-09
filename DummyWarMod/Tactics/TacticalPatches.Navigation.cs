@@ -7,6 +7,7 @@ using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Optimization;
 using DummyWarMod.Simulation;
+using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
@@ -65,6 +66,18 @@ namespace DummyWarMod.Tactics
                     if (Flat(st.WithdrawGoal - here).sqrMagnitude > 4.0f)
                     {
                         overrideGoal = st.WithdrawGoal;
+                        return true;
+                    }
+                    return false;
+                }
+
+                // Priority 3.5: active player tactical squad order (FollowMe / HoldSector / FlankPoint)
+                if (st.HasActivePlayerOrder && st.ActivePlayerOrderKind != PlayerSquadOrderKind.SuppressPoint)
+                {
+                    float stopSq = st.ActivePlayerOrderKind == PlayerSquadOrderKind.HoldSector ? 9.0f : 4.84f;
+                    if (Flat(st.PlayerOrderGoal - here).sqrMagnitude > stopSq)
+                    {
+                        overrideGoal = st.PlayerOrderGoal;
                         return true;
                     }
                     return false;
@@ -432,6 +445,14 @@ namespace DummyWarMod.Tactics
                 if (radius > 100f) lastFullHearAt = Time.time;
 
                 CombatBrain shooterBrain = shooter != null ? shooter.Brain : null;
+                if (shooterBrain != null)
+                {
+                    SoldierTacticalState shooterSt = mgr.GetState(shooterBrain);
+                    if (shooterSt != null)
+                    {
+                        shooterSt.MuzzleFlashUntil = Time.time + (suppressed ? 0.50f : 1.75f);
+                    }
+                }
                 mgr.SoldierGrid.QueryRadius(at.x, at.z, radius, scratchBrains);
                 for (int i = 0; i < scratchBrains.Count; i++)
                 {
@@ -464,15 +485,34 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        // Far-LOD Simplified Vision (1 raycast instead of 3 bone raycasts for distant bots!)
+        // Low-light Dusk/Night visibility (IDEA-002G) + Far-LOD Simplified Vision (1 raycast instead of 3!)
         [HarmonyPatch(typeof(CombatBrain), "CanSee")]
         private static class Patch_CombatBrain_CanSee
         {
+            private const float BaseDaySightRangeM = 110f;
+
             private static bool Prefix(CombatBrain __instance, Vector3 eye, CombatBrain other, ref bool __result)
             {
-                if (!ModConfig.EnablePhysicsAiLod.Value || __instance == null || other == null) return true;
+                if (__instance == null || other == null) return true;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
-                if (mgr == null || TacticalReflectionCache.BrainClear == null) return true;
+
+                int lightingMode = ModConfig.LightingMode.Value;
+                if (lightingMode > 0 && other.Body != null)
+                {
+                    bool targetFlashlight = TacticalModules.HasAnyActiveFlashlight && TacticalModules.IsFlashlightOn(other.Body);
+                    SoldierTacticalState otherSt = mgr != null ? mgr.GetState(other) : null;
+                    bool targetMuzzleFlash = otherSt != null && Time.time < otherSt.MuzzleFlashUntil;
+                    float visMult = MapOptModel.EvaluateLightingVisibilityMultiplier(
+                        lightingMode, targetFlashlight, targetMuzzleFlash, viewerHasNvgOrThermal: false);
+                    float maxRange = BaseDaySightRangeM * visMult;
+                    if ((TacticalCombatManager.SafePos(other) - eye).sqrMagnitude > maxRange * maxRange)
+                    {
+                        __result = false;
+                        return false;
+                    }
+                }
+
+                if (!ModConfig.EnablePhysicsAiLod.Value || mgr == null || TacticalReflectionCache.BrainClear == null) return true;
 
                 SoldierTacticalState st = mgr.GetState(__instance);
                 if (!st.Lod.SimplifiedVision) return true;
@@ -517,6 +557,32 @@ namespace DummyWarMod.Tactics
                 CoverPoint cp = TacticalCombatManager.GetVanillaCover(__instance);
                 bool atCover = __instance.AtCover || (cp != null && Flat(cp.Position - here).sqrMagnitude < 2.2f * 2.2f);
                 bool pinnedProne = st.LastSuppression.Posture == SuppressionPosture.PinnedProne;
+
+                // Player squad tactical order enforcement during Fight
+                if (st.HasActivePlayerOrder)
+                {
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.SuppressPoint)
+                    {
+                        if (!pinnedProne) orders.Crouch = Mathf.Max(orders.Crouch, 0.58f);
+                        if (atCover) orders.Move = false;
+                        orders.Face = true;
+                        orders.FaceTo = (__instance.EnemyVisible && __instance.Enemy != null) ? threatPos : st.PlayerOrderAimPoint;
+                        if (body.Armed) orders.Carry = RifleCarry.Aim;
+                        return;
+                    }
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.HoldSector)
+                    {
+                        if (Flat(st.PlayerOrderGoal - here).sqrMagnitude <= 10.24f)
+                        {
+                            orders.Move = false;
+                            if (!pinnedProne) orders.Crouch = Mathf.Max(orders.Crouch, 0.52f);
+                            orders.Face = true;
+                            orders.FaceTo = (__instance.EnemyVisible && __instance.Enemy != null) ? threatPos : st.PlayerOrderAimPoint;
+                            if (body.Armed) orders.Carry = RifleCarry.Aim;
+                            return;
+                        }
+                    }
+                }
 
                 switch (dec.Intent)
                 {
@@ -672,6 +738,43 @@ namespace DummyWarMod.Tactics
                         return;
                     }
                     st.HasWithdrawGoal = false;
+                }
+
+                // 1.5 Player squad tactical order enforcement during Advance (IDEA-001)
+                if (st.HasActivePlayerOrder)
+                {
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.SuppressPoint)
+                    {
+                        orders.Move = false;
+                        orders.Crouch = Mathf.Max(orders.Crouch, 0.58f);
+                        orders.Face = true;
+                        orders.FaceTo = st.PlayerOrderAimPoint;
+                        if (body != null && body.Armed) orders.Carry = RifleCarry.Aim;
+                        return;
+                    }
+                    float orderDistSq = Flat(st.PlayerOrderGoal - here).sqrMagnitude;
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.HoldSector && orderDistSq <= 10.24f)
+                    {
+                        orders.Move = false;
+                        orders.Crouch = Mathf.Max(orders.Crouch, 0.52f);
+                        orders.Face = true;
+                        orders.FaceTo = st.PlayerOrderAimPoint;
+                        if (body != null && body.Armed) orders.Carry = RifleCarry.Aim;
+                        return;
+                    }
+                    if (orderDistSq > 5.76f && TacticalReflectionCache.BrainSteer != null)
+                    {
+                        bool alreadySteered = orders.Move
+                            && TacticalReflectionCache.BrainHasDestRef != null
+                            && TacticalReflectionCache.BrainDestRef != null
+                            && TacticalReflectionCache.BrainHasDestRef(__instance)
+                            && (TacticalReflectionCache.BrainDestRef(__instance) - st.PlayerOrderGoal).sqrMagnitude < 1.0f;
+                        if (!alreadySteered)
+                        {
+                            TacticalReflectionCache.BrainSteer(__instance, st.PlayerOrderGoal, ref orders);
+                        }
+                        return;
+                    }
                 }
 
                 // 2. Cautious / Deceiver AmbushCorner holds CQB cover tightly when enemy is close & known (unless storming objective)

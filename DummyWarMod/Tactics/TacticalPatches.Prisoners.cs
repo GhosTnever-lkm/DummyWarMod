@@ -397,16 +397,26 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        // Suppress vanilla 1..6 weapon/med hotkeys while the compact Y POW command HUD is open so 1..6 cleanly order the prisoner!
+        // Suppress vanilla 1..6 weapon/med hotkeys while the compact Y POW or U Squad command HUD is open!
         [HarmonyPatch(typeof(Keys), nameof(Keys.Down))]
         private static class Patch_Keys_Down_PowMenu
         {
             private static bool Prefix(Keys.Act a, ref bool __result)
             {
-                if (TacticalCombatManager.Instance != null && TacticalCombatManager.Instance.IsPowMenuOpen)
+                TacticalCombatManager mgr = TacticalCombatManager.Instance;
+                if (mgr != null && mgr.IsPowMenuOpen)
                 {
                     if (a == Keys.Act.Weapon1 || a == Keys.Act.Weapon2 || a == Keys.Act.Weapon3
                         || a == Keys.Act.Bandage || a == Keys.Act.Inject || a == Keys.Act.CallMedic)
+                    {
+                        __result = false;
+                        return false;
+                    }
+                }
+                else if (mgr != null && mgr.IsSquadMenuOpen)
+                {
+                    if (a == Keys.Act.Weapon1 || a == Keys.Act.Weapon2 || a == Keys.Act.Weapon3
+                        || a == Keys.Act.Bandage || a == Keys.Act.Inject)
                     {
                         __result = false;
                         return false;

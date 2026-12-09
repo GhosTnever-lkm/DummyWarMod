@@ -115,6 +115,16 @@ namespace DummyWarMod.Tactics
         public bool HasFlankWaypoint;
         public float FlankWaypointSetAt = -100f;
 
+        // Player tactical squad order (IDEA-001: U -> 1..5)
+        public PlayerSquadOrderKind ActivePlayerOrderKind = PlayerSquadOrderKind.FreeRoam;
+        public Vector3 PlayerOrderGoal;
+        public Vector3 PlayerOrderAimPoint;
+        public float PlayerOrderExpiresAt = -100f;
+        public bool HasActivePlayerOrder => ActivePlayerOrderKind != PlayerSquadOrderKind.FreeRoam && Time.time < PlayerOrderExpiresAt;
+
+        // Low-light muzzle flash unmasking timer (IDEA-002G: zero-GC lookup in CanSee/AimWithError)
+        public float MuzzleFlashUntil = -100f;
+
         // Anti-stuck tracker
         public Vector3 LastProgressPos;
         public float StuckTimer;
@@ -179,6 +189,9 @@ namespace DummyWarMod.Tactics
         private readonly int[] teamCntMoraleScratch = new int[2];
         private readonly List<CombatBrain> teamList0 = new List<CombatBrain>(128);
         private readonly List<CombatBrain> teamList1 = new List<CombatBrain>(128);
+        private readonly List<SquadOrderCandidate> squadOrderCandidatesScratch = new List<SquadOrderCandidate>(32);
+        private readonly List<SquadOrderAssignment> squadOrderResultsScratch = new List<SquadOrderAssignment>(6);
+        private readonly List<CombatBrain> squadOrderBrainsScratch = new List<CombatBrain>(32);
 
         public readonly List<KillzoneEntry>[] Killzones = new List<KillzoneEntry>[2]
         {
@@ -194,6 +207,12 @@ namespace DummyWarMod.Tactics
         public CombatBrain ActivePowMenuTarget { get; private set; }
         public float PowMenuExpiresAt { get; private set; }
         public bool IsPowMenuOpen => ActivePowMenuTarget != null && ActivePowMenuTarget.Alive && Time.unscaledTime < PowMenuExpiresAt;
+
+        // Interactive U Player Squad Command HUD state (IDEA-001)
+        public float SquadMenuExpiresAt { get; private set; }
+        public bool IsSquadMenuOpen => ModConfig.EnablePlayerSquadCommands.Value && Time.unscaledTime < SquadMenuExpiresAt;
+        public PlayerSquadOrder ActivePlayerSquadOrder { get; private set; }
+        public int ActivePlayerOrderUnitCount { get; private set; }
 
         private readonly float[] lastTeamGrenadeAt = new float[2] { -100f, -100f };
         private readonly float[] lastTeamDeserterExecAt = new float[2] { -100f, -100f };
@@ -253,6 +272,9 @@ namespace DummyWarMod.Tactics
             TacticalPatches.ResetObstacleMaterialCache();
             BallisticsVfxPatches.ResetCache();
             ClosePowMenu();
+            CloseSquadMenu();
+            ActivePlayerSquadOrder = default;
+            ActivePlayerOrderUnitCount = 0;
         }
 
         public SoldierTacticalState GetState(CombatBrain brain)
@@ -380,6 +402,7 @@ namespace DummyWarMod.Tactics
             wasEditingLastFrame = editing;
 
             HandlePlayerPrisonerInput();
+            HandlePlayerSquadCommandInput();
 
             float now = Time.time;
             if (now >= nextGridRebuild)
@@ -957,10 +980,16 @@ namespace DummyWarMod.Tactics
                 // 4. Deep Prisoner Liberation / Return-to-Combat check
                 if (b.Captive != CombatBrain.Captivity.None && ModConfig.EnablePrisonerOverhaul.Value)
                 {
-                    // Secured rear-camp POWs (Captivity.Held without player captor) stay held unless armed friendlies actually reach them!
+                    // Secured rear-camp POWs (delivered by escort via Arrive -> Captivity.Held with b.Captor == null
+                    // and escort still alive) stay held unless armed friendlies actually reach the camp!
+                    // Field captives whose captor is still assigned or was just killed ALWAYS evaluate liberation cleanly!
+                    bool captorWasKilled = st.OriginalCaptor != null
+                        && (!st.OriginalCaptor.Alive || st.OriginalCaptor.Captive != CombatBrain.Captivity.None);
                     bool securedRearCampPow = b.Captive == CombatBrain.Captivity.Held
                         && st.PlayerCaptor == null
-                        && st.PowCommand != PrisonerCommand.Released;
+                        && b.Captor == null
+                        && !captorWasKilled
+                        && (st.PowCommand == PrisonerCommand.None || st.PowCommand == PrisonerCommand.MarchToRearPowPoint);
                     if (!securedRearCampPow || armedAllies24 > 0)
                     {
                         CombatBrain curCaptor = st.PlayerCaptor != null ? st.PlayerCaptor : b.Captor;

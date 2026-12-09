@@ -7,6 +7,7 @@ using CombatSandbox.Demo;
 using DummyWarMod.Audio;
 using DummyWarMod.Civilians;
 using DummyWarMod.Simulation;
+using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
 
@@ -324,6 +325,32 @@ namespace DummyWarMod.Tactics
                     extra += (st.LastMorale.AccuracyMult - 1f) * 2.2f;
                 if (ModConfig.EnableMedicalOverhaul.Value)
                     extra += st.LastMedical.AimPenaltyDeg * 0.5f;
+
+                int lighting = ModConfig.LightingMode.Value;
+                if (lighting > 0)
+                {
+                    CombatBrain enemy = __instance.Enemy;
+                    bool targetLit = enemy != null && enemy.Body != null
+                        && ((TacticalModules.HasAnyActiveFlashlight && TacticalModules.IsFlashlightOn(enemy.Body))
+                            || Time.time < mgr.GetState(enemy).MuzzleFlashUntil);
+                    float darkPenalty = lighting == 2 ? 0.85f : 0.30f;
+                    extra += targetLit ? darkPenalty * 0.40f : darkPenalty;
+                }
+
+                if (TacticalModules.HasAnyActiveFlashlight)
+                {
+                    Vector3 eye = (__instance.Body != null && __instance.Body.Body != null && __instance.Body.Body.Head != null && __instance.Body.Body.Head.Body != null)
+                        ? __instance.Body.Body.Head.Body.position
+                        : (TacticalCombatManager.SafePos(__instance) + Vector3.up * 1.45f);
+                    Vector3 lookDir = (__instance.Enemy != null && __instance.Enemy.Alive)
+                        ? (TacticalCombatManager.SafePos(__instance.Enemy) - eye)
+                        : __instance.transform.forward;
+                    float glare = TacticalModules.GetFlashlightBlindFactor(eye, lookDir, 16f);
+                    if (glare > 0.05f)
+                    {
+                        extra += glare * (lighting == 2 ? 3.2f : (lighting == 1 ? 2.0f : 1.1f));
+                    }
+                }
             }
         }
 
