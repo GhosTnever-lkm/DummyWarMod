@@ -15,6 +15,7 @@ namespace DummyWarMod
         public static ConfigEntry<KeyCode> LaserKey;
         public static ConfigEntry<KeyCode> ThermalModeKey;
         public static ConfigEntry<KeyCode> PrisonerCommandKey;
+        public static ConfigEntry<KeyCode> SquadCommandKey;
         public static ConfigEntry<KeyCode> DropWeaponKey;
 
         // --- Tactical Combat & AI Overhaul ---
@@ -24,6 +25,7 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnablePrisonerOverhaul;
         public static ConfigEntry<bool> HumanePrisonerEscort;
         public static ConfigEntry<bool> EnableTacticalCoordination;
+        public static ConfigEntry<bool> EnablePlayerSquadCommands;
         public static ConfigEntry<bool> EnableBallisticsOverhaul;
         public static ConfigEntry<bool> EnableAntiStuckAndNavFixes;
         public static ConfigEntry<bool> EnableRealisticLethality;
@@ -46,6 +48,7 @@ namespace DummyWarMod
         public static ConfigEntry<int> GunCameraMount; // 0 = Top Rail, 1 = Side Barrel, 2 = Under Barrel
         public static ConfigEntry<bool> EnableWeaponDropPickup;
         public static ConfigEntry<int> MapOptimizationLevel; // 0 = Off, 1 = Balanced (No Far Smoke), 2 = Aggressive (Max FPS)
+        public static ConfigEntry<int> LightingMode;         // 0 = Day, 1 = Dusk/Twilight, 2 = Night
 
         // --- Large-Scale Physics & AI LOD ---
         public static ConfigEntry<bool> EnablePhysicsAiLod;
@@ -106,6 +109,7 @@ namespace DummyWarMod
         // --- Weapons ---
         public static ConfigEntry<bool> AutoApplySavedAttachments;
         public static ConfigEntry<int> DefaultThermalPalette;  // 0 = WhiteHot, 1 = BlackHot, 2 = IronAmber
+        public static ConfigEntry<int> WeaponJamMode;          // 0 = Off, 1 = Rare, 2 = Realism
 
         public static event Action OnOptimizationChanged;
         private static ConfigFile configFile;
@@ -142,6 +146,7 @@ namespace DummyWarMod
             LaserKey = cfg.Bind("Hotkeys", "LaserToggleKey", KeyCode.O, "Toggle attached Tactical Laser");
             ThermalModeKey = cfg.Bind("Hotkeys", "ThermalPaletteKey", KeyCode.I, "Cycle Thermal Scope palette (White-Hot / Black-Hot / Amber)");
             PrisonerCommandKey = cfg.Bind("Hotkeys", "PrisonerCommandKey", KeyCode.Y, "Demand enemy surrender / open prisoner command menu (Y)");
+            SquadCommandKey = cfg.Bind("Hotkeys", "SquadCommandKey", KeyCode.T, "Open player squad tactical command menu (T)");
             DropWeaponKey = cfg.Bind("Hotkeys", "DropWeaponKey", KeyCode.M, "Drop / throw currently held weapon onto the ground (M)");
 
             // Auto-migrate legacy v2.0 defaults (U=Workbench, K=Laser) -> v2.1 (K/Л=Arsenal+Mods, O=Laser)
@@ -157,6 +162,7 @@ namespace DummyWarMod
             EnablePrisonerOverhaul = cfg.Bind("Tactics", "EnablePrisonerOverhaul", true, "Realistic morale-driven surrender, prisoner capture, and player/AI escort");
             HumanePrisonerEscort = cfg.Bind("Tactics", "HumanePrisonerEscort", true, "Captors reliably escort surrendered prisoners to rear POW points instead of random execution");
             EnableTacticalCoordination = cfg.Bind("Tactics", "EnableTacticalCoordination", true, "Squad roles (Base of Fire, Flank Left/Right, Assault), killzone avoidance and CaptureMode fixes");
+            EnablePlayerSquadCommands = cfg.Bind("Tactics", "EnablePlayerSquadCommands", true, "Enable quick player tactical squad commands (Follow, Hold, Suppress, Flank, Free)");
             EnableBallisticsOverhaul = cfg.Bind("Tactics", "EnableBallisticsOverhaul", true, "Transonic drag, distance energy drop, obstacle material penetration and enhanced ricochets");
             EnableAntiStuckAndNavFixes = cfg.Bind("Tactics", "EnableAntiStuckAndNavFixes", true, "SpatialGrid O(1) avoidance/cover, wider NavMesh sampling, dynamic path budget and anti-stuck recovery");
             EnableRealisticLethality = cfg.Bind("Tactics", "EnableRealisticLethality", true, "Realistic armor penetration & torso lethality (SVD 7.62x54R drops/kills in 1-2 torso shots instead of 4-5!)");
@@ -178,6 +184,7 @@ namespace DummyWarMod
             GunCameraMount = cfg.Bind("Features", "GunCameraMount", 0, new ConfigDescription("Gun Cam mount position: 0 = Receiver Rail, 1 = Side Barrel, 2 = Under Barrel", new AcceptableValueRange<int>(0, 2)));
             EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (E)");
             MapOptimizationLevel = cfg.Bind("Rendering", "MapOptimizationLevel", 1, new ConfigDescription("Map Optimization: 0 = Off, 1 = Balanced (remove distant smoke/ash/birds/room dust + tiny shadows), 2 = Aggressive (also cull distant city/panorama clutter/grass)", new AcceptableValueRange<int>(0, 2)));
+            LightingMode = cfg.Bind("Rendering", "LightingMode", 0, new ConfigDescription("Battlefield lighting preset: 0 = Day, 1 = Dusk/Twilight, 2 = Night", new AcceptableValueRange<int>(0, 2)));
 
             EnablePhysicsAiLod = cfg.Bind("LargeScaleOpt", "EnablePhysicsAiLod", true, "Dynamic distance & crowd-based PhysX ragdoll LOD, AI tick throttling and active object budgets");
             MaxActiveRagdolls = cfg.Bind("LargeScaleOpt", "MaxActiveRagdolls", 0, new ConfigDescription("Max near/mid active dynamic ragdolls (0 = Auto scale by preset & RAM)", new AcceptableValueRange<int>(0, 250)));
@@ -229,6 +236,7 @@ namespace DummyWarMod
 
             AutoApplySavedAttachments = cfg.Bind("Weapons", "AutoApplySavedAttachments", true, "Automatically equip saved weapon attachments on player weapons");
             DefaultThermalPalette = cfg.Bind("Weapons", "DefaultThermalPalette", 0, new ConfigDescription("0 = White-Hot, 1 = Black-Hot, 2 = Iron Amber", new AcceptableValueRange<int>(0, 2)));
+            WeaponJamMode = cfg.Bind("Weapons", "WeaponJamMode", 1, new ConfigDescription("Weapon overheating & rare mechanical jam mode: 0 = Off, 1 = Rare, 2 = Realism", new AcceptableValueRange<int>(0, 2)));
         }
 
         public static void NotifyOptimizationChanged()
