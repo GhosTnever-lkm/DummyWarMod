@@ -22,6 +22,7 @@ namespace DummyWarMod.Weapons
         public static WeaponDropPickupSystem Instance { get; private set; }
 
         public static readonly List<CarriedRifle> WorldDroppedWeapons = new List<CarriedRifle>(64);
+        private static readonly Dictionary<int, ArenaTarget> lastOwnerByRifleId = new Dictionary<int, ArenaTarget>(64);
 
         public CarriedRifle HoveredWeapon { get; private set; }
         public string PickupPromptText { get; private set; }
@@ -30,6 +31,15 @@ namespace DummyWarMod.Weapons
         private float lastPickupAt = -10f;
         private static readonly FieldInfo fiRifleShape = AccessTools.Field(typeof(CarriedRifle), "shape");
         private static readonly FieldInfo fiRifleMagShape = AccessTools.Field(typeof(CarriedRifle), "magazineShape");
+        private static readonly AccessTools.FieldRef<CarriedRifle, BoxCollider> refRifleShape = BindBoxColliderRef(fiRifleShape, "CarriedRifle.shape");
+        private static readonly AccessTools.FieldRef<CarriedRifle, BoxCollider> refRifleMagShape = BindBoxColliderRef(fiRifleMagShape, "CarriedRifle.magazineShape");
+
+        private static AccessTools.FieldRef<CarriedRifle, BoxCollider> BindBoxColliderRef(FieldInfo fi, string label)
+        {
+            if (fi == null) return null;
+            try { return AccessTools.FieldRefAccess<CarriedRifle, BoxCollider>(fi); }
+            catch (Exception ex) { ModDiagnostics.LogCaught("WeaponDropPickup." + label, ex); return null; }
+        }
 
         private void Awake()
         {
@@ -46,14 +56,38 @@ namespace DummyWarMod.Weapons
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
         {
-            WorldDroppedWeapons.Clear();
+            if (m == LoadSceneMode.Single)
+            {
+                WorldDroppedWeapons.Clear();
+                lastOwnerByRifleId.Clear();
+            }
+            else
+            {
+                PruneDroppedList();
+            }
             HoveredWeapon = null;
             PickupPromptText = null;
+        }
+
+        private static void PruneDroppedList()
+        {
+            for (int i = WorldDroppedWeapons.Count - 1; i >= 0; i--)
+            {
+                CarriedRifle r = WorldDroppedWeapons[i];
+                if (r == null || r.Held || r.Stowed || !r.gameObject.activeInHierarchy)
+                {
+                    WorldDroppedWeapons.RemoveAt(i);
+                }
+            }
         }
 
         public static void RegisterDropped(CarriedRifle rifle)
         {
             if (rifle == null) return;
+            if (WorldDroppedWeapons.Count >= 64)
+            {
+                PruneDroppedList();
+            }
             if (!WorldDroppedWeapons.Contains(rifle))
             {
                 WorldDroppedWeapons.Add(rifle);
@@ -181,10 +215,43 @@ namespace DummyWarMod.Weapons
             {
                 HoveredWeapon = best;
                 string keyLbl = Keys.Label(Keys.Act.Use);
-                string curName = (player.Body.Rifle != null && player.Body.Rifle.Def != null) ? player.Body.Rifle.Def.Name : null;
-                string swapHint = string.IsNullOrEmpty(curName) ? "" : $"  (заменит {curName})";
+                CarriedRifle replaced = ResolveReplacedSlot(player, best.Def, out _);
+                string repName = (replaced != null && replaced.Def != null) ? replaced.Def.Name : null;
+                string swapHint = string.IsNullOrEmpty(repName) ? "  (в свободный слот)" : $"  (заменит {repName})";
                 PickupPromptText = $"[{keyLbl}] Подобрать {best.Def.Name}  ({best.Loaded}/{best.Def.Magazine}){swapHint}";
             }
+        }
+
+        private static CarriedRifle ResolveReplacedSlot(CombatBrain actor, WeaponDef def, out int slotKind)
+        {
+            // slotKind: 0 = Primary, 1 = Sidearm, 2 = Shotgun, 3 = Launcher
+            if (def.Pistol)
+            {
+                slotKind = 1;
+                return actor.Sidearm;
+            }
+            if (def.Class == WeaponClass.Launcher || def.Lobbed)
+            {
+                slotKind = 3;
+                return actor.Launcher;
+            }
+            if (def.Class == WeaponClass.Shotgun)
+            {
+                if (actor.Shotgun != null)
+                {
+                    slotKind = 2;
+                    return actor.Shotgun;
+                }
+                if (actor.Primary != null)
+                {
+                    slotKind = 2;
+                    return null; // Fits cleanly into free 3rd Shotgun slot
+                }
+                slotKind = 0;
+                return null;
+            }
+            slotKind = 0;
+            return actor.Primary;
         }
 
         /// <summary>
@@ -196,12 +263,14 @@ namespace DummyWarMod.Weapons
             if (rifle == null) return false;
             try
             {
-                if (rifle.Stowed) rifle.Unstow();
+                ArenaTarget prevOwner = rifle.Owner ?? (actor != null ? actor.Body : null);
+                bool wasStowed = rifle.Stowed;
+                if (wasStowed) rifle.Unstow();
 
                 // Detach from soldier hierarchy so weapon persists independently even if soldier moves/despawns
                 rifle.transform.SetParent(null, true);
 
-                if (rifle.Held || rifle.Stowed)
+                if (rifle.Held || rifle.Stowed || wasStowed)
                 {
                     rifle.Drop(toss, false);
                 }
@@ -217,6 +286,13 @@ namespace DummyWarMod.Weapons
                     {
                         actor.Body.Rifle = null;
                     }
+                }
+
+                // Remember previous owner so collisions are cleanly re-enabled when another soldier picks it up
+                if (prevOwner != null)
+                {
+                    if (lastOwnerByRifleId.Count >= 256) lastOwnerByRifleId.Clear();
+                    lastOwnerByRifleId[rifle.GetInstanceID()] = prevOwner;
                 }
 
                 rifle.Owner = null;
@@ -249,7 +325,9 @@ namespace DummyWarMod.Weapons
         /// </summary>
         public static bool PickupWorldWeapon(CombatBrain actor, CarriedRifle gun)
         {
-            if (actor == null || actor.Body == null || gun == null || gun.Held || gun.Stowed)
+            if (actor == null || !actor.Alive || actor.Body == null || !actor.Body.CanHoldRifle || actor.Body.Vehicle != null)
+                return false;
+            if (gun == null || gun.Held || gun.Stowed || !gun.gameObject.activeInHierarchy)
                 return false;
 
             try
@@ -257,27 +335,20 @@ namespace DummyWarMod.Weapons
                 WeaponDef def = gun.Def;
                 if (def == null) return false;
 
+                int gunId = gun.GetInstanceID();
                 ArenaTarget prevOwner = gun.Owner;
-                ReenableOwnerCollisions(gun, prevOwner);
+                if (prevOwner == null)
+                {
+                    lastOwnerByRifleId.TryGetValue(gunId, out prevOwner);
+                }
+                lastOwnerByRifleId.Remove(gunId);
+                if (prevOwner != null && prevOwner != actor.Body)
+                {
+                    SetOwnerCollisionsIgnored(gun, prevOwner, ignore: false);
+                }
 
                 // Determine target slot & drop existing weapon in that slot if already occupied
-                CarriedRifle oldInSlot = null;
-                if (def.Pistol)
-                {
-                    oldInSlot = actor.Sidearm;
-                }
-                else if (def.Class == WeaponClass.Launcher || def.Lobbed)
-                {
-                    oldInSlot = actor.Launcher;
-                }
-                else if (def.Class == WeaponClass.Shotgun && actor.Primary != null && actor.Shotgun == null)
-                {
-                    oldInSlot = null; // Fits cleanly in 3rd slot!
-                }
-                else
-                {
-                    oldInSlot = actor.Primary;
-                }
+                CarriedRifle oldInSlot = ResolveReplacedSlot(actor, def, out int slotKind);
 
                 // If currently holding another weapon that won't be dropped, stow it cleanly
                 if (actor.Body.Rifle != null && actor.Body.Rifle != oldInSlot && actor.Body.Rifle.Held)
@@ -292,9 +363,10 @@ namespace DummyWarMod.Weapons
                     DropWeaponToWorld(actor, oldInSlot, toss, autoSwitchNext: false);
                 }
 
-                // Re-parent and transfer ownership cleanly!
+                // Re-parent, ignore collisions with the NEW owner's ragdoll, and transfer ownership cleanly!
                 UnregisterDropped(gun);
                 gun.Owner = actor.Body;
+                SetOwnerCollisionsIgnored(gun, actor.Body, ignore: true);
                 gun.transform.SetParent(actor.transform, true);
                 gun.Holstered = false;
                 gun.Restore(smooth: true);
@@ -305,21 +377,12 @@ namespace DummyWarMod.Weapons
                     gun.Spare.Add(Mathf.Max(1, def.Magazine / 2));
                 }
 
-                if (def.Pistol)
+                switch (slotKind)
                 {
-                    actor.Sidearm = gun;
-                }
-                else if (def.Class == WeaponClass.Launcher || def.Lobbed)
-                {
-                    actor.Launcher = gun;
-                }
-                else if (def.Class == WeaponClass.Shotgun && actor.Primary != null && actor.Shotgun == null)
-                {
-                    actor.Shotgun = gun;
-                }
-                else
-                {
-                    actor.Primary = gun;
+                    case 1: actor.Sidearm = gun; break;
+                    case 2: actor.Shotgun = gun; break;
+                    case 3: actor.Launcher = gun; break;
+                    default: actor.Primary = gun; break;
                 }
 
                 actor.Body.Rifle = gun;
@@ -347,18 +410,18 @@ namespace DummyWarMod.Weapons
             }
         }
 
-        private static void ReenableOwnerCollisions(CarriedRifle gun, ArenaTarget oldOwner)
+        private static void SetOwnerCollisionsIgnored(CarriedRifle gun, ArenaTarget owner, bool ignore)
         {
-            if (gun == null || oldOwner == null || oldOwner.Body == null || oldOwner.Body.Parts == null) return;
-            BoxCollider s1 = fiRifleShape?.GetValue(gun) as BoxCollider;
-            BoxCollider s2 = fiRifleMagShape?.GetValue(gun) as BoxCollider;
+            if (gun == null || owner == null || owner.Body == null || owner.Body.Parts == null) return;
+            BoxCollider s1 = refRifleShape != null ? refRifleShape(gun) : (fiRifleShape?.GetValue(gun) as BoxCollider);
+            BoxCollider s2 = refRifleMagShape != null ? refRifleMagShape(gun) : (fiRifleMagShape?.GetValue(gun) as BoxCollider);
             if (s1 == null && s2 == null) return;
-            foreach (HitZone p in oldOwner.Body.Parts)
+            foreach (HitZone p in owner.Body.Parts)
             {
                 if (p != null && p.Shape != null)
                 {
-                    if (s1 != null) Physics.IgnoreCollision(s1, p.Shape, false);
-                    if (s2 != null) Physics.IgnoreCollision(s2, p.Shape, false);
+                    if (s1 != null) Physics.IgnoreCollision(s1, p.Shape, ignore);
+                    if (s2 != null) Physics.IgnoreCollision(s2, p.Shape, ignore);
                 }
             }
         }

@@ -40,6 +40,7 @@ namespace DummyWarMod.Weapons
         private sealed class MeshComposer
         {
             private readonly List<CombineInstance> list = new List<CombineInstance>(96);
+            public bool HasGeometry => list.Count > 0;
 
             public void Box(Vector3 pos, Vector3 size, Vector3 euler = default)
             {
@@ -264,7 +265,8 @@ namespace DummyWarMod.Weapons
             texBakelite = MakeSurfaceTex("Bakelite", 2);
             texPolymer = MakeSurfaceTex("Polymer", 3);
 
-            Shader std = Shader.Find("Standard");
+            Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse") ?? Shader.Find("Unlit/Color");
+            if (std == null) return;
             matBlackMetal = MakeMat(std, new Color(0.085f, 0.090f, 0.100f), 0.62f, 0.46f, texBrushedMetal);
             matDarkSteel = MakeMat(std, new Color(0.145f, 0.155f, 0.170f), 0.78f, 0.50f, texBrushedMetal);
             matGunmetal = MakeMat(std, new Color(0.225f, 0.240f, 0.255f), 0.74f, 0.46f, texBrushedMetal);
@@ -305,6 +307,7 @@ namespace DummyWarMod.Weapons
             var furn = new MeshComposer();
             var mag = new MeshComposer();
             var bolt = new MeshComposer();
+            var scope = new MeshComposer();
 
             Material recvMat = matBlackMetal;
             Material furnMat = matPolymer;
@@ -338,13 +341,13 @@ namespace DummyWarMod.Weapons
 
                         if (isVss)
                         {
-                            // Integral PSO-1M2 scope with 12-segment smooth HOLLOW rear eyepiece + elevation/windage drums!
-                            recv.Box(new Vector3(-0.015f, 0.080f, 0.04f), new Vector3(0.009f, 0.048f, 0.082f));
-                            recv.TubeZ(new Vector3(0f, 0.122f, 0.075f), 0.030f, 0.17f);
-                            recv.TubeZ(new Vector3(0f, 0.122f, 0.168f), 0.034f, 0.032f);
-                            recv.TubeY(new Vector3(0f, 0.141f, 0.065f), 0.014f, 0.012f);
-                            recv.TubeX(new Vector3(0.019f, 0.122f, 0.065f), 0.014f, 0.012f);
-                            recv.HollowRingZ(new Vector3(0f, 0.122f, -0.028f), 0.0165f, 0.0034f, 0.036f);
+                            // Integral PSO-1M2 scope built as a separate "Scope" piece so WeaponModSystem can cleanly hide it when mounting custom optics!
+                            scope.Box(new Vector3(-0.015f, 0.080f, 0.04f), new Vector3(0.009f, 0.048f, 0.082f));
+                            scope.TubeZ(new Vector3(0f, 0.122f, 0.075f), 0.030f, 0.17f);
+                            scope.TubeZ(new Vector3(0f, 0.122f, 0.168f), 0.034f, 0.032f);
+                            scope.TubeY(new Vector3(0f, 0.141f, 0.065f), 0.014f, 0.012f);
+                            scope.TubeX(new Vector3(0.019f, 0.122f, 0.065f), 0.014f, 0.012f);
+                            scope.HollowRingZ(new Vector3(0f, 0.122f, -0.028f), 0.0165f, 0.0034f, 0.036f);
                             kit.LensRear = new Vector3(0f, 0.122f, -0.036f);
                             kit.LensFront = new Vector3(0f, 0.122f, 0.185f);
                             kit.LensRadius = 0.016f;
@@ -761,15 +764,15 @@ namespace DummyWarMod.Weapons
                         recv.TubeZ(new Vector3(0.022f, 0.008f, 0.39f), 0.011f, 0.22f);
                         recv.TriggerGroup(0.036f, -0.006f, akSelector: false, 0.018f);
 
-                        // Integrated Schmidt & Bender 3-12x50 PM II scope with 12-segment smooth HOLLOW rear eyepiece + turrets!
-                        recv.Box(new Vector3(0f, 0.092f, 0.06f), new Vector3(0.024f, 0.032f, 0.022f));
-                        recv.Box(new Vector3(0f, 0.092f, 0.16f), new Vector3(0.024f, 0.032f, 0.022f));
-                        recv.TubeZ(new Vector3(0f, 0.116f, 0.16f), 0.034f, 0.22f);
-                        recv.TubeZ(new Vector3(0f, 0.116f, 0.275f), 0.050f, 0.075f);
-                        recv.TubeY(new Vector3(0f, 0.138f, 0.115f), 0.018f, 0.016f);
-                        recv.TubeX(new Vector3(0.022f, 0.116f, 0.115f), 0.017f, 0.014f);
-                        recv.TubeX(new Vector3(-0.021f, 0.116f, 0.115f), 0.016f, 0.012f);
-                        recv.HollowRingZ(new Vector3(0f, 0.116f, 0.028f), 0.0195f, 0.0036f, 0.040f);
+                        // Integrated Schmidt & Bender 3-12x50 PM II scope as separate "Scope" piece so custom optics sit flush on the Picatinny rail without clipping!
+                        scope.Box(new Vector3(0f, 0.092f, 0.06f), new Vector3(0.024f, 0.032f, 0.022f));
+                        scope.Box(new Vector3(0f, 0.092f, 0.16f), new Vector3(0.024f, 0.032f, 0.022f));
+                        scope.TubeZ(new Vector3(0f, 0.116f, 0.16f), 0.034f, 0.22f);
+                        scope.TubeZ(new Vector3(0f, 0.116f, 0.275f), 0.050f, 0.075f);
+                        scope.TubeY(new Vector3(0f, 0.138f, 0.115f), 0.018f, 0.016f);
+                        scope.TubeX(new Vector3(0.022f, 0.116f, 0.115f), 0.017f, 0.014f);
+                        scope.TubeX(new Vector3(-0.021f, 0.116f, 0.115f), 0.016f, 0.012f);
+                        scope.HollowRingZ(new Vector3(0f, 0.116f, 0.028f), 0.0195f, 0.0036f, 0.040f);
                         kit.LensRear = new Vector3(0f, 0.116f, 0.018f);
                         kit.LensFront = new Vector3(0f, 0.116f, 0.315f);
                         kit.LensRadius = 0.019f;
@@ -794,8 +797,8 @@ namespace DummyWarMod.Weapons
                         kit.Muzzle = new Vector3(0f, 0.058f, 0.85f);
                         kit.Support = new Vector3(0f, 0.022f, 0.35f);
                         kit.EjectionPort = new Vector3(0.022f, 0.058f, 0.13f);
-                        kit.RearSight = new Vector3(0f, 0.116f, 0.018f);
-                        kit.FrontSight = new Vector3(0f, 0.116f, 0.315f);
+                        kit.RearSight = new Vector3(0f, 0.084f, 0.04f);
+                        kit.FrontSight = new Vector3(0f, 0.084f, 0.21f);
                     }
                     break;
 
@@ -821,14 +824,14 @@ namespace DummyWarMod.Weapons
                         recv.TubeZ(new Vector3(0.038f, 0.008f, 0.46f), 0.015f, 0.32f);
                         recv.TriggerGroup(0.036f, -0.008f, akSelector: false, 0.026f);
 
-                        // Long-range 4-16x56 Nightforce scope with 12-segment HOLLOW rear eyepiece + turrets!
-                        recv.Box(new Vector3(0f, 0.110f, 0.07f), new Vector3(0.026f, 0.032f, 0.024f));
-                        recv.Box(new Vector3(0f, 0.110f, 0.18f), new Vector3(0.026f, 0.032f, 0.024f));
-                        recv.TubeZ(new Vector3(0f, 0.136f, 0.18f), 0.034f, 0.26f);
-                        recv.TubeZ(new Vector3(0f, 0.136f, 0.325f), 0.056f, 0.085f);
-                        recv.TubeY(new Vector3(0f, 0.160f, 0.13f), 0.020f, 0.018f);
-                        recv.TubeX(new Vector3(0.024f, 0.136f, 0.13f), 0.018f, 0.016f);
-                        recv.HollowRingZ(new Vector3(0f, 0.136f, 0.025f), 0.0205f, 0.0038f, 0.042f);
+                        // Long-range 4-16x56 Nightforce scope as separate "Scope" piece so custom optics sit flush on the M82 rail without clipping!
+                        scope.Box(new Vector3(0f, 0.110f, 0.07f), new Vector3(0.026f, 0.032f, 0.024f));
+                        scope.Box(new Vector3(0f, 0.110f, 0.18f), new Vector3(0.026f, 0.032f, 0.024f));
+                        scope.TubeZ(new Vector3(0f, 0.136f, 0.18f), 0.034f, 0.26f);
+                        scope.TubeZ(new Vector3(0f, 0.136f, 0.325f), 0.056f, 0.085f);
+                        scope.TubeY(new Vector3(0f, 0.160f, 0.13f), 0.020f, 0.018f);
+                        scope.TubeX(new Vector3(0.024f, 0.136f, 0.13f), 0.018f, 0.016f);
+                        scope.HollowRingZ(new Vector3(0f, 0.136f, 0.025f), 0.0205f, 0.0038f, 0.042f);
                         kit.LensRear = new Vector3(0f, 0.136f, 0.014f);
                         kit.LensFront = new Vector3(0f, 0.136f, 0.375f);
                         kit.LensRadius = 0.020f;
@@ -855,8 +858,8 @@ namespace DummyWarMod.Weapons
                         kit.Muzzle = new Vector3(0f, 0.056f, 1.06f);
                         kit.Support = new Vector3(0f, 0.020f, 0.34f);
                         kit.EjectionPort = new Vector3(0.030f, 0.056f, 0.18f);
-                        kit.RearSight = new Vector3(0f, 0.136f, 0.014f);
-                        kit.FrontSight = new Vector3(0f, 0.136f, 0.375f);
+                        kit.RearSight = new Vector3(0f, 0.098f, 0.05f);
+                        kit.FrontSight = new Vector3(0f, 0.098f, 0.36f);
                     }
                     break;
 
@@ -999,13 +1002,18 @@ namespace DummyWarMod.Weapons
                 ModDiagnostics.LogCaught("CustomWeaponMesh.BorrowAkCase", ex);
             }
 
-            kit.Pieces = new RifleKit.Piece[]
+            var pieces = new List<RifleKit.Piece>(5)
             {
                 new RifleKit.Piece { Name = "Receiver", Mesh = recv.Bake(id + "_Recv"), Materials = new[] { recvMat }, Position = Vector3.zero },
                 new RifleKit.Piece { Name = "Furniture", Mesh = furn.Bake(id + "_Furn"), Materials = new[] { furnMat }, Position = Vector3.zero },
                 new RifleKit.Piece { Name = "Magazine", Mesh = mag.Bake(id + "_Mag"), Materials = new[] { magMat }, Position = magPos },
                 new RifleKit.Piece { Name = "Bolt", Mesh = bolt.Bake(id + "_Bolt"), Materials = new[] { matGunmetal }, Position = boltPos }
             };
+            if (scope.HasGeometry)
+            {
+                pieces.Add(new RifleKit.Piece { Name = "Scope", Mesh = scope.Bake(id + "_Scope"), Materials = new[] { recvMat }, Position = Vector3.zero });
+            }
+            kit.Pieces = pieces.ToArray();
 
             return kit;
         }

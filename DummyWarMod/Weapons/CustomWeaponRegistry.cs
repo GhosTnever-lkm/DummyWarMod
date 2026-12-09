@@ -23,6 +23,7 @@ namespace DummyWarMod.Weapons
         private static readonly FieldInfo fiDefLooked = AccessTools.Field(typeof(WeaponDef), "looked");
 
         private static readonly Dictionary<string, WeaponDef> customById = new Dictionary<string, WeaponDef>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, RifleKit> builtKitsById = new Dictionary<string, RifleKit>(StringComparer.OrdinalIgnoreCase);
         private static readonly List<WeaponDef> customList = new List<WeaponDef>(16);
         private static bool initialized;
 
@@ -65,11 +66,16 @@ namespace DummyWarMod.Weapons
 
         public static RifleKit EnsureKitBuilt(WeaponDef def)
         {
-            if (def == null || !customById.ContainsKey(def.Id)) return null;
+            if (def == null || string.IsNullOrEmpty(def.Id) || !customById.ContainsKey(def.Id)) return null;
             RifleKit cur = fiDefKit?.GetValue(def) as RifleKit;
             if (cur != null) return cur;
 
-            RifleKit built = CustomWeaponMeshBuilder.BuildKit(def.Id);
+            // Cache per weapon Id so cloned WeaponDefs from WeaponModSystem NEVER rebuild & leak 4 GPU meshes!
+            if (!builtKitsById.TryGetValue(def.Id, out RifleKit built) || built == null)
+            {
+                built = CustomWeaponMeshBuilder.BuildKit(def.Id);
+                builtKitsById[def.Id] = built;
+            }
             fiDefKit?.SetValue(def, built);
             fiDefLooked?.SetValue(def, true);
             return built;
@@ -79,6 +85,7 @@ namespace DummyWarMod.Weapons
         {
             customList.Clear();
             customById.Clear();
+            builtKitsById.Clear();
 
             Add(new WeaponDef
             {
@@ -590,7 +597,7 @@ namespace DummyWarMod.Weapons
         {
             private static bool Prefix(WeaponDef __instance, ref RifleKit __result)
             {
-                if (__instance != null && customById.ContainsKey(__instance.Id))
+                if (__instance != null && !string.IsNullOrEmpty(__instance.Id) && customById.ContainsKey(__instance.Id))
                 {
                     __result = EnsureKitBuilt(__instance);
                     return false;

@@ -25,15 +25,48 @@ namespace DummyWarMod.CameraFx
             "Под стволом (цевьё)"
         };
 
-        private static readonly MethodInfo miShowOwnHead = AccessTools.Method(typeof(BattleDirector), "ShowOwnHead");
+        private static readonly MethodInfo miShowOwnHead = AccessTools.Method(typeof(BattleDirector), "ShowOwnHead", new[] { typeof(bool), typeof(bool) });
         private static readonly FieldInfo fiAimOn = AccessTools.Field(typeof(BattleDirector), "aimOn");
+        private static readonly AccessTools.FieldRef<BattleDirector, bool> refAimOn = BindAimOnRef();
+        private static readonly Action<BattleDirector, bool, bool> fnShowOwnHead = BindShowOwnHead();
 
         private static bool suppressNextViewKey;
         private static Vector3 smoothCamPos;
         private static Quaternion smoothCamRot = Quaternion.identity;
         private static bool smoothPrimed;
         private static CarriedRifle lastTrackedRifle;
+        private static CombatBrain lastPossessedBrain;
         private static float droppedGraceUntil;
+
+        private static Camera cachedCam;
+        private static HelmetCam cachedHelmetCam;
+        private static Camera nearClipCam;
+        private static float savedNearClip;
+        private static bool nearClipSaved;
+
+        private static AccessTools.FieldRef<BattleDirector, bool> BindAimOnRef()
+        {
+            if (fiAimOn == null) return null;
+            try { return AccessTools.FieldRefAccess<BattleDirector, bool>(fiAimOn); }
+            catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.BindAimOn", ex); return null; }
+        }
+
+        private static Action<BattleDirector, bool, bool> BindShowOwnHead()
+        {
+            if (miShowOwnHead == null) return null;
+            try { return (Action<BattleDirector, bool, bool>)Delegate.CreateDelegate(typeof(Action<BattleDirector, bool, bool>), miShowOwnHead); }
+            catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.BindShowOwnHead", ex); return null; }
+        }
+
+        private static void RestoreNearClip()
+        {
+            if (nearClipSaved)
+            {
+                if (nearClipCam != null) nearClipCam.nearClipPlane = savedNearClip;
+                nearClipCam = null;
+                nearClipSaved = false;
+            }
+        }
 
         private void Awake()
         {
@@ -43,7 +76,9 @@ namespace DummyWarMod.CameraFx
 
         private void OnDestroy()
         {
-            GunCamActive = false;
+            ResetCam();
+            cachedCam = null;
+            cachedHelmetCam = null;
             if (Instance == this) Instance = null;
         }
 
@@ -52,6 +87,10 @@ namespace DummyWarMod.CameraFx
             GunCamActive = false;
             smoothPrimed = false;
             lastTrackedRifle = null;
+            lastPossessedBrain = null;
+            droppedGraceUntil = 0f;
+            suppressNextViewKey = false;
+            RestoreNearClip();
         }
 
         public static string ActiveHudLabel()
@@ -76,6 +115,7 @@ namespace DummyWarMod.CameraFx
             }
 
             if (GunCamActive && !GameMenu.Blocking && !SandboxEditor.Typing
+                && !TreatmentScreen.Active && !UI.ModUI.IsAnyWindowOpen
                 && (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt))
                 && Keys.Down(Keys.Act.View))
             {
@@ -109,7 +149,7 @@ namespace DummyWarMod.CameraFx
                 suppressNextViewKey = false;
                 if (!ModConfig.EnableGunCamera.Value || __instance == null || __instance.Possessed == null)
                 {
-                    GunCamActive = false;
+                    if (GunCamActive || nearClipSaved) ResetCam();
                     return;
                 }
 
@@ -127,8 +167,7 @@ namespace DummyWarMod.CameraFx
                     if (GunCamActive)
                     {
                         // GunCam -> Third Person
-                        GunCamActive = false;
-                        smoothPrimed = false;
+                        ResetCam();
                         __instance.FirstPerson = false;
                         __instance.HelmetCam = false;
                         suppressNextViewKey = true;
@@ -161,9 +200,19 @@ namespace DummyWarMod.CameraFx
                     return;
 
                 if (!ModConfig.EnableGunCamera.Value || __instance.InGunSight || __instance.InPeriscope)
+                {
+                    RestoreNearClip();
                     return;
+                }
 
                 CombatBrain possessed = __instance.Possessed;
+                if (possessed != lastPossessedBrain)
+                {
+                    lastPossessedBrain = possessed;
+                    lastTrackedRifle = null;
+                    smoothPrimed = false;
+                    droppedGraceUntil = 0f;
+                }
                 ArenaTarget body = possessed.Body;
                 if (body == null || body.Body == null) return;
 
@@ -173,7 +222,7 @@ namespace DummyWarMod.CameraFx
                     lastTrackedRifle = rifle;
                     droppedGraceUntil = Time.time + 0.75f;
                 }
-                else if (lastTrackedRifle != null && Time.time < droppedGraceUntil)
+                else if (lastTrackedRifle != null && lastTrackedRifle.gameObject.activeInHierarchy && Time.time < droppedGraceUntil)
                 {
                     // Brief dramatic grace window if gun was just dropped/tossed!
                     rifle = lastTrackedRifle;
@@ -181,6 +230,7 @@ namespace DummyWarMod.CameraFx
                 else
                 {
                     // No rifle held -> stay cleanly in FirstPerson until player picks one up
+                    RestoreNearClip();
                     return;
                 }
 
@@ -197,9 +247,12 @@ namespace DummyWarMod.CameraFx
 
                 if (isPistol)
                 {
-                    localOffset = mount == 1
-                        ? new Vector3(0.055f, boreY + 0.025f, -0.05f)
-                        : new Vector3(-0.038f, boreY + 0.062f, -0.10f);
+                    if (mount == 1)
+                        localOffset = new Vector3(0.055f, boreY + 0.025f, -0.05f);
+                    else if (mount == 2)
+                        localOffset = new Vector3(-0.036f, boreY - 0.040f, 0.035f);
+                    else
+                        localOffset = new Vector3(-0.038f, boreY + 0.062f, -0.10f);
                     localLookTarget = new Vector3(0f, boreY + 0.01f, 8.0f);
                 }
                 else if (mount == 1) // Side Barrel tactical GoPro
@@ -232,9 +285,11 @@ namespace DummyWarMod.CameraFx
                 }
 
                 Vector3 lookWorld = rTf.TransformPoint(localLookTarget);
+                Vector3 lookVec = lookWorld - desiredPos;
+                Vector3 lookDir = lookVec.sqrMagnitude > 1e-6f ? lookVec.normalized : (rTf.forward.sqrMagnitude > 1e-6f ? rTf.forward : Vector3.forward);
                 Vector3 upRef = Vector3.Slerp(rTf.up, Vector3.up, 0.55f);
                 if (upRef.sqrMagnitude < 0.01f) upRef = Vector3.up;
-                Quaternion desiredRot = Quaternion.LookRotation((lookWorld - desiredPos).normalized, upRef.normalized);
+                Quaternion desiredRot = Quaternion.LookRotation(lookDir, upRef.normalized);
 
                 // Smooth out micro-frequency physics jitter while keeping crisp recoil kick
                 float dt = Mathf.Max(0.0001f, Time.unscaledDeltaTime);
@@ -253,16 +308,32 @@ namespace DummyWarMod.CameraFx
                 }
 
                 cam.transform.SetPositionAndRotation(smoothCamPos, smoothCamRot);
+                if (!nearClipSaved || nearClipCam != cam)
+                {
+                    RestoreNearClip();
+                    nearClipCam = cam;
+                    savedNearClip = cam.nearClipPlane;
+                    nearClipSaved = true;
+                }
                 cam.nearClipPlane = 0.012f;
 
-                bool aiming = fiAimOn != null && (bool)fiAimOn.GetValue(__instance);
+                bool aiming = refAimOn != null ? refAimOn(__instance) : (fiAimOn != null && (bool)fiAimOn.GetValue(__instance));
                 cam.fieldOfView = aiming ? 46f : 68f;
 
                 // Ensure HelmetCam overlay is turned off & own hands/head stay cleanly visible from weapon angle
-                HelmetCam hc = cam.GetComponent<HelmetCam>();
-                if (hc != null && hc.enabled) hc.enabled = false;
+                if (cam != cachedCam)
+                {
+                    cachedCam = cam;
+                    cachedHelmetCam = cam.GetComponent<HelmetCam>();
+                }
+                if (cachedHelmetCam != null && cachedHelmetCam.enabled) cachedHelmetCam.enabled = false;
                 Eyes.Unseen = null;
-                if (miShowOwnHead != null)
+                if (fnShowOwnHead != null)
+                {
+                    try { fnShowOwnHead(__instance, true, false); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.ShowOwnHead", ex); }
+                }
+                else if (miShowOwnHead != null)
                 {
                     try { miShowOwnHead.Invoke(__instance, new object[] { true, false }); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.ShowOwnHead", ex); }

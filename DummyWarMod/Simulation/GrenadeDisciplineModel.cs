@@ -68,20 +68,23 @@ namespace DummyWarMod.Simulation
 
         public static GrenadeThrowDecision EvaluateThrow(in GrenadeThrowInput input)
         {
-            // 1. Match-start hold: NEVER allow opening-second grenade volleys!
-            float holdUntil = input.SoldierInitialHoldSec > 0f ? input.SoldierInitialHoldSec : 18f;
-            if (input.MatchElapsedSec < holdUntil)
+            // 1. Match-start hold: NEVER allow opening-second grenade volleys! (NaN-safe inverted comparisons)
+            float holdUntil = (input.SoldierInitialHoldSec > 0f && !float.IsInfinity(input.SoldierInitialHoldSec))
+                ? input.SoldierInitialHoldSec
+                : 18f;
+            if (!(input.MatchElapsedSec >= holdUntil))
             {
+                float rem = float.IsNaN(input.MatchElapsedSec) ? holdUntil : (holdUntil - input.MatchElapsedSec);
                 return new GrenadeThrowDecision
                 {
                     AllowThrow = false,
-                    NextCheckDelaySec = SimMath.Clamp(holdUntil - input.MatchElapsedSec, 2f, 8f),
+                    NextCheckDelaySec = SimMath.Clamp(rem, 2f, 8f),
                     Reason = "match_start_hold"
                 };
             }
 
             // 2. Personal cooldown
-            if (input.TimeSinceOwnThrowSec < 18f)
+            if (!(input.TimeSinceOwnThrowSec >= 18f))
             {
                 return new GrenadeThrowDecision
                 {
@@ -101,7 +104,7 @@ namespace DummyWarMod.Simulation
                     Reason = "grenade_already_in_flight"
                 };
             }
-            if (input.TimeSinceTeamThrowSec < DefaultTeamCooldownSec)
+            if (!(input.TimeSinceTeamThrowSec >= DefaultTeamCooldownSec))
             {
                 return new GrenadeThrowDecision
                 {
@@ -110,7 +113,7 @@ namespace DummyWarMod.Simulation
                     Reason = "team_grenade_cooldown"
                 };
             }
-            if (input.TimeSinceSectorThrowSec < DefaultSectorCooldownSec)
+            if (!(input.TimeSinceSectorThrowSec >= DefaultSectorCooldownSec))
             {
                 return new GrenadeThrowDecision
                 {
@@ -120,8 +123,8 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // 4. Range & friendly/civilian blast safety
-            if (input.TargetDist < 10.5f || input.TargetDist > 29f)
+            // 4. Range & friendly/civilian blast safety (NaN fails safe -> blocked!)
+            if (!(input.TargetDist >= 10.5f && input.TargetDist <= 29f))
             {
                 return new GrenadeThrowDecision
                 {
@@ -130,7 +133,7 @@ namespace DummyWarMod.Simulation
                     Reason = "bad_range"
                 };
             }
-            if (input.NearestFriendlyToTargetDist < 12f)
+            if (!(input.NearestFriendlyToTargetDist >= 12f))
             {
                 return new GrenadeThrowDecision
                 {
@@ -139,7 +142,7 @@ namespace DummyWarMod.Simulation
                     Reason = "friendly_danger_close"
                 };
             }
-            if (input.NearestCivilianToTargetDist < 14f && input.Archetype != BotArchetype.Fanatic)
+            if (!(input.NearestCivilianToTargetDist >= 14f) && input.Archetype != BotArchetype.Fanatic)
             {
                 return new GrenadeThrowDecision
                 {
@@ -149,7 +152,16 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            // 5. Tactical justification: cluster of >=2 enemies OR entrenched enemy in cover
+            // 5. Tactical justification: require >=1 enemy AND (cluster of >=2 OR entrenched enemy in cover)
+            if (input.EnemyCountAtTarget <= 0)
+            {
+                return new GrenadeThrowDecision
+                {
+                    AllowThrow = false,
+                    NextCheckDelaySec = 3.5f,
+                    Reason = "no_enemies_at_target"
+                };
+            }
             if (input.EnemyCountAtTarget < 2 && !input.TargetInCoverOrBuilding)
             {
                 return new GrenadeThrowDecision
@@ -167,7 +179,8 @@ namespace DummyWarMod.Simulation
             else if (input.Archetype == BotArchetype.Cautious || input.Archetype == BotArchetype.Rookie) chance -= 0.12f;
             chance = SimMath.Clamp(chance, 0.10f, 0.60f);
 
-            if (input.Rng01 > chance)
+            float safeRng = float.IsNaN(input.Rng01) ? 1f : SimMath.Clamp01(input.Rng01);
+            if (safeRng > chance)
             {
                 return new GrenadeThrowDecision
                 {

@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace DummyWarMod.Weapons
 {
@@ -21,6 +23,7 @@ namespace DummyWarMod.Weapons
 
         private sealed class RifleModState
         {
+            public CarriedRifle Rifle;
             public WeaponDef OriginalDef;
             public RifleKit OriginalKit;
             public RifleKit ClonedKit;
@@ -31,21 +34,50 @@ namespace DummyWarMod.Weapons
             public bool MagScaled;
         }
 
+        private static readonly string[] ThermalPaletteNames =
+        {
+            "WHITE-HOT (Белый горячий)",
+            "BLACK-HOT (Чёрный горячий)",
+            "IRON AMBER (Янтарный)"
+        };
+
         private readonly Dictionary<int, RifleModState> states = new Dictionary<int, RifleModState>();
+        private readonly List<int> pruneIds = new List<int>(16);
         private CarriedRifle lastPossessedRifle;
+        private Camera lastScopeCam;
+        private ThermalScopeCameraHook cachedScopeHook;
 
         private static readonly FieldInfo fiDef = AccessTools.Field(typeof(CarriedRifle), "def");
         private static readonly FieldInfo fiKit = AccessTools.Field(typeof(CarriedRifle), "kit");
         private static readonly FieldInfo fiShapeKnown = AccessTools.Field(typeof(CarriedRifle), "shapeKnown");
         private static readonly FieldInfo fiScopeView = AccessTools.Field(typeof(ScopeSight), "view");
+        private static readonly AccessTools.FieldRef<Camera> refScopeView = BindStaticFieldRef<Camera>(fiScopeView);
+
+        private static AccessTools.FieldRef<T> BindStaticFieldRef<T>(FieldInfo fi)
+        {
+            if (fi == null) return null;
+            try { return AccessTools.StaticFieldRefAccess<T>(fi); }
+            catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.BindScopeView", ex); return null; }
+        }
+
+        public bool HasMods(CarriedRifle rifle)
+        {
+            if (rifle == null) return false;
+            return states.TryGetValue(rifle.GetInstanceID(), out var st) && st.Config != null && !st.Config.IsStock();
+        }
 
         public void OnWeaponSwapped(CarriedRifle rifle)
         {
             if (rifle == null) return;
             int id = rifle.GetInstanceID();
-            if (states.TryGetValue(id, out RifleModState old))
+            // Preserve existing mods on picked-up/switched weapons (SetWeapon already clears state on weapon replacement)
+            if (states.TryGetValue(id, out RifleModState existing))
             {
-                if (old.AttachmentRoot != null) Destroy(old.AttachmentRoot);
+                if (existing.Rifle == rifle && existing.Config != null && !existing.Config.IsStock())
+                {
+                    return;
+                }
+                ReleaseState(existing);
                 states.Remove(id);
             }
             if (!rifle.Launcher && rifle.Def != null && ModConfig.AutoApplySavedAttachments.Value && WeaponLoadoutStore.HasSaved(rifle.Def.Id))
@@ -54,15 +86,85 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        private static void ReleaseState(RifleModState st)
+        {
+            if (st == null) return;
+            if (st.AttachmentRoot != null)
+            {
+                Destroy(st.AttachmentRoot);
+                st.AttachmentRoot = null;
+            }
+            if (st.ClonedKit != null)
+            {
+                Destroy(st.ClonedKit);
+                st.ClonedKit = null;
+            }
+            if (st.Rifle != null)
+            {
+                TacticalModules tm = st.Rifle.GetComponent<TacticalModules>();
+                if (tm != null)
+                {
+                    tm.ClearModules();
+                    Destroy(tm);
+                }
+            }
+        }
+
         private void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            foreach (var kv in states)
+            {
+                ReleaseState(kv.Value);
+            }
+            states.Clear();
+            lastPossessedRifle = null;
+            lastScopeCam = null;
+            cachedScopeHook = null;
             if (Instance == this) Instance = null;
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            lastScopeCam = null;
+            cachedScopeHook = null;
+            if (mode == LoadSceneMode.Single)
+            {
+                foreach (var kv in states)
+                {
+                    if (kv.Value != null && kv.Value.ClonedKit != null)
+                    {
+                        Destroy(kv.Value.ClonedKit);
+                        kv.Value.ClonedKit = null;
+                    }
+                }
+                states.Clear();
+                lastPossessedRifle = null;
+                return;
+            }
+
+            pruneIds.Clear();
+            foreach (var kv in states)
+            {
+                if (kv.Value == null || kv.Value.Rifle == null)
+                {
+                    if (kv.Value != null && kv.Value.ClonedKit != null)
+                    {
+                        Destroy(kv.Value.ClonedKit);
+                        kv.Value.ClonedKit = null;
+                    }
+                    pruneIds.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < pruneIds.Count; i++) states.Remove(pruneIds[i]);
+            pruneIds.Clear();
         }
 
         private void Update()
@@ -182,11 +284,11 @@ namespace DummyWarMod.Weapons
             OpticSpec spec = AttachmentCatalog.GetOptic(st.Config.OpticEnum);
             if (!spec.IsThermal) return;
 
-            st.Config.ThermalPalette = (st.Config.ThermalPalette + 1) % 3;
+            int next = ((st.Config.ThermalPalette + 1) % 3 + 3) % 3;
+            st.Config.ThermalPalette = next;
             WeaponLoadoutStore.SetAndSave(st.Config);
             UISound.Tick();
-            string[] names = { "WHITE-HOT (Белый горячий)", "BLACK-HOT (Чёрный горячий)", "IRON AMBER (Янтарный)" };
-            BattleDirector.Instance?.Notice?.Invoke("Тепловизор: " + names[st.Config.ThermalPalette]);
+            BattleDirector.Instance?.Notice?.Invoke("Тепловизор: " + ThermalPaletteNames[next]);
         }
 
         public void ApplyAttachments(CarriedRifle rifle, WeaponAttachmentConfig cfg, bool savePreset = true)
@@ -198,14 +300,20 @@ namespace DummyWarMod.Weapons
             {
                 st = new RifleModState
                 {
+                    Rifle = rifle,
                     OriginalDef = rifle.Def,
                     OriginalKit = rifle.Kit
                 };
                 states[id] = st;
             }
+            else
+            {
+                st.Rifle = rifle;
+            }
 
-            // Ensure WeaponId is set
+            // Ensure WeaponId is set & enum indices are sanitized
             cfg = cfg.Clone();
+            WeaponLoadoutStore.SanitizeConfig(cfg);
             cfg.WeaponId = st.OriginalDef != null ? st.OriginalDef.Id : "";
             st.Config = cfg;
 
@@ -234,10 +342,6 @@ namespace DummyWarMod.Weapons
                 st.MagScaled = false;
             }
 
-            // Remove old TacticalModules
-            TacticalModules oldTm = rifle.GetComponent<TacticalModules>();
-            if (oldTm != null) Destroy(oldTm);
-
             // Clean old cloned kit
             if (st.ClonedKit != null)
             {
@@ -248,9 +352,19 @@ namespace DummyWarMod.Weapons
             // If back to pure stock -> restore exact original Def & Kit & ScopeSight!
             if (cfg.IsStock())
             {
+                TacticalModules oldTm = rifle.GetComponent<TacticalModules>();
+                if (oldTm != null)
+                {
+                    oldTm.ClearModules();
+                    Destroy(oldTm);
+                }
                 fiDef?.SetValue(rifle, st.OriginalDef);
                 fiKit?.SetValue(rifle, st.OriginalKit);
                 fiShapeKnown?.SetValue(rifle, false);
+                if (st.OriginalDef != null)
+                {
+                    ClampAmmoToMagazine(rifle, st.OriginalDef.Magazine);
+                }
                 RebuildScopeSight(rifle);
                 return;
             }
@@ -378,8 +492,19 @@ namespace DummyWarMod.Weapons
 
             if (cfg.LaserEnum != LaserType.None || cfg.FlashlightEnum != FlashlightType.None)
             {
-                TacticalModules tm = rifle.gameObject.AddComponent<TacticalModules>();
+                // Reuse existing TacticalModules to avoid Unity deferred-Destroy GetComponent race!
+                TacticalModules tm = rifle.GetComponent<TacticalModules>();
+                if (tm == null) tm = rifle.gameObject.AddComponent<TacticalModules>();
                 tm.Configure(rifle, cfg.LaserEnum, cfg.LaserOn, laserEmitter, cfg.FlashlightEnum, cfg.FlashlightOn, lightOrigin);
+            }
+            else
+            {
+                TacticalModules oldTm = rifle.GetComponent<TacticalModules>();
+                if (oldTm != null)
+                {
+                    oldTm.ClearModules();
+                    Destroy(oldTm);
+                }
             }
 
             // === D. GRIP / BIPOD ===
@@ -437,15 +562,32 @@ namespace DummyWarMod.Weapons
             fiKit?.SetValue(rifle, modKit);
             fiShapeKnown?.SetValue(rifle, false);
 
-            // Top off ammo if extended mag was equipped
+            // Top off ammo if extended mag was equipped, or clamp if switching back to standard mag
             if (cfg.MagAmmoEnum == MagAmmoType.ExtendedMag && rifle.Rounds < modDef.Magazine)
             {
                 rifle.Rounds = modDef.Magazine;
                 rifle.IssueMagazines();
             }
+            else
+            {
+                ClampAmmoToMagazine(rifle, modDef.Magazine);
+            }
 
             // Rebuild PiP ScopeSight cleanly!
             RebuildScopeSight(rifle);
+        }
+
+        private static void ClampAmmoToMagazine(CarriedRifle rifle, int magCap)
+        {
+            if (rifle == null || magCap <= 0) return;
+            if (rifle.Rounds > magCap) rifle.Rounds = magCap;
+            if (rifle.Spare != null)
+            {
+                for (int i = 0; i < rifle.Spare.Count; i++)
+                {
+                    if (rifle.Spare[i] > magCap) rifle.Spare[i] = magCap;
+                }
+            }
         }
 
         private void HideConflictingStockOptic(CarriedRifle rifle, RifleModState st)
@@ -584,10 +726,15 @@ namespace DummyWarMod.Weapons
         private void UpdateThermalHook()
         {
             ScopeSight current = ScopeSight.Current;
-            Camera scopeCam = fiScopeView?.GetValue(null) as Camera;
+            Camera scopeCam = refScopeView != null ? refScopeView() : (fiScopeView?.GetValue(null) as Camera);
             if (scopeCam == null) return;
 
-            ThermalScopeCameraHook hook = scopeCam.GetComponent<ThermalScopeCameraHook>();
+            if (scopeCam != lastScopeCam)
+            {
+                lastScopeCam = scopeCam;
+                cachedScopeHook = scopeCam.GetComponent<ThermalScopeCameraHook>();
+            }
+            ThermalScopeCameraHook hook = cachedScopeHook;
 
             bool thermal = false;
             bool nvg = false;
@@ -606,7 +753,11 @@ namespace DummyWarMod.Weapons
 
             if (thermal || nvg)
             {
-                if (hook == null) hook = scopeCam.gameObject.AddComponent<ThermalScopeCameraHook>();
+                if (hook == null)
+                {
+                    hook = scopeCam.gameObject.AddComponent<ThermalScopeCameraHook>();
+                    cachedScopeHook = hook;
+                }
                 hook.ThermalActive = thermal;
                 hook.NvgActive = nvg;
                 hook.Palette = pal;
@@ -700,28 +851,30 @@ namespace DummyWarMod.Weapons
         [HarmonyPatch(typeof(CombatBrain), "Shoot")]
         private static class Patch_CombatBrain_Shoot_LaserBonus
         {
-            private static float savedDisp;
-            private static WeaponDef patchedDef;
-
-            private static void Prefix(CombatBrain __instance)
+            private struct LaserShotState
             {
-                patchedDef = null;
+                public WeaponDef Def;
+                public float SavedDisp;
+            }
+
+            private static void Prefix(CombatBrain __instance, out LaserShotState __state)
+            {
+                __state = default;
                 if (Instance == null || __instance == null || __instance.Body == null) return;
                 CarriedRifle r = __instance.Body.Rifle;
                 if (r != null && r.Def != null && Instance.HasActiveLaserBonus(r))
                 {
-                    patchedDef = r.Def;
-                    savedDisp = r.Def.Dispersion;
-                    r.Def.Dispersion = savedDisp * 0.65f; // Active laser tightens spread by 35%!
+                    __state.Def = r.Def;
+                    __state.SavedDisp = r.Def.Dispersion;
+                    r.Def.Dispersion = __state.SavedDisp * 0.65f; // Active laser tightens spread by 35%!
                 }
             }
 
-            private static void Finalizer()
+            private static void Finalizer(LaserShotState __state)
             {
-                if (patchedDef != null)
+                if (__state.Def != null)
                 {
-                    patchedDef.Dispersion = savedDisp;
-                    patchedDef = null;
+                    __state.Def.Dispersion = __state.SavedDisp;
                 }
             }
         }
@@ -736,9 +889,23 @@ namespace DummyWarMod.Weapons
                     int id = __instance.GetInstanceID();
                     if (Instance.states.TryGetValue(id, out var st))
                     {
-                        if (st.AttachmentRoot != null) Destroy(st.AttachmentRoot);
-                        if (st.ClonedKit != null) Destroy(st.ClonedKit);
+                        if (st.MagScaled)
+                        {
+                            Transform magTf = __instance.transform.Find("Magazine");
+                            if (magTf != null) magTf.localScale = st.OriginalMagScale;
+                            st.MagScaled = false;
+                        }
+                        ReleaseState(st);
                         Instance.states.Remove(id);
+                    }
+                    else
+                    {
+                        TacticalModules orphanTm = __instance.GetComponent<TacticalModules>();
+                        if (orphanTm != null)
+                        {
+                            orphanTm.ClearModules();
+                            Destroy(orphanTm);
+                        }
                     }
                 }
             }
