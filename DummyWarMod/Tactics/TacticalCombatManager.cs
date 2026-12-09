@@ -2744,6 +2744,17 @@ namespace DummyWarMod.Tactics
                 st.PlayerCaptor = player;
             }
 
+            VoiceCategory cmdCat = actionId == 1 ? VoiceCategory.PowCmdFollow
+                : (actionId == 2 ? VoiceCategory.PowCmdKneel
+                : (actionId == 3 ? VoiceCategory.PowCmdProne
+                : (actionId == 4 ? VoiceCategory.PowCmdDisarm
+                : (actionId == 5 ? VoiceCategory.PowCmdRear : VoiceCategory.PowCmdRelease))));
+            Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, cmdCat);
+            if (actionId >= 1 && actionId <= 4)
+            {
+                Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PleadMercy);
+            }
+
             switch (actionId)
             {
                 case 1: // Follow Me!
@@ -2898,6 +2909,7 @@ namespace DummyWarMod.Tactics
             }
 
             // Demand surrender from active enemy!
+            Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, VoiceCategory.PowDemandSurrender);
             st.Morale.OnSurrenderDemand(1.35f);
             st.Suppression.AddCombatShock(0.28f);
 
@@ -2938,6 +2950,7 @@ namespace DummyWarMod.Tactics
             if (decision.ShouldSurrender)
             {
                 bestTarget.Surrender();
+                Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(bestTarget, VoiceCategory.PleadMercy);
                 EvaluatePerfidyOnSurrender(bestTarget);
                 // Drop main rifle immediately; if faking surrender, they secretly keep stowed sidearm/grenade unless player runs [4] Disarm!
                 if (st.Perfidy == PerfidyState.FakingSurrender)

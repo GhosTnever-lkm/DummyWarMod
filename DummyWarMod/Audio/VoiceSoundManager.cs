@@ -203,7 +203,7 @@ namespace DummyWarMod.Audio
             headlessCounts["WoundAgonyGroan"] = 8;
             headlessCounts["SpinalShock"] = 6;
             headlessCounts["MedicHelpCall"] = 8;
-            headlessCounts["PleadMercy"] = 8;
+            headlessCounts["PleadMercy"] = 7;
             headlessCounts["DefensiveCowerPlead"] = 8;
             headlessCounts["SquadContactCallout"] = 11;
             headlessCounts["CommanderNoSurrender"] = 7;
@@ -221,7 +221,14 @@ namespace DummyWarMod.Audio
             headlessCounts["CivilianPlead_f"] = 4;
             headlessCounts["CivilianPlead_c"] = 2;
             headlessCounts["CivilianPlead_e"] = 2;
-            LoadedClipCount = 167;
+            headlessCounts["PowDemandSurrender"] = 4;
+            headlessCounts["PowCmdFollow"] = 2;
+            headlessCounts["PowCmdKneel"] = 1;
+            headlessCounts["PowCmdProne"] = 1;
+            headlessCounts["PowCmdDisarm"] = 1;
+            headlessCounts["PowCmdRear"] = 2;
+            headlessCounts["PowCmdRelease"] = 1;
+            LoadedClipCount = 178;
             audioReady = true;
         }
 
@@ -337,6 +344,67 @@ namespace DummyWarMod.Audio
                 : (kind == CivilianKind.Elderly ? SpeakerGenderAge.Elderly : SpeakerGenderAge.AdultMale));
 
             return TryPlayInternal(civId, null, headTf, pos, category, sga, !alive, false, throatDamaged, mouthDamaged, lungDamaged, false);
+        }
+
+        private readonly Dictionary<VoiceCategory, int> lastPlayerCmdVariant = new Dictionary<VoiceCategory, int>();
+
+        public bool TryPlayPlayerCommandVoice(CombatBrain player, VoiceCategory category)
+        {
+            if (!ModConfig.EnableVoiceOverhaul.Value || !audioReady) return false;
+            string bankKey = category.ToString();
+            int varCount = GetVariantCount(bankKey);
+            if (varCount <= 0) return false;
+
+            TacticalTelemetry.VoiceLinesPlayed++;
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless)
+                return true;
+
+            if (!clipBank.TryGetValue(bankKey, out List<AudioClip> list) || list.Count == 0)
+                return false;
+
+            int prev = lastPlayerCmdVariant.TryGetValue(category, out int p) ? p : -1;
+            int idx = list.Count == 1 ? 0 : (prev < 0 ? UnityEngine.Random.Range(0, list.Count) : (prev + UnityEngine.Random.Range(1, list.Count)) % list.Count);
+            lastPlayerCmdVariant[category] = idx;
+
+            AudioClip clip = list[idx];
+            if (clip == null) return false;
+
+            int speakerId = player != null ? player.GetInstanceID() : -99110;
+            InterruptSpeaker(speakerId);
+
+            VoiceChannelSlot slot = AllocateSlot(speakerId, -1);
+            if (slot == null || slot.Source == null) return false;
+
+            Transform headTf = (player != null && player.Body != null && player.Body.Body != null && player.Body.Body.Head != null)
+                ? player.Body.Body.Head.transform
+                : (player != null ? player.transform : null);
+            Vector3 worldPos = headTf != null ? headTf.position : GetAndSyncListenerPos();
+
+            slot.OwnerId = speakerId;
+            slot.OwnerBrain = player;
+            slot.FollowTransform = headTf;
+            slot.Category = category;
+            slot.BaseGain = ModConfig.VoiceVolume.Value * Mathf.Clamp01(GameSettings.EffectsVolume) * GetCategoryGain(category);
+            slot.VolumeMult = 1.0f;
+            slot.RangeMult = 1.0f;
+
+            slot.Go.transform.position = worldPos;
+            slot.Source.Stop();
+            slot.Source.clip = clip;
+            slot.Source.pitch = player != null ? GetPersistentSpeakerPitch(speakerId, SpeakerGenderAge.AdultMale) : 1.0f;
+            slot.Source.volume = Mathf.Clamp01(slot.BaseGain);
+            slot.Source.spread = 35f;
+            if (slot.LowPass != null) slot.LowPass.cutoffFrequency = 18500f;
+            slot.PendingPlayAt = 0f;
+            slot.EndsAt = Time.time + clip.length + 0.08f;
+            slot.Source.Play();
+
+            if (slot.Steam != null)
+            {
+                try { SteamSound.Keep(slot.Steam, slot.Source); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.SteamKeepCmd", ex); }
+            }
+            return true;
         }
 
         private bool TryPlayInternal(
@@ -501,6 +569,14 @@ namespace DummyWarMod.Audio
                     return 0.72f;
                 case VoiceCategory.SuppressionPinned:
                     return 0.78f;
+                case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowCmdFollow:
+                case VoiceCategory.PowCmdKneel:
+                case VoiceCategory.PowCmdProne:
+                case VoiceCategory.PowCmdDisarm:
+                case VoiceCategory.PowCmdRear:
+                case VoiceCategory.PowCmdRelease:
+                    return 0.94f;
                 default:
                     return 0.85f;
             }

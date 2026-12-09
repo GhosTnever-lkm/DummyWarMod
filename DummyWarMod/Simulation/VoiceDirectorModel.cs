@@ -24,7 +24,14 @@ namespace DummyWarMod.Simulation
         BoneShatterScream = 16,  // Shattered knee / femur / pelvis / bone fracture scream!
         MouthMuffledGroan = 17,  // Shattered jaw / mouth wound -> muffled closed-mouth bloody groan (NO clear words!)
         DefensiveCowerPlead = 18,// Wounded soldier shielding face with hands when enemy approaches/aims!
-        SquadContactCallout = 19 // Tactical directional enemy spotting callout ("Контакт! Противник в том секторе!")
+        SquadContactCallout = 19,// Tactical directional enemy spotting callout ("Контакт! Противник в том секторе!")
+        PowDemandSurrender = 20, // Player surrender demand shout ('Y')
+        PowCmdFollow = 21,       // Player POW command [1]: Follow Me!
+        PowCmdKneel = 22,        // Player POW command [2]: Kneel Down!
+        PowCmdProne = 23,        // Player POW command [3]: Lie Prone!
+        PowCmdDisarm = 24,       // Player POW command [4]: Drop ALL weapons!
+        PowCmdRear = 25,         // Player POW command [5]: Send to Rear!
+        PowCmdRelease = 26       // Player POW command [6]: Release!
     }
 
     public enum SpeakerGenderAge
@@ -133,6 +140,14 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.CommanderNoSurrender: return 91;
                 case VoiceCategory.WitnessExecutionRage: return 90;
                 case VoiceCategory.PerfidyAmbush: return 88;
+                case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowCmdFollow:
+                case VoiceCategory.PowCmdKneel:
+                case VoiceCategory.PowCmdProne:
+                case VoiceCategory.PowCmdDisarm:
+                case VoiceCategory.PowCmdRear:
+                case VoiceCategory.PowCmdRelease:
+                    return 88;
                 case VoiceCategory.SpinalShock: return 87;
                 case VoiceCategory.DefensiveCowerPlead: return 85;
                 case VoiceCategory.PleadMercy: return 84;
@@ -167,6 +182,14 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.GrenadeWarning:
                 case VoiceCategory.WitnessExecutionRage:
                     return 1.65f; // Full-lung battle shout/scream
+                case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowCmdFollow:
+                case VoiceCategory.PowCmdKneel:
+                case VoiceCategory.PowCmdProne:
+                case VoiceCategory.PowCmdDisarm:
+                case VoiceCategory.PowCmdRear:
+                case VoiceCategory.PowCmdRelease:
+                    return 1.55f;
                 default:
                     return 1.35f; // Normal human combat shout
             }
@@ -195,6 +218,14 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WoundAgonyGroan:
                 case VoiceCategory.DefensiveCowerPlead:
                     return 30f;
+                case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowCmdFollow:
+                case VoiceCategory.PowCmdKneel:
+                case VoiceCategory.PowCmdProne:
+                case VoiceCategory.PowCmdDisarm:
+                case VoiceCategory.PowCmdRear:
+                case VoiceCategory.PowCmdRelease:
+                    return 55f;
                 default:
                     return 38f;
             }
@@ -276,6 +307,14 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.ThroatChoke: return 1.5f;
                 case VoiceCategory.PainHit: return 1.15f;
                 case VoiceCategory.PerfidyAmbush: return 2.5f;
+                case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowCmdFollow:
+                case VoiceCategory.PowCmdKneel:
+                case VoiceCategory.PowCmdProne:
+                case VoiceCategory.PowCmdDisarm:
+                case VoiceCategory.PowCmdRear:
+                case VoiceCategory.PowCmdRelease:
+                    return 0.35f;
                 default: return 3.0f;
             }
         }
@@ -303,6 +342,14 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WitnessExecutionRage: return 14.0f;
                 case VoiceCategory.CivilianPanic: return 6.0f;
                 case VoiceCategory.CivilianPlead: return 6.5f;
+                case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowCmdFollow:
+                case VoiceCategory.PowCmdKneel:
+                case VoiceCategory.PowCmdProne:
+                case VoiceCategory.PowCmdDisarm:
+                case VoiceCategory.PowCmdRear:
+                case VoiceCategory.PowCmdRelease:
+                    return 0.35f;
                 default: return 5.0f;
             }
         }

@@ -1371,6 +1371,25 @@ namespace DummyWarMod.Tests
                 $"40m voice MUST sound distant (<3.5% gain, air low-pass), got gain={far40Ac.DirectGain:0.000}, lpf={far40Ac.LowPassCutoffHz:0}Hz");
             Assert(wall20Ac.LowPassCutoffHz <= 920f, $"Wall-occluded voice must muffle <=920Hz, got {wall20Ac.LowPassCutoffHz:0}Hz");
             Assert(beyondAc.DirectGain == 0f, $"Beyond max audible distance gain must reach exact 0, got {beyondAc.DirectGain}");
+
+            // 4. POW player voice commands: articulate, high priority, crisp 3D close range
+            var powCats = new[]
+            {
+                VoiceCategory.PowDemandSurrender, VoiceCategory.PowCmdFollow, VoiceCategory.PowCmdKneel,
+                VoiceCategory.PowCmdProne, VoiceCategory.PowCmdDisarm, VoiceCategory.PowCmdRear, VoiceCategory.PowCmdRelease
+            };
+            for (int i = 0; i < powCats.Length; i++)
+            {
+                var cat = powCats[i];
+                Assert(VoiceDirectorModel.GetPriority(cat) >= 85, $"{cat} priority must >= 85");
+                Assert(VoiceDirectorModel.IsArticulateSpeechCategory(cat), $"{cat} must be articulate speech");
+                var cmdDec = vd.TryRequest(new VoiceRequest
+                {
+                    SpeakerId = 800 + i, Category = cat, DistanceToListener = 1.0f,
+                    NowSec = 80f + i, VariantCount = 2, Seed = i
+                });
+                Assert(cmdDec.Approved && cmdDec.EffectiveCategory == cat, $"{cat} must approve cleanly");
+            }
         }
 
         private static void TestSquadTacticalIntelFuzzyShareDecayAndDistraction()
