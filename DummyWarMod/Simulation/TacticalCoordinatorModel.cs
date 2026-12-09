@@ -43,6 +43,63 @@ namespace DummyWarMod.Simulation
         public float StuckSeconds;
     }
 
+    public enum PlayerSquadOrderKind
+    {
+        FreeRoam = 0,
+        FollowMe = 1,
+        HoldSector = 2,
+        SuppressPoint = 3,
+        FlankPoint = 4
+    }
+
+    public struct PlayerSquadOrder
+    {
+        public PlayerSquadOrderKind Kind;
+        public SimVec3 TargetPos;
+        public SimVec3 IssuerPos;
+        public float IssuedAtSec;
+        public float ExpiresAtSec;
+        public float CaptureRadiusM;
+        public int MaxUnits;
+
+        public bool IsActive(float nowSec)
+        {
+            return Kind != PlayerSquadOrderKind.FreeRoam
+                && !float.IsNaN(nowSec)
+                && !float.IsNaN(IssuedAtSec)
+                && !float.IsNaN(ExpiresAtSec)
+                && nowSec >= IssuedAtSec
+                && nowSec < ExpiresAtSec;
+        }
+
+        public float RemainingSeconds(float nowSec)
+        {
+            return IsActive(nowSec) ? (ExpiresAtSec - nowSec) : 0f;
+        }
+    }
+
+    public struct SquadOrderCandidate
+    {
+        public int UnitId;
+        public SimVec3 Position;
+        public bool Alive;
+        public bool IsPlayerControlled;
+        public bool IsCaptive;
+        public bool IsBusyMedic;
+        public bool IsPanicked;
+        public bool Armed;
+        public float Morale;
+    }
+
+    public struct SquadOrderAssignment
+    {
+        public int UnitId;
+        public int SlotIndex;
+        public FireteamRole AssignedRole;
+        public SimVec3 AssignedGoal;
+        public float DistanceToIssuerM;
+    }
+
     /// <summary>
     /// Pure simulation tactical coordinator:
     /// - Fireteam roles & coordinated bounding overwatch (suppress + flank + assault)
@@ -272,6 +329,222 @@ namespace DummyWarMod.Simulation
                 pointCenter.X + (float)Math.Cos(angle) * r,
                 pointCenter.Y,
                 pointCenter.Z + (float)Math.Sin(angle) * r);
+        }
+
+        /// <summary>
+        /// Creates a validated player squad tactical order (IDEA-001) with realistic TTL (18-30s),
+        /// default 24m capture radius, and 2-6 unit cap. FreeRoam produces an immediately inactive cancellation order.
+        /// </summary>
+        public static PlayerSquadOrder CreatePlayerSquadOrder(
+            PlayerSquadOrderKind kind,
+            SimVec3 issuerPos,
+            SimVec3 targetPos,
+            float nowSec,
+            float ttlSeconds = 0f,
+            float captureRadiusM = 24f,
+            int maxUnits = 6)
+        {
+            float safeNow = float.IsNaN(nowSec) ? 0f : nowSec;
+            float safeRadius = float.IsNaN(captureRadiusM) ? 24f : SimMath.Clamp(captureRadiusM, 4f, 40f);
+            int safeMax = SimMath.Clamp(maxUnits, 1, 6);
+
+            if (kind == PlayerSquadOrderKind.FreeRoam)
+            {
+                return new PlayerSquadOrder
+                {
+                    Kind = PlayerSquadOrderKind.FreeRoam,
+                    IssuerPos = issuerPos,
+                    TargetPos = issuerPos,
+                    IssuedAtSec = safeNow,
+                    ExpiresAtSec = safeNow,
+                    CaptureRadiusM = safeRadius,
+                    MaxUnits = safeMax
+                };
+            }
+
+            float defaultTtl;
+            switch (kind)
+            {
+                case PlayerSquadOrderKind.HoldSector: defaultTtl = 30f; break;
+                case PlayerSquadOrderKind.FollowMe: defaultTtl = 24f; break;
+                case PlayerSquadOrderKind.FlankPoint: defaultTtl = 22f; break;
+                case PlayerSquadOrderKind.SuppressPoint: defaultTtl = 18f; break;
+                default: defaultTtl = 22f; break;
+            }
+
+            float ttl = (float.IsNaN(ttlSeconds) || ttlSeconds <= 0f)
+                ? defaultTtl
+                : SimMath.Clamp(ttlSeconds, 18f, 30f);
+
+            SimVec3 effectiveTarget = kind == PlayerSquadOrderKind.FollowMe ? issuerPos : targetPos;
+            return new PlayerSquadOrder
+            {
+                Kind = kind,
+                IssuerPos = issuerPos,
+                TargetPos = effectiveTarget,
+                IssuedAtSec = safeNow,
+                ExpiresAtSec = safeNow + ttl,
+                CaptureRadiusM = safeRadius,
+                MaxUnits = safeMax
+            };
+        }
+
+        public static string PlayerOrderNameRu(PlayerSquadOrderKind kind)
+        {
+            switch (kind)
+            {
+                case PlayerSquadOrderKind.FollowMe: return "За мной";
+                case PlayerSquadOrderKind.HoldSector: return "Держать сектор";
+                case PlayerSquadOrderKind.SuppressPoint: return "Подавить точку";
+                case PlayerSquadOrderKind.FlankPoint: return "Фланг / Штурм";
+                default: return "Вольно";
+            }
+        }
+
+        /// <summary>
+        /// Checks whether an individual ally can accept or continue executing a player squad order.
+        /// Strictly filters out dead, player-controlled, captive, panicked, or busy medics (CASEVAC/treating),
+        /// and requires an armed weapon for offensive Suppress/Flank orders.
+        /// </summary>
+        public static bool IsEligibleForPlayerOrder(
+            in SquadOrderCandidate candidate,
+            in PlayerSquadOrder order,
+            float nowSec,
+            out float distanceToIssuerM)
+        {
+            distanceToIssuerM = float.MaxValue;
+            if (!order.IsActive(nowSec)) return false;
+            if (!candidate.Alive || candidate.IsPlayerControlled || candidate.IsCaptive || candidate.IsBusyMedic || candidate.IsPanicked)
+                return false;
+
+            if ((order.Kind == PlayerSquadOrderKind.SuppressPoint || order.Kind == PlayerSquadOrderKind.FlankPoint) && !candidate.Armed)
+                return false;
+
+            float d = SimVec3.FlatDistance(candidate.Position, order.IssuerPos);
+            if (float.IsNaN(d) || d >= order.CaptureRadiusM)
+                return false;
+
+            distanceToIssuerM = d;
+            return true;
+        }
+
+        /// <summary>
+        /// Zero-allocation selector: picks up to order.MaxUnits (2-6) nearest eligible allies within order.CaptureRadiusM (<24m),
+        /// sorted by ascending distance from the player, and computes per-soldier role & non-overlapping tactical goal.
+        /// </summary>
+        public static int SelectAlliesForPlayerOrder(
+            in PlayerSquadOrder order,
+            float nowSec,
+            IList<SquadOrderCandidate> candidates,
+            IList<SquadOrderAssignment> results)
+        {
+            if (results == null) return 0;
+            results.Clear();
+            if (candidates == null || candidates.Count == 0 || !order.IsActive(nowSec))
+                return 0;
+
+            int cap = SimMath.Clamp(order.MaxUnits, 1, 6);
+
+            // Inline insertion-sort up to cap (<=6) nearest eligible allies with zero heap allocations
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                SquadOrderCandidate c = candidates[i];
+                if (!IsEligibleForPlayerOrder(in c, in order, nowSec, out float dist))
+                    continue;
+
+                int insertAt = results.Count;
+                for (int j = 0; j < results.Count; j++)
+                {
+                    if (dist < results[j].DistanceToIssuerM)
+                    {
+                        insertAt = j;
+                        break;
+                    }
+                }
+
+                if (insertAt >= cap) continue;
+
+                var entry = new SquadOrderAssignment
+                {
+                    UnitId = c.UnitId,
+                    SlotIndex = i, // temporarily holds candidate index to recover position after sorting
+                    AssignedRole = FireteamRole.AssaultCap,
+                    AssignedGoal = order.TargetPos,
+                    DistanceToIssuerM = dist
+                };
+
+                if (results.Count < cap)
+                {
+                    results.Add(entry);
+                }
+                for (int k = results.Count - 1; k > insertAt; k--)
+                {
+                    results[k] = results[k - 1];
+                }
+                results[insertAt] = entry;
+            }
+
+            // Compute final slot indices, roles, and non-overlapping tactical goals
+            for (int slot = 0; slot < results.Count; slot++)
+            {
+                SquadOrderAssignment a = results[slot];
+                SimVec3 unitPos = candidates[a.SlotIndex].Position;
+                a.SlotIndex = slot;
+
+                switch (order.Kind)
+                {
+                    case PlayerSquadOrderKind.FollowMe:
+                    {
+                        a.AssignedRole = FireteamRole.AssaultCap;
+                        float r = 2.6f + (slot % 3) * 0.85f;
+                        float ang = slot * 2.399963f;
+                        a.AssignedGoal = new SimVec3(
+                            order.IssuerPos.X + (float)Math.Cos(ang) * r,
+                            order.IssuerPos.Y,
+                            order.IssuerPos.Z + (float)Math.Sin(ang) * r);
+                        break;
+                    }
+                    case PlayerSquadOrderKind.HoldSector:
+                    {
+                        a.AssignedRole = FireteamRole.BaseOfFire;
+                        float r = 2.4f + (slot % 3) * 1.15f;
+                        float ang = slot * 2.399963f;
+                        a.AssignedGoal = new SimVec3(
+                            order.TargetPos.X + (float)Math.Cos(ang) * r,
+                            order.TargetPos.Y,
+                            order.TargetPos.Z + (float)Math.Sin(ang) * r);
+                        break;
+                    }
+                    case PlayerSquadOrderKind.SuppressPoint:
+                    {
+                        a.AssignedRole = FireteamRole.BaseOfFire;
+                        a.AssignedGoal = order.TargetPos;
+                        break;
+                    }
+                    case PlayerSquadOrderKind.FlankPoint:
+                    {
+                        int pattern = slot % 3;
+                        a.AssignedRole = pattern == 0
+                            ? FireteamRole.FlankLeft
+                            : (pattern == 1 ? FireteamRole.FlankRight : FireteamRole.AssaultCap);
+                        if (a.AssignedRole == FireteamRole.FlankLeft || a.AssignedRole == FireteamRole.FlankRight)
+                        {
+                            float dTarget = SimVec3.FlatDistance(unitPos, order.TargetPos);
+                            float flankOffset = dTarget < 24f ? 10f : 20f;
+                            a.AssignedGoal = ComputeFlankWaypoint(unitPos, order.TargetPos, a.AssignedRole, flankOffset);
+                        }
+                        else
+                        {
+                            a.AssignedGoal = ComputeCaptureInteriorSlot(order.TargetPos, 4.5f, slot);
+                        }
+                        break;
+                    }
+                }
+
+                results[slot] = a;
+            }
+
+            return results.Count;
         }
     }
 }
