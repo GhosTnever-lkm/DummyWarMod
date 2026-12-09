@@ -2625,9 +2625,11 @@ namespace DummyWarMod.Tests
 
         private static void TestWeaponReliabilityHeatAndJamming()
         {
-            // 1. Clean cool weapon MUST have 0% jam probability even in Realism mode
-            float coldClean = WeaponReliabilityModel.ComputeJamChance(0.50f, 0.0f, WeaponJamMode.Realism, false, false, false, false);
-            Assert(coldClean == 0f, $"Clean cool weapon must have 0% jam chance (got {coldClean:0.000})");
+            // 1. Clean weapon up through 1 full 30-rd magazine (native Heat ~0.84 <= 0.90) MUST have 0% jam probability!
+            float coldClean = WeaponReliabilityModel.ComputeJamChance(0.50f, 0.0f, WeaponJamMode.Rare, false, false, false, false);
+            float oneMagClean = WeaponReliabilityModel.ComputeJamChance(0.88f, 0.0f, WeaponJamMode.Realism, false, false, false, false);
+            Assert(coldClean == 0f && oneMagClean == 0f,
+                $"Clean rifle through 1 full mag must have 0% jam chance (cold={coldClean:0.000}, oneMag={oneMagClean:0.000})");
 
             // 2. Thermal dispersion bloom stays 1.0x below 0.45 and rises smoothly above 0.45
             float coolDisp = WeaponReliabilityModel.ComputeHeatDispersionMultiplier(0.30f, WeaponJamMode.Rare, false);
@@ -2636,15 +2638,15 @@ namespace DummyWarMod.Tests
             Assert(coolDisp == 1f && hotDisp > 1.25f && mgHotDisp < hotDisp,
                 $"Expected heat dispersion bloom (cool={coolDisp:0.00}, hot={hotDisp:0.00}, mg={mgHotDisp:0.00})");
 
-            // 3. Ground drop fouls weapon -> overheated/dirty rifle can jam; AI auto-clears within 1.4..2.2s
+            // 3. Red-hot / ground-dropped rifle can rarely jam; AI auto-clears within 1.4..2.2s and gets post-clear grace!
             var st = new WeaponReliabilityState();
-            WeaponReliabilityModel.OnDroppedToGround(ref st, 0.40f);
-            Assert(st.Dirtiness01 >= 0.39f, "Dropped weapon must accumulate dirtiness");
+            WeaponReliabilityModel.OnDroppedToGround(ref st, 0.25f);
+            Assert(st.Dirtiness01 >= 0.24f && st.Dirtiness01 <= 0.65f, "Dropped weapon must accumulate bounded dirtiness");
 
             var jamInp = new WeaponShotReliabilityInput
             {
                 Mode = WeaponJamMode.Rare,
-                ExternalHeat01 = 0.92f,
+                ExternalHeat01 = 0.96f,
                 NowSec = 10f,
                 Rpm = 700f,
                 IsPlayerControlled = false,
@@ -2653,17 +2655,33 @@ namespace DummyWarMod.Tests
                 AiClearRng01 = 0.5f
             };
             var rJam = WeaponReliabilityModel.EvaluateShot(ref st, in jamInp);
-            Assert(rJam.ShotBlockedByJam && rJam.NewlyJammed && st.IsJammed, "Hot dirty rifle must jam on low roll");
+            Assert(rJam.ShotBlockedByJam && rJam.NewlyJammed && st.IsJammed, "Red-hot dirty rifle must jam on rare low roll");
+            Assert(rJam.JamChance <= 0.015f, $"Rare mode jam chance must stay rare (<=1.5%), got {rJam.JamChance:0.0000}");
 
             jamInp.NowSec = 11.0f; // 1.0s < 1.8s AI clear time -> still jammed
             var rStill = WeaponReliabilityModel.EvaluateShot(ref st, in jamInp);
             Assert(rStill.ShotBlockedByJam && !rStill.AutoCleared, "AI must still be clearing jam at +1.0s");
 
-            jamInp.NowSec = 12.1f; // > 1.8s -> auto-clears cleanly and fires without instant re-jam
+            jamInp.NowSec = 12.1f; // > 1.8s -> auto-clears cleanly, wipes 75% grit & grants 22s post-clear grace!
             var rClear = WeaponReliabilityModel.EvaluateShot(ref st, in jamInp);
             Assert(!rClear.ShotBlockedByJam && rClear.AutoCleared && !st.IsJammed, "AI must auto-clear jam cleanly after window");
+            Assert(st.Dirtiness01 < WeaponReliabilityModel.CleanDirtThreshold,
+                $"Clearing jam should clean single-drop grit below threshold ({st.Dirtiness01:0.000})");
 
-            // 4. InfiniteAmmo & Off bypass + manual ClearJam + NaN safety
+            // Repeat shot 5s later while still red-hot MUST NOT re-jam during 22s grace period!
+            jamInp.NowSec = 17.0f;
+            jamInp.ExternalHeat01 = 0.99f;
+            jamInp.Rng01 = 0.00001f;
+            var rGrace = WeaponReliabilityModel.EvaluateShot(ref st, in jamInp);
+            Assert(!rGrace.ShotBlockedByJam && rGrace.JamChance == 0f,
+                $"Post-clear grace window must prevent repeat-jam spam (got blocked={rGrace.ShotBlockedByJam}, chance={rGrace.JamChance:0.000})");
+
+            // 4. OnPickedUp clears leftover dead-owner jam & grants 8s pickup grace
+            st.IsJammed = true;
+            WeaponReliabilityModel.OnPickedUp(ref st, nowSec: 50f);
+            Assert(!st.IsJammed && st.JamGraceUntilSec >= 58f, "OnPickedUp must clear leftover jam and grant pickup grace");
+
+            // 5. InfiniteAmmo & Off bypass + NaN safety
             var infInp = jamInp; infInp.InfiniteAmmo = true; infInp.ExternalHeat01 = float.NaN;
             var rInf = WeaponReliabilityModel.EvaluateShot(ref st, in infInp);
             Assert(!rInf.ShotBlockedByJam && rInf.DispersionMultiplier == 1f && !float.IsNaN(rInf.EffectiveHeat01),

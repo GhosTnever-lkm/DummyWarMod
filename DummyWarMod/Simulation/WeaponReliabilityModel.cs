@@ -21,6 +21,7 @@ namespace DummyWarMod.Simulation
         public bool IsJammed;
         public float JammedAtSec;
         public float AiAutoClearAtSec;
+        public float JamGraceUntilSec;
         public int ConsecutiveShots;
     }
 
@@ -54,17 +55,20 @@ namespace DummyWarMod.Simulation
 
     /// <summary>
     /// Pure simulation model for barrel overheating dispersion bloom and rare/realistic weapon jams (IDEA-006).
-    /// - Supports native CarriedRifle.Heat directly (zero duplicate cooling loop) as well as lazy pure-sim cooling.
-    /// - Strictly 0% jam probability on a clean cool weapon (heat &lt;= 0.75 &amp;&amp; dirt &lt;= 0.05) or when Mode==Off / InfiniteAmmo.
+    /// - Calibrated to native CarriedRifle.Heat (+0.028/shot rifle, ~0.012..0.03/s cooling -> 1 mag ~0.84 Heat).
+    /// - Strictly 0% jam probability on a clean weapon during normal 1-mag fire (heat &lt;= 0.90 &amp;&amp; dirt &lt;= 0.15),
+    ///   during post-clear grace period (20s Rare / 10s Realism), or when Mode==Off / InfiniteAmmo.
     /// - Guaranteed bounded AI auto-clear window (1.4..2.2s) so AI bots never stall permanently.
     /// </summary>
     public static class WeaponReliabilityModel
     {
-        public const float OverheatJamThreshold = 0.75f;
-        public const float CleanDirtThreshold = 0.05f;
+        public const float OverheatJamThreshold = 0.90f;
+        public const float CleanDirtThreshold = 0.15f;
         public const float DefaultCoolRatePerSec = 0.085f;
         public const float MinAiClearSec = 1.4f;
         public const float MaxAiClearSec = 2.2f;
+        public const float PostClearGraceRareSec = 22.0f;
+        public const float PostClearGraceRealismSec = 11.0f;
 
         /// <summary>
         /// Lazily cools simulated barrel heat using elapsed seconds since the previous shot.
@@ -113,47 +117,63 @@ namespace DummyWarMod.Simulation
             bool dirty = dirt > CleanDirtThreshold;
             if (!overheated && !dirty) return 0f;
 
-            float modeMult = mode == WeaponJamMode.Realism ? 1.95f : 1.0f;
+            float modeMult = mode == WeaponJamMode.Realism ? 2.10f : 1.0f;
 
             float heatTerm = 0f;
             if (overheated)
             {
                 float overT = (heat - OverheatJamThreshold) / (1f - OverheatJamThreshold);
-                // Smooth quadratic ramp: Rare max ~2.2% at heat=1.0, Realism max ~4.3%
-                heatTerm = 0.022f * overT * overT;
+                // Smooth quadratic ramp above red-hot 0.90: Rare max ~0.45%/shot at heat=1.0, Realism max ~0.95%/shot
+                heatTerm = 0.0045f * overT * overT;
             }
 
             float dirtTerm = 0f;
             if (dirty)
             {
                 float dirtT = (dirt - CleanDirtThreshold) / (1f - CleanDirtThreshold);
-                // Ground-dropped gun: ~0.4% per shot at dirt=0.35 in Rare, rising when hot
-                float hotSynergy = 1f + heat * 1.15f;
-                dirtTerm = 0.011f * dirtT * hotSynergy;
+                // Ground-dropped gun (~0.25 dirt): ~0.12%/shot cold in Rare, rising gently when hot
+                float hotSynergy = 1f + heat * 0.85f;
+                dirtTerm = 0.0030f * dirtT * hotSynergy;
             }
 
             float chance = (heatTerm + dirtTerm) * modeMult;
-            if (isSuppressed) chance *= 1.18f;      // Suppressed gas backpressure fouls slightly faster
-            if (isMachineGun) chance *= 0.65f;      // Open-bolt MGs are built for sustained fire
-            if (isBoltOrShotgun) chance *= 0.55f;   // Manual-action / pump guns jam far less often
+            if (isSuppressed) chance *= 1.15f;      // Suppressed gas backpressure fouls slightly faster
+            if (isMachineGun) chance *= 0.60f;      // Open-bolt MGs are built for sustained fire
+            if (isBoltOrShotgun) chance *= 0.45f;   // Manual-action / pump guns jam far less often
 
-            return SimMath.Clamp(chance, 0f, mode == WeaponJamMode.Realism ? 0.14f : 0.07f);
+            return SimMath.Clamp(chance, 0f, mode == WeaponJamMode.Realism ? 0.035f : 0.015f);
         }
 
         /// <summary>
-        /// Marks a weapon as fouled/dirty when dropped onto the ground.
+        /// Marks a weapon as fouled/dirty when dropped onto the ground (capped at 0.65 so looted guns remain usable).
         /// </summary>
-        public static void OnDroppedToGround(ref WeaponReliabilityState state, float dirtAdded = 0.35f)
+        public static void OnDroppedToGround(ref WeaponReliabilityState state, float dirtAdded = 0.25f)
         {
             float add = (dirtAdded > 0f && !float.IsInfinity(dirtAdded)) ? dirtAdded : 0f;
             float cur = (state.Dirtiness01 > 0f && !float.IsInfinity(state.Dirtiness01)) ? state.Dirtiness01 : 0f;
-            state.Dirtiness01 = SimMath.Clamp01(cur + add);
+            state.Dirtiness01 = SimMath.Clamp(cur + add, 0f, 0.65f);
         }
 
         /// <summary>
-        /// Clears an active jam (player pressing R or AI finishing clearance) and shakes loose part of the grit.
+        /// Called when a soldier picks up a dropped weapon: clears any leftover dead-owner jam
+        /// and grants a short grace window so picked-up weapons never jam immediately on pickup.
         /// </summary>
-        public static bool ClearJam(ref WeaponReliabilityState state, bool reduceDirt = true)
+        public static void OnPickedUp(ref WeaponReliabilityState state, float nowSec, float graceSec = 8.0f)
+        {
+            state.IsJammed = false;
+            state.JammedAtSec = 0f;
+            state.AiAutoClearAtSec = 0f;
+            state.ConsecutiveShots = 0;
+            float now = (!float.IsNaN(nowSec) && !float.IsInfinity(nowSec)) ? nowSec : 0f;
+            float g = (graceSec > 0f && !float.IsInfinity(graceSec)) ? graceSec : 8.0f;
+            if (now + g > state.JamGraceUntilSec) state.JamGraceUntilSec = now + g;
+        }
+
+        /// <summary>
+        /// Clears an active jam (player pressing R, reload cycling, or AI finishing clearance),
+        /// shakes off most grit so single-drop guns become clean, and starts a jam-free grace window.
+        /// </summary>
+        public static bool ClearJam(ref WeaponReliabilityState state, bool reduceDirt = true, float nowSec = 0f, float graceSec = PostClearGraceRareSec)
         {
             bool wasJammed = state.IsJammed;
             state.IsJammed = false;
@@ -162,7 +182,12 @@ namespace DummyWarMod.Simulation
             state.ConsecutiveShots = 0;
             if (wasJammed && reduceDirt && state.Dirtiness01 > 0f && !float.IsInfinity(state.Dirtiness01))
             {
-                state.Dirtiness01 = SimMath.Clamp01(state.Dirtiness01 * 0.62f);
+                // Wipe 75% of grit so a single-drop gun (0.25 -> 0.0625 < 0.15) stops re-jamming!
+                state.Dirtiness01 = SimMath.Clamp01(state.Dirtiness01 * 0.25f);
+            }
+            if (wasJammed && !float.IsNaN(nowSec) && !float.IsInfinity(nowSec) && graceSec > 0f && !float.IsInfinity(graceSec))
+            {
+                state.JamGraceUntilSec = nowSec + graceSec;
             }
             return wasJammed;
         }
@@ -206,11 +231,12 @@ namespace DummyWarMod.Simulation
             }
 
             bool autoCleared = false;
+            float graceDuration = input.Mode == WeaponJamMode.Realism ? PostClearGraceRealismSec : PostClearGraceRareSec;
             if (state.IsJammed)
             {
                 if (!input.IsPlayerControlled && state.AiAutoClearAtSec > 0f && now >= state.AiAutoClearAtSec)
                 {
-                    ClearJam(ref state, reduceDirt: true);
+                    ClearJam(ref state, reduceDirt: true, nowSec: now, graceSec: graceDuration);
                     autoCleared = true;
                 }
                 else
@@ -249,8 +275,11 @@ namespace DummyWarMod.Simulation
                 input.IsBoltOrShotgun,
                 input.InfiniteAmmo);
 
-            // Prevent immediate double-jam on the very first round after clearing a jam
-            if (autoCleared) chance = 0f;
+            // Prevent immediate / rapid repeat jams after clearing, reloading, or picking up a weapon
+            if (autoCleared || (state.JamGraceUntilSec > 0f && now < state.JamGraceUntilSec))
+            {
+                chance = 0f;
+            }
 
             float rng = (float.IsNaN(input.Rng01) || float.IsInfinity(input.Rng01)) ? 1f : SimMath.Clamp01(input.Rng01);
             if (chance > 0f && rng < chance)
@@ -276,7 +305,7 @@ namespace DummyWarMod.Simulation
             // Firing a clean shot slowly shakes off tiny amounts of dust
             if (state.Dirtiness01 > 0f && !float.IsInfinity(state.Dirtiness01))
             {
-                state.Dirtiness01 = Math.Max(0f, state.Dirtiness01 - 0.008f);
+                state.Dirtiness01 = Math.Max(0f, state.Dirtiness01 - 0.012f);
             }
 
             return new WeaponShotReliabilityResult

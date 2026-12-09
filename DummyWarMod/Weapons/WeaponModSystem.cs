@@ -210,9 +210,13 @@ namespace DummyWarMod.Weapons
                 {
                     CycleThermalPalette(rifle);
                 }
+                if (rifle.ReloadProgress > 0.01f && IsWeaponJammed(rifle))
+                {
+                    TryClearJam(rifle, showNotice: false);
+                }
                 if (Input.GetKeyDown(KeyCode.R) && IsWeaponJammed(rifle))
                 {
-                    if (TryClearJam(rifle))
+                    if (TryClearJam(rifle, showNotice: true))
                     {
                         try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClearClick", ex); }
                     }
@@ -229,28 +233,51 @@ namespace DummyWarMod.Weapons
                 reliabilityStates.Clear();
             }
             reliabilityStates.TryGetValue(id, out WeaponReliabilityState st);
-            WeaponReliabilityModel.OnDroppedToGround(ref st, 0.35f);
+            WeaponReliabilityModel.OnDroppedToGround(ref st, 0.25f);
             reliabilityStates[id] = st;
+        }
+
+        public static void NotifyWeaponPickedUp(CarriedRifle rifle)
+        {
+            if (rifle == null || rifle.Launcher) return;
+            int id = rifle.GetInstanceID();
+            if (reliabilityStates.TryGetValue(id, out WeaponReliabilityState st))
+            {
+                WeaponReliabilityModel.OnPickedUp(ref st, Time.time);
+                reliabilityStates[id] = st;
+            }
         }
 
         public static bool IsWeaponJammed(CarriedRifle rifle)
         {
             if (rifle == null) return false;
+            if (ModConfig.WeaponJamMode != null && ModConfig.WeaponJamMode.Value <= 0) return false;
             return reliabilityStates.TryGetValue(rifle.GetInstanceID(), out WeaponReliabilityState st) && st.IsJammed;
         }
 
-        public static bool TryClearJam(CarriedRifle rifle)
+        public static bool TryClearJam(CarriedRifle rifle, bool showNotice = false)
         {
             if (rifle == null) return false;
             int id = rifle.GetInstanceID();
             if (!reliabilityStates.TryGetValue(id, out WeaponReliabilityState st) || !st.IsJammed) return false;
-            bool cleared = WeaponReliabilityModel.ClearJam(ref st, reduceDirt: true);
+            float grace = (ModConfig.WeaponJamMode != null && ModConfig.WeaponJamMode.Value >= 2)
+                ? WeaponReliabilityModel.PostClearGraceRealismSec
+                : WeaponReliabilityModel.PostClearGraceRareSec;
+            bool cleared = WeaponReliabilityModel.ClearJam(ref st, reduceDirt: true, nowSec: Time.time, graceSec: grace);
             reliabilityStates[id] = st;
+            if (cleared && showNotice)
+            {
+                BattleDirector.Instance?.Notice?.Invoke("Задержка оружия устранена");
+            }
             return cleared;
         }
 
         public static string ActiveJamPromptText()
         {
+            if (ModConfig.WeaponJamMode != null && ModConfig.WeaponJamMode.Value <= 0)
+                return null;
+            if (PlayerSandboxController.InfiniteAmmoEnabled)
+                return null;
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
                 return null;
@@ -294,7 +321,7 @@ namespace DummyWarMod.Weapons
             var tm = rifle.GetComponent<TacticalModules>();
             if (tm == null || tm.FlashlightKind == FlashlightType.None)
             {
-                BattleDirector.Instance?.Notice?.Invoke("Фонарик не установлен (нажмите U)");
+                BattleDirector.Instance?.Notice?.Invoke($"Фонарик не установлен (нажмите {ModConfig.WorkbenchKey.Value})");
                 return;
             }
             bool next = !tm.FlashlightEnabled;
@@ -314,7 +341,7 @@ namespace DummyWarMod.Weapons
             var tm = rifle.GetComponent<TacticalModules>();
             if (tm == null || tm.LaserKind == LaserType.None)
             {
-                BattleDirector.Instance?.Notice?.Invoke("Лазер не установлен (нажмите U)");
+                BattleDirector.Instance?.Notice?.Invoke($"Лазер не установлен (нажмите {ModConfig.WorkbenchKey.Value})");
                 return;
             }
             bool next = !tm.LaserEnabled;

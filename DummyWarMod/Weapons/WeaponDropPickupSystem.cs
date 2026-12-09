@@ -376,6 +376,7 @@ namespace DummyWarMod.Weapons
 
                 // Re-parent, ignore collisions with the NEW owner's ragdoll, and transfer ownership cleanly!
                 UnregisterDropped(gun);
+                WeaponModSystem.NotifyWeaponPickedUp(gun);
                 gun.Owner = actor.Body;
                 SetOwnerCollisionsIgnored(gun, actor.Body, ignore: true);
                 gun.transform.SetParent(actor.transform, true);
