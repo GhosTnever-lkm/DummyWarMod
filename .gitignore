@@ -5,3 +5,10 @@ obj/
 *.suo
 *.DS_Store
 Thumbs.db
+BACKLOG.md
+IDEAS.md
+BALANCE_PROPOSALS.md
+FIX_PROGRESS.md
+PLAYTEST_REPORT.md
+game.lock
+STOP

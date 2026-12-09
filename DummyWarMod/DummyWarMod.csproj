@@ -8,7 +8,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DebugType>portable</DebugType>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
-    <GameDir Condition="'$(GameDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\DummyWar Alpha 0.0.5 Hotfix1'))</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' And Exists('$(MSBuildThisFileDirectory)..\..\DummyWar Alpha 0.0.5 Hotfix1\DummyWar_Data\Managed\Assembly-CSharp.dll')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\DummyWar Alpha 0.0.5 Hotfix1'))</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' And Exists('$(MSBuildThisFileDirectory)..\..\..\DummyWar Alpha 0.0.5 Hotfix1\DummyWar_Data\Managed\Assembly-CSharp.dll')">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\DummyWar Alpha 0.0.5 Hotfix1'))</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\DummyWar Alpha 0.0.5 Hotfix1</GameDir>
+    <IsGitWorktree Condition="Exists('$(MSBuildThisFileDirectory)..\.git') And !Exists('$(MSBuildThisFileDirectory)..\.git\HEAD')">true</IsGitWorktree>
+    <DeployToGame Condition="'$(DeployToGame)' == '' And '$(IsGitWorktree)' == 'true'">false</DeployToGame>
+    <DeployToGame Condition="'$(DeployToGame)' == ''">true</DeployToGame>
     <ManagedDir>$(GameDir)\DummyWar_Data\Managed</ManagedDir>
     <BepInExDir>$(GameDir)\BepInEx\core</BepInExDir>
   </PropertyGroup>
@@ -76,7 +81,7 @@
     </Reference>
   </ItemGroup>
 
-  <Target Name="DeployMod" AfterTargets="Build">
+  <Target Name="DeployMod" AfterTargets="Build" Condition="'$(DeployToGame)' == 'true'">
     <MakeDir Directories="$(GameDir)\BepInEx\plugins\DummyWarMod" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)\BepInEx\plugins\DummyWarMod" />
   </Target>
