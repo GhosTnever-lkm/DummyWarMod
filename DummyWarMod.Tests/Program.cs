@@ -104,6 +104,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-008]: English zero-conflict hotkeys (no vanilla/Cyrillic overlap) & slung-rifle recovery", TestRegressionHotkeysAndSlungRifleRecovery);
             Run("Reg[REG-009]: VoiceDirector physiology cutoff, channels/LRU, Ballistics tokens/normal, Grenade & MapOpt", TestRegressionAud002Wpn001002AndMapOptWords);
             Run("Reg[REG-010]: TAC-001..005 & IDEA-001A SquadIntel, Personality, Coordinator, Morale & Suppression", TestRegressionTac001To005AndPlayerSquadOrders);
+            Run("Reg[REG-011]: CIV-001/005, AG-003..006 PoseArbiter/Dismember/Neck & WeaponReliability 0.90/22s", TestRegressionCiv001005Ag003006AndReliability);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -3059,6 +3060,125 @@ namespace DummyWarMod.Tests
             sup.Step(0.5f, false, false, 0.8f);
             sup.SyncExternalLevel(0.50f); // decaying external value must NOT reset TimeSinceLastIncoming
             Assert(sup.TimeSinceLastIncoming >= 0.49f, $"Decaying SyncExternalLevel must not reset TimeSinceLastIncoming ({sup.TimeSinceLastIncoming:0.00})");
+        }
+
+        private static void TestRegressionCiv001005Ag003006AndReliability()
+        {
+            // 1. CIV-001 (CivilianModel): 24s shock cooldown (bypassed only on close heavy blast <12m, >=1.4), ChildExposedNearby, wounded cover hold
+            var frozenProf = CivilianModel.GenerateProfile(10, CivilianKind.Elderly);
+            frozenProf.Personality = CivilianPersonality.FrozenInShock;
+            var civShock = new CivilianModel(frozenProf);
+            civShock.OnGunshotOrBlast(25f, 1.2f);
+            Assert(civShock.ShockTimer > 0f && civShock.ShockCooldown >= 23f, "Initial distant shot should trigger FrozenInShock + 24s cooldown");
+            for (int i = 0; i < 65; i++) civShock.Step(new CivilianStepInput { Dt = 0.1f, NearestGunshotDist = 25f, TimeSinceGunshot = 5f, NearestSoldierDist = 30f });
+            Assert(civShock.ShockTimer == 0f && civShock.ShockCooldown > 10f, "Shock timer must expire while 24s cooldown remains");
+            civShock.OnGunshotOrBlast(25f, 1.2f);
+            Assert(civShock.ShockTimer == 0f, "24s ShockCooldown must prevent infinite re-freezing on distant shots");
+            civShock.OnGunshotOrBlast(8f, 1.5f);
+            Assert(civShock.ShockTimer > 0f, "Close heavy blast (<12m, >=1.4) must bypass ShockCooldown");
+
+            var parentProf = CivilianModel.GenerateProfile(11, CivilianKind.Woman);
+            parentProf.Personality = CivilianPersonality.ProtectiveParent;
+            var parent = new CivilianModel(parentProf);
+            parent.OnGunshotOrBlast(15f, 1.0f);
+            var leaveCover = parent.Step(new CivilianStepInput { Dt = 0.2f, InCover = true, HasChildNearby = true, ChildExposedNearby = true, NearestSoldierDist = 20f });
+            Assert(leaveCover.State == CivilianAiState.ProtectChild && leaveCover.MoveSpeed > 0f,
+                "ProtectiveParent in cover must still go protect exposed child");
+
+            var wounded = new CivilianModel(CivilianModel.GenerateProfile(12, CivilianKind.Man));
+            var wCover = wounded.Step(new CivilianStepInput { Dt = 0.2f, InjurySeverity = 0.55f, InCover = true, NearestSoldierDist = 25f });
+            Assert(wCover.State == CivilianAiState.WoundedCrawl && wCover.MoveSpeed == 0f,
+                "Wounded civilian inside cover must stay hunkered (MoveSpeed == 0) instead of crawling back into fire");
+
+            // 2. CIV-005 (PrisonerModel): anti-suicide ambush, RecentlyLiberated, Perfidy waiting, unarmed breakout block, Coward/MedicHeart no-exec
+            bool suicide2Guards = PrisonerModel.ShouldTriggerFakeSurrenderAmbush(new PerfidyAmbushInput
+            {
+                FakeDurationSec = 4.0f, CaptorAlive = false, OtherArmedCaptorAlliesWithin12m = 2,
+                HasConcealedWeapon = true, DroppedWeaponWithin5m = true
+            });
+            Assert(!suicide2Guards, "Fake POW must NOT suicide-ambush when captor is dead but >=2 armed guards are within 12m");
+
+            var postLib = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 5f, Suppression = 0.9f, Unarmed = true, NearbyVisibleEnemies = 2, NearestEnemyDist = 8f,
+                RecentlyLiberated = true, DirectDemandShouted = false
+            });
+            Assert(!postLib.ShouldSurrender && postLib.Reason == "post_liberation_resolve",
+                $"RecentlyLiberated POW must resist immediate passive re-surrender ({postLib.Reason})");
+
+            var perfidyWait = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Deceiver, Perfidy = PerfidyState.FakingSurrender,
+                CaptorAlive = true, CaptorDist = 20f, UnguardedSeconds = 5f, HasLooseWeaponWithin10m = true
+            });
+            Assert(!perfidyWait.ShouldLiberate && perfidyWait.Reason == "perfidy_waiting_ambush",
+                "FakingSurrender POW with living captor <=22m must wait for ambush window");
+
+            var unarmedBlocked = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Aggressive, CaptorAlive = false, CloseEnemiesWithin16m = 2,
+                NearbyArmedAlliesWithin24m = 0, HasLooseWeaponWithin10m = false, HasConcealedWeapon = false, UnguardedSeconds = 5f
+            });
+            Assert(!unarmedBlocked.ShouldLiberate && unarmedBlocked.Reason == "unarmed_enemies_too_close",
+                "Empty-handed POW with 0 allies & close enemies must not break out into surrender loop");
+
+            var medicExec = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
+            {
+                WitnessTraits = new BotTraits { Archetype = BotArchetype.MedicHeart, Aggression = 0.9f, Empathy = 0.1f },
+                WitnessWitnessedPowExecution = true, WitnessArmedWithAmmo = true, WitnessHasLineOfSight = true,
+                DistanceMeters = 8f, SquadAliveCount = 5, TimeSinceTeamDeserterExecSec = 40f, Rng01 = 0.01f
+            });
+            Assert(medicExec.Kind != AllySurrenderReactionKind.ExecuteDeserter,
+                $"MedicHeart must NEVER execute a deserter even after WitnessWitnessedPowExecution (got {medicExec.Kind})");
+
+            // 3. AG-003..006 (PoseArbiter, Dismemberment, NeckWound): IsBeingDragged, Femoral >3.2s, tetraplegia, AG-005 curve, deadAgeSec
+            var arb = new PoseArbiterModel();
+            var dragged = arb.Evaluate(10f, new PoseArbiterInput
+            {
+                IsBeingDragged = true, IsSurrenderedOrCaptive = true, IsPerformingSelfAid = true,
+                ActiveHitReactionMove = true, InjurySeverity = 0.6f
+            });
+            Assert(dragged.WinningState != ExclusivePoseState.SurrenderCaptive
+                && dragged.WinningState != ExclusivePoseState.SelfAidBandaging
+                && dragged.WinningState != ExclusivePoseState.HitReactionRetreat,
+                $"Being dragged must suppress conflicting surrender/self-aid/retreat (got {dragged.WinningState})");
+
+            var femSelfAid = arb.Evaluate(20f, new PoseArbiterInput
+            {
+                ActiveWoundKind = WoundAnimKind.FemoralLegArtery, ActiveWoundAgeSec = 4.0f,
+                IsPerformingSelfAid = true, InjurySeverity = 0.6f, NearestEnemyDist = 40f
+            });
+            Assert(femSelfAid.WinningState == ExclusivePoseState.SelfAidBandaging && !femSelfAid.CancelActiveSelfAid,
+                $"Femoral artery after acute 3.2s window must yield to SelfAidBandaging (got {femSelfAid.WinningState})");
+
+            var tetra = arb.Evaluate(25f, new PoseArbiterInput
+            {
+                LegsParalyzed = true, ArmsParalyzed = true, EnemyAimingDirectlyAtMe = true, NearestEnemyDist = 5f
+            });
+            Assert(tetra.WinningState == ExclusivePoseState.SpinalParalysisSprawl,
+                $"Tetraplegic without working arms must stay in SpinalParalysisSprawl (got {tetra.WinningState})");
+
+            var corpseDis = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Shin, 0.5f, 1.0f, true, alreadyDead: true, rng01: 0.90f);
+            Assert(!corpseDis.ShouldSever && corpseDis.SeverChance < 0.45f,
+                $"AG-005 corpse dismemberment chance must be attenuated 0.45x (got {corpseDis.SeverChance:0.00})");
+
+            var neck = new NeckWoundModel();
+            neck.Inflict(1.0f);
+            for (int i = 0; i < 15; i++) neck.Step(1.0f, 0.25f, 0.9f, 0.9f, isDead: false); // AgeSec = 15s while alive
+            var justDied = neck.Step(0.5f, 0.25f, 0.9f, 0f, isDead: true); // deadAgeSec = 0.5s < 1.0s -> full pressure!
+            var diedLongAgo = neck.Step(8.0f, 0.25f, 0.9f, 0f, isDead: true); // deadAgeSec = 8.5s -> decayed!
+            Assert(justDied.Pressure01 > 0.85f && diedLongAgo.Pressure01 < 0.25f,
+                $"Post-mortem neck bleed decay must count from death (justDied={justDied.Pressure01:0.00}, later={diedLongAgo.Pressure01:0.00})");
+
+            // 4. d96126a (WeaponReliabilityModel): 0.90 threshold, 22s post-clear grace, NaN guards
+            Assert(WeaponReliabilityModel.ComputeJamChance(0.84f, 0.10f, WeaponJamMode.Rare, false, false, false, false) == 0f,
+                "1-mag clean heat (0.84 <= 0.90) must have strictly 0% jam chance");
+            Assert(WeaponReliabilityModel.ComputeJamChance(0.96f, 0.10f, WeaponJamMode.Rare, false, false, false, false) > 0f,
+                "Red-hot barrel (0.96 > 0.90) must allow rare jam");
+            var wState = new WeaponReliabilityState { IsJammed = true, Dirtiness01 = 0.25f };
+            WeaponReliabilityModel.ClearJam(ref wState, reduceDirt: true, nowSec: 50f, graceSec: WeaponReliabilityModel.PostClearGraceRareSec);
+            Assert(!wState.IsJammed && wState.JamGraceUntilSec >= 71.9f && wState.Dirtiness01 < WeaponReliabilityModel.CleanDirtThreshold,
+                "ClearJam must grant 22s grace window and shake dirt below CleanDirtThreshold");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
