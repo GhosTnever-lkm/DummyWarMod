@@ -753,6 +753,22 @@ namespace DummyWarMod.UI
                 y -= 68f;
             }
 
+            y = AddSection(content, y, "ОЧИСТКА ПОЛЯ БОЯ (1 КЛИК — БЕЗ ПЕРЕЗАГРУЗКИ КАРТЫ)");
+            var clDebris = UIKit.MakeButton(content, "Убрать оружие, гранаты, гильзы, дым", "trash", UIKit.Accent, () =>
+            {
+                UISound.Click();
+                BattlefieldCleanupSystem.CleanupBattlefield(includeDeadBodies: false, includeBlood: false, removeAllDrones: false, showNotice: true);
+            }, 13, true);
+            Place((RectTransform)clDebris.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(342f, 38f));
+
+            var clFull = UIKit.MakeButton(content, "Полная очистка (+ трупы и кровь)", "trash", UIKit.Bad, () =>
+            {
+                UISound.Click();
+                BattlefieldCleanupSystem.CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: false, showNotice: true);
+            }, 13, true);
+            Place((RectTransform)clFull.Button.transform, new Vector2(0f, 1f), new Vector2(358f, y), new Vector2(340f, 38f));
+            y -= 48f;
+
             y = AddSection(content, y, "РЕЖИМ AI_TEST_LAB — АВТОСЦЕНАРИИ (1 КЛИК)");
             (string id, string label)[] scenarios =
             {
@@ -1229,7 +1245,22 @@ namespace DummyWarMod.UI
                 RebuildWorkbench();
             }, 14);
             Place((RectTransform)refillBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 38f));
-            y -= 52f;
+            y -= 48f;
+
+            var clDebrisWb = UIKit.MakeButton(content, "Убрать стволы/гранаты/мусор", "trash", UIKit.Accent, () =>
+            {
+                UISound.Click();
+                BattlefieldCleanupSystem.CleanupBattlefield(includeDeadBodies: false, includeBlood: false, removeAllDrones: false, showNotice: true);
+            }, 13, true);
+            Place((RectTransform)clDebrisWb.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(286f, 38f));
+
+            var clFullWb = UIKit.MakeButton(content, "Очистить ВСЁ (+ трупы/кровь)", "trash", UIKit.Bad, () =>
+            {
+                UISound.Click();
+                BattlefieldCleanupSystem.CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: false, showNotice: true);
+            }, 13, true);
+            Place((RectTransform)clFullWb.Button.transform, new Vector2(0f, 1f), new Vector2(302f, y), new Vector2(288f, 38f));
+            y -= 50f;
 
             // Quick test spawners right in front of player!
             y = AddSection(content, y, "БЫСТРЫЙ СПАВН БОЙЦОВ ПЕРЕД ПРИЦЕЛОМ (ДЛЯ ТЕСТОВ)");
