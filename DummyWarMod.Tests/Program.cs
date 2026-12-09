@@ -95,6 +95,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-003]: DeformationModel head<=1.6cm, armor dent & distant cluster separation", TestRegressionDeformationHeadCapArmorAndClusterSplit);
             Run("Reg[REG-003]: WoundAnim ArmShoulder/ChestLung & PoseArbiter non-overlapping organ clutch", TestRegressionWoundAnimAndPoseArbiterSeparation);
             Run("Reg[REG-005]: MED-001 limb vs torso hemostasis, tourniquet reset, commutativity & NaN safety", TestRegressionMed001HemostasisAndSafety);
+            Run("Reg[REG-006]: BAL-001..003 .338/.50 BMG AP, buckshot plate protection, SVD curve & NaN safety", TestRegressionBal001To003LethalityCurvesAndSafety);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2465,6 +2466,57 @@ namespace DummyWarMod.Tests
             lethal.ApplyMedicTreatment(1000f);
             Assert(lethal.IsDead && lethal.BloodLostMl == lostAtDeath && !lethal.Stabilized,
                 "Dead corpse must reject ApplyMedicTreatment");
+        }
+
+        private static void TestRegressionBal001To003LethalityCurvesAndSafety()
+        {
+            // 1. BAL-001: Anti-materiel / magnum tier (.338 Lapua AWM E=5.69..6.74, .50 BMG Barrett M82 E=9.47..11.14)
+            //    Always pierces chest plate & helmet on Hit 1 even at grazing angle, and chest hit is InstantLethal!
+            var awmPlate = LethalityModel.EvaluateArmor(true, false, true, false, 0, 6.2f, incidenceDot: 0.25f, rng01: 0.99f);
+            var bmgHelm = LethalityModel.EvaluateArmor(false, true, false, true, 0, 10.2f, incidenceDot: 0.20f, rng01: 0.99f);
+            Assert(awmPlate.Outcome == ArmorOutcome.PenetratedPlate && awmPlate.KnockdownForce && awmPlate.PlateDamageAdded == 3,
+                $"AWM .338 (E=6.2) must pierce plate on Hit 1 regardless of angle/rng (got {awmPlate.Outcome})");
+            Assert(bmgHelm.Outcome == ArmorOutcome.PenetratedHelmet && bmgHelm.KnockdownForce,
+                $".50 BMG (E=10.2) must pierce helmet on Hit 1 regardless of grazing angle (got {bmgHelm.Outcome})");
+
+            var awmChest = LethalityModel.EvaluatePenetratingTorsoHit(true, false, awmPlate.ResidualEnergy, 0f, hitVitalOrgan: false, isCivilian: false);
+            var bmgPelvis = LethalityModel.EvaluatePenetratingTorsoHit(false, true, 9.0f, 0f, hitVitalOrgan: false, isCivilian: false);
+            Assert(awmChest.InstantLethal && awmChest.ForceCollapse, "AWM .338 (E=6.2) penetrating plate+chest hit must be 1-shot InstantLethal");
+            Assert(bmgPelvis.InstantLethal && bmgPelvis.ForceCollapse, ".50 BMG penetrating pelvis hit must be 1-shot InstantLethal");
+
+            // 2. BAL-002: 12ga 00 buckshot pellets (E < 0.80f) must NOT consume plate durability (PlateDamageAdded == 0)
+            //    so a 9-pellet shotgun volley never shatters a Level IV rifle plate!
+            int plateHits = 0;
+            for (int pellet = 0; pellet < 9; pellet++)
+            {
+                var buck = LethalityModel.EvaluateArmor(true, false, true, false, plateHits, impactEnergy: 0.65f, incidenceDot: 0.95f, rng01: 0.50f);
+                Assert(buck.Outcome == ArmorOutcome.StoppedByPlate && buck.PlateDamageAdded == 0,
+                    $"Buckshot pellet #{pellet} (E=0.65) must stop on intact plate with PlateDamageAdded=0 (got {buck.Outcome}, dmg={buck.PlateDamageAdded})");
+                plateHits += buck.PlateDamageAdded;
+            }
+            // Low-energy torso scaling (< 1.28f): spent buckshot at 150m (E=0.15) deals much less trauma than 9mm (E=1.00)
+            var spentPellet = LethalityModel.EvaluatePenetratingTorsoHit(true, false, 0.15f, 0f, false, false);
+            var close9mm = LethalityModel.EvaluatePenetratingTorsoHit(true, false, 1.00f, 0f, false, false);
+            Assert(spentPellet.ExtraTrauma < close9mm.ExtraTrauma * 0.35f && spentPellet.ExtraBloodLossMl < close9mm.ExtraBloodLossMl * 0.35f,
+                $"Spent pellet (E=0.15: {spentPellet.ExtraTrauma:0.0}) must scale well below 9mm (E=1.00: {close9mm.ExtraTrauma:0.0})");
+
+            // 3. BAL-003: Smooth SVD 1-shot AP probability curve (45% at E=3.50 -> 68% at E>=3.85), while .50 AE (3.29) stays 0%
+            var deagle = LethalityModel.EvaluateArmor(true, false, true, false, 0, 3.29f, 0.95f, rng01: 0.01f);
+            var svd200mHit = LethalityModel.EvaluateArmor(true, false, true, false, 0, 3.50f, 0.90f, rng01: 0.40f);
+            var svd200mStop = LethalityModel.EvaluateArmor(true, false, true, false, 0, 3.50f, 0.90f, rng01: 0.50f);
+            Assert(deagle.Outcome == ArmorOutcome.StoppedByPlate, ".50 AE (E=3.29 < 3.50) must NOT get 1-shot AP plate pierce");
+            Assert(svd200mHit.Outcome == ArmorOutcome.PenetratedPlate && svd200mStop.Outcome == ArmorOutcome.StoppedByPlate,
+                $"SVD at 200m (E=3.50) must have ~45% 1-shot AP chance (0.40=>{svd200mHit.Outcome}, 0.50=>{svd200mStop.Outcome})");
+            Assert(svd200mStop.BackfaceTrauma <= 68f, $"SVD backface trauma must stay capped <=68 (got {svd200mStop.BackfaceTrauma:0.0})");
+
+            // 4. NaN / Infinity / negative guards
+            var nanArmor = LethalityModel.EvaluateArmor(true, false, true, true, -3, float.NaN, float.NaN, float.NaN);
+            var negArmor = LethalityModel.EvaluateArmor(true, false, true, true, -1, -2.5f, 1f, 0.5f);
+            var nanTorso = LethalityModel.EvaluatePenetratingTorsoHit(true, false, float.PositiveInfinity, float.NaN, true, false);
+            Assert(nanArmor.Outcome == ArmorOutcome.NoArmor && nanArmor.ResidualEnergy == 0f
+                && negArmor.Outcome == ArmorOutcome.NoArmor && negArmor.ResidualEnergy == 0f
+                && nanTorso.ExtraTrauma == 0f && !nanTorso.InstantLethal,
+                "NaN/Inf/negative energy inputs must degrade safely to zero effect");
         }
 
         // ---------------- FAST HEADLESS DETERMINISTIC MULTI-MINUTE SIM ----------------
