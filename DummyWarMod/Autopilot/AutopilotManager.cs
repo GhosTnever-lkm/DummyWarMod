@@ -35,6 +35,7 @@ namespace DummyWarMod.Autopilot
         // Tactical state
         private CombatBrain currentTarget;
         private AirDrone currentDrone;
+        private AirDrone lastEngagedDrone;
         private CombatBrain cachedBestEnemy;
         private AirDrone cachedBestDrone;
         private float nextThreatScan;
@@ -62,8 +63,16 @@ namespace DummyWarMod.Autopilot
         private CoverPoint activeCover;
         private Vector3 stuckCheckPos;
         private float stuckTimer;
+        private float detourUntil;
+        private Vector3 detourDir;
         private float strafeSign = 1f;
         private float nextStrafeFlip;
+
+        // Cached TargetInfo to avoid per-frame string allocations
+        private int cachedTargetInfoKind; // 0=empty, 1=drone, 2=enemy, 3=grenade, 4=goal
+        private int cachedTargetInfoMeters = -1;
+        private CombatBrain cachedTargetInfoEnemy;
+        private string cachedTargetInfoName;
 
         // Shooting / Burst / Grenade / Heal timers
         private float burstEndAt;
@@ -204,6 +213,7 @@ namespace DummyWarMod.Autopilot
         {
             currentTarget = null;
             currentDrone = null;
+            lastEngagedDrone = null;
             cachedBestEnemy = null;
             cachedBestDrone = null;
             nextThreatScan = 0f;
@@ -222,6 +232,8 @@ namespace DummyWarMod.Autopilot
                 autopilotHidEyes = false;
             }
             stuckTimer = 0f;
+            detourUntil = 0f;
+            detourDir = Vector3.zero;
             smoothLean = 0f;
             wantAim = wantCrouch = wantProne = wantRun = false;
             burstEndAt = 0f;
@@ -230,7 +242,7 @@ namespace DummyWarMod.Autopilot
             nextHealCheck = 0f;
             nextMedicCallAt = 0f;
             StatusText = "ПОИСК ЦЕЛЕЙ";
-            TargetInfo = "";
+            ClearTargetInfo();
         }
 
         /// <summary>
@@ -297,6 +309,15 @@ namespace DummyWarMod.Autopilot
             FindBestThreats(me, myBody, myEyePos, out AirDrone bestDrone, out CombatBrain bestEnemy, out Vector3 bestHitPos, out Vector3 bestVel, out float bestDist, out bool hasDirectLos);
 
             currentDrone = bestDrone;
+            if (bestDrone != null && bestDrone != lastEngagedDrone)
+            {
+                lastEngagedDrone = bestDrone;
+                TacticalTelemetry.AutopilotDronesEngaged++;
+            }
+            else if (bestDrone == null)
+            {
+                lastEngagedDrone = null;
+            }
             if (bestEnemy != null)
             {
                 currentTarget = bestEnemy;
@@ -393,11 +414,13 @@ namespace DummyWarMod.Autopilot
                 {
                     bandageAt = Time.time;
                     if (refBandageAt != null) refBandageAt(dir) = bandageAt;
+                    TacticalTelemetry.AutopilotSelfHeals++;
                 }
                 else if (canInject)
                 {
                     injectAt = Time.time;
                     if (refInjectAt != null) refInjectAt(dir) = injectAt;
+                    TacticalTelemetry.AutopilotSelfHeals++;
                 }
                 if (critical && Time.time >= nextMedicCallAt)
                 {
@@ -431,13 +454,13 @@ namespace DummyWarMod.Autopilot
                 moveDir = side * strafeSign;
                 wantRun = true;
                 StatusText = "УКЛОНЕНИЕ ОТ ДРОНА!";
-                TargetInfo = $"ДРОН {Mathf.RoundToInt(bestDist)}м";
+                SetTargetInfo(1, bestDist);
             }
             else if (needCoverForHeal || reloading || me.Suppression > 0.55f)
             {
                 // Seek nearest protective CoverPoint!
                 Vector3 threatPos = (Time.time - lastEnemySeenTime < 15f) ? lastEnemyPos : (myPos + view.transform.forward * 30f);
-                CoverPoint cp = GetOrFindCover(myPos, threatPos);
+                CoverPoint cp = GetOrFindCover(me, myPos, threatPos);
                 if (cp != null)
                 {
                     float dCover = Flat(cp.Position - myPos).magnitude;
@@ -465,12 +488,12 @@ namespace DummyWarMod.Autopilot
             {
                 wantCrouch = bestDist > 16f;
                 StatusText = "ПВО: СБИВАЮ ДРОН";
-                TargetInfo = $"ДРОН {Mathf.RoundToInt(bestDist)}м";
+                SetTargetInfo(1, bestDist);
             }
             else if (hasDirectLos && bestEnemy != null)
             {
                 StatusText = "ОГНЕВОЙ КОНТАКТ";
-                TargetInfo = $"{bestEnemy.name} ({Mathf.RoundToInt(bestDist)}м)";
+                SetEnemyTargetInfo(bestEnemy, bestDist);
 
                 if (bestDist < 16f)
                 {
@@ -487,7 +510,7 @@ namespace DummyWarMod.Autopilot
                 else if (bestDist < 75f)
                 {
                     // Check if cover is very close so we can fight from cover & lean!
-                    CoverPoint cp = GetOrFindCover(myPos, bestHitPos, 9f);
+                    CoverPoint cp = GetOrFindCover(me, myPos, bestHitPos, 9f);
                     if (cp != null && Flat(cp.Position - myPos).magnitude > 1.4f && Flat(cp.Position - myPos).magnitude < 8.5f)
                     {
                         moveDir = ComputeNavDirection(myPos, cp.Position);
@@ -533,8 +556,9 @@ namespace DummyWarMod.Autopilot
                             grenadeThrowTarget = throwAim;
                             wantThrowGrenade = true;
                             nextGrenadeAt = Time.time + 9f;
+                            TacticalTelemetry.AutopilotGrenadesThrown++;
                             StatusText = "БРОСОК ГРАНАТЫ!";
-                            TargetInfo = $"Цель за укрытием ({Mathf.RoundToInt(gDist)}м)";
+                            SetTargetInfo(3, gDist);
                         }
                     }
                 }
@@ -549,29 +573,45 @@ namespace DummyWarMod.Autopilot
                         float dGoal = Flat(goal - myPos).magnitude;
                         wantRun = dGoal > 14f && !injured;
                         StatusText = goalLabel;
-                        TargetInfo = $"{Mathf.RoundToInt(dGoal)}м";
+                        SetTargetInfo(4, dGoal);
                     }
                     else
                     {
                         StatusText = "ПАТРУЛЬ / ОЖИДАНИЕ";
-                        TargetInfo = "";
+                        ClearTargetInfo();
                     }
                 }
             }
 
-            // Anti-stuck check (vault/jump + side detour if blocked while moving)
+            // Anti-stuck check (vault/jump + persistent 0.65s side detour if blocked while moving)
             if (moveDir.sqrMagnitude > 0.05f && !wantCrouch && !wantProne)
             {
-                if ((myPos - stuckCheckPos).sqrMagnitude < 0.12f)
+                if (Time.time < detourUntil && detourDir.sqrMagnitude > 0.05f)
+                {
+                    moveDir = detourDir;
+                }
+                else if ((myPos - stuckCheckPos).sqrMagnitude < 0.12f)
                 {
                     stuckTimer += dt;
                     if (stuckTimer > 0.85f)
                     {
                         wantJump = true;
-                        strafeSign = -strafeSign;
-                        moveDir = (moveDir + Vector3.Cross(Vector3.up, moveDir) * strafeSign * 0.9f).normalized;
+                        Vector3 perp = Vector3.Cross(Vector3.up, moveDir.normalized);
+                        float flipped = -strafeSign;
+                        bool flippedBlocked = Physics.Raycast(myEyePos, perp * flipped, 1.8f, SolidMask, QueryTriggerInteraction.Ignore);
+                        bool currentBlocked = Physics.Raycast(myEyePos, perp * strafeSign, 1.8f, SolidMask, QueryTriggerInteraction.Ignore);
+                        if (!flippedBlocked || currentBlocked)
+                        {
+                            strafeSign = flipped;
+                        }
+                        detourDir = (moveDir.normalized * 0.45f + perp * strafeSign * 0.9f).normalized;
+                        detourUntil = Time.time + 0.65f;
+                        moveDir = detourDir;
+                        activeCover = null;
+                        nextCoverSearch = Time.time + 0.8f;
                         stuckTimer = 0f;
                         nextPathCalc = 0f;
+                        TacticalTelemetry.AutopilotStuckRecoveries++;
                     }
                 }
                 else
@@ -710,6 +750,7 @@ namespace DummyWarMod.Autopilot
             if (me.LastShotTime != lastOwnShot)
             {
                 lastOwnShot = me.LastShotTime;
+                TacticalTelemetry.AutopilotShotsFired++;
                 shake = Mathf.Min(1f, shake + 0.22f);
                 float rec = rifle != null ? rifle.Def.Recoil : 1f;
                 float mult = (1f - recoilCompFactor); // Smart bot actively controls muzzle rise!
@@ -1206,13 +1247,23 @@ namespace DummyWarMod.Autopilot
             return 0f;
         }
 
-        private CoverPoint GetOrFindCover(Vector3 myPos, Vector3 threatPos, float radius = 16f)
+        private static bool IsValidCoverFor(CombatBrain me, CoverPoint cp, Vector3 myPos, Vector3 threatPos, float maxDist)
         {
-            if (activeCover != null && activeCover.Protects(threatPos) && Flat(activeCover.Position - myPos).magnitude < radius + 4f)
+            if (cp == null) return false;
+            if (cp.Occupant != null && cp.Occupant != me) return false;
+            if (Mathf.Abs(cp.Position.y - myPos.y) > 2.5f) return false;
+            if (!cp.Protects(threatPos)) return false;
+            return Flat(cp.Position - myPos).magnitude <= maxDist;
+        }
+
+        private CoverPoint GetOrFindCover(CombatBrain me, Vector3 myPos, Vector3 threatPos, float radius = 16f)
+        {
+            if (IsValidCoverFor(me, activeCover, myPos, threatPos, radius + 4f))
             {
                 return activeCover;
             }
-            if (Time.time < nextCoverSearch) return activeCover;
+            activeCover = null;
+            if (Time.time < nextCoverSearch) return null;
             nextCoverSearch = Time.time + 1.2f;
 
             CoverPoint best = null;
@@ -1231,9 +1282,8 @@ namespace DummyWarMod.Autopilot
             for (int i = 0; i < pool.Count; i++)
             {
                 CoverPoint cp = pool[i];
-                if (cp == null || !cp.Protects(threatPos)) continue;
+                if (!IsValidCoverFor(me, cp, myPos, threatPos, radius)) continue;
                 float d = Flat(cp.Position - myPos).magnitude;
-                if (d > radius) continue;
                 float score = 30f - d * 1.4f + (cp.Low ? 4f : 6f);
                 if (score > bestScore)
                 {
@@ -1253,10 +1303,12 @@ namespace DummyWarMod.Autopilot
             // 1. Capture Mode objectives!
             if (ModConfig.BotPlayObjectives.Value && CaptureMode.Active && CaptureMode.Instance != null && CaptureMode.Instance.Points != null)
             {
+                var pts = CaptureMode.Instance.Points;
                 CapturePoint bestPt = null;
                 float bestScore = float.MinValue;
-                foreach (CapturePoint pt in CaptureMode.Instance.Points)
+                for (int i = 0; i < pts.Count; i++)
                 {
+                    CapturePoint pt = pts[i];
                     if (pt == null) continue;
                     float d = Flat(pt.transform.position - myPos).magnitude;
                     bool owned = pt.Owner == me.Team;
@@ -1359,6 +1411,46 @@ namespace DummyWarMod.Autopilot
         }
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+
+        private void ClearTargetInfo()
+        {
+            if (cachedTargetInfoKind == 0) return;
+            cachedTargetInfoKind = 0;
+            cachedTargetInfoMeters = -1;
+            cachedTargetInfoEnemy = null;
+            cachedTargetInfoName = null;
+            TargetInfo = "";
+        }
+
+        private void SetTargetInfo(int kind, float dist)
+        {
+            int meters = Mathf.RoundToInt(dist);
+            if (cachedTargetInfoKind == kind && cachedTargetInfoMeters == meters) return;
+            cachedTargetInfoKind = kind;
+            cachedTargetInfoMeters = meters;
+            cachedTargetInfoEnemy = null;
+            cachedTargetInfoName = null;
+            TargetInfo = kind switch
+            {
+                1 => $"ДРОН {meters}м",
+                3 => $"Цель за укрытием ({meters}м)",
+                _ => $"{meters}м"
+            };
+        }
+
+        private void SetEnemyTargetInfo(CombatBrain enemy, float dist)
+        {
+            int meters = Mathf.RoundToInt(dist);
+            if (cachedTargetInfoKind == 2 && cachedTargetInfoEnemy == enemy && cachedTargetInfoMeters == meters) return;
+            if (cachedTargetInfoEnemy != enemy)
+            {
+                cachedTargetInfoEnemy = enemy;
+                cachedTargetInfoName = enemy != null ? enemy.name : "Противник";
+            }
+            cachedTargetInfoKind = 2;
+            cachedTargetInfoMeters = meters;
+            TargetInfo = $"{cachedTargetInfoName} ({meters}м)";
+        }
 
         private static PlayerInput BuildNeutralInput(Vector3 aimPoint, bool firstPerson, in PlayerInput prev)
         {
