@@ -78,6 +78,8 @@ namespace DummyWarMod.Tactics
         public PrisonerCommand PowCommand = PrisonerCommand.None;
         public PerfidyState Perfidy = PerfidyState.None;
         public float FakeSurrenderStartedAt = -100f;
+        public float SurrenderedAt = -100f;
+        public float LiberatedAt = -100f;
         public CarriedRifle AmbushScrambleWeapon;
         public CombatBrain PlayerCaptor;
         public CombatBrain OriginalCaptor;
@@ -955,79 +957,89 @@ namespace DummyWarMod.Tactics
                 // 4. Deep Prisoner Liberation / Return-to-Combat check
                 if (b.Captive != CombatBrain.Captivity.None && ModConfig.EnablePrisonerOverhaul.Value)
                 {
-                    CombatBrain curCaptor = st.PlayerCaptor != null ? st.PlayerCaptor : b.Captor;
-                    if (curCaptor != null)
+                    // Secured rear-camp POWs (Captivity.Held without player captor) stay held unless armed friendlies actually reach them!
+                    bool securedRearCampPow = b.Captive == CombatBrain.Captivity.Held
+                        && st.PlayerCaptor == null
+                        && st.PowCommand != PrisonerCommand.Released;
+                    if (!securedRearCampPow || armedAllies24 > 0)
                     {
-                        if (st.OriginalCaptor != curCaptor)
+                        CombatBrain curCaptor = st.PlayerCaptor != null ? st.PlayerCaptor : b.Captor;
+                        if (curCaptor != null)
                         {
-                            st.OriginalCaptor = curCaptor;
-                            st.CaptorWasAlive = curCaptor.Alive && curCaptor.Captive == CombatBrain.Captivity.None;
+                            if (st.OriginalCaptor != curCaptor)
+                            {
+                                st.OriginalCaptor = curCaptor;
+                                st.CaptorWasAlive = curCaptor.Alive && curCaptor.Captive == CombatBrain.Captivity.None;
+                                st.CaptorNeutralizedAt = -100f;
+                            }
+                        }
+                        else if (st.OriginalCaptor == null && nearestGuard18 != null)
+                        {
+                            st.OriginalCaptor = nearestGuard18;
+                            st.CaptorWasAlive = true;
                             st.CaptorNeutralizedAt = -100f;
                         }
-                    }
-                    else if (st.OriginalCaptor == null && nearestGuard18 != null)
-                    {
-                        st.OriginalCaptor = nearestGuard18;
-                        st.CaptorWasAlive = true;
-                        st.CaptorNeutralizedAt = -100f;
-                    }
 
-                    CombatBrain trackedCaptor = curCaptor != null ? curCaptor : st.OriginalCaptor;
-                    bool captorAlive = trackedCaptor != null && trackedCaptor.Alive && trackedCaptor.Captive == CombatBrain.Captivity.None;
-                    bool captorIncap = trackedCaptor != null && (!captorAlive
-                        || (trackedCaptor.Body != null && (trackedCaptor.Body.Phase == ActiveRagdollPhase.OnGround
-                            || trackedCaptor.Body.Phase == ActiveRagdollPhase.Falling
-                            || trackedCaptor.Body.Phase == ActiveRagdollPhase.Collapsing
-                            || (trackedCaptor.Body.Vitals != null && trackedCaptor.Body.Vitals.Consciousness < 0.35f))));
-                    float captorDist = (trackedCaptor != null && trackedCaptor.Alive) ? Vector3.Distance(pos, SafePos(trackedCaptor)) : 999f;
+                        CombatBrain trackedCaptor = curCaptor != null ? curCaptor : st.OriginalCaptor;
+                        bool captorAlive = trackedCaptor != null && trackedCaptor.Alive && trackedCaptor.Captive == CombatBrain.Captivity.None;
+                        bool captorIncap = trackedCaptor != null && (!captorAlive
+                            || (trackedCaptor.Body != null && (trackedCaptor.Body.Phase == ActiveRagdollPhase.OnGround
+                                || trackedCaptor.Body.Phase == ActiveRagdollPhase.Falling
+                                || trackedCaptor.Body.Phase == ActiveRagdollPhase.Collapsing
+                                || (trackedCaptor.Body.Vitals != null && trackedCaptor.Body.Vitals.Consciousness < 0.35f))));
+                        float captorDist = (trackedCaptor != null && trackedCaptor.Alive) ? Vector3.Distance(pos, SafePos(trackedCaptor)) : 999f;
 
-                    if (st.CaptorWasAlive && (!captorAlive || captorIncap))
-                    {
-                        st.CaptorWasAlive = false;
-                        st.CaptorNeutralizedAt = Time.time;
-                    }
-                    else if (captorAlive && !captorIncap)
-                    {
-                        st.CaptorWasAlive = true;
-                    }
-
-                    bool captorGuarding = captorAlive && !captorIncap && captorDist <= 18f;
-                    if (!captorGuarding && activeGuards10WithLos == 0)
-                    {
-                        st.UnguardedSeconds += dt;
-                        if (st.CaptorNeutralizedAt > 0f && Time.time - st.CaptorNeutralizedAt < 2.0f)
+                        if (st.CaptorWasAlive && (!captorAlive || captorIncap))
                         {
-                            st.UnguardedSeconds = Mathf.Max(st.UnguardedSeconds, Time.time - st.CaptorNeutralizedAt);
+                            st.CaptorWasAlive = false;
+                            st.CaptorNeutralizedAt = Time.time;
                         }
-                    }
-                    else
-                    {
-                        st.UnguardedSeconds = 0f;
-                    }
+                        else if (captorAlive && !captorIncap)
+                        {
+                            st.CaptorWasAlive = true;
+                        }
 
-                    CarriedRifle nearLoose = WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 10.5f);
-                    bool hasConcealed = !st.CompletelyDisarmed && ((b.Sidearm != null && !b.Sidearm.Empty) || b.Grenades > 0);
-                    var libDec = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
-                    {
-                        Archetype = st.Traits.Archetype,
-                        PowCommand = st.PowCommand,
-                        CaptorAlive = captorAlive,
-                        CaptorIncapacitated = captorIncap,
-                        CaptorDist = captorDist,
-                        ActiveGuardsWithin10mWithLos = activeGuards10WithLos,
-                        CloseEnemiesWithin16m = closeEnemies16,
-                        NearbyArmedAlliesWithin24m = armedAllies24,
-                        NearestEnemyDist = nearestEnemyDistAll < 999f ? nearestEnemyDistAll : 999f,
-                        UnguardedSeconds = st.UnguardedSeconds,
-                        HasLooseWeaponWithin10m = nearLoose != null,
-                        HasConcealedWeapon = hasConcealed,
-                        InjurySeverity = b.Severity,
-                        WitnessedPowExecution = st.Memory.WitnessedPowExecution
-                    });
+                        bool captorGuarding = captorAlive && !captorIncap && captorDist <= 18f;
+                        if (!captorGuarding && activeGuards10WithLos == 0)
+                        {
+                            st.UnguardedSeconds += dt;
+                            if (st.CaptorNeutralizedAt > 0f && Time.time - st.CaptorNeutralizedAt < 2.0f)
+                            {
+                                st.UnguardedSeconds = Mathf.Max(st.UnguardedSeconds, Time.time - st.CaptorNeutralizedAt);
+                            }
+                        }
+                        else
+                        {
+                            st.UnguardedSeconds = 0f;
+                        }
 
-                    if (libDec.ShouldLiberate)
-                    {
-                        LiberatePrisoner(b, st, pos, libDec, nearLoose);
+                        CarriedRifle nearLoose = WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 10.5f);
+                        bool hasConcealed = !st.CompletelyDisarmed && ((b.Sidearm != null && !b.Sidearm.Empty) || b.Grenades > 0);
+                        bool recentlySurrenderedNoCaptor = !captorAlive && st.OriginalCaptor == null && (Time.time - st.SurrenderedAt) < 4.5f;
+                        var libDec = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+                        {
+                            Archetype = st.Traits.Archetype,
+                            PowCommand = st.PowCommand,
+                            Perfidy = st.Perfidy,
+                            RecentlySurrenderedWithoutCaptor = recentlySurrenderedNoCaptor,
+                            CaptorAlive = captorAlive,
+                            CaptorIncapacitated = captorIncap,
+                            CaptorDist = captorDist,
+                            ActiveGuardsWithin10mWithLos = activeGuards10WithLos,
+                            CloseEnemiesWithin16m = closeEnemies16,
+                            NearbyArmedAlliesWithin24m = armedAllies24,
+                            NearestEnemyDist = nearestEnemyDistAll < 999f ? nearestEnemyDistAll : 999f,
+                            UnguardedSeconds = st.UnguardedSeconds,
+                            HasLooseWeaponWithin10m = nearLoose != null,
+                            HasConcealedWeapon = hasConcealed,
+                            InjurySeverity = b.Severity,
+                            WitnessedPowExecution = st.Memory.WitnessedPowExecution
+                        });
+
+                        if (libDec.ShouldLiberate)
+                        {
+                            LiberatePrisoner(b, st, pos, libDec, nearLoose);
+                        }
                     }
                 }
 

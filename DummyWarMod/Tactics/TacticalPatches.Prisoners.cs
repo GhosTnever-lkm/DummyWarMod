@@ -188,6 +188,7 @@ namespace DummyWarMod.Tactics
                     MatchElapsedSec = mgr.MatchElapsedSeconds,
                     CommanderRallyActive = st.IsRallySteeled,
                     CommissarDeterrenceActive = st.IsCommissarDeterred || ruthlessAllyWatching,
+                    RecentlyLiberated = (Time.time - st.LiberatedAt) < 30f,
                     Archetype = st.Traits.Archetype
                 });
 
@@ -225,6 +226,8 @@ namespace DummyWarMod.Tactics
                     TacticalCombatManager mgr = TacticalCombatManager.Instance;
                     if (mgr != null)
                     {
+                        SoldierTacticalState st = mgr.GetState(__instance);
+                        if (st != null) st.SurrenderedAt = Time.time;
                         mgr.EvaluatePerfidyOnSurrender(__instance);
                         mgr.HandleAllyWitnessedSurrender(__instance);
                     }
@@ -247,18 +250,20 @@ namespace DummyWarMod.Tactics
             private static void Postfix(CombatBrain p)
             {
                 if (p == null) return;
-                if (p.Captor != null && TacticalCombatManager.Instance != null)
+                SoldierTacticalState st = TacticalCombatManager.Instance != null ? TacticalCombatManager.Instance.GetState(p) : null;
+                if (p.Captor != null && st != null)
                 {
-                    SoldierTacticalState st = TacticalCombatManager.Instance.GetState(p);
-                    if (st != null)
-                    {
-                        st.OriginalCaptor = p.Captor;
-                        st.CaptorWasAlive = p.Captor.Alive;
-                        st.CaptorNeutralizedAt = -100f;
-                    }
+                    st.OriginalCaptor = p.Captor;
+                    st.CaptorWasAlive = p.Captor.Alive;
+                    st.CaptorNeutralizedAt = -100f;
                 }
                 if (p.Captive == CombatBrain.Captivity.Escorted)
                 {
+                    // AI escorts automatically disarm genuine compliant prisoners (perfidy fakers keep concealed sidearms!)
+                    if (st == null || st.Perfidy != PerfidyState.FakingSurrender)
+                    {
+                        TacticalCombatManager.DisarmCompletely(p);
+                    }
                     TacticalTelemetry.EscortEvents++;
                     TacticalTelemetry.OrdersIssued++;
                 }
