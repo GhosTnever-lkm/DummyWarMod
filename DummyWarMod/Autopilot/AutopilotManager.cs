@@ -132,15 +132,7 @@ namespace DummyWarMod.Autopilot
 
         private void Update()
         {
-            if (GameMenu.Blocking || SandboxEditor.Editing) return;
-            if (UI.ModUI.IsAnyWindowOpen) return;
-
-            if (Input.GetKeyDown(ModConfig.AutopilotKey.Value))
-            {
-                Toggle();
-            }
-
-            // Auto-disable cleanly if player left soldier or died
+            // Auto-disable cleanly if player left soldier or died (even if a menu/UI is open)
             if (active)
             {
                 BattleDirector dir = BattleDirector.Instance;
@@ -148,6 +140,14 @@ namespace DummyWarMod.Autopilot
                 {
                     SetActive(false, silent: true);
                 }
+            }
+
+            if (GameMenu.Blocking || SandboxEditor.Editing) return;
+            if (UI.ModUI.IsAnyWindowOpen) return;
+
+            if (Input.GetKeyDown(ModConfig.AutopilotKey.Value))
+            {
+                Toggle();
             }
         }
 
@@ -174,13 +174,16 @@ namespace DummyWarMod.Autopilot
             BattleDirector dir = BattleDirector.Instance;
             if (!on && dir != null && dir.Possessed != null)
             {
-                // Cleanly zero all held inputs so nothing gets stuck when returning control to player!
-                dir.Possessed.Input = default(PlayerInput);
+                // Cleanly zero all held inputs without resetting timestamp fields to 0f (which would fire > -10f triggers!)
+                PlayerInput cur = dir.Possessed.Input;
+                Vector3 curAim = refAimPoint != null ? refAimPoint(dir) : cur.AimPoint;
+                dir.Possessed.Input = BuildNeutralInput(curAim, dir.FirstPerson, cur);
                 if (refAimOn != null) refAimOn(dir) = false;
                 if (refCrouchOn != null) refCrouchOn(dir) = false;
                 if (refRunOn != null) refRunOn(dir) = false;
                 if (refProneOn != null) refProneOn(dir) = false;
                 if (refLeanNow != null) refLeanNow(dir) = 0f;
+                if (refCheekSet != null) refCheekSet(dir) = false;
             }
 
             if (!silent)
@@ -235,8 +238,19 @@ namespace DummyWarMod.Autopilot
             Camera view = refView != null ? refView(dir) : null;
             if (view == null) return;
 
-            // Keep cursor locked nicely during bot watch (unless TreatmentScreen is active)
-            if (!TreatmentScreen.Active && !UI.ModUI.IsAnyWindowOpen && Cursor.lockState != CursorLockMode.Locked)
+            // Pause bot actions cleanly while TreatmentScreen is open (matches vanilla BattleDirector.Control)
+            if (TreatmentScreen.Active)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                Vector3 curAim = refAimPoint != null ? refAimPoint(dir) : me.Input.AimPoint;
+                me.Input = BuildNeutralInput(curAim, dir.FirstPerson, me.Input);
+                StatusText = "ЭКРАН ЛЕЧЕНИЯ";
+                return;
+            }
+
+            // Keep cursor locked nicely during bot watch
+            if (!UI.ModUI.IsAnyWindowOpen && Cursor.lockState != CursorLockMode.Locked)
             {
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
@@ -1217,6 +1231,21 @@ namespace DummyWarMod.Autopilot
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
 
+        private static PlayerInput BuildNeutralInput(Vector3 aimPoint, bool firstPerson, in PlayerInput prev)
+        {
+            return new PlayerInput
+            {
+                AimPoint = aimPoint,
+                FirstPerson = firstPerson,
+                BandageAt = prev.BandageAt > 0f ? prev.BandageAt : -10f,
+                InjectAt = prev.InjectAt > 0f ? prev.InjectAt : -10f,
+                MedicAt = prev.MedicAt > 0f ? prev.MedicAt : -10f,
+                RestAt = prev.RestAt > 0f ? prev.RestAt : -10f,
+                UseAt = prev.UseAt > 0f ? prev.UseAt : -10f,
+                SeatAt = prev.SeatAt > 0f ? prev.SeatAt : -10f
+            };
+        }
+
         // === HARMONY PATCHES ===
         [HarmonyPatch(typeof(BattleDirector), "Control")]
         private static class Patch_BattleDirector_Control
@@ -1231,11 +1260,7 @@ namespace DummyWarMod.Autopilot
                     if (__instance.Possessed != null)
                     {
                         var cur = __instance.Possessed.Input;
-                        __instance.Possessed.Input = new PlayerInput
-                        {
-                            AimPoint = cur.AimPoint,
-                            FirstPerson = __instance.FirstPerson
-                        };
+                        __instance.Possessed.Input = BuildNeutralInput(cur.AimPoint, __instance.FirstPerson, cur);
                     }
                     return false;
                 }
