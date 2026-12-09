@@ -421,7 +421,8 @@ namespace DummyWarMod.Tactics
             {
                 TacticalReflectionCache.BrainPanicUntilRef(b) = 0f;
             }
-            st.NextSurrenderCheck = Time.time + 6.0f;
+            st.LiberatedAt = Time.time;
+            st.NextSurrenderCheck = Time.time + 28f;
             st.Morale.Reset(dec.RestoredMorale);
             st.CurrentEmotion = BotEmotion.Adrenaline;
 
@@ -759,6 +760,7 @@ namespace DummyWarMod.Tactics
                 MatchElapsedSec = MatchElapsedSeconds,
                 CommanderRallyActive = st.IsRallySteeled,
                 CommissarDeterrenceActive = st.IsCommissarDeterred,
+                RecentlyLiberated = (Time.time - st.LiberatedAt) < 30f,
                 Archetype = st.Traits.Archetype
             });
 
