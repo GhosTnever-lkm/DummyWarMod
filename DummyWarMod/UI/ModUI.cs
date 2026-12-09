@@ -263,7 +263,10 @@ namespace DummyWarMod.UI
 
             if (pickupHudObj != null)
             {
-                string prompt = WeaponDropPickupSystem.Instance != null ? WeaponDropPickupSystem.Instance.PickupPromptText : null;
+                string jamPrompt = WeaponModSystem.ActiveJamPromptText();
+                string prompt = !string.IsNullOrEmpty(jamPrompt)
+                    ? jamPrompt
+                    : (WeaponDropPickupSystem.Instance != null ? WeaponDropPickupSystem.Instance.PickupPromptText : null);
                 bool showPick = !string.IsNullOrEmpty(prompt) && !IsAnyWindowOpen;
                 if (pickupHudObj.activeSelf != showPick) pickupHudObj.SetActive(showPick);
                 if (showPick) pickupHudText.text = prompt;
@@ -542,6 +545,8 @@ namespace DummyWarMod.UI
             y = AddSwitchRow(content, y, "Обман и ложная сдача пленных (прячут оружие, обыск на Y -> [4]!)", ModConfig.EnableFakeSurrenderPerfidy.Value, b => ModConfig.EnableFakeSurrenderPerfidy.Value = b);
             y = AddSwitchRow(content, y, "Камера от автомата в цикле клавиши V (Gun Cam, Alt+V — крепление)", ModConfig.EnableGunCamera.Value, b => ModConfig.EnableGunCamera.Value = b);
             y = AddSwitchRow(content, y, "Выбросить оружие (M) и подобрать ЛЮБОЕ оружие с земли (E)", ModConfig.EnableWeaponDropPickup.Value, b => ModConfig.EnableWeaponDropPickup.Value = b);
+            y = AddSelectRow(content, y, "Перегрев ствола и задержки (R — расчистить клин)", new[] { "Выкл", "Редко (Реком.)", "Реализм" }, ModConfig.WeaponJamMode.Value,
+                i => ModConfig.WeaponJamMode.Value = i);
 
             if (TacticalCombatManager.Instance != null)
             {
@@ -600,6 +605,21 @@ namespace DummyWarMod.UI
                 TestLabRunner.Instance?.LaunchInteractiveScenario("cqb_room");
             }, 14);
             Place((RectTransform)cqbTestBtn.Button.transform, new Vector2(0f, 1f), new Vector2(468f, y), new Vector2(230f, 40f));
+            y -= 48f;
+
+            var trenchBtn = UIKit.MakeButton(content, "Открыть карту «Окопный редут 56×36 м» (ультралёгкая)", "", UIKit.Accent, () =>
+            {
+                SetWindows(false, false);
+                TestRoomBuilder.LaunchTrenchRedoubt();
+            }, 15, true);
+            Place((RectTransform)trenchBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(450f, 40f));
+
+            var trenchTestBtn = UIKit.MakeButton(content, "Тест trench_lab", "", UIKit.Good, () =>
+            {
+                SetWindows(false, false);
+                TestLabRunner.Instance?.LaunchInteractiveScenario("trench_lab");
+            }, 14);
+            Place((RectTransform)trenchTestBtn.Button.transform, new Vector2(0f, 1f), new Vector2(468f, y), new Vector2(230f, 40f));
             y -= 50f;
 
             Text cliInfo = UIKit.Label(content,
@@ -952,14 +972,22 @@ namespace DummyWarMod.UI
             y -= 46f;
 
             y -= 8f;
-            y = AddSection(content, y, "ТЕСТОВАЯ КОМНАТА CQB (НОВАЯ КАРТА)");
-            var roomBtn = UIKit.MakeButton(content, "Загрузить карту «Комната CQB (Тест)» (простой дом для тестов)", "", UIKit.Accent, () =>
+            y = AddSection(content, y, "УЛЬТРАЛЁГКИЕ ТЕСТОВЫЕ АРЕНЫ (CQB / ОКОПНЫЙ РЕДУТ)");
+            var roomBtn = UIKit.MakeButton(content, "Загрузить карту «Комната CQB (Тест)» (дом 44×32 м)", "", UIKit.Accent, () =>
             {
                 SetWindows(false, false);
                 TestRoomBuilder.LaunchTestRoom();
             }, 15, true);
-            Place((RectTransform)roomBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 44f));
-            y -= 54f;
+            Place((RectTransform)roomBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 42f));
+            y -= 48f;
+
+            var trenchBtn = UIKit.MakeButton(content, "Загрузить карту «Окопный редут 56×36 м» (две линии окопов)", "", UIKit.Good, () =>
+            {
+                SetWindows(false, false);
+                TestRoomBuilder.LaunchTrenchRedoubt();
+            }, 15, true);
+            Place((RectTransform)trenchBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(582f, 42f));
+            y -= 52f;
 
             return y;
         }

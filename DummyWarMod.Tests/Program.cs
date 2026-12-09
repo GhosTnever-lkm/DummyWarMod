@@ -99,6 +99,7 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-005]: MED-001 limb vs torso hemostasis, tourniquet reset, commutativity & NaN safety", TestRegressionMed001HemostasisAndSafety);
             Run("Reg[REG-006]: BAL-001..003 .338/.50 BMG AP, buckshot plate protection, SVD curve & NaN safety", TestRegressionBal001To003LethalityCurvesAndSafety);
             Run("Reg[REG-007]: MED-002..003 chest seal, tension pneumothorax, splint, analgesic, fluid & CASEVAC", TestRegressionMed002And003InterventionsAndCasevac);
+            Run("IDEA-006B: WeaponReliabilityModel heat dispersion bloom, dirt fouling, rare jams & AI auto-clear", TestWeaponReliabilityHeatAndJamming);
             Run("Reg[REG-004]: Runtime invariants shield (spawn, canSee, HearShot, SelfAid, BreakBone, Y-key, stripped API)", TestRegressionRuntimeSourceInvariantsAndApiGuard);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
@@ -2340,9 +2341,9 @@ namespace DummyWarMod.Tests
             float r2 = DismembermentModel.GetMaxRangeMeters(AnatomicalRegion.Shin, 2.25f, true);
             Assert(Math.Abs(r2 - r1 * 1.5f) < 0.02f, $"Expected 2.25x blastPower to scale range by 1.5x (r1={r1:0.00}, r2={r2:0.00})");
 
-            // Wall LOS protection cuts chance by 75% and max range by 50%
-            var openChance = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Hand, 1.0f, 1.0f, hasLineOfSight: true, alreadyDead: false, rng01: 0.50f);
-            var wallChance = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Hand, 1.0f, 1.0f, hasLineOfSight: false, alreadyDead: false, rng01: 0.50f);
+            // Wall LOS protection cuts chance by >=75% and max range by 50% (AG-005 calibrated open~0.44 vs wall~0.04 at 1.0m)
+            var openChance = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Hand, 1.0f, 1.0f, hasLineOfSight: true, alreadyDead: false, rng01: 0.35f);
+            var wallChance = DismembermentModel.EvaluateBlastDismemberment(AnatomicalRegion.Hand, 1.0f, 1.0f, hasLineOfSight: false, alreadyDead: false, rng01: 0.35f);
             Assert(openChance.ShouldSever && !wallChance.ShouldSever && wallChance.SeverChance <= openChance.SeverChance * 0.25f + 0.01f,
                 $"Solid wall must heavily suppress sever chance (open={openChance.SeverChance:0.00} vs wall={wallChance.SeverChance:0.00})");
         }
@@ -2621,6 +2622,53 @@ namespace DummyWarMod.Tests
                 "EvaluateCasevacScore must strictly reject captive, in-cover, already-dragged, and heavily suppressed rescuers");
         }
 
+        private static void TestWeaponReliabilityHeatAndJamming()
+        {
+            // 1. Clean cool weapon MUST have 0% jam probability even in Realism mode
+            float coldClean = WeaponReliabilityModel.ComputeJamChance(0.50f, 0.0f, WeaponJamMode.Realism, false, false, false, false);
+            Assert(coldClean == 0f, $"Clean cool weapon must have 0% jam chance (got {coldClean:0.000})");
+
+            // 2. Thermal dispersion bloom stays 1.0x below 0.45 and rises smoothly above 0.45
+            float coolDisp = WeaponReliabilityModel.ComputeHeatDispersionMultiplier(0.30f, WeaponJamMode.Rare, false);
+            float hotDisp = WeaponReliabilityModel.ComputeHeatDispersionMultiplier(0.95f, WeaponJamMode.Rare, false);
+            float mgHotDisp = WeaponReliabilityModel.ComputeHeatDispersionMultiplier(0.95f, WeaponJamMode.Rare, true);
+            Assert(coolDisp == 1f && hotDisp > 1.25f && mgHotDisp < hotDisp,
+                $"Expected heat dispersion bloom (cool={coolDisp:0.00}, hot={hotDisp:0.00}, mg={mgHotDisp:0.00})");
+
+            // 3. Ground drop fouls weapon -> overheated/dirty rifle can jam; AI auto-clears within 1.4..2.2s
+            var st = new WeaponReliabilityState();
+            WeaponReliabilityModel.OnDroppedToGround(ref st, 0.40f);
+            Assert(st.Dirtiness01 >= 0.39f, "Dropped weapon must accumulate dirtiness");
+
+            var jamInp = new WeaponShotReliabilityInput
+            {
+                Mode = WeaponJamMode.Rare,
+                ExternalHeat01 = 0.92f,
+                NowSec = 10f,
+                Rpm = 700f,
+                IsPlayerControlled = false,
+                InfiniteAmmo = false,
+                Rng01 = 0.0001f,
+                AiClearRng01 = 0.5f
+            };
+            var rJam = WeaponReliabilityModel.EvaluateShot(ref st, in jamInp);
+            Assert(rJam.ShotBlockedByJam && rJam.NewlyJammed && st.IsJammed, "Hot dirty rifle must jam on low roll");
+
+            jamInp.NowSec = 11.0f; // 1.0s < 1.8s AI clear time -> still jammed
+            var rStill = WeaponReliabilityModel.EvaluateShot(ref st, in jamInp);
+            Assert(rStill.ShotBlockedByJam && !rStill.AutoCleared, "AI must still be clearing jam at +1.0s");
+
+            jamInp.NowSec = 12.1f; // > 1.8s -> auto-clears cleanly and fires without instant re-jam
+            var rClear = WeaponReliabilityModel.EvaluateShot(ref st, in jamInp);
+            Assert(!rClear.ShotBlockedByJam && rClear.AutoCleared && !st.IsJammed, "AI must auto-clear jam cleanly after window");
+
+            // 4. InfiniteAmmo & Off bypass + manual ClearJam + NaN safety
+            var infInp = jamInp; infInp.InfiniteAmmo = true; infInp.ExternalHeat01 = float.NaN;
+            var rInf = WeaponReliabilityModel.EvaluateShot(ref st, in infInp);
+            Assert(!rInf.ShotBlockedByJam && rInf.DispersionMultiplier == 1f && !float.IsNaN(rInf.EffectiveHeat01),
+                "InfiniteAmmo/NaN must bypass jams safely");
+        }
+
         private static string FindModSourceDirectory()
         {
             string[] startDirs = { AppContext.BaseDirectory, Directory.GetCurrentDirectory() };
@@ -2705,7 +2753,7 @@ namespace DummyWarMod.Tests
             // 6. TestLab invariants: symmetric spawner, medic at count >= 4, 14400s duration cap, loose rifle & civilian cleanup
             Assert(testLabSrc.Contains("SpawnOpposingFormations") && testLabSrc.Contains("Vector3 rightB = -right"),
                 "TestLab must spawn opposing formations symmetrically with mirrored rightB = -right");
-            Assert(testLabSrc.Contains("count >= 4 && count < 7"),
+            Assert(testLabSrc.Contains("count >= 4 && count < 7") || testLabSrc.Contains("totalCount >= 4 && totalCount < 7"),
                 "TestLab spawner must include a Medic in small 4..6 squads (fixes civilians Drag=0)");
             Assert(testLabSrc.Contains("14400f"),
                 "TestLabConfig must allow --duration up to 14400s (4h)");

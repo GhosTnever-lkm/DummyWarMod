@@ -330,7 +330,7 @@ namespace DummyWarMod.Weapons
         private bool ShouldRenderLaser()
         {
             if (!LaserEnabled || LaserKind == LaserType.None || Rifle == null || !Rifle.Held) return false;
-            if (LaserKind == LaserType.IR_Tactical && !irVisOverride) return false;
+            if (LaserKind == LaserType.IR_Tactical && !irVisOverride && !ThermalScopeEffect.IsNightVisionOrThermalActive) return false;
             return true;
         }
 

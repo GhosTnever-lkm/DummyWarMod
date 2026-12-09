@@ -296,6 +296,7 @@ namespace DummyWarMod.Weapons
                 }
 
                 rifle.Owner = null;
+                WeaponModSystem.NotifyWeaponDroppedToGround(rifle);
                 RegisterDropped(rifle);
                 TacticalTelemetry.WeaponsDropped++;
 

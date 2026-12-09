@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
+using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -42,6 +44,8 @@ namespace DummyWarMod.Weapons
         };
 
         private readonly Dictionary<int, RifleModState> states = new Dictionary<int, RifleModState>();
+        private static readonly Dictionary<int, WeaponReliabilityState> reliabilityStates = new Dictionary<int, WeaponReliabilityState>();
+        private static float lastJamClickSoundAt = -10f;
         private readonly List<int> pruneIds = new List<int>(16);
         private CarriedRifle lastPossessedRifle;
         private Camera lastScopeCam;
@@ -146,6 +150,7 @@ namespace DummyWarMod.Weapons
                     }
                 }
                 states.Clear();
+                reliabilityStates.Clear();
                 lastPossessedRifle = null;
                 return;
             }
@@ -205,7 +210,53 @@ namespace DummyWarMod.Weapons
                 {
                     CycleThermalPalette(rifle);
                 }
+                if (Input.GetKeyDown(KeyCode.R) && IsWeaponJammed(rifle))
+                {
+                    if (TryClearJam(rifle))
+                    {
+                        try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClearClick", ex); }
+                    }
+                }
             }
+        }
+
+        public static void NotifyWeaponDroppedToGround(CarriedRifle rifle)
+        {
+            if (rifle == null || rifle.Launcher) return;
+            int id = rifle.GetInstanceID();
+            if (reliabilityStates.Count >= 512 && !reliabilityStates.ContainsKey(id))
+            {
+                reliabilityStates.Clear();
+            }
+            reliabilityStates.TryGetValue(id, out WeaponReliabilityState st);
+            WeaponReliabilityModel.OnDroppedToGround(ref st, 0.35f);
+            reliabilityStates[id] = st;
+        }
+
+        public static bool IsWeaponJammed(CarriedRifle rifle)
+        {
+            if (rifle == null) return false;
+            return reliabilityStates.TryGetValue(rifle.GetInstanceID(), out WeaponReliabilityState st) && st.IsJammed;
+        }
+
+        public static bool TryClearJam(CarriedRifle rifle)
+        {
+            if (rifle == null) return false;
+            int id = rifle.GetInstanceID();
+            if (!reliabilityStates.TryGetValue(id, out WeaponReliabilityState st) || !st.IsJammed) return false;
+            bool cleared = WeaponReliabilityModel.ClearJam(ref st, reduceDirt: true);
+            reliabilityStates[id] = st;
+            return cleared;
+        }
+
+        public static string ActiveJamPromptText()
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
+                return null;
+            CarriedRifle r = dir.Possessed.Body != null ? dir.Possessed.Body.Rifle : null;
+            if (r == null || !IsWeaponJammed(r)) return null;
+            return "[КЛИН ОРУЖИЯ!] Нажмите [R] — устранить задержку";
         }
 
         private void LateUpdate()
@@ -857,17 +908,76 @@ namespace DummyWarMod.Weapons
                 public float SavedDisp;
             }
 
-            private static void Prefix(CombatBrain __instance, out LaserShotState __state)
+            private static bool Prefix(CombatBrain __instance, out LaserShotState __state)
             {
                 __state = default;
-                if (Instance == null || __instance == null || __instance.Body == null) return;
+                if (Instance == null || __instance == null || __instance.Body == null) return true;
                 CarriedRifle r = __instance.Body.Rifle;
-                if (r != null && r.Def != null && Instance.HasActiveLaserBonus(r))
+                if (r == null || r.Def == null) return true;
+
+                float dispFactor = 1f;
+
+                if (!r.Launcher && ModConfig.WeaponJamMode != null && ModConfig.WeaponJamMode.Value > 0)
+                {
+                    int id = r.GetInstanceID();
+                    if (reliabilityStates.Count >= 512 && !reliabilityStates.ContainsKey(id))
+                    {
+                        reliabilityStates.Clear();
+                    }
+                    reliabilityStates.TryGetValue(id, out WeaponReliabilityState relState);
+
+                    BattleDirector dir = BattleDirector.Instance;
+                    bool isPossessed = dir != null && dir.Mode == BattleDirector.ViewMode.Possessed && dir.Possessed == __instance;
+                    bool isPlayerManual = isPossessed && !Autopilot.AutopilotManager.IsActive;
+                    bool infAmmo = isPossessed && PlayerSandboxController.InfiniteAmmoEnabled;
+
+                    WeaponDef def = r.Def;
+                    var inp = new WeaponShotReliabilityInput
+                    {
+                        Mode = (WeaponJamMode)Mathf.Clamp(ModConfig.WeaponJamMode.Value, 0, 2),
+                        ExternalHeat01 = r.Heat,
+                        NowSec = Time.time,
+                        Rpm = def.Rpm,
+                        IsSuppressed = def.Suppressed,
+                        IsMachineGun = def.Class == WeaponClass.MachineGun,
+                        IsBoltOrShotgun = def.Class == WeaponClass.Shotgun || (!def.Auto && def.Rpm < 160f),
+                        IsPlayerControlled = isPlayerManual,
+                        InfiniteAmmo = infAmmo,
+                        Rng01 = UnityEngine.Random.value,
+                        AiClearRng01 = UnityEngine.Random.value
+                    };
+
+                    WeaponShotReliabilityResult res = WeaponReliabilityModel.EvaluateShot(ref relState, in inp);
+                    reliabilityStates[id] = relState;
+
+                    if (res.ShotBlockedByJam)
+                    {
+                        if (isPlayerManual && !TestLab.TestLabConfig.IsHeadless && Time.unscaledTime - lastJamClickSoundAt >= 0.35f)
+                        {
+                            lastJamClickSoundAt = Time.unscaledTime;
+                            try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClick", ex); }
+                        }
+                        return false;
+                    }
+
+                    if (res.DispersionMultiplier > 1.001f)
+                    {
+                        dispFactor *= res.DispersionMultiplier;
+                    }
+                }
+
+                if (Instance.HasActiveLaserBonus(r))
+                {
+                    dispFactor *= 0.65f; // Active laser tightens spread by 35%!
+                }
+
+                if (Mathf.Abs(dispFactor - 1f) > 0.001f)
                 {
                     __state.Def = r.Def;
                     __state.SavedDisp = r.Def.Dispersion;
-                    r.Def.Dispersion = __state.SavedDisp * 0.65f; // Active laser tightens spread by 35%!
+                    r.Def.Dispersion = __state.SavedDisp * dispFactor;
                 }
+                return true;
             }
 
             private static void Finalizer(LaserShotState __state)
@@ -887,6 +997,7 @@ namespace DummyWarMod.Weapons
                 if (Instance != null && __instance != null)
                 {
                     int id = __instance.GetInstanceID();
+                    reliabilityStates.Remove(id);
                     if (Instance.states.TryGetValue(id, out var st))
                     {
                         if (st.MagScaled)
