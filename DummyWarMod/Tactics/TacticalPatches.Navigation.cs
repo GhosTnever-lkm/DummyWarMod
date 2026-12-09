@@ -70,6 +70,18 @@ namespace DummyWarMod.Tactics
                     return false;
                 }
 
+                // Priority 3.5: active player tactical squad order (FollowMe / HoldSector / FlankPoint)
+                if (st.HasActivePlayerOrder && st.ActivePlayerOrderKind != PlayerSquadOrderKind.SuppressPoint)
+                {
+                    float stopSq = st.ActivePlayerOrderKind == PlayerSquadOrderKind.HoldSector ? 9.0f : 4.84f;
+                    if (Flat(st.PlayerOrderGoal - here).sqrMagnitude > stopSq)
+                    {
+                        overrideGoal = st.PlayerOrderGoal;
+                        return true;
+                    }
+                    return false;
+                }
+
                 // Priority 4: coordinated squad flank waypoint during Advance (prevents Objective <-> FlankWaypoint ping-pong)
                 if (ModConfig.EnableTacticalCoordination.Value
                     && mode == CombatBrain.Mode.Advance
@@ -518,6 +530,32 @@ namespace DummyWarMod.Tactics
                 bool atCover = __instance.AtCover || (cp != null && Flat(cp.Position - here).sqrMagnitude < 2.2f * 2.2f);
                 bool pinnedProne = st.LastSuppression.Posture == SuppressionPosture.PinnedProne;
 
+                // Player squad tactical order enforcement during Fight
+                if (st.HasActivePlayerOrder)
+                {
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.SuppressPoint)
+                    {
+                        if (!pinnedProne) orders.Crouch = Mathf.Max(orders.Crouch, 0.58f);
+                        if (atCover) orders.Move = false;
+                        orders.Face = true;
+                        orders.FaceTo = (__instance.EnemyVisible && __instance.Enemy != null) ? threatPos : st.PlayerOrderAimPoint;
+                        if (body.Armed) orders.Carry = RifleCarry.Aim;
+                        return;
+                    }
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.HoldSector)
+                    {
+                        if (Flat(st.PlayerOrderGoal - here).sqrMagnitude <= 10.24f)
+                        {
+                            orders.Move = false;
+                            if (!pinnedProne) orders.Crouch = Mathf.Max(orders.Crouch, 0.52f);
+                            orders.Face = true;
+                            orders.FaceTo = (__instance.EnemyVisible && __instance.Enemy != null) ? threatPos : st.PlayerOrderAimPoint;
+                            if (body.Armed) orders.Carry = RifleCarry.Aim;
+                            return;
+                        }
+                    }
+                }
+
                 switch (dec.Intent)
                 {
                     case TacticalIntent.AggressivePush:
@@ -672,6 +710,43 @@ namespace DummyWarMod.Tactics
                         return;
                     }
                     st.HasWithdrawGoal = false;
+                }
+
+                // 1.5 Player squad tactical order enforcement during Advance (IDEA-001)
+                if (st.HasActivePlayerOrder)
+                {
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.SuppressPoint)
+                    {
+                        orders.Move = false;
+                        orders.Crouch = Mathf.Max(orders.Crouch, 0.58f);
+                        orders.Face = true;
+                        orders.FaceTo = st.PlayerOrderAimPoint;
+                        if (body != null && body.Armed) orders.Carry = RifleCarry.Aim;
+                        return;
+                    }
+                    float orderDistSq = Flat(st.PlayerOrderGoal - here).sqrMagnitude;
+                    if (st.ActivePlayerOrderKind == PlayerSquadOrderKind.HoldSector && orderDistSq <= 10.24f)
+                    {
+                        orders.Move = false;
+                        orders.Crouch = Mathf.Max(orders.Crouch, 0.52f);
+                        orders.Face = true;
+                        orders.FaceTo = st.PlayerOrderAimPoint;
+                        if (body != null && body.Armed) orders.Carry = RifleCarry.Aim;
+                        return;
+                    }
+                    if (orderDistSq > 5.76f && TacticalReflectionCache.BrainSteer != null)
+                    {
+                        bool alreadySteered = orders.Move
+                            && TacticalReflectionCache.BrainHasDestRef != null
+                            && TacticalReflectionCache.BrainDestRef != null
+                            && TacticalReflectionCache.BrainHasDestRef(__instance)
+                            && (TacticalReflectionCache.BrainDestRef(__instance) - st.PlayerOrderGoal).sqrMagnitude < 1.0f;
+                        if (!alreadySteered)
+                        {
+                            TacticalReflectionCache.BrainSteer(__instance, st.PlayerOrderGoal, ref orders);
+                        }
+                        return;
+                    }
                 }
 
                 // 2. Cautious / Deceiver AmbushCorner holds CQB cover tightly when enemy is close & known (unless storming objective)

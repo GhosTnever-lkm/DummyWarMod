@@ -39,6 +39,9 @@ namespace DummyWarMod.UI
         private GameObject powHudObj;
         private Text powHudTitle;
         private Text powHudBody;
+        private GameObject squadHudObj;
+        private Text squadHudTitle;
+        private Text squadHudBody;
         private GameObject pickupHudObj;
         private Text pickupHudText;
         private GameObject gunCamHudObj;
@@ -122,6 +125,20 @@ namespace DummyWarMod.UI
             powHudObj = powBox.gameObject;
             powHudObj.SetActive(false);
 
+            // 3b. Interactive Player Squad Tactical Command HUD (Key U -> 1..5, mutually exclusive with POW HUD)
+            Image sqBox = UIKit.Box(root, "SquadCommandHud", new Color(0.04f, 0.07f, 0.09f, 0.90f));
+            sqBox.raycastTarget = false;
+            Place(sqBox.rectTransform, new Vector2(1f, 0.5f), new Vector2(-22f, -40f), new Vector2(360f, 224f));
+            squadHudTitle = UIKit.Label(sqBox.transform, "ОТРЯД — ПРИКАЗЫ [U]", 16, UIKit.Good, TextAnchor.MiddleLeft, true);
+            squadHudTitle.raycastTarget = false;
+            Place(squadHudTitle.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -12f), new Vector2(332f, 26f));
+            squadHudBody = UIKit.Label(sqBox.transform, "", 14, UIKit.Text, TextAnchor.UpperLeft);
+            squadHudBody.raycastTarget = false;
+            squadHudBody.horizontalOverflow = HorizontalWrapMode.Wrap;
+            Place(squadHudBody.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -44f), new Vector2(332f, 172f));
+            squadHudObj = sqBox.gameObject;
+            squadHudObj.SetActive(false);
+
             // 4. Dropped Weapon Pickup Prompt (Bottom-Center)
             Image pickBox = UIKit.Box(root, "WeaponPickupHud", new Color(0.04f, 0.06f, 0.08f, 0.88f));
             pickBox.raycastTarget = false;
@@ -203,7 +220,7 @@ namespace DummyWarMod.UI
                     float ramMb = OptimizationManager.Instance.CurrentRamMb;
                     string god = PlayerSandboxController.GodModeEnabled ? " | GOD" : "";
                     string inf = PlayerSandboxController.InfiniteAmmoEnabled ? " | ∞" : "";
-                    perfHudText.text = $"FPS: {Mathf.RoundToInt(fps)} ({ms:0.0}ms) | RAM:{ramMb:0}MB | 3D:{w3d}×{h3d} UI:{Screen.width}×{Screen.height}{god}{inf} | {ModConfig.AutopilotKey.Value} {ModConfig.WorkbenchKey.Value} {ModConfig.MenuKey.Value} | V {ModConfig.DropWeaponKey.Value}/E {ModConfig.PrisonerCommandKey.Value}";
+                    perfHudText.text = $"FPS: {Mathf.RoundToInt(fps)} ({ms:0.0}ms) | RAM:{ramMb:0}MB | 3D:{w3d}×{h3d} UI:{Screen.width}×{Screen.height}{god}{inf} | {ModConfig.AutopilotKey.Value} {ModConfig.WorkbenchKey.Value} {ModConfig.MenuKey.Value} | V {ModConfig.DropWeaponKey.Value}/E {ModConfig.PrisonerCommandKey.Value} {ModConfig.SquadCommandKey.Value}";
                 }
             }
 
@@ -245,6 +262,30 @@ namespace DummyWarMod.UI
                     {
                         powHudObj.SetActive(false);
                     }
+                }
+            }
+
+            if (squadHudObj != null)
+            {
+                TacticalCombatManager tac = TacticalCombatManager.Instance;
+                bool showSquad = tac != null && tac.IsSquadMenuOpen && !tac.IsPowMenuOpen && !IsAnyWindowOpen;
+                if (squadHudObj.activeSelf != showSquad) squadHudObj.SetActive(showSquad);
+                if (showSquad)
+                {
+                    string kSq = ModConfig.SquadCommandKey.Value.ToString();
+                    var ord = tac.ActivePlayerSquadOrder;
+                    string curStatus = ord.IsActive(Time.time) && tac.ActivePlayerOrderUnitCount > 0
+                        ? $"{TacticalCoordinatorModel.PlayerOrderNameRu(ord.Kind)} ({tac.ActivePlayerOrderUnitCount} б., {ord.RemainingSeconds(Time.time):0}с)"
+                        : "Вольно (нет активного приказа)";
+                    squadHudTitle.text = $"ОТРЯД — ПРИКАЗЫ [{kSq}]";
+                    squadHudBody.text =
+                        $"Текущий: {curStatus}\n\n" +
+                        "[1]  За мной (сопровождение)\n" +
+                        "[2]  Держать точку прицела\n" +
+                        "[3]  Подавить точку прицела\n" +
+                        "[4]  Фланг / Штурм точки\n" +
+                        "[5]  Вольно (отменить приказ)\n" +
+                        $"[{kSq} / Esc]  Закрыть";
                 }
             }
 
@@ -525,6 +566,7 @@ namespace DummyWarMod.UI
             y = AddSwitchRow(content, y, $"Захват пленных (сдача при сломе морали + конвой на клавише {ModConfig.PrisonerCommandKey.Value})", ModConfig.EnablePrisonerOverhaul.Value, b => ModConfig.EnablePrisonerOverhaul.Value = b);
             y = AddSwitchRow(content, y, "Гуманный конвой пленных (отводить в тыл вместо расстрела)", ModConfig.HumanePrisonerEscort.Value, b => ModConfig.HumanePrisonerEscort.Value = b);
             y = AddSwitchRow(content, y, "Тактический ИИ (фланги, подавление + обход, захват точек)", ModConfig.EnableTacticalCoordination.Value, b => ModConfig.EnableTacticalCoordination.Value = b);
+            y = AddSwitchRow(content, y, $"Команды отряду игрока ({ModConfig.SquadCommandKey.Value} -> 1..5: за мной, держать, подавить, фланг)", ModConfig.EnablePlayerSquadCommands.Value, b => ModConfig.EnablePlayerSquadCommands.Value = b);
             y = AddSwitchRow(content, y, "Детальная баллистика (дистанция, пробитие преград, рикошет)", ModConfig.EnableBallisticsOverhaul.Value, b => ModConfig.EnableBallisticsOverhaul.Value = b);
             y = AddSwitchRow(content, y, "Anti-Stuck, SpatialGrid O(1) и улучшенная навигация по рельефу", ModConfig.EnableAntiStuckAndNavFixes.Value, b => ModConfig.EnableAntiStuckAndNavFixes.Value = b);
             y = AddSwitchRow(content, y, "Реалистичная летальность (СВД убивает за 1-2 попадания в тело, не 4-5!)", ModConfig.EnableRealisticLethality.Value, b => ModConfig.EnableRealisticLethality.Value = b);
@@ -667,6 +709,7 @@ namespace DummyWarMod.UI
             string kBot = ModConfig.AutopilotKey.Value.ToString();
             string kDrop = ModConfig.DropWeaponKey.Value.ToString();
             string kPow = ModConfig.PrisonerCommandKey.Value.ToString();
+            string kSq = ModConfig.SquadCommandKey.Value.ToString();
             string kLight = ModConfig.FlashlightKey.Value.ToString();
             string kLaser = ModConfig.LaserKey.Value.ToString();
             string kTherm = ModConfig.ThermalModeKey.Value.ToString();
@@ -681,6 +724,7 @@ namespace DummyWarMod.UI
                 $"{kDrop} / E  —  Выбросить текущее оружие на землю ({kDrop}) / Подобрать ЛЮБОЕ оружие с земли (E)",
                 $"R      —  Перезарядка оружия / Устранить механический клин (при перегреве и заклинивании)",
                 $"{kPow,-6} —  Сдаться врагу (<24м) / Меню приказов пленному ([1-6], [4] обыск от ложной сдачи)",
+                $"{kSq,-6} —  Тактические команды отряду игрока (<24м): [1] За мной [2] Держать [3] Подавить [4] Фланг [5] Вольно",
                 $"{kLight,-6} —  Включить / Выключить тактический фонарик на оружии",
                 $"{kLaser,-6} —  Включить / Выключить лазерный целеуказатель (ЛЦУ / ИК-ЛЦУ с ПНВ)",
                 $"{kTherm,-6} —  Переключить палитру тепловизора (Белый горячий / Чёрный горячий / Янтарный)"

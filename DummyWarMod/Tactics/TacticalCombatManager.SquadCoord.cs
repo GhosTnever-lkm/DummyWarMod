@@ -411,6 +411,244 @@ namespace DummyWarMod.Tactics
                 CoordinateTeam(1, teamList1);
                 CoordinateTeam(0, teamList0);
             }
+
+            RefreshActivePlayerSquadOrder();
+        }
+
+        // =========================================================================
+        //  PLAYER SQUAD TACTICAL COMMANDS (IDEA-001: SquadCommandKey = U -> 1..5)
+        // =========================================================================
+        public void CloseSquadMenu()
+        {
+            SquadMenuExpiresAt = 0f;
+        }
+
+        private void HandlePlayerSquadCommandInput()
+        {
+            if (!ModConfig.EnablePlayerSquadCommands.Value)
+            {
+                if (SquadMenuExpiresAt > 0f) CloseSquadMenu();
+                return;
+            }
+            if (UI.ModUI.IsAnyWindowOpen || SandboxEditor.Typing || Autopilot.AutopilotManager.IsActive)
+                return;
+
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive
+                || dir.Possessed.Captive != CombatBrain.Captivity.None)
+            {
+                if (SquadMenuExpiresAt > 0f) CloseSquadMenu();
+                return;
+            }
+
+            if (IsSquadMenuOpen)
+            {
+                if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(ModConfig.SquadCommandKey.Value))
+                {
+                    CloseSquadMenu();
+                    return;
+                }
+                if (Input.GetKeyDown(KeyCode.Alpha1)) { IssuePlayerSquadOrder(PlayerSquadOrderKind.FollowMe); CloseSquadMenu(); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha2)) { IssuePlayerSquadOrder(PlayerSquadOrderKind.HoldSector); CloseSquadMenu(); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha3)) { IssuePlayerSquadOrder(PlayerSquadOrderKind.SuppressPoint); CloseSquadMenu(); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha4)) { IssuePlayerSquadOrder(PlayerSquadOrderKind.FlankPoint); CloseSquadMenu(); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha5)) { IssuePlayerSquadOrder(PlayerSquadOrderKind.FreeRoam); CloseSquadMenu(); return; }
+                return;
+            }
+
+            if (Input.GetKeyDown(ModConfig.SquadCommandKey.Value))
+            {
+                ClosePowMenu();
+                SquadMenuExpiresAt = Time.unscaledTime + 7.5f;
+            }
+        }
+
+        public void IssuePlayerSquadOrder(PlayerSquadOrderKind kind)
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
+                return;
+
+            CombatBrain player = dir.Possessed;
+            int team = Mathf.Clamp(player.Team, 0, 1);
+            Vector3 playerPos = SafePos(player);
+            float now = Time.time;
+
+            // Cancel previous player orders for this team
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || b.Team != team) continue;
+                if (states.TryGetValue(b.GetInstanceID(), out SoldierTacticalState bst))
+                {
+                    bst.ActivePlayerOrderKind = PlayerSquadOrderKind.FreeRoam;
+                    bst.PlayerOrderExpiresAt = -100f;
+                }
+            }
+
+            if (kind == PlayerSquadOrderKind.FreeRoam)
+            {
+                ActivePlayerSquadOrder = TacticalCoordinatorModel.CreatePlayerSquadOrder(
+                    PlayerSquadOrderKind.FreeRoam, ToSim(playerPos), ToSim(playerPos), now);
+                ActivePlayerOrderUnitCount = 0;
+                dir.Notice?.Invoke("Отряд: Вольно (свободные действия)");
+                return;
+            }
+
+            // Compute aimed world point (fallback 16m ahead of camera)
+            Camera cam = dir.View != null ? dir.View : Camera.main;
+            Vector3 targetPos = playerPos;
+            if (kind != PlayerSquadOrderKind.FollowMe && cam != null)
+            {
+                Vector3 camPos = cam.transform.position;
+                Vector3 camFwd = cam.transform.forward;
+                if (Physics.Raycast(camPos + camFwd * 0.4f, camFwd, out RaycastHit hit, 95f, -5, QueryTriggerInteraction.Ignore))
+                {
+                    targetPos = hit.point;
+                }
+                else
+                {
+                    Vector3 flatFwd = new Vector3(camFwd.x, 0f, camFwd.z);
+                    if (flatFwd.sqrMagnitude > 0.01f) flatFwd.Normalize();
+                    else flatFwd = Vector3.forward;
+                    targetPos = playerPos + flatFwd * 18f;
+                }
+            }
+
+            PlayerSquadOrder order = TacticalCoordinatorModel.CreatePlayerSquadOrder(
+                kind, ToSim(playerPos), ToSim(targetPos), now);
+            ActivePlayerSquadOrder = order;
+
+            // Gather nearby same-team candidates (zero GC!)
+            squadOrderCandidatesScratch.Clear();
+            squadOrderBrainsScratch.Clear();
+            SoldierGrid.QueryRadius(playerPos.x, playerPos.z, order.CaptureRadiusM + 2f, helperQueryScratch);
+            for (int i = 0; i < helperQueryScratch.Count; i++)
+            {
+                CombatBrain o = helperQueryScratch[i];
+                if (o == null || o == player || o.Team != team) continue;
+                SoldierTacticalState ost = GetState(o);
+                if (ost == null) continue;
+
+                bool isBusyMedic = o.Dragging != null || o.Patient != null || o.Treating || o.Aiding
+                    || o.Current == CombatBrain.Mode.Treat || o.Current == CombatBrain.Mode.Aid;
+                bool isArmed = o.Body != null && o.Body.Armed && o.Body.Rifle != null && !o.Body.Rifle.Empty;
+                int idx = squadOrderBrainsScratch.Count;
+                squadOrderBrainsScratch.Add(o);
+                squadOrderCandidatesScratch.Add(new SquadOrderCandidate
+                {
+                    UnitId = idx,
+                    Position = ToSim(SafePos(o)),
+                    Alive = o.Alive,
+                    IsPlayerControlled = o.PlayerControlled,
+                    IsCaptive = o.Captive != CombatBrain.Captivity.None,
+                    IsBusyMedic = isBusyMedic,
+                    IsPanicked = ost.LastMorale.State == MoraleState.Panicked,
+                    Armed = isArmed
+                });
+            }
+
+            int assigned = TacticalCoordinatorModel.SelectAlliesForPlayerOrder(
+                in order, now, squadOrderCandidatesScratch, squadOrderResultsScratch);
+            ActivePlayerOrderUnitCount = assigned;
+
+            if (assigned <= 0)
+            {
+                ActivePlayerSquadOrder = default;
+                dir.Notice?.Invoke("Нет доступных союзников рядом (<24 м) для выполнения приказа");
+                return;
+            }
+
+            CombatBrain voiceSpeaker = null;
+            for (int i = 0; i < assigned; i++)
+            {
+                SquadOrderAssignment a = squadOrderResultsScratch[i];
+                if (a.UnitId < 0 || a.UnitId >= squadOrderBrainsScratch.Count) continue;
+                CombatBrain ally = squadOrderBrainsScratch[a.UnitId];
+                if (ally == null) continue;
+                SoldierTacticalState ast = GetState(ally);
+                if (ast == null) continue;
+
+                Vector3 goal = ToUnity(a.AssignedGoal);
+                if (kind != PlayerSquadOrderKind.SuppressPoint && NavMesh.SamplePosition(goal, out NavMeshHit navHit, 4.5f, -1))
+                {
+                    goal = navHit.position;
+                }
+
+                ast.ActivePlayerOrderKind = order.Kind;
+                ast.PlayerOrderGoal = goal;
+                ast.PlayerOrderAimPoint = targetPos;
+                ast.PlayerOrderExpiresAt = order.ExpiresAtSec;
+                ast.Role = a.AssignedRole;
+                ClearDestination(ally);
+                if (voiceSpeaker == null) voiceSpeaker = ally;
+            }
+
+            if (voiceSpeaker != null)
+            {
+                VoiceCategory ackCat = kind == PlayerSquadOrderKind.HoldSector
+                    ? VoiceCategory.CommanderNoSurrender
+                    : VoiceCategory.CommanderFlankAttack;
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(voiceSpeaker, ackCat);
+            }
+
+            dir.Notice?.Invoke($"Отряд ({assigned} бойцов): {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}");
+        }
+
+        private void RefreshActivePlayerSquadOrder()
+        {
+            if (!ActivePlayerSquadOrder.IsActive(Time.time))
+            {
+                ActivePlayerOrderUnitCount = 0;
+                return;
+            }
+
+            BattleDirector dir = BattleDirector.Instance;
+            CombatBrain player = (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed) ? dir.Possessed : null;
+            bool follow = ActivePlayerSquadOrder.Kind == PlayerSquadOrderKind.FollowMe && player != null && player.Alive;
+            Vector3 playerPos = follow ? SafePos(player) : Vector3.zero;
+
+            int activeCount = 0;
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || !b.Alive || b.PlayerControlled || b.Captive != CombatBrain.Captivity.None) continue;
+                if (!states.TryGetValue(b.GetInstanceID(), out SoldierTacticalState st) || !st.HasActivePlayerOrder) continue;
+
+                if (st.LastMorale.State == MoraleState.Panicked || b.Dragging != null || b.Treating || b.Aiding)
+                {
+                    st.ActivePlayerOrderKind = PlayerSquadOrderKind.FreeRoam;
+                    st.PlayerOrderExpiresAt = -100f;
+                    continue;
+                }
+
+                if (follow && st.ActivePlayerOrderKind == PlayerSquadOrderKind.FollowMe)
+                {
+                    float r = 2.6f + (activeCount % 3) * 0.85f;
+                    float ang = activeCount * 2.399963f;
+                    Vector3 desired = new Vector3(
+                        playerPos.x + Mathf.Cos(ang) * r,
+                        playerPos.y,
+                        playerPos.z + Mathf.Sin(ang) * r);
+                    if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 3.5f, -1))
+                    {
+                        st.PlayerOrderGoal = hit.position;
+                    }
+                    else
+                    {
+                        st.PlayerOrderGoal = desired;
+                    }
+                }
+                activeCount++;
+            }
+
+            ActivePlayerOrderUnitCount = activeCount;
+            if (activeCount == 0)
+            {
+                ActivePlayerSquadOrder = default;
+            }
         }
 
         private void CoordinateTeam(int team, List<CombatBrain> squad)
