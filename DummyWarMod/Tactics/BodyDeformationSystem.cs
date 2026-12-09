@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
@@ -70,7 +69,6 @@ namespace DummyWarMod.Tactics
         private static readonly HashSet<int> perforatedGameObjectIds = new HashSet<int>();
         private readonly List<MeshFilter> filterScratch = new List<MeshFilter>(16);
         private readonly List<int> deadBucketIdsScratch = new List<int>(16);
-        private static readonly MethodInfo miUniformSetCoarse = AccessTools.Method(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) });
 
         private static Material matTornFlesh;
         private static Material matExposedBone;
@@ -752,7 +750,7 @@ namespace DummyWarMod.Tactics
                 // Ensure near LOD is active before cloning/perforating
                 try
                 {
-                    miUniformSetCoarse?.Invoke(us, new object[] { false });
+                    TacticalReflectionCache.UniformSetCoarse?.Invoke(us, false);
                 }
                 catch (Exception ex)
                 {
@@ -1575,7 +1573,7 @@ namespace DummyWarMod.Tactics
             // Force near-LOD before cloning so we always clip the high-detail skinned meshes
             try
             {
-                miUniformSetCoarse?.Invoke(us, new object[] { false });
+                TacticalReflectionCache.UniformSetCoarse?.Invoke(us, false);
             }
             catch (Exception ex)
             {
@@ -1782,11 +1780,8 @@ namespace DummyWarMod.Tactics
         // =========================================================================
         //  HARMONY ENHANCEMENTS TO VANILLA FleshDamage & UniformSkin LOD GUARD
         // =========================================================================
-        private static readonly Type tWound = AccessTools.Inner(typeof(FleshDamage), "Wound");
-        private static readonly FieldInfo fiWoundRadius = tWound != null ? AccessTools.Field(tWound, "Radius") : null;
-        private static readonly FieldInfo fiWoundExit = tWound != null ? AccessTools.Field(tWound, "Exit") : null;
 
-        [HarmonyPatch(typeof(UniformSkin), "SetCoarse")]
+        [HarmonyPatch(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) })]
         private static class Patch_UniformSkin_SetCoarse
         {
             private static bool Prefix(UniformSkin __instance, bool on)
@@ -1817,13 +1812,27 @@ namespace DummyWarMod.Tactics
         {
             private static bool Prefix(object w)
             {
-                if (!ModConfig.EnableBodyDeformation.Value || w == null || fiWoundRadius == null) return true;
-                float r = (float)fiWoundRadius.GetValue(w);
-                bool isExit = fiWoundExit != null && (bool)fiWoundExit.GetValue(w);
-                // Prevent oversized single-hit smooth bowls while preserving ragged exits & severed stumps
-                if (!isExit && r > 0.020f)
+                if (!ModConfig.EnableBodyDeformation.Value || w == null) return true;
+                var radiusRef = TacticalReflectionCache.FleshWoundRadiusRef;
+                var exitRef = TacticalReflectionCache.FleshWoundExitRef;
+                if (radiusRef != null)
                 {
-                    fiWoundRadius.SetValue(w, 0.020f);
+                    float r = radiusRef(w);
+                    bool isExit = exitRef != null && exitRef(w);
+                    // Prevent oversized single-hit smooth bowls while preserving ragged exits & severed stumps
+                    if (!isExit && r > 0.020f)
+                    {
+                        radiusRef(w) = 0.020f;
+                    }
+                }
+                else if (TacticalReflectionCache.fiFleshWoundRadius != null)
+                {
+                    float r = (float)TacticalReflectionCache.fiFleshWoundRadius.GetValue(w);
+                    bool isExit = TacticalReflectionCache.fiFleshWoundExit != null && (bool)TacticalReflectionCache.fiFleshWoundExit.GetValue(w);
+                    if (!isExit && r > 0.020f)
+                    {
+                        TacticalReflectionCache.fiFleshWoundRadius.SetValue(w, 0.020f);
+                    }
                 }
                 return true;
             }
@@ -1841,12 +1850,7 @@ namespace DummyWarMod.Tactics
                     : (TacticalReflectionCache.fiFleshSkinZone != null ? TacticalReflectionCache.fiFleshSkinZone.GetValue(skin) as HitZone : null);
                 if (zone == null || zone.Lost) return;
 
-                int count = 0;
-                if (TacticalReflectionCache.fiFleshSkinWounds != null)
-                {
-                    var col = TacticalReflectionCache.fiFleshSkinWounds.GetValue(skin) as System.Collections.ICollection;
-                    if (col != null) count = col.Count;
-                }
+                int count = TacticalReflectionCache.GetFleshSkinWoundsCount(skin);
 
                 if (zone.Region == BodyRegion.Head)
                 {
