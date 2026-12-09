@@ -13,6 +13,7 @@ namespace DummyWarMod.TestLab
     /// </summary>
     public sealed class TestLabErrorListener : ILogListener
     {
+        private static readonly object syncLock = new object();
         public static int ErrorCount;
         public static int ExceptionCount;
         public static readonly List<string> RecentErrors = new List<string>(32);
@@ -21,20 +22,37 @@ namespace DummyWarMod.TestLab
 
         public static void Reset()
         {
-            ErrorCount = 0;
-            ExceptionCount = 0;
-            RecentErrors.Clear();
+            lock (syncLock)
+            {
+                ErrorCount = 0;
+                ExceptionCount = 0;
+                RecentErrors.Clear();
+            }
+        }
+
+        public static void CopyRecentErrors(List<string> dest)
+        {
+            if (dest == null) return;
+            lock (syncLock)
+            {
+                for (int i = 0; i < RecentErrors.Count; i++)
+                    dest.Add(RecentErrors[i]);
+            }
         }
 
         public static void Record(string msg, bool isException)
         {
-            if (isException) ExceptionCount++;
-            ErrorCount++;
-            if (RecentErrors.Count < 25)
+            string safeMsg = msg ?? "Unknown error";
+            lock (syncLock)
             {
-                RecentErrors.Add(msg ?? "Unknown error");
+                if (isException) ExceptionCount++;
+                ErrorCount++;
+                if (RecentErrors.Count < 25)
+                {
+                    RecentErrors.Add(safeMsg);
+                }
             }
-            OnErrorRecorded?.Invoke(msg ?? "Unknown error");
+            OnErrorRecorded?.Invoke(safeMsg);
         }
 
         public void LogEvent(object sender, LogEventArgs eventArgs)
@@ -129,8 +147,18 @@ namespace DummyWarMod.TestLab
             private static bool Prefix(ref Vector2 __result)
             {
                 if (!TestLabConfig.DeterministicSeedActive) return true;
-                var v = TestLabConfig.SeededRng.InsideUnitSphere();
-                __result = new Vector2(v.X, v.Z);
+                var rng = TestLabConfig.SeededRng;
+                for (int i = 0; i < 12; i++)
+                {
+                    float x = rng.Range(-1f, 1f);
+                    float y = rng.Range(-1f, 1f);
+                    if (x * x + y * y <= 1f)
+                    {
+                        __result = new Vector2(x, y);
+                        return false;
+                    }
+                }
+                __result = new Vector2(0.1f, 0.1f);
                 return false;
             }
         }

@@ -17,7 +17,7 @@ namespace DummyWarMod.TestLab
 
         public static bool CaptureCameraToPng(Camera cam, string filePath, int width = 960, int height = 540)
         {
-            if (TestLabConfig.IsHeadless || Application.isBatchMode || cam == null)
+            if (TestLabConfig.IsHeadless || Application.isBatchMode || cam == null || width <= 0 || height <= 0 || string.IsNullOrEmpty(filePath))
                 return false;
 
             RenderTexture rt = null;
@@ -51,7 +51,7 @@ namespace DummyWarMod.TestLab
             }
             finally
             {
-                cam.targetTexture = prevCamTarget;
+                if (cam != null) cam.targetTexture = prevCamTarget;
                 RenderTexture.active = prevActive;
                 if (rt != null) RenderTexture.ReleaseTemporary(rt);
                 if (tex != null) UnityEngine.Object.Destroy(tex);
@@ -66,11 +66,13 @@ namespace DummyWarMod.TestLab
         {
             centerAvgLuma = 0f;
             centerNonBlackPct = 0f;
-            if (TestLabConfig.IsHeadless || Application.isBatchMode)
+            if (TestLabConfig.IsHeadless || Application.isBatchMode || string.IsNullOrEmpty(filePath))
                 return false;
 
-            int sw = Mathf.Max(1, Screen.width);
-            int sh = Mathf.Max(1, Screen.height);
+            int sw = Screen.width;
+            int sh = Screen.height;
+            if (sw < 2 || sh < 2)
+                return false;
             Texture2D tex = null;
             RenderTexture prevActive = RenderTexture.active;
             try
@@ -174,6 +176,11 @@ namespace DummyWarMod.TestLab
 
         public static byte[] EncodeRgb24Png(Color32[] pixelsBottomUp, int width, int height)
         {
+            if (width <= 0 || height <= 0)
+                throw new ArgumentOutOfRangeException(nameof(width), $"Invalid PNG dimensions {width}x{height}");
+            if (pixelsBottomUp == null || pixelsBottomUp.Length < width * height)
+                throw new ArgumentException("Pixel buffer is null or smaller than width*height", nameof(pixelsBottomUp));
+
             // Build raw PNG scanlines (top-down, filter byte 0 per row)
             int stride = 1 + width * 3;
             byte[] raw = new byte[stride * height];
@@ -270,10 +277,19 @@ namespace DummyWarMod.TestLab
         {
             uint a = 1, b = 0;
             const uint Mod = 65521;
-            for (int i = 0; i < data.Length; i++)
+            const int NMax = 5552;
+            int i = 0;
+            int len = data.Length;
+            while (i < len)
             {
-                a = (a + data[i]) % Mod;
-                b = (b + a) % Mod;
+                int blockEnd = Math.Min(i + NMax, len);
+                for (; i < blockEnd; i++)
+                {
+                    a += data[i];
+                    b += a;
+                }
+                a %= Mod;
+                b %= Mod;
             }
             return (b << 16) | a;
         }
