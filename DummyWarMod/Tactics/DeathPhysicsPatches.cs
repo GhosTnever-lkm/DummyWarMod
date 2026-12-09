@@ -30,6 +30,12 @@ namespace DummyWarMod.Tactics
         private static readonly Dictionary<int, LastHitContext> lastHits = new Dictionary<int, LastHitContext>(MaxTrackedTargets);
         private static readonly List<int> pruneKeysScratch = new List<int>(64);
 
+        public static void ResetSceneState()
+        {
+            lastHits.Clear();
+            pruneKeysScratch.Clear();
+        }
+
         public static void RecordBlastOrDismemberContext(ArenaTarget target, AnatomicalRegion region)
         {
             if (target == null) return;

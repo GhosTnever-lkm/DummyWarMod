@@ -55,36 +55,60 @@ namespace DummyWarMod.Tactics
         private static Mesh meshStumpCap;
         private static Mesh meshBrokenBone;
 
+        public static void ResetSceneState()
+        {
+            for (int i = 0; i < activeStumps.Count; i++)
+            {
+                if (activeStumps[i] != null) UnityEngine.Object.Destroy(activeStumps[i]);
+            }
+            activeStumps.Clear();
+            candidateScratch.Clear();
+            descScratch.Clear();
+        }
+
         private static void EnsureStumpAssets()
         {
-            if (matStumpFlesh != null && meshStumpCap != null) return;
+            if (matStumpFlesh != null && matStumpCore != null && matStumpBone != null
+                && meshStumpCap != null && meshBrokenBone != null)
+                return;
 
             Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse");
-            matStumpFlesh = new Material(std)
-            {
-                name = "Mod_SeveredStumpFlesh",
-                color = new Color(0.28f, 0.016f, 0.020f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matStumpFlesh.HasProperty("_Glossiness")) matStumpFlesh.SetFloat("_Glossiness", 0.76f);
-            if (matStumpFlesh.HasProperty("_Metallic")) matStumpFlesh.SetFloat("_Metallic", 0.02f);
+            if (std == null) return;
 
-            matStumpCore = new Material(std)
+            if (matStumpFlesh == null)
             {
-                name = "Mod_SeveredStumpMarrow",
-                color = new Color(0.11f, 0.008f, 0.010f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matStumpCore.HasProperty("_Glossiness")) matStumpCore.SetFloat("_Glossiness", 0.65f);
+                matStumpFlesh = new Material(std)
+                {
+                    name = "Mod_SeveredStumpFlesh",
+                    color = new Color(0.28f, 0.016f, 0.020f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matStumpFlesh.HasProperty("_Glossiness")) matStumpFlesh.SetFloat("_Glossiness", 0.76f);
+                if (matStumpFlesh.HasProperty("_Metallic")) matStumpFlesh.SetFloat("_Metallic", 0.02f);
+            }
 
-            matStumpBone = new Material(std)
+            if (matStumpCore == null)
             {
-                name = "Mod_SeveredBrokenBone",
-                color = new Color(0.88f, 0.84f, 0.76f),
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            if (matStumpBone.HasProperty("_Glossiness")) matStumpBone.SetFloat("_Glossiness", 0.34f);
-            if (matStumpBone.HasProperty("_Metallic")) matStumpBone.SetFloat("_Metallic", 0.0f);
+                matStumpCore = new Material(std)
+                {
+                    name = "Mod_SeveredStumpMarrow",
+                    color = new Color(0.11f, 0.008f, 0.010f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matStumpCore.HasProperty("_Glossiness")) matStumpCore.SetFloat("_Glossiness", 0.65f);
+            }
+
+            if (matStumpBone == null)
+            {
+                matStumpBone = new Material(std)
+                {
+                    name = "Mod_SeveredBrokenBone",
+                    color = new Color(0.88f, 0.84f, 0.76f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matStumpBone.HasProperty("_Glossiness")) matStumpBone.SetFloat("_Glossiness", 0.34f);
+                if (matStumpBone.HasProperty("_Metallic")) matStumpBone.SetFloat("_Metallic", 0.0f);
+            }
 
             if (meshStumpCap == null)
             {
@@ -221,7 +245,8 @@ namespace DummyWarMod.Tactics
         {
             if (hostZone == null) return;
             EnsureStumpAssets();
-            if (meshStumpCap == null || meshBrokenBone == null) return;
+            if (matStumpFlesh == null || matStumpCore == null || matStumpBone == null
+                || meshStumpCap == null || meshBrokenBone == null) return;
 
             // Prune destroyed stumps (e.g. from scene transitions) and enforce global budget (max 24)
             for (int i = activeStumps.Count - 1; i >= 0; i--)
