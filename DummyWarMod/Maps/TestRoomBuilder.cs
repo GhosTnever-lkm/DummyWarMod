@@ -923,7 +923,7 @@ namespace DummyWarMod.Maps
             Vector3 fwd = delta / slopeLen;
             Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
             Vector3 up = Vector3.Cross(fwd, right).normalized;
-            Vector3 topMid = (pBot + pTop) * 0.5f - fwd * 0.07f;
+            Vector3 topMid = (pBot + pTop) * 0.5f;
 
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
@@ -931,7 +931,7 @@ namespace DummyWarMod.Maps
             go.transform.SetParent(roomRoot.transform, false);
             go.transform.localPosition = topMid - up * (thickness * 0.5f);
             go.transform.localRotation = Quaternion.LookRotation(fwd, up);
-            go.transform.localScale = new Vector3(width, thickness, slopeLen + 0.18f);
+            go.transform.localScale = new Vector3(width, thickness, slopeLen + 0.45f);
 
             Renderer r = go.GetComponent<Renderer>();
             if (r != null && mat != null) r.sharedMaterial = mat;
@@ -954,7 +954,7 @@ namespace DummyWarMod.Maps
             NavMeshBuildSettings settings = NavMesh.GetSettingsByID(0);
             settings.agentRadius = 0.36f;
             settings.agentHeight = 1.8f;
-            settings.agentClimb = 0.16f;
+            settings.agentClimb = kind == PendingArenaKind.TrenchRedoubt ? 0.24f : 0.16f;
             settings.agentSlope = 35f;
             settings.minRegionArea = 0.5f;
 
@@ -982,7 +982,8 @@ namespace DummyWarMod.Maps
 
             if (kind == PendingArenaKind.TrenchRedoubt)
             {
-                centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 1.3f, 0f), out centerHit, 3f, -1);
+                // Sample clear walkable plateau floor beside RedoubtCenter_Crate (crate occupies X/Z +-0.65 at center)
+                centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-2.0f, 1.25f, 0f), out centerHit, 2.0f, -1);
                 westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-TrenchSpawnXOffset, 0.2f, 0f), out westHit, 3f, -1);
                 eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(TrenchSpawnXOffset, 0.2f, 0f), out eastHit, 3f, -1);
                 northOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 16.0f), out _, 3f, -1);
