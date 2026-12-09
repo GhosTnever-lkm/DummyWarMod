@@ -38,6 +38,7 @@ namespace DummyWarMod.Maps
         public static bool NavMeshReady { get; private set; }
 
         private static bool mapsRegistered;
+        private int buildGeneration;
         private GameObject roomRoot;
         private NavMeshData roomNavData;
         private NavMeshDataInstance roomNavInstance;
@@ -105,21 +106,20 @@ namespace DummyWarMod.Maps
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             CleanupRoom();
+            DestroyMaterials();
             if (Instance == this) Instance = null;
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             CleanupRoom();
-            IsTestRoomActive = false;
-            NavMeshReady = false;
 
             if (PendingTestRoom && scene.name == "CombatZone")
             {
                 PendingTestRoom = false;
                 StartCoroutine(BuildRoomRoutine(spawnDefaultSquads: !DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled));
             }
-            else if (scene.name != "CombatZone")
+            else if (scene.name != "CombatZone" && scene.name.IndexOf("Load", StringComparison.OrdinalIgnoreCase) < 0)
             {
                 PendingTestRoom = false;
             }
@@ -131,11 +131,21 @@ namespace DummyWarMod.Maps
             yield return BuildRoomRoutine(spawnDefaultSquads: false);
         }
 
+        public void CleanupRoomForTestLab()
+        {
+            CleanupRoom();
+        }
+
         private void CleanupRoom()
         {
+            buildGeneration++;
+            IsTestRoomActive = false;
+            NavMeshReady = false;
+
             if (roomNavInstance.valid)
             {
                 roomNavInstance.Remove();
+                roomNavInstance = default;
             }
             if (roomNavData != null)
             {
@@ -149,10 +159,39 @@ namespace DummyWarMod.Maps
             }
         }
 
+        private void DestroyMaterials()
+        {
+            DestroyMaterial(ref matFloor);
+            DestroyMaterial(ref matOuterWall);
+            DestroyMaterial(ref matInnerWall);
+            DestroyMaterial(ref matBarricade);
+            DestroyMaterial(ref matWood);
+            DestroyMaterial(ref matDrywall);
+            DestroyMaterial(ref matCrate);
+            DestroyMaterial(ref matAccentAlpha);
+            DestroyMaterial(ref matAccentBravo);
+        }
+
+        private static void DestroyMaterial(ref Material mat)
+        {
+            if (mat != null)
+            {
+                Destroy(mat);
+                mat = null;
+            }
+        }
+
         private void EnsureMaterials()
         {
             Shader std = Shader.Find("Standard");
             if (std == null) std = Shader.Find("Diffuse");
+            if (std == null) std = Shader.Find("Unlit/Color");
+            if (std == null) std = Shader.Find("Sprites/Default");
+            if (std == null)
+            {
+                Plugin.Log?.LogWarning("[TestRoom] No compatible shader found; skipping procedural room materials.");
+                return;
+            }
 
             Material Make(string name, Color c, float gloss = 0.08f, float metal = 0f)
             {
@@ -175,12 +214,15 @@ namespace DummyWarMod.Maps
 
         private IEnumerator BuildRoomRoutine(bool spawnDefaultSquads)
         {
+            int gen = ++buildGeneration;
             IsTestRoomActive = true;
             NavMeshReady = false;
 
             // Let scene Initialize its BattleDirector first
             yield return null;
+            if (gen != buildGeneration) yield break;
             yield return null;
+            if (gen != buildGeneration) yield break;
 
             EnsureMaterials();
 
@@ -453,10 +495,13 @@ namespace DummyWarMod.Maps
             // Let PhysX register all new BoxColliders cleanly
             Physics.SyncTransforms();
             yield return null;
+            if (gen != buildGeneration) yield break;
             yield return null;
+            if (gen != buildGeneration) yield break;
 
             // 4. Bake crisp real-time NavMesh directly over the 44x32m CQB Complex!
-            yield return BakeRoomNavMeshRoutine();
+            yield return BakeRoomNavMeshRoutine(gen);
+            if (gen != buildGeneration) yield break;
 
             // 5. Point BattleDirector team bases & camera directly into the CQB Complex!
             BattleDirector dir = BattleDirector.Instance;
@@ -471,6 +516,7 @@ namespace DummyWarMod.Maps
                 // Clear any old town soldiers so the room starts completely clean & lag-free
                 ClearAllSoldiers();
                 yield return null;
+                if (gen != buildGeneration) yield break;
 
                 if (spawnDefaultSquads)
                 {
@@ -497,8 +543,10 @@ namespace DummyWarMod.Maps
             Plugin.Log?.LogInfo($"[TestRoom] 44x32m CQB Complex built at {RoomOrigin} | NavMeshReady={NavMeshReady} | Covers={CoverPoint.All.Count}");
         }
 
-        private IEnumerator BakeRoomNavMeshRoutine()
+        private IEnumerator BakeRoomNavMeshRoutine(int gen)
         {
+            if (gen != buildGeneration || roomRoot == null) yield break;
+
             List<NavMeshBuildMarkup> markups = new List<NavMeshBuildMarkup>();
             List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>(160);
             Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), new Vector3(54f, 10f, 42f));
@@ -521,13 +569,30 @@ namespace DummyWarMod.Maps
             {
                 waited += Time.unscaledDeltaTime;
                 yield return null;
+                if (gen != buildGeneration || roomRoot == null) yield break;
+            }
+
+            if (op != null && !op.isDone)
+            {
+                Plugin.Log?.LogWarning($"[TestRoom] Runtime NavMesh bake timed out after {waited:0.00}s (sources={sources.Count})");
             }
 
             bool centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 2.2f), out _, 3f, -1);
-            bool westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-SpawnXOffset, 0.2f, 0f), out _, 3f, -1);
-            bool eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(SpawnXOffset, 0.2f, 0f), out _, 3f, -1);
-            NavMeshReady = centerOk && westOk && eastOk;
-            Plugin.Log?.LogInfo($"[TestRoom] Runtime NavMesh baked: sources={sources.Count}, ready={NavMeshReady} (C={centerOk}, W={westOk}, E={eastOk})");
+            bool westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-SpawnXOffset, 0.2f, 5.7f), out NavMeshHit westHit, 3f, -1);
+            bool eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(SpawnXOffset, 0.2f, 5.7f), out NavMeshHit eastHit, 3f, -1);
+            bool northOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-1.8f, 0.2f, 12.0f), out _, 3f, -1);
+            bool southOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-1.8f, 0.2f, -10.5f), out _, 3f, -1);
+
+            bool pathComplete = false;
+            if (westOk && eastOk)
+            {
+                NavMeshPath testPath = new NavMeshPath();
+                pathComplete = NavMesh.CalculatePath(westHit.position, eastHit.position, -1, testPath)
+                    && testPath.status == NavMeshPathStatus.PathComplete;
+            }
+
+            NavMeshReady = centerOk && westOk && eastOk && northOk && southOk && pathComplete;
+            Plugin.Log?.LogInfo($"[TestRoom] Runtime NavMesh baked: sources={sources.Count}, ready={NavMeshReady} (C={centerOk}, W={westOk}, E={eastOk}, N={northOk}, S={southOk}, PathWE={pathComplete})");
         }
 
         private static void ClearAllSoldiers()
@@ -545,7 +610,26 @@ namespace DummyWarMod.Maps
                     Destroy(t.gameObject);
                 }
             }
+            if (CombatBrain.All.Count > 0)
+            {
+                var remaining = new List<CombatBrain>(CombatBrain.All);
+                for (int i = 0; i < remaining.Count; i++)
+                {
+                    if (remaining[i] != null) Destroy(remaining[i].gameObject);
+                }
+            }
             CombatBrain.All.Clear();
+
+            CarriedRifle[] looseGuns = FindObjectsByType<CarriedRifle>(FindObjectsSortMode.None);
+            for (int i = 0; i < looseGuns.Length; i++)
+            {
+                if (looseGuns[i] != null && looseGuns[i].Owner == null)
+                {
+                    Destroy(looseGuns[i].gameObject);
+                }
+            }
+            Ballistics.Instance?.Clear();
+            ShotEffects.Instance?.Clear();
         }
 
         private GameObject AddBox(string name, Vector3 localPos, Vector3 size, Material mat, bool withCollider = true, float yawDeg = 0f)
@@ -627,6 +711,10 @@ namespace DummyWarMod.Maps
                 {
                     TestRoomBuilder.PendingTestRoom = true;
                     scene = "CombatZone";
+                }
+                else if (scene != "CombatZone")
+                {
+                    TestRoomBuilder.PendingTestRoom = false;
                 }
             }
         }
