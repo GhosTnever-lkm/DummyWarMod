@@ -1,5 +1,4 @@
 using System;
-using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
@@ -27,11 +26,10 @@ namespace DummyWarMod.Tactics
         public static bool InfiniteAmmoEnabled;
         public static string SelectedGrenadeId = "f1";
 
-        private static readonly FieldInfo fiTrauma = AccessTools.Field(typeof(ArenaTarget), "trauma");
-        private static readonly FieldInfo fiBleeding = AccessTools.Field(typeof(ArenaTarget), "bleeding");
-        private static readonly FieldInfo fiHeartFailsAt = AccessTools.Field(typeof(ArenaTarget), "heartFailsAt");
-        private static readonly MethodInfo miUpdateHealth = AccessTools.Method(typeof(ArenaTarget), "UpdateHealth");
-        private static readonly MethodInfo miPossess = AccessTools.Method(typeof(BattleDirector), "Possess");
+        private static readonly AccessTools.FieldRef<ArenaTarget, float> heartFailsAtRef =
+            TacticalReflectionCache.SafeFieldRef<ArenaTarget, float>("heartFailsAt");
+        private static readonly TacticalReflectionCache.TargetActionFn updateHealthFn =
+            TacticalReflectionCache.SafeDelegate<TacticalReflectionCache.TargetActionFn>(typeof(ArenaTarget), "UpdateHealth", Type.EmptyTypes);
 
         private void Awake()
         {
@@ -103,15 +101,13 @@ namespace DummyWarMod.Tactics
             {
                 body.Vitals.Reset();
             }
-            if (fiTrauma != null)
+            if (TacticalReflectionCache.TargetTraumaRef != null && TacticalReflectionCache.TargetTraumaRef(body) > 0f)
             {
-                float tr = (float)fiTrauma.GetValue(body);
-                if (tr > 0f) fiTrauma.SetValue(body, 0f);
+                TacticalReflectionCache.TargetTraumaRef(body) = 0f;
             }
-            if (fiHeartFailsAt != null)
+            if (heartFailsAtRef != null && heartFailsAtRef(body) >= 0f)
             {
-                float hf = (float)fiHeartFailsAt.GetValue(body);
-                if (hf >= 0f) fiHeartFailsAt.SetValue(body, -1f);
+                heartFailsAtRef(body) = -1f;
             }
             if (body.Health < 100f)
             {
@@ -121,9 +117,9 @@ namespace DummyWarMod.Tactics
             {
                 body.Response.Reset();
             }
-            if (fiBleeding != null)
+            if (TacticalReflectionCache.TargetBleedingRef != null)
             {
-                WoundBleeding wb = fiBleeding.GetValue(body) as WoundBleeding;
+                WoundBleeding wb = TacticalReflectionCache.TargetBleedingRef(body);
                 if (wb != null && wb.WoundCount > 0) wb.ResetWounds();
             }
             SoldierTacticalState pst = TacticalCombatManager.Instance?.GetState(player);
@@ -132,6 +128,11 @@ namespace DummyWarMod.Tactics
                 pst.NeckWound.Reset();
                 pst.WoundAnim.Reset();
                 pst.Anatomy.Reset();
+                pst.BoneFractureZone = null;
+                pst.HasHitReactionGoal = false;
+                pst.HitReactionUntil = -100f;
+                pst.WasDefensiveShielding = false;
+                pst.LastPose = default;
             }
         }
 
@@ -149,11 +150,11 @@ namespace DummyWarMod.Tactics
                 }
                 body.Vitals?.Reset();
                 body.Response?.Reset();
-                if (fiTrauma != null) fiTrauma.SetValue(body, 0f);
-                if (fiHeartFailsAt != null) fiHeartFailsAt.SetValue(body, -1f);
-                if (fiBleeding != null)
+                if (TacticalReflectionCache.TargetTraumaRef != null) TacticalReflectionCache.TargetTraumaRef(body) = 0f;
+                if (heartFailsAtRef != null) heartFailsAtRef(body) = -1f;
+                if (TacticalReflectionCache.TargetBleedingRef != null)
                 {
-                    WoundBleeding wb = fiBleeding.GetValue(body) as WoundBleeding;
+                    WoundBleeding wb = TacticalReflectionCache.TargetBleedingRef(body);
                     wb?.ResetWounds();
                 }
                 if (body.Body != null && body.Body.Parts != null)
@@ -170,7 +171,7 @@ namespace DummyWarMod.Tactics
                 body.Health = 100f;
                 body.Inject(1f);
                 body.Rally();
-                miUpdateHealth?.Invoke(body, null);
+                updateHealthFn?.Invoke(body);
 
                 SoldierTacticalState st = TacticalCombatManager.Instance?.GetState(player);
                 if (st != null)
@@ -179,6 +180,16 @@ namespace DummyWarMod.Tactics
                     st.NeckWound.Reset();
                     st.WoundAnim.Reset();
                     st.Anatomy.Reset();
+                    st.BoneFractureZone = null;
+                    st.HasHitReactionGoal = false;
+                    st.HitReactionUntil = -100f;
+                    st.WasDefensiveShielding = false;
+                    st.LastPose = default;
+                    st.TargetedByFriendlyCommissar = false;
+                    st.DeserterExecutionTarget = null;
+                    st.DeserterExecUntil = -100f;
+                    st.HasWithdrawGoal = false;
+                    st.WithdrawGoalUntil = -100f;
                     st.PlateDamage[0] = st.PlateDamage[1] = 0;
                     st.Suppression.Reset();
                     st.Morale.Reset(100f);
@@ -317,9 +328,9 @@ namespace DummyWarMod.Tactics
             {
                 best = dir.Spawn(0, FindSpawnPointInFront(4f), CombatBrain.Role.Rifleman);
             }
-            if (best != null && miPossess != null)
+            if (best != null && TacticalReflectionCache.DirectorPossess != null)
             {
-                miPossess.Invoke(dir, new object[] { best });
+                TacticalReflectionCache.DirectorPossess(dir, best);
                 return true;
             }
             return false;
