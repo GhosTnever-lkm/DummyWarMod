@@ -42,6 +42,7 @@ namespace DummyWarMod.Simulation
         public float LegDamage;            // 0..1 (causes limping / inability to sprint)
         public float ArmDamage;            // 0..1 (causes aim tremor)
         public bool HasArterialBleed;
+        public bool HasUncontrolledArterialBleed;
         public bool HasLegFracture;
         public bool HasChestTrauma;
         public bool TourniquetApplied;
@@ -64,8 +65,12 @@ namespace DummyWarMod.Simulation
         public const float FatalBloodLossMl = 2700f;
 
         public float BloodLostMl { get; private set; }
-        public float ArterialRate { get; private set; }
-        public float VenousRate { get; private set; }
+        public float ExtremityArterialRate { get; private set; }
+        public float TorsoArterialRate { get; private set; }
+        public float ArterialRate => ExtremityArterialRate + TorsoArterialRate;
+        public float ExtremityVenousRate { get; private set; }
+        public float TorsoVenousRate { get; private set; }
+        public float VenousRate => ExtremityVenousRate + TorsoVenousRate;
         public float MinorRate { get; private set; }
         public float Pain { get; private set; }
         public float Shock { get; private set; }
@@ -78,11 +83,22 @@ namespace DummyWarMod.Simulation
         public bool Stabilized { get; private set; }
         public bool IsDead { get; private set; }
 
+        public bool HasUncontrolledArterialBleed =>
+            !IsDead && (TorsoArterialRate > 4f || (ExtremityArterialRate > 4f && !TourniquetApplied));
+
+        private static float SanitizePositive(float v) =>
+            (float.IsNaN(v) || float.IsInfinity(v) || v < 0f) ? 0f : v;
+
+        private static float SanitizeEnergy(float energy) =>
+            (float.IsNaN(energy) || float.IsInfinity(energy)) ? 0.5f : SimMath.Clamp(energy, 0.15f, 3.0f);
+
         public void Reset()
         {
             BloodLostMl = 0f;
-            ArterialRate = 0f;
-            VenousRate = 0f;
+            ExtremityArterialRate = 0f;
+            TorsoArterialRate = 0f;
+            ExtremityVenousRate = 0f;
+            TorsoVenousRate = 0f;
             MinorRate = 0f;
             Pain = 0f;
             Shock = 0f;
@@ -99,20 +115,33 @@ namespace DummyWarMod.Simulation
         public WoundType InflictWound(WoundZoneKind zone, float energy, bool arterial, bool venous)
         {
             if (IsDead) return WoundType.None;
-            float e = SimMath.Clamp(energy, 0.15f, 3.0f);
+            float e = SanitizeEnergy(energy);
             Stabilized = false;
             Bandaged = false;
 
+            bool isExtremity = zone == WoundZoneKind.Leg || zone == WoundZoneKind.Arm;
             WoundType primary = WoundType.MinorSoftTissue;
 
             if (arterial)
             {
-                ArterialRate += 46f * e;
+                if (isExtremity)
+                {
+                    ExtremityArterialRate += 46f * e;
+                    // A new extremity arterial bleed is NOT covered by a previously applied tourniquet
+                    TourniquetApplied = false;
+                }
+                else
+                {
+                    TorsoArterialRate += 46f * e;
+                }
                 primary = WoundType.ArterialBleed;
             }
             else if (venous)
             {
-                VenousRate += 14f * e;
+                if (isExtremity)
+                    ExtremityVenousRate += 14f * e;
+                else
+                    TorsoVenousRate += 14f * e;
                 primary = WoundType.VenousBleed;
             }
             else
@@ -139,7 +168,7 @@ namespace DummyWarMod.Simulation
                 case WoundZoneKind.Abdomen:
                     Pain = SimMath.Clamp01(Pain + 0.40f * e);
                     Shock = SimMath.Clamp01(Shock + 0.25f * e);
-                    VenousRate += 6f * e;
+                    TorsoVenousRate += 6f * e;
                     break;
 
                 case WoundZoneKind.Leg:
@@ -160,35 +189,58 @@ namespace DummyWarMod.Simulation
 
         public void SyncExternalBloodLoss(float externalBloodLostMl, bool dead)
         {
-            if (externalBloodLostMl > BloodLostMl) BloodLostMl = externalBloodLostMl;
-            if (dead) IsDead = true;
+            float safeExt = SanitizePositive(externalBloodLostMl);
+            if (safeExt > BloodLostMl) BloodLostMl = SimMath.Min(TotalBloodMl, safeExt);
+            if (dead || BloodLostMl >= FatalBloodLossMl) IsDead = true;
         }
 
         public void ApplyTourniquet()
         {
+            if (IsDead) return;
+            // Tourniquets physically occlude extremity (arm/leg) hemorrhage only, not chest/abdomen/head arteries
+            bool hasExtremityInjury = ExtremityArterialRate > 0f || ExtremityVenousRate > 0f || LegDamage > 0f || ArmDamage > 0f;
+            if (!hasExtremityInjury && TorsoArterialRate > 0f)
+                return;
+
             TourniquetApplied = true;
-            ArterialRate *= 0.12f;
-            VenousRate *= 0.35f;
+            if (ExtremityArterialRate > 0f)
+            {
+                // Commutative with ApplyBandage(): tourniquet + bandage achieves full limb arterial hemostasis
+                ExtremityArterialRate = Bandaged ? 0f : SimMath.Min(ExtremityArterialRate * 0.04f, 1.8f);
+            }
+            ExtremityVenousRate *= 0.25f;
         }
 
         public void ApplyBandage()
         {
+            if (IsDead) return;
             Bandaged = true;
-            VenousRate *= 0.15f;
             MinorRate = 0f;
-            if (TourniquetApplied) ArterialRate = 0f;
-            else ArterialRate *= 0.45f;
+            ExtremityVenousRate *= 0.15f;
+            TorsoVenousRate *= 0.20f;
+
+            if (TourniquetApplied)
+                ExtremityArterialRate = 0f;
+            else
+                ExtremityArterialRate *= 0.45f;
+
+            // Hemostatic gauze packing slows non-extremity arterial bleed (cannot be tourniqueted)
+            TorsoArterialRate = TorsoArterialRate <= 2.0f ? 0f : TorsoArterialRate * 0.40f;
         }
 
         public void ApplyMedicTreatment(float fluidRestoreMl = 700f)
         {
+            if (IsDead) return;
+            float restore = SanitizePositive(fluidRestoreMl);
             ApplyTourniquet();
             ApplyBandage();
-            ArterialRate = 0f;
-            VenousRate = 0f;
+            ExtremityArterialRate = 0f;
+            TorsoArterialRate = 0f;
+            ExtremityVenousRate = 0f;
+            TorsoVenousRate = 0f;
             MinorRate = 0f;
             HasChestTrauma = false;
-            BloodLostMl = Math.Max(0f, BloodLostMl - fluidRestoreMl);
+            BloodLostMl = SimMath.Max(0f, BloodLostMl - restore);
             Pain *= 0.25f;
             Shock *= 0.20f;
             LegDamage *= 0.45f;
@@ -198,29 +250,65 @@ namespace DummyWarMod.Simulation
 
         public MedicalSnapshot Step(float dt, bool exposedToEnemy, bool inCover)
         {
+            float safeDt = SanitizePositive(dt);
             float pressure = SimMath.Clamp01(1f - BloodLostMl / 3500f);
-            float bleedRate = IsDead ? 0f : (ArterialRate + VenousRate + MinorRate) * Math.Max(0.25f, pressure);
+            float arterialTotal = ArterialRate;
+            float venousTotal = VenousRate;
+            float bleedRate = IsDead ? 0f : (arterialTotal + venousTotal + MinorRate) * SimMath.Max(0.25f, pressure);
 
-            if (dt > 0f && !IsDead)
+            if (safeDt > 0f && !IsDead)
             {
-                BloodLostMl += bleedRate * dt;
+                BloodLostMl = SimMath.Min(TotalBloodMl, BloodLostMl + bleedRate * safeDt);
                 // Natural clotting slows very minor bleeding over time
-                MinorRate = SimMath.MoveTowards(MinorRate, 0f, 0.18f * dt);
-                Concussion = SimMath.MoveTowards(Concussion, 0f, 0.05f * dt);
+                MinorRate = SimMath.MoveTowards(MinorRate, 0f, 0.18f * safeDt);
+                // Residual low-flow venous ooze under a bandage and tourniquet ooze clot gradually
+                if (Bandaged)
+                {
+                    if (ExtremityVenousRate > 0f && ExtremityVenousRate <= 4.0f)
+                        ExtremityVenousRate = SimMath.MoveTowards(ExtremityVenousRate, 0f, 0.12f * safeDt);
+                    if (TorsoVenousRate > 0f && TorsoVenousRate <= 4.0f)
+                        TorsoVenousRate = SimMath.MoveTowards(TorsoVenousRate, 0f, 0.10f * safeDt);
+                }
+                if (TourniquetApplied && ExtremityArterialRate > 0f && ExtremityArterialRate <= 2.0f)
+                {
+                    ExtremityArterialRate = SimMath.MoveTowards(ExtremityArterialRate, 0f, 0.06f * safeDt);
+                }
 
+                Concussion = SimMath.MoveTowards(Concussion, 0f, 0.05f * safeDt);
+
+                arterialTotal = ArterialRate;
                 float bloodShock = SimMath.Clamp01((BloodLostMl - 650f) / 1700f);
-                float targetShock = SimMath.Clamp01(bloodShock + (HasChestTrauma ? 0.25f : 0f) + Pain * 0.22f);
-                Shock = SimMath.MoveTowards(Shock, targetShock, (targetShock > Shock ? 0.12f : 0.06f) * dt);
+                float acuteArterialShock = (HasUncontrolledArterialBleed && arterialTotal > 25f) ? 0.08f : 0f;
+                float targetShock = SimMath.Clamp01(bloodShock + (HasChestTrauma ? 0.25f : 0f) + acuteArterialShock + Pain * 0.22f);
+                Shock = SimMath.MoveTowards(Shock, targetShock, (targetShock > Shock ? 0.12f : 0.06f) * safeDt);
 
                 if (Stabilized)
                 {
-                    Pain = SimMath.MoveTowards(Pain, 0f, 0.04f * dt);
+                    Pain = SimMath.MoveTowards(Pain, 0f, 0.04f * safeDt);
+                }
+                else if (bleedRate < 0.5f && !HasChestTrauma && LegDamage < 0.60f && ArmDamage < 0.65f)
+                {
+                    // Controlled minor wounds gradually subside instead of trapping soldiers in SelfAidNeeded forever
+                    float painFloor = SimMath.Max(TourniquetApplied ? 0.16f : 0f, SimMath.Max(LegDamage, ArmDamage) * 0.20f);
+                    if (Pain > painFloor)
+                        Pain = SimMath.MoveTowards(Pain, painFloor, 0.012f * safeDt);
                 }
 
                 if (BloodLostMl >= FatalBloodLossMl)
                 {
                     IsDead = true;
                 }
+            }
+
+            arterialTotal = ArterialRate;
+            if (IsDead)
+            {
+                bleedRate = 0f;
+            }
+            else
+            {
+                pressure = SimMath.Clamp01(1f - BloodLostMl / 3500f);
+                bleedRate = (arterialTotal + VenousRate + MinorRate) * SimMath.Max(0.25f, pressure);
             }
 
             float mobility = 1f;
@@ -237,9 +325,9 @@ namespace DummyWarMod.Simulation
                 status = EvacStatus.Deceased;
             else if (Shock >= 0.72f || BloodLostMl >= 1750f)
                 status = EvacStatus.CriticalUnconscious;
-            else if ((LegDamage >= 0.65f || Shock >= 0.45f || ArterialRate > 8f) && (exposedToEnemy || !inCover))
+            else if ((LegDamage >= 0.65f || Shock >= 0.45f || arterialTotal > 8f) && (exposedToEnemy || !inCover))
                 status = EvacStatus.NeedsCasevacDrag;
-            else if (ArterialRate > 4f || HasChestTrauma || BloodLostMl >= 950f || LegDamage >= 0.65f)
+            else if (arterialTotal > 4f || HasChestTrauma || BloodLostMl >= 950f || LegDamage >= 0.65f)
                 status = EvacStatus.NeedsMedicInCover;
             else if (bleedRate > 2.5f || Pain > 0.35f)
                 status = EvacStatus.SelfAidNeeded;
@@ -250,7 +338,7 @@ namespace DummyWarMod.Simulation
             float triage = 0f;
             if (!IsDead && status != EvacStatus.Fit)
             {
-                triage += ArterialRate > 5f ? 45f : 0f;
+                triage += arterialTotal > 5f ? 45f : 0f;
                 triage += HasChestTrauma ? 25f : 0f;
                 triage += SimMath.Clamp01(BloodLostMl / 2000f) * 30f;
                 triage += status == EvacStatus.NeedsCasevacDrag ? 22f : 0f;
@@ -266,7 +354,8 @@ namespace DummyWarMod.Simulation
                 Concussion = Concussion,
                 LegDamage = LegDamage,
                 ArmDamage = ArmDamage,
-                HasArterialBleed = ArterialRate > 4f,
+                HasArterialBleed = arterialTotal > 4f,
+                HasUncontrolledArterialBleed = HasUncontrolledArterialBleed,
                 HasLegFracture = LegDamage >= 0.60f,
                 HasChestTrauma = HasChestTrauma,
                 TourniquetApplied = TourniquetApplied,
