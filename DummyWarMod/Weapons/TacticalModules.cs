@@ -13,6 +13,8 @@ namespace DummyWarMod.Weapons
     public sealed class TacticalModules : MonoBehaviour
     {
         private static readonly List<TacticalModules> AllInstances = new List<TacticalModules>();
+        private static readonly RaycastHit[] rayBuffer = new RaycastHit[24];
+        private static Shader cachedSpriteShader;
         private static bool irVisOverride;
 
         public CarriedRifle Rifle;
@@ -57,9 +59,33 @@ namespace DummyWarMod.Weapons
         private void OnDestroy()
         {
             AllInstances.Remove(this);
-            if (beamMat != null) Destroy(beamMat);
-            if (dotMat != null) Destroy(dotMat);
-            if (dotObj != null) Destroy(dotObj);
+            CleanupLaser();
+            CleanupFlashlight();
+        }
+
+        public void ClearModules()
+        {
+            LaserKind = LaserType.None;
+            FlashlightKind = FlashlightType.None;
+            LaserEnabled = false;
+            FlashlightEnabled = false;
+            LaserEmitter = null;
+            FlashlightOrigin = null;
+            CleanupLaser();
+            CleanupFlashlight();
+        }
+
+        private void CleanupLaser()
+        {
+            if (beam != null) { Destroy(beam.gameObject); beam = null; }
+            if (dotObj != null) { Destroy(dotObj); dotObj = null; }
+            if (beamMat != null) { Destroy(beamMat); beamMat = null; }
+            if (dotMat != null) { Destroy(dotMat); dotMat = null; }
+        }
+
+        private void CleanupFlashlight()
+        {
+            if (spotLight != null) { Destroy(spotLight.gameObject); spotLight = null; }
         }
 
         public void Configure(CarriedRifle rifle, LaserType laser, bool laserOn, Transform emitter,
@@ -73,14 +99,16 @@ namespace DummyWarMod.Weapons
             FlashlightEnabled = lightOn;
             FlashlightOrigin = lightOrigin;
 
+            if (isActiveAndEnabled && !AllInstances.Contains(this))
+                AllInstances.Add(this);
+
             SetupLaser();
             SetupFlashlight();
         }
 
         private void SetupLaser()
         {
-            if (beam != null) { Destroy(beam.gameObject); beam = null; }
-            if (dotObj != null) { Destroy(dotObj); dotObj = null; }
+            CleanupLaser();
 
             if (LaserKind == LaserType.None || LaserEmitter == null) return;
 
@@ -92,9 +120,14 @@ namespace DummyWarMod.Weapons
                 default: c = new Color(1f, 0.12f, 0.08f, 0.65f); break;
             }
 
-            Shader s = Shader.Find("Sprites/Default");
-            beamMat = new Material(s) { color = c, hideFlags = HideFlags.HideAndDontSave };
-            dotMat = new Material(s) { color = new Color(c.r, c.g, c.b, 1f), hideFlags = HideFlags.HideAndDontSave };
+            if (cachedSpriteShader == null)
+            {
+                cachedSpriteShader = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+            }
+            if (cachedSpriteShader == null) return;
+
+            beamMat = new Material(cachedSpriteShader) { color = c, hideFlags = HideFlags.HideAndDontSave };
+            dotMat = new Material(cachedSpriteShader) { color = new Color(c.r, c.g, c.b, 1f), hideFlags = HideFlags.HideAndDontSave };
 
             GameObject beamGo = new GameObject("ModLaserBeam");
             beamGo.transform.SetParent(LaserEmitter, false);
@@ -110,7 +143,8 @@ namespace DummyWarMod.Weapons
 
             dotObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             dotObj.name = "ModLaserDot";
-            Destroy(dotObj.GetComponent<Collider>());
+            Collider dotCol = dotObj.GetComponent<Collider>();
+            if (dotCol != null) Destroy(dotCol);
             MeshRenderer mr = dotObj.GetComponent<MeshRenderer>();
             mr.sharedMaterial = dotMat;
             mr.shadowCastingMode = ShadowCastingMode.Off;
@@ -122,7 +156,7 @@ namespace DummyWarMod.Weapons
 
         private void SetupFlashlight()
         {
-            if (spotLight != null) { Destroy(spotLight.gameObject); spotLight = null; }
+            CleanupFlashlight();
             if (FlashlightKind == FlashlightType.None || FlashlightOrigin == null) return;
 
             GameObject lightGo = new GameObject("ModFlashlightSpot");
@@ -138,7 +172,7 @@ namespace DummyWarMod.Weapons
             spotLight.intensity = flood ? 4.2f : 3.1f;
             spotLight.color = flood ? new Color(1f, 0.98f, 0.93f) : new Color(1f, 0.95f, 0.86f);
             spotLight.shadows = LightShadows.None; // Fast, zero shadow pass spike!
-            spotLight.enabled = FlashlightEnabled;
+            spotLight.enabled = FlashlightEnabled && Rifle != null && Rifle.Held;
         }
 
         public void SetLaser(bool on)
@@ -189,17 +223,24 @@ namespace DummyWarMod.Weapons
 
             Vector3 origin = LaserEmitter.position;
             Vector3 dir = Rifle.Bore;
+            float dirSq = dir.sqrMagnitude;
+            if (dirSq < 1e-6f) return;
+            if (Mathf.Abs(dirSq - 1f) > 1e-3f) dir /= Mathf.Sqrt(dirSq);
+
             float maxDist = 160f;
             Vector3 endPos = origin + dir * maxDist;
             bool hitSomething = false;
 
             RagdollBody ownerBody = (Rifle.Owner != null) ? Rifle.Owner.Body : null;
-            RaycastHit[] hits = Physics.RaycastAll(origin, dir, maxDist, SolidMask, QueryTriggerInteraction.Ignore);
+            Transform rifleTf = Rifle.transform;
+            int hitCount = Physics.RaycastNonAlloc(origin, dir, rayBuffer, maxDist, SolidMask, QueryTriggerInteraction.Ignore);
             float best = maxDist;
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < hitCount; i++)
             {
-                RaycastHit h = hits[i];
-                if (h.distance < 0.08f || h.distance >= best) continue;
+                RaycastHit h = rayBuffer[i];
+                if (h.collider == null || h.distance < 0.08f || h.distance >= best) continue;
+                Transform ht = h.collider.transform;
+                if (ht == rifleTf || ht.IsChildOf(rifleTf)) continue;
                 HitZone hz = ShotQuery.ZoneOf(h.collider);
                 if (hz != null && ownerBody != null && hz.Owner == ownerBody) continue;
                 best = h.distance;

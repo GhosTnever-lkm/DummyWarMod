@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using DummyWarMod.Diagnostics;
 using UnityEngine;
 
 namespace DummyWarMod.Weapons
@@ -26,8 +27,15 @@ namespace DummyWarMod.Weapons
         public static WeaponAttachmentConfig GetOrDefault(string weaponId)
         {
             if (string.IsNullOrEmpty(weaponId)) return new WeaponAttachmentConfig();
-            if (saved.TryGetValue(weaponId, out var cfg)) return cfg.Clone();
-            return new WeaponAttachmentConfig { WeaponId = weaponId, ThermalPalette = ModConfig.DefaultThermalPalette.Value };
+            if (saved.TryGetValue(weaponId, out var cfg))
+            {
+                var copy = cfg.Clone();
+                SanitizeConfig(copy);
+                return copy;
+            }
+            var defCfg = new WeaponAttachmentConfig { WeaponId = weaponId, ThermalPalette = ModConfig.DefaultThermalPalette.Value };
+            SanitizeConfig(defCfg);
+            return defCfg;
         }
 
         public static bool HasSaved(string weaponId)
@@ -38,15 +46,29 @@ namespace DummyWarMod.Weapons
         public static void SetAndSave(WeaponAttachmentConfig cfg)
         {
             if (cfg == null || string.IsNullOrEmpty(cfg.WeaponId)) return;
-            if (cfg.IsStock())
+            var clean = cfg.Clone();
+            SanitizeConfig(clean);
+            if (clean.IsStock())
             {
-                saved.Remove(cfg.WeaponId);
+                saved.Remove(clean.WeaponId);
             }
             else
             {
-                saved[cfg.WeaponId] = cfg.Clone();
+                saved[clean.WeaponId] = clean;
             }
             Save();
+        }
+
+        public static void SanitizeConfig(WeaponAttachmentConfig cfg)
+        {
+            if (cfg == null) return;
+            cfg.Optic = Mathf.Clamp(cfg.Optic, 0, AttachmentCatalog.Optics.Length - 1);
+            cfg.Muzzle = Mathf.Clamp(cfg.Muzzle, 0, AttachmentCatalog.MuzzleNamesRu.Length - 1);
+            cfg.Laser = Mathf.Clamp(cfg.Laser, 0, AttachmentCatalog.LaserNamesRu.Length - 1);
+            cfg.Flashlight = Mathf.Clamp(cfg.Flashlight, 0, AttachmentCatalog.FlashlightNamesRu.Length - 1);
+            cfg.Grip = Mathf.Clamp(cfg.Grip, 0, AttachmentCatalog.GripNamesRu.Length - 1);
+            cfg.MagAmmo = Mathf.Clamp(cfg.MagAmmo, 0, AttachmentCatalog.MagAmmoNamesRu.Length - 1);
+            cfg.ThermalPalette = Mathf.Clamp(cfg.ThermalPalette, 0, 2);
         }
 
         public static void Load()
@@ -63,6 +85,7 @@ namespace DummyWarMod.Weapons
                     {
                         if (item != null && !string.IsNullOrEmpty(item.WeaponId))
                         {
+                            SanitizeConfig(item);
                             saved[item.WeaponId] = item;
                         }
                     }
@@ -79,10 +102,17 @@ namespace DummyWarMod.Weapons
             if (string.IsNullOrEmpty(filePath)) return;
             try
             {
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
                 var blob = new WeaponStoreBlob();
                 foreach (var kv in saved) blob.Items.Add(kv.Value);
                 string json = JsonUtility.ToJson(blob, true);
-                File.WriteAllText(filePath, json, new UTF8Encoding(false));
+                string tmp = filePath + ".tmp";
+                File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                File.Copy(tmp, filePath, overwrite: true);
+                try { File.Delete(tmp); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("WeaponLoadoutStore.DeleteTemp", ex); }
             }
             catch (Exception ex)
             {
