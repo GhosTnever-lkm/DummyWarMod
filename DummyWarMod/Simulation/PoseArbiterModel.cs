@@ -95,7 +95,7 @@ namespace DummyWarMod.Simulation
         private bool screamedForCurrentBone;
         private float nextCowerVoiceAllowedAt;
 
-        public bool IsBoneAgonyActive(float nowSec) => boneFractureStartedAt > -50f && (nowSec - boneFractureStartedAt) < 6.2f;
+        public bool IsBoneAgonyActive(float nowSec) => boneFractureStartedAt > -50f && (nowSec - boneFractureStartedAt) < 6.0f;
         public float BoneAgonyAge(float nowSec) => boneFractureStartedAt > -50f ? SimMath.Max(0f, nowSec - boneFractureStartedAt) : 999f;
         public int BoneFractureSide => boneFractureSide;
         public bool BoneFractureIsLeg => boneFractureIsLeg;
@@ -169,9 +169,9 @@ namespace DummyWarMod.Simulation
                 return outp;
             }
 
-            // 2. Spinal Paralysis Sprawl (unless an enemy is aiming point-blank at his face — even a paralyzed soldier shields his face with working arms!)
+            // 2. Spinal Paralysis Sprawl (unless an enemy is aiming point-blank at his face AND he still has working arms — quadriplegics cannot shield!)
             bool cowerThreat = ShouldInstinctivelyShieldWithHands(in inp);
-            if (inp.LegsParalyzed && !cowerThreat)
+            if (inp.LegsParalyzed && (!cowerThreat || inp.ArmsParalyzed))
             {
                 TransitionTo(ExclusivePoseState.SpinalParalysisSprawl, nowSec);
                 outp.WinningState = ExclusivePoseState.SpinalParalysisSprawl;
@@ -230,10 +230,16 @@ namespace DummyWarMod.Simulation
                 }
             }
 
-            // 5. Acute Severe Organ Clutch (Eyes blind always covers face; Femoral/Heart/Gut/Chest yield to instinctive cower shield after 2.6s if aimed at point-blank!)
+            // 5. Acute Severe Organ Clutch (Eyes blind always covers face; Femoral yields after 3.2s acute shock when soldier
+            //    begins self-tourniquet so PoseArbiter does not cancel self-aid forever! Femoral/Heart/Gut/Chest also yield to
+            //    instinctive cower shield after 2.6s if aimed at point-blank!)
+            bool femoralYieldsToSelfAid = inp.ActiveWoundKind == WoundAnimKind.FemoralLegArtery
+                && inp.IsPerformingSelfAid && !inp.IsBeingDragged
+                && inp.ActiveWoundAgeSec >= 3.2f && !cowerThreat && (leftOk || rightOk);
             bool criticalOrganClutch = ((inp.ActiveWoundKind == WoundAnimKind.FemoralLegArtery
                                          || inp.ActiveWoundKind == WoundAnimKind.HeartStaggerCollapse)
-                                        && (inp.ActiveWoundAgeSec < 2.6f || !cowerThreat))
+                                        && (inp.ActiveWoundAgeSec < 2.6f || !cowerThreat)
+                                        && !femoralYieldsToSelfAid)
                 || inp.ActiveWoundKind == WoundAnimKind.EyesFaceBlind
                 || ((inp.ActiveWoundKind == WoundAnimKind.AbdomenGut || inp.ActiveWoundKind == WoundAnimKind.ChestLung
                      || inp.ActiveWoundKind == WoundAnimKind.PelvisCollapse || inp.ActiveWoundKind == WoundAnimKind.KidneyBackSpasm
@@ -276,8 +282,8 @@ namespace DummyWarMod.Simulation
                 return outp;
             }
 
-            // 7. Surrendered / Captive Pose (respects broken arms — only intact arms raise!)
-            if (inp.IsSurrenderedOrCaptive)
+            // 7. Surrendered / Captive Pose (respects broken arms — only intact arms raise; paused while physically CASEVAC-dragged!)
+            if (inp.IsSurrenderedOrCaptive && !inp.IsBeingDragged)
             {
                 TransitionTo(ExclusivePoseState.SurrenderCaptive, nowSec);
                 outp.WinningState = ExclusivePoseState.SurrenderCaptive;
@@ -289,8 +295,8 @@ namespace DummyWarMod.Simulation
                 return outp;
             }
 
-            // 8. Self-Aid Bandaging / Tourniquet (exclusive: suppresses lingering wound-clutch or hit-reaction movement!)
-            if (inp.IsPerformingSelfAid)
+            // 8. Self-Aid Bandaging / Tourniquet (exclusive: suppresses lingering wound-clutch or hit-reaction movement; cannot self-aid while dragged!)
+            if (inp.IsPerformingSelfAid && !inp.IsBeingDragged)
             {
                 TransitionTo(ExclusivePoseState.SelfAidBandaging, nowSec);
                 outp.WinningState = ExclusivePoseState.SelfAidBandaging;
@@ -302,8 +308,8 @@ namespace DummyWarMod.Simulation
                 return outp;
             }
 
-            // 9. Tactical Hit Reaction Retreat (sprinting/crawling to cover)
-            if (inp.ActiveHitReactionMove)
+            // 9. Tactical Hit Reaction Retreat (sprinting/crawling to cover; disabled while dragged)
+            if (inp.ActiveHitReactionMove && !inp.IsBeingDragged)
             {
                 TransitionTo(ExclusivePoseState.HitReactionRetreat, nowSec);
                 outp.WinningState = ExclusivePoseState.HitReactionRetreat;
@@ -321,6 +327,12 @@ namespace DummyWarMod.Simulation
                 outp.BonePhase = BoneAgonyPhase.ReadyForSelfAid;
                 outp.UseLeftArm = leftOk;
                 outp.UseRightArm = rightOk;
+                if (inp.IsBeingDragged)
+                {
+                    outp.CancelActiveSelfAid = inp.IsPerformingSelfAid;
+                    outp.ClearSurrenderHands = inp.IsSurrenderedOrCaptive;
+                    outp.BlockAimingAndFiring = true;
+                }
                 outp.BlendWeight01 = 1f;
                 return outp;
             }
@@ -329,6 +341,12 @@ namespace DummyWarMod.Simulation
             outp.WinningState = ExclusivePoseState.None;
             outp.UseLeftArm = true;
             outp.UseRightArm = true;
+            if (inp.IsBeingDragged)
+            {
+                outp.CancelActiveSelfAid = inp.IsPerformingSelfAid;
+                outp.ClearSurrenderHands = inp.IsSurrenderedOrCaptive;
+                outp.BlockAimingAndFiring = true;
+            }
             outp.BlendWeight01 = 1f;
             return outp;
         }
