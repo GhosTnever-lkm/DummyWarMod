@@ -27,12 +27,12 @@ namespace DummyWarMod.Optimization
         private static readonly FieldInfo fiScopeMat = AccessTools.Field(typeof(ScopeSight), "material");
         private static readonly FieldInfo fiUltraMat = AccessTools.Field(typeof(UltraLook), "m");
 
-        private static readonly AccessTools.FieldRef<ShotEffects, Light> refFlashLight = TacticalReflectionCache.SafeFieldRef<ShotEffects, Light>("flashLight");
-        private static readonly AccessTools.FieldRef<UltraLook, Material> refUltraMat = TacticalReflectionCache.SafeFieldRef<UltraLook, Material>("m");
-        private static readonly AccessTools.FieldRef<ScopeSight, Material> refScopeMat = TacticalReflectionCache.SafeFieldRef<ScopeSight, Material>("material");
-        private static readonly AccessTools.FieldRef<NearLamp, Light> refNearLampLight = TacticalReflectionCache.SafeFieldRef<NearLamp, Light>("lamp");
-        private static readonly AccessTools.FieldRef<RenderTexture> refScopeImage = TacticalReflectionCache.SafeStaticFieldRef<RenderTexture>(typeof(ScopeSight), "image");
-        private static readonly AccessTools.FieldRef<Camera> refScopeView = TacticalReflectionCache.SafeStaticFieldRef<Camera>(typeof(ScopeSight), "view");
+        private static readonly AccessTools.FieldRef<ShotEffects, Light> refFlashLight = TacticalReflectionCache.ShotFxFlashLightRef ?? TacticalReflectionCache.SafeFieldRef<ShotEffects, Light>("flashLight");
+        private static readonly AccessTools.FieldRef<UltraLook, Material> refUltraMat = TacticalReflectionCache.UltraLookMatRef ?? TacticalReflectionCache.SafeFieldRef<UltraLook, Material>("m");
+        private static readonly AccessTools.FieldRef<ScopeSight, Material> refScopeMat = TacticalReflectionCache.ScopeSightMatRef ?? TacticalReflectionCache.SafeFieldRef<ScopeSight, Material>("material");
+        private static readonly AccessTools.FieldRef<NearLamp, Light> refNearLampLight = TacticalReflectionCache.NearLampLightRef ?? TacticalReflectionCache.SafeFieldRef<NearLamp, Light>("lamp");
+        private static readonly AccessTools.FieldRef<RenderTexture> refScopeImage = TacticalReflectionCache.ScopeSightImageStaticRef ?? TacticalReflectionCache.SafeStaticFieldRef<RenderTexture>(typeof(ScopeSight), "image");
+        private static readonly AccessTools.FieldRef<Camera> refScopeView = TacticalReflectionCache.ScopeSightViewStaticRef ?? TacticalReflectionCache.SafeStaticFieldRef<Camera>(typeof(ScopeSight), "view");
 
         private static readonly int PropBodyCam = Shader.PropertyToID("_BodyCam");
         private static readonly int PropAO = Shader.PropertyToID("_AO");
@@ -45,6 +45,12 @@ namespace DummyWarMod.Optimization
             private static void Prefix(ref float metres)
             {
                 float scale = ModConfig.DetailDistanceScale.Value;
+                if (OptimizationManager.Instance != null)
+                {
+                    float crowdMult = OptimizationManager.Instance.CurrentBudget.DetailDistMult;
+                    if (crowdMult > 0.05f && crowdMult < 0.999f)
+                        scale *= crowdMult;
+                }
                 if (scale < 0.999f || scale > 1.001f)
                 {
                     metres *= scale;
@@ -74,7 +80,7 @@ namespace DummyWarMod.Optimization
             }
         }
 
-        // 3. BloodField.Step GPU simulation throttle
+        // 3. BloodField.Step GPU simulation throttle (auto-scales under 50v50 / 100v100 crowd budgets)
         [HarmonyPatch(typeof(BloodField), nameof(BloodField.Step))]
         private static class Patch_BloodField_Step
         {
@@ -82,6 +88,11 @@ namespace DummyWarMod.Optimization
             {
                 int div = ModConfig.BloodSimDivisor.Value;
                 if (div <= 0 || ModConfig.BloodFieldAtlas.Value <= 0) return false;
+                if (OptimizationManager.Instance != null)
+                {
+                    int crowdDiv = OptimizationManager.Instance.CurrentBudget.FleshTickDivisor;
+                    if (crowdDiv > div) div = crowdDiv;
+                }
                 if (div <= 1) return true;
                 bloodFieldTick++;
                 return (bloodFieldTick % div) == 0;
@@ -96,6 +107,11 @@ namespace DummyWarMod.Optimization
             {
                 int div = ModConfig.BloodSimDivisor.Value;
                 if (div <= 0) return false;
+                if (OptimizationManager.Instance != null)
+                {
+                    int crowdDiv = OptimizationManager.Instance.CurrentBudget.FleshTickDivisor;
+                    if (crowdDiv > div) div = crowdDiv;
+                }
                 if (div <= 1) return true;
                 bloodSheetTick++;
                 return (bloodSheetTick % div) == 0;
@@ -127,7 +143,7 @@ namespace DummyWarMod.Optimization
             }
         }
 
-        // 6. FleshDamage deformation / rivulet FixedUpdate & LateUpdate throttle
+        // 6. FleshDamage deformation / rivulet FixedUpdate throttle (auto-throttles in 50v50 / 100v100!)
         [HarmonyPatch(typeof(FleshDamage), "FixedUpdate")]
         private static class Patch_FleshDamage_FixedUpdate
         {
@@ -135,9 +151,15 @@ namespace DummyWarMod.Optimization
             {
                 int mode = ModConfig.FleshDamageMode.Value;
                 if (mode <= 0) return false;
-                if (mode >= 2) return true;
+                int div = mode >= 2 ? 1 : 4;
+                if (OptimizationManager.Instance != null)
+                {
+                    int crowdDiv = OptimizationManager.Instance.CurrentBudget.FleshTickDivisor;
+                    if (crowdDiv > div) div = crowdDiv;
+                }
+                if (div <= 1) return true;
                 fleshTick++;
-                return (fleshTick & 3) == 0;
+                return (fleshTick % div) == 0;
             }
         }
 
@@ -149,6 +171,11 @@ namespace DummyWarMod.Optimization
             {
                 int div = ModConfig.FootprintThrottle.Value;
                 if (div <= 0) return false;
+                if (OptimizationManager.Instance != null)
+                {
+                    int mult = OptimizationManager.Instance.CurrentBudget.FootprintDivisorMult;
+                    if (mult > 1) div *= mult;
+                }
                 if (div <= 1) return true;
                 footprintTick++;
                 return (footprintTick % div) == 0;
