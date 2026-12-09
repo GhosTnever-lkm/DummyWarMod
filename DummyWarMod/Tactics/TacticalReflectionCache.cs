@@ -40,6 +40,9 @@ namespace DummyWarMod.Tactics
         public delegate Vector3 DirectorPocketFn(RagdollBody body, Vector3 flatLook, bool prone);
         public delegate void DirectorPossessFn(BattleDirector instance, CombatBrain brain);
 
+        public delegate void AtmosphereActionFn(Atmosphere instance);
+        public delegate void UltraLookSunFn(bool on);
+
         // Ballistics.Round (private nested class -> FieldRefAccess<object, T> + FieldInfo fallback if runtime restricts)
         public static readonly Type RoundType = SafeInnerType(typeof(Ballistics), "Round");
         public static readonly FieldInfo fiRoundPos = SafeField(RoundType, typeof(Vector3), "Position");
@@ -155,9 +158,22 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<object, float> FleshWoundRadiusRef;
         public static AccessTools.FieldRef<object, bool> FleshWoundExitRef;
 
-        // UniformSkin, UltraLook & ScopeSight hot-path zero-alloc refs
+        // UniformSkin, UltraLook, ScopeSight, NearLamp & Atmosphere lighting zero-alloc refs
         public static Action<UniformSkin, bool> UniformSetCoarse;
         public static AccessTools.FieldRef<UltraLook, Material> UltraLookMatRef;
+        public static AccessTools.FieldRef<Light> UltraLookSunStaticRef;
+        public static AccessTools.FieldRef<float> UltraLookSunIntensityStaticRef;
+        public static AccessTools.FieldRef<float> UltraLookSunStrengthStaticRef;
+        public static AccessTools.FieldRef<float> UltraLookAmbientStaticRef;
+        public static AccessTools.FieldRef<Color> UltraLookSunColourStaticRef;
+        public static AccessTools.FieldRef<bool> UltraLookRaisedStaticRef;
+        public static UltraLookSunFn UltraLookSun;
+        public static Action UltraLookRestore;
+        public static AccessTools.FieldRef<Atmosphere, ReflectionProbe> AtmosphereProbeRef;
+        public static AccessTools.FieldRef<Atmosphere, float> AtmosphereNextProbeRef;
+        public static AtmosphereActionFn AtmosphereApplySky;
+        public static AtmosphereActionFn AtmosphereBuildSky;
+        public static AccessTools.FieldRef<NearLamp, Light> NearLampLightRef;
         public static AccessTools.FieldRef<ScopeSight, Material> ScopeSightMatRef;
         public static AccessTools.FieldRef<RenderTexture> ScopeSightImageStaticRef;
         public static AccessTools.FieldRef<Camera> ScopeSightViewStaticRef;
@@ -182,6 +198,7 @@ namespace DummyWarMod.Tactics
         public static bool Initialized { get; private set; }
         public static bool RoundRefsReady { get; private set; }
         public static bool FleshWoundRefsReady { get; private set; }
+        public static bool LightingRefsReady { get; private set; }
         public static bool AllCriticalRefsReady { get; private set; }
 
         static TacticalReflectionCache()
@@ -219,7 +236,7 @@ namespace DummyWarMod.Tactics
             FleshWoundExitRef = SafeObjectFieldRef<bool>(fiFleshWoundExit, "FleshDamage.Wound.Exit");
             FleshWoundRefsReady = FleshWoundRadiusRef != null && FleshWoundExitRef != null;
 
-            // 3. Ballistics, ShotEffects, UniformSkin, UltraLook & ScopeSight
+            // 3. Ballistics, ShotEffects, UniformSkin, UltraLook, Atmosphere, NearLamp & ScopeSight
             BallisticsStreakTimeRef = SafeFieldRef<Ballistics, float>("StreakTime");
             BallisticsTracerLimitRef = SafeFieldRef<Ballistics, int>("TracerLimit");
             ShotFxChipsRef = SafeFieldRef<ShotEffects, ParticleSystem>("chips");
@@ -229,9 +246,26 @@ namespace DummyWarMod.Tactics
             ShotFxFlashLightRef = SafeFieldRef<ShotEffects, Light>("flashLight");
             UniformSetCoarse = SafeDelegate<Action<UniformSkin, bool>>(typeof(UniformSkin), "SetCoarse", new[] { typeof(bool) });
             UltraLookMatRef = SafeFieldRef<UltraLook, Material>("m");
+            UltraLookSunStaticRef = SafeStaticFieldRef<Light>(typeof(UltraLook), "sun");
+            UltraLookSunIntensityStaticRef = SafeStaticFieldRef<float>(typeof(UltraLook), "sunIntensity");
+            UltraLookSunStrengthStaticRef = SafeStaticFieldRef<float>(typeof(UltraLook), "sunStrength");
+            UltraLookAmbientStaticRef = SafeStaticFieldRef<float>(typeof(UltraLook), "ambient");
+            UltraLookSunColourStaticRef = SafeStaticFieldRef<Color>(typeof(UltraLook), "sunColour");
+            UltraLookRaisedStaticRef = SafeStaticFieldRef<bool>(typeof(UltraLook), "raised");
+            UltraLookSun = SafeDelegate<UltraLookSunFn>(typeof(UltraLook), "Sun", new[] { typeof(bool) });
+            UltraLookRestore = SafeDelegate<Action>(typeof(UltraLook), "Restore", Type.EmptyTypes);
+            AtmosphereProbeRef = SafeFieldRef<Atmosphere, ReflectionProbe>("probe");
+            AtmosphereNextProbeRef = SafeFieldRef<Atmosphere, float>("nextProbe");
+            AtmosphereApplySky = SafeDelegate<AtmosphereActionFn>(typeof(Atmosphere), "ApplySky", Type.EmptyTypes);
+            AtmosphereBuildSky = SafeDelegate<AtmosphereActionFn>(typeof(Atmosphere), "BuildSky", Type.EmptyTypes);
+            NearLampLightRef = SafeFieldRef<NearLamp, Light>("lamp");
             ScopeSightMatRef = SafeFieldRef<ScopeSight, Material>("material");
             ScopeSightImageStaticRef = SafeStaticFieldRef<RenderTexture>(typeof(ScopeSight), "image");
             ScopeSightViewStaticRef = SafeStaticFieldRef<Camera>(typeof(ScopeSight), "view");
+            LightingRefsReady = AtmosphereApplySky != null && AtmosphereProbeRef != null
+                && UltraLookSunStaticRef != null && UltraLookSunIntensityStaticRef != null
+                && UltraLookAmbientStaticRef != null && UltraLookSunColourStaticRef != null
+                && UltraLookSun != null && UltraLookRestore != null;
 
             // 4. CombatBrain fast field refs
             BrainTargetRef = SafeFieldRef<CombatBrain, ArenaTarget>("target");
