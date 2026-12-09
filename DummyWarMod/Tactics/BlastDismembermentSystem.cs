@@ -42,11 +42,14 @@ namespace DummyWarMod.Tactics
             public bool WasAlive;
             public bool WasHead;
             public Vector3 CutPoint;
+            public Vector3 PartCenter;
             public HitZone Proximal;
         }
 
         private static readonly List<LimbCandidate> candidateScratch = new List<LimbCandidate>(16);
         private static readonly List<HitZone> descScratch = new List<HitZone>(6);
+        private static readonly List<HitZone> loseLimbDescScratch = new List<HitZone>(6);
+        private static readonly HashSet<int> preLostDescScratch = new HashSet<int>();
         private static readonly List<GameObject> activeStumps = new List<GameObject>(MaxGlobalStumps + 4);
 
         private static Material matStumpFlesh;
@@ -64,6 +67,23 @@ namespace DummyWarMod.Tactics
             activeStumps.Clear();
             candidateScratch.Clear();
             descScratch.Clear();
+            loseLimbDescScratch.Clear();
+            preLostDescScratch.Clear();
+        }
+
+        private static Quaternion SafeLookRotation(Vector3 forward, Vector3 preferredUp, Vector3 fallbackUp)
+        {
+            Vector3 fwd = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.up;
+            Vector3 up = preferredUp.sqrMagnitude > 1e-6f ? preferredUp.normalized : Vector3.forward;
+            if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+            {
+                up = fallbackUp.sqrMagnitude > 1e-6f ? fallbackUp.normalized : Vector3.right;
+                if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+                {
+                    up = Mathf.Abs(fwd.y) < 0.9f ? Vector3.up : Vector3.right;
+                }
+            }
+            return Quaternion.LookRotation(fwd, up);
         }
 
         private static void EnsureStumpAssets()
@@ -261,7 +281,7 @@ namespace DummyWarMod.Tactics
             }
 
             Vector3 dir = outwardDir.sqrMagnitude > 1e-6f ? outwardDir.normalized : hostZone.transform.up;
-            Quaternion rot = Quaternion.LookRotation(dir, hostZone.transform.forward);
+            Quaternion rot = SafeLookRotation(dir, hostZone.transform.forward, hostZone.transform.right);
 
             float stumpRadius;
             float boneRadius;
@@ -536,6 +556,19 @@ namespace DummyWarMod.Tactics
                         if (away.sqrMagnitude < 1e-4f) away = Vector3.up + UnityEngine.Random.insideUnitSphere * 0.25f;
                         away.Normalize();
 
+                        // Record descendants already detached BEFORE this sever so chain cuts (e.g. Hand then Forearm) never double-launch them
+                        preLostDescScratch.Clear();
+                        descScratch.Clear();
+                        rag.Descendants(zone, descScratch);
+                        for (int d = 0; d < descScratch.Count; d++)
+                        {
+                            HitZone dz = descScratch[d];
+                            if (dz != null && (dz.Lost || dz.Severed))
+                            {
+                                preLostDescScratch.Add(dz.GetInstanceID());
+                            }
+                        }
+
                         // Tag blast/dismember context BEFORE LoseLimb so any death inside LoseLimb gets BlastTraumaCollapse
                         DeathPhysicsPatches.RecordBlastOrDismemberContext(target, reg);
 
@@ -587,7 +620,9 @@ namespace DummyWarMod.Tactics
                         rag.Descendants(zone, descScratch);
                         for (int d = 0; d < descScratch.Count; d++)
                         {
-                            ApplySeveredVelocity(descScratch[d], launchVel * 0.92f, angVel * 0.85f);
+                            HitZone dz = descScratch[d];
+                            if (dz == null || dz.Severed || preLostDescScratch.Contains(dz.GetInstanceID())) continue;
+                            ApplySeveredVelocity(dz, launchVel * 0.92f, angVel * 0.85f);
                         }
 
                         victimSeverCount++;
@@ -607,6 +642,7 @@ namespace DummyWarMod.Tactics
                 if (PlayerSandboxController.IsProtectedPlayer(__instance)) return;
 
                 Vector3 cutPt = part.Joint != null ? part.transform.TransformPoint(part.Joint.anchor) : part.transform.position;
+                Vector3 partCenter = part.Body != null ? part.Body.worldCenterOfMass : part.transform.position;
                 HitZone prox = (part.Joint != null && part.Joint.connectedBody != null)
                     ? part.Joint.connectedBody.GetComponent<HitZone>()
                     : null;
@@ -617,6 +653,7 @@ namespace DummyWarMod.Tactics
                     WasAlive = !__instance.Body.Dead,
                     WasHead = part == __instance.Body.Head,
                     CutPoint = cutPt,
+                    PartCenter = partCenter,
                     Proximal = prox
                 };
 
@@ -631,26 +668,30 @@ namespace DummyWarMod.Tactics
                 RagdollBody rag = __instance.Body;
                 TacticalTelemetry.LimbsDismembered++;
 
-                // Gather all detached descendants along this limb chain
-                var detached = new List<HitZone>(4);
-                rag.Descendants(part, detached);
+                // Gather all detached descendants along this limb chain (zero-alloc scratch list)
+                loseLimbDescScratch.Clear();
+                rag.Descendants(part, loseLimbDescScratch);
 
                 // 1. Strip severed limb triangles from UniformSkin.Skins[] so severed uniformed limbs NEVER stretch like rubber taffy!
-                BodyDeformationSystem.Instance?.DetachLimbFromUniformSkin(__instance, part, detached);
+                BodyDeformationSystem.Instance?.DetachLimbFromUniformSkin(__instance, part, loseLimbDescScratch);
 
                 // 2. Re-enable underlying Surface MeshRenderer on severed HitZone + descendants so flying limbs render cleanly!
                 RestoreLimbSurfaceRenderer(part);
-                for (int i = 0; i < detached.Count; i++)
+                for (int i = 0; i < loseLimbDescScratch.Count; i++)
                 {
-                    RestoreLimbSurfaceRenderer(detached[i]);
+                    RestoreLimbSurfaceRenderer(loseLimbDescScratch[i]);
                 }
 
                 // 3. Spawn crisp 3D torn crimson stumps + protruding white bone caps on BOTH cut faces + arterial spray!
                 if (!DummyWarMod.TestLab.TestLabConfig.IsHeadless && !Application.isBatchMode)
                 {
-                    Vector3 outProx = __state.Proximal != null
-                        ? (__state.CutPoint - __state.Proximal.transform.position)
-                        : (part.transform.position - __state.CutPoint);
+                    // Point strictly along the severed limb's bone axis (CutPoint -> PartCenter), so Pelvis->Thigh points
+                    // downward along the femur and Chest->UpperArm points along the humerus instead of sideways!
+                    Vector3 outProx = __state.PartCenter - __state.CutPoint;
+                    if (outProx.sqrMagnitude < 1e-5f && __state.Proximal != null)
+                    {
+                        outProx = __state.CutPoint - __state.Proximal.transform.position;
+                    }
                     if (outProx.sqrMagnitude < 1e-5f) outProx = Vector3.up;
                     outProx.Normalize();
 

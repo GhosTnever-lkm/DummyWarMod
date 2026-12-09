@@ -1150,6 +1150,21 @@ namespace DummyWarMod.Tactics
         /// Builds a lightweight hollow, open-ended 3D anatomical flesh tunnel (NO end caps -> 100% see-through!)
         /// lined with ragged crimson tissue and broken white rib-bone splinters!
         /// </summary>
+        private static Quaternion SafeLookRotation(Vector3 forward, Vector3 preferredUp, Vector3 fallbackUp)
+        {
+            Vector3 fwd = forward.sqrMagnitude > 1e-6f ? forward.normalized : Vector3.forward;
+            Vector3 up = preferredUp.sqrMagnitude > 1e-6f ? preferredUp.normalized : Vector3.up;
+            if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+            {
+                up = fallbackUp.sqrMagnitude > 1e-6f ? fallbackUp.normalized : Vector3.right;
+                if (Mathf.Abs(Vector3.Dot(fwd, up)) > 0.92f)
+                {
+                    up = Mathf.Abs(fwd.y) < 0.9f ? Vector3.up : Vector3.right;
+                }
+            }
+            return Quaternion.LookRotation(fwd, up);
+        }
+
         private static GameObject BuildHollowGoreTunnel(Transform zoneTf, Vector3 frontWorld, Vector3 exitWorld, float radiusM, bool addRibShards, out Mesh createdTunnelMesh)
         {
             createdTunnelMesh = null;
@@ -1161,7 +1176,7 @@ namespace DummyWarMod.Tactics
             GameObject root = new GameObject("ModThroughHoleTunnel");
             root.transform.SetParent(zoneTf, worldPositionStays: true);
             root.transform.position = (frontWorld + exitWorld) * 0.5f;
-            root.transform.rotation = Quaternion.LookRotation(axis / len, zoneTf.up);
+            root.transform.rotation = SafeLookRotation(axis / len, zoneTf.up, zoneTf.right);
 
             const int segs = 14;
             const int rings = 4;
@@ -1420,7 +1435,7 @@ namespace DummyWarMod.Tactics
             Vector3 finalPos = surfWorld + nrm * lift;
 
             float rollDeg = ((worldPoint.x * 137.5f + worldPoint.y * 271.3f + worldPoint.z * 91.7f) % 360f);
-            Quaternion rot = Quaternion.LookRotation(nrm, zone.transform.up) * Quaternion.Euler(0f, 0f, rollDeg);
+            Quaternion rot = SafeLookRotation(nrm, zone.transform.up, zone.transform.right) * Quaternion.Euler(0f, 0f, rollDeg);
 
             string tagName = isArmorDent ? "ModBulletWound_Armor" : (isExit ? "ModBulletWound_Exit" : "ModBulletWound_Entry");
             GameObject root = new GameObject(tagName);
@@ -1684,11 +1699,49 @@ namespace DummyWarMod.Tactics
                     totalKeptTris += kept.Count / 3;
                 }
 
-                if (removedTris <= 0) continue;
-
-                for (int sub = 0; sub < subCount; sub++)
+                // Scrub residual severed-bone weights (<= 0.2f) on all surviving seam vertices and re-normalize remaining weights
+                // so shoulder/hip/sleeve hems NEVER stretch into 1-2m spikes toward flying severed limbs!
+                bool weightsDirty = false;
+                for (int vi = 0; vi < bws.Length; vi++)
                 {
-                    m.SetTriangles(keptSubs[sub], sub, calculateBounds: false);
+                    BoneWeight bw = bws[vi];
+                    bool hit0 = bw.weight0 > 0f && bw.boneIndex0 >= 0 && bw.boneIndex0 < boneCount && isSeveredBone[bw.boneIndex0];
+                    bool hit1 = bw.weight1 > 0f && bw.boneIndex1 >= 0 && bw.boneIndex1 < boneCount && isSeveredBone[bw.boneIndex1];
+                    bool hit2 = bw.weight2 > 0f && bw.boneIndex2 >= 0 && bw.boneIndex2 < boneCount && isSeveredBone[bw.boneIndex2];
+                    bool hit3 = bw.weight3 > 0f && bw.boneIndex3 >= 0 && bw.boneIndex3 < boneCount && isSeveredBone[bw.boneIndex3];
+                    if (!hit0 && !hit1 && !hit2 && !hit3) continue;
+
+                    if (hit0) bw.weight0 = 0f;
+                    if (hit1) bw.weight1 = 0f;
+                    if (hit2) bw.weight2 = 0f;
+                    if (hit3) bw.weight3 = 0f;
+
+                    float sum = bw.weight0 + bw.weight1 + bw.weight2 + bw.weight3;
+                    if (sum > 1e-4f)
+                    {
+                        float inv = 1f / sum;
+                        bw.weight0 *= inv;
+                        bw.weight1 *= inv;
+                        bw.weight2 *= inv;
+                        bw.weight3 *= inv;
+                        bws[vi] = bw;
+                        weightsDirty = true;
+                    }
+                }
+
+                if (removedTris <= 0 && !weightsDirty) continue;
+
+                if (weightsDirty)
+                {
+                    m.boneWeights = bws;
+                }
+
+                if (removedTris > 0)
+                {
+                    for (int sub = 0; sub < subCount; sub++)
+                    {
+                        m.SetTriangles(keptSubs[sub], sub, calculateBounds: false);
+                    }
                 }
 
                 if (totalKeptTris == 0)
