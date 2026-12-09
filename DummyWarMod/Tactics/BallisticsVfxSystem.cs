@@ -62,9 +62,6 @@ namespace DummyWarMod.Tactics
             {
                 if (!ModConfig.EnableEnhancedTracers.Value || pellet) return;
 
-                int boost = ModConfig.TracerFrequencyBoost.Value;
-                if (boost <= 1) return;
-
                 if (__instance != null && TacticalReflectionCache.BallisticsTracerLimitRef != null)
                 {
                     int targetLimit = ModConfig.RagdollSolverPreset.Value >= 3 ? 72 : 120;
@@ -72,7 +69,8 @@ namespace DummyWarMod.Tactics
                         TacticalReflectionCache.BallisticsTracerLimitRef(__instance) = targetLimit;
                 }
 
-                if (!tracer)
+                int boost = ModConfig.TracerFrequencyBoost.Value;
+                if (boost > 1 && !tracer)
                 {
                     bool isPlayer = shooter != null && shooter.Brain != null && shooter.Brain.PlayerControlled;
                     bool isHeavyOrSniper = weapon != null && (weapon.BulletMass >= 0.0085f || weapon.Magazine >= 60);
@@ -151,18 +149,32 @@ namespace DummyWarMod.Tactics
                     ? TacticalReflectionCache.RoundColorRef(r)
                     : new Color(1.0f, 0.72f, 0.26f, 1f);
 
-                // Ensure high-contrast warm/bright HDR luminance against sunlit sky & grey urban concrete
+                // Ensure high-contrast HDR luminance against sunlit sky & grey urban concrete while preserving tracer hue (red/green/amber)
+                float maxCh = Mathf.Max(baseCol.r, Mathf.Max(baseCol.g, baseCol.b));
+                float cr, cg, cb;
+                if (maxCh < 0.05f)
+                {
+                    cr = 1.0f; cg = 0.72f; cb = 0.26f;
+                }
+                else
+                {
+                    float inv = 1f / maxCh;
+                    cr = baseCol.r * inv;
+                    cg = baseCol.g * inv;
+                    cb = baseCol.b * inv;
+                }
+
                 float lumBoost = 2.85f * (0.45f + 0.55f * vis);
                 Color headCol = new Color(
-                    Mathf.Min(3.5f, Mathf.Max(baseCol.r, 0.35f) * lumBoost),
-                    Mathf.Min(3.2f, Mathf.Max(baseCol.g, 0.22f) * lumBoost),
-                    Mathf.Min(2.4f, baseCol.b * lumBoost),
+                    Mathf.Min(3.5f, cr * lumBoost),
+                    Mathf.Min(3.2f, cg * lumBoost),
+                    Mathf.Min(2.8f, cb * lumBoost),
                     Mathf.Clamp01(0.95f * vis));
 
                 Color tailCol = new Color(
                     headCol.r * 0.65f,
-                    headCol.g * 0.48f,
-                    headCol.b * 0.30f,
+                    headCol.g * 0.55f,
+                    headCol.b * 0.45f,
                     Mathf.Clamp01(0.18f * vis));
 
                 lr.SetPosition(0, tail);
@@ -204,7 +216,7 @@ namespace DummyWarMod.Tactics
                     return;
                 vfxCountThisSec++;
 
-                ObstacleMaterial mat = ClassifyColliderMaterial(col, hit.normal);
+                ObstacleMaterial mat = ClassifyColliderMaterial(col);
                 Vector3 pt = hit.point;
                 Vector3 nrm = hit.normal.sqrMagnitude > 0.01f ? hit.normal.normalized : Vector3.up;
                 Vector3 refl = direction.sqrMagnitude > 0.01f
@@ -264,29 +276,24 @@ namespace DummyWarMod.Tactics
                 TacticalTelemetry.MaterialImpactsRendered++;
             }
 
-            private static ObstacleMaterial ClassifyColliderMaterial(Collider col, Vector3 normal)
+            private static ObstacleMaterial ClassifyColliderMaterial(Collider col)
             {
                 int id = col.GetInstanceID();
                 if (!impactMatCache.TryGetValue(id, out ObstacleMaterial mat))
                 {
                     if (impactMatCache.Count >= 1024) impactMatCache.Clear();
-                    Renderer r = col.GetComponent<Renderer>();
-                    if (r == null) r = col.GetComponentInParent<Renderer>();
-                    string matName = (r != null && r.sharedMaterial != null) ? r.sharedMaterial.name : "";
-                    mat = BallisticsModel.ClassifyMaterial(matName, col.name);
-                    if (col.GetType().Name == "TerrainCollider") mat = ObstacleMaterial.EarthSandbag;
-                    impactMatCache[id] = mat;
-                }
-                // Ground-facing outdoor terrain/soil hits with generic name default to Earth dust
-                if (mat == ObstacleMaterial.Concrete && normal.y > 0.85f)
-                {
-                    string n = col.name;
-                    if (n.IndexOf("Terrain", StringComparison.OrdinalIgnoreCase) >= 0
-                        || n.IndexOf("Ground", StringComparison.OrdinalIgnoreCase) >= 0
-                        || n.IndexOf("Field", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (col.GetType().Name == "TerrainCollider")
                     {
-                        return ObstacleMaterial.EarthSandbag;
+                        mat = ObstacleMaterial.EarthSandbag;
                     }
+                    else
+                    {
+                        Renderer r = col.GetComponent<Renderer>();
+                        if (r == null) r = col.GetComponentInParent<Renderer>();
+                        string matName = (r != null && r.sharedMaterial != null) ? r.sharedMaterial.name : "";
+                        mat = BallisticsModel.ClassifyMaterial(matName, col.name);
+                    }
+                    impactMatCache[id] = mat;
                 }
                 return mat;
             }
