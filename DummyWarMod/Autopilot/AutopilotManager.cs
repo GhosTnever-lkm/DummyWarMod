@@ -67,6 +67,7 @@ namespace DummyWarMod.Autopilot
         private float burstCooldownUntil;
         private float nextGrenadeAt;
         private float nextHealCheck;
+        private float nextMedicCallAt;
         private float nextScanYaw;
         private float scanYawOffset;
         private float smoothLean;
@@ -218,6 +219,8 @@ namespace DummyWarMod.Autopilot
             wantAim = wantCrouch = wantProne = wantRun = false;
             burstEndAt = 0f;
             burstCooldownUntil = 0f;
+            nextHealCheck = 0f;
+            nextMedicCallAt = 0f;
             StatusText = "ПОИСК ЦЕЛЕЙ";
             TargetInfo = "";
         }
@@ -277,7 +280,7 @@ namespace DummyWarMod.Autopilot
                 cachedBleeding = me.Body.GetComponent<WoundBleeding>();
             }
             WoundBleeding bleeding = cachedBleeding;
-            bool hasOpenWounds = bleeding != null && bleeding.WoundCount > 0;
+            bool hasOpenWounds = bleeding != null && bleeding.OpenWounds > 0;
             bool injured = vitals != null && (vitals.BloodLost > 450f || vitals.Consciousness < 0.78f || me.Body.Health < 72f || hasOpenWounds);
             bool critical = vitals != null && (vitals.BloodLost > 1000f || vitals.Consciousness < 0.55f || me.Body.Health < 45f);
             bool reloading = rifle != null && rifle.ReloadProgress > 0f;
@@ -371,22 +374,26 @@ namespace DummyWarMod.Autopilot
             }
 
             // --- 4. AUTO SELF-HEAL ---
-            bool needCoverForHeal = ModConfig.BotAutoHeal.Value && (critical || (injured && (!hasDirectLos || bestDist > 16f)));
-            if (ModConfig.BotAutoHeal.Value && Time.time >= nextHealCheck && injured && (!hasDirectLos || critical))
+            bool canBandage = hasOpenWounds && (me.Bandages > 0 || me.Tourniquets > 0);
+            bool canInject = me.Injectors > 0 && me.Body.Analgesia < 0.45f && (me.Body.Health < 70f || (vitals != null && vitals.Consciousness < 0.78f));
+            bool canSelfTreat = canBandage || canInject;
+            bool needCoverForHeal = ModConfig.BotAutoHeal.Value && (critical || (canSelfTreat && (!hasDirectLos || bestDist > 16f)));
+            if (ModConfig.BotAutoHeal.Value && Time.time >= nextHealCheck && (canSelfTreat || critical) && (!hasDirectLos || critical))
             {
                 nextHealCheck = Time.time + 1.4f;
-                if (hasOpenWounds && (me.Bandages > 0 || me.Tourniquets > 0))
+                if (canBandage)
                 {
                     bandageAt = Time.time;
                     if (refBandageAt != null) refBandageAt(dir) = bandageAt;
                 }
-                else if (me.Injectors > 0 && (me.Body.Health < 70f || (vitals != null && vitals.Consciousness < 0.78f)))
+                else if (canInject)
                 {
                     injectAt = Time.time;
                     if (refInjectAt != null) refInjectAt(dir) = injectAt;
                 }
-                if (critical)
+                if (critical && Time.time >= nextMedicCallAt)
                 {
+                    nextMedicCallAt = Time.time + 10f;
                     medicAt = Time.time;
                     if (refMedicAt != null) refMedicAt(dir) = medicAt;
                 }
