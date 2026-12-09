@@ -12,14 +12,18 @@ using UnityEngine.SceneManagement;
 
 namespace DummyWarMod.Maps
 {
+    public enum PendingArenaKind
+    {
+        None = 0,
+        CqbRoom = 1,
+        TrenchRedoubt = 2
+    }
+
     /// <summary>
-    /// Procedural lightweight 44x32m Multi-Room CQB Killhouse ("Комната CQB (Тест)"):
-    /// - Clean untextured matte primitives (maximum FPS, minimal RAM, zero visual clutter)
-    /// - 13 interconnected rooms across 5 wings: West Alpha (NW Briefing + SW Armory),
-    ///   East Bravo (NE Barracks + SE Storage), North Flanking Wing (3 rooms, staggered L-doorways),
-    ///   Central Atrium (West/East Vestibules + Courtyard with L-pillars, low barricade island, wood cubicles, alcoves),
-    ///   South Flanking Wing (SW Workshop, South Cross-Hallway with diagonal barrier, SE Warehouse)
-    /// - Real runtime-baked NavMesh via NavMeshBuilder.UpdateNavMeshDataAsync + 44 CoverPoints
+    /// Procedural lightweight matte arenas on CombatZone (y=80, town hidden for max FPS):
+    /// 1. "Комната CQB (Тест)" (44x32m Multi-Room CQB Killhouse, 13 rooms, 45 CoverPoints, 7v7)
+    /// 2. "Окопный редут (Тест)" (56x36m Mirrored Trench Redoubt with central elevated plateau & >=3.4m trenches, 10v10)
+    /// - Real runtime-baked NavMesh via NavMeshBuilder.UpdateNavMeshDataAsync
     /// - Registered directly into SceneFlow.Maps AND launchable in 1 click from F8 / Л (K) menus!
     /// </summary>
     public sealed class TestRoomBuilder : MonoBehaviour
@@ -27,11 +31,18 @@ namespace DummyWarMod.Maps
         public static TestRoomBuilder Instance { get; private set; }
 
         public const string MapSceneId = "TestRoom";
+        public const string TrenchMapSceneId = "TrenchRedoubt";
         public const float MapWidth = 44f;       // X: -22 .. +22
         public const float MapDepth = 32f;       // Z: -16 .. +16
         public const float WallHeight = 3.8f;
         public const float SpawnXOffset = 18.0f; // West Alpha: -18, East Bravo: +18
         public const int DefaultSkirmishPerTeam = 7;
+
+        public const float TrenchMapWidth = 56f;       // X: -28 .. +28
+        public const float TrenchMapDepth = 36f;       // Z: -18 .. +18
+        public const float TrenchSpawnXOffset = 22.5f; // West Alpha: -22.5, East Bravo: +22.5
+        public const int TrenchDefaultSkirmishPerTeam = 10;
+
         public static readonly Vector3 RoomOrigin = new Vector3(0f, 80f, 0f);
 
         // 7 clean obstacle-free staging slots in West Alpha wing (Bravo mirrors point-symmetrically (-x, -z)),
@@ -90,7 +101,73 @@ namespace DummyWarMod.Maps
                 : (idx == 2 ? CombatBrain.Role.Gunner : CombatBrain.Role.Rifleman));
         }
 
-        public static bool PendingTestRoom;
+        private static readonly Vector3[] TrenchAlphaSpawnLocalOffsets =
+        {
+            new Vector3(-22.8f, 0.05f, 16.3f),   // 0: Commander -> North Flanking Trench
+            new Vector3(-22.5f, 0.05f, 10.5f),   // 1: Rifleman  -> North Comm Trench
+            new Vector3(-22.5f, 0.05f, 6.2f),    // 2: Gunner    -> North Frontline Firing Step
+            new Vector3(-22.5f, 0.05f, 2.4f),    // 3: Rifleman  -> Central North Push
+            new Vector3(-22.5f, 0.05f, 0.0f),    // 4: Sniper    -> Central Ramp / Hill Redoubt
+            new Vector3(-22.5f, 0.05f, -2.4f),   // 5: Rifleman  -> Central South Push
+            new Vector3(-22.5f, 0.05f, -6.2f),   // 6: Rifleman  -> South Frontline Firing Step
+            new Vector3(-22.5f, 0.05f, -10.5f),  // 7: Rifleman  -> South Comm Trench
+            new Vector3(-22.8f, 0.05f, -16.3f),  // 8: Rifleman  -> South Flanking Trench
+            new Vector3(-24.2f, 0.05f, -4.2f)    // 9: Medic     -> Rear Trench Support
+        };
+
+        private static readonly Vector3[] TrenchAlphaLaneObjectiveOffsets =
+        {
+            new Vector3(8.0f, 0.05f, 16.3f),
+            new Vector3(4.0f, 0.05f, 10.5f),
+            new Vector3(-2.0f, 1.25f, 3.0f),
+            new Vector3(0.0f, 1.25f, 1.5f),
+            new Vector3(0.0f, 1.25f, 0.0f),
+            new Vector3(0.0f, 1.25f, -1.5f),
+            new Vector3(-2.0f, 1.25f, -3.0f),
+            new Vector3(4.0f, 0.05f, -10.5f),
+            new Vector3(8.0f, 0.05f, -16.3f),
+            new Vector3(-14.4f, 0.05f, -2.5f)
+        };
+
+        public static void GetTrenchSpawnSlot(
+            int team,
+            int index,
+            out Vector3 worldPos,
+            out float yawDeg,
+            out CombatBrain.Role role,
+            out Vector3 laneObjective)
+        {
+            int idx = index % TrenchAlphaSpawnLocalOffsets.Length;
+            if (idx < 0) idx += TrenchAlphaSpawnLocalOffsets.Length;
+
+            Vector3 localPos = TrenchAlphaSpawnLocalOffsets[idx];
+            Vector3 localObj = TrenchAlphaLaneObjectiveOffsets[idx];
+            if (team == 1)
+            {
+                localPos = new Vector3(-localPos.x, localPos.y, -localPos.z);
+                localObj = new Vector3(-localObj.x, localObj.y, -localObj.z);
+                yawDeg = -90f;
+            }
+            else
+            {
+                yawDeg = 90f;
+            }
+
+            worldPos = RoomOrigin + localPos;
+            laneObjective = RoomOrigin + localObj;
+            role = idx == 0 ? CombatBrain.Role.Commander
+                : (idx == 9 ? CombatBrain.Role.Medic
+                : (idx == 2 ? CombatBrain.Role.Gunner
+                : (idx == 4 ? CombatBrain.Role.Sniper : CombatBrain.Role.Rifleman)));
+        }
+
+        public static PendingArenaKind PendingArena { get; set; } = PendingArenaKind.None;
+        public static bool PendingTestRoom
+        {
+            get => PendingArena == PendingArenaKind.CqbRoom;
+            set => PendingArena = value ? PendingArenaKind.CqbRoom : PendingArenaKind.None;
+        }
+        public static PendingArenaKind ActiveArenaKind { get; private set; } = PendingArenaKind.None;
         public static bool IsTestRoomActive { get; private set; }
         public static bool NavMeshReady { get; private set; }
 
@@ -109,6 +186,9 @@ namespace DummyWarMod.Maps
         private Material matCrate;
         private Material matAccentAlpha;
         private Material matAccentBravo;
+        private Material matTrenchEarth;
+        private Material matTrenchBerm;
+        private Material matSandbag;
 
         public static void RegisterInSceneFlowMaps()
         {
@@ -120,25 +200,41 @@ namespace DummyWarMod.Maps
                 var existing = fi.GetValue(null) as (string Scene, string Name, string Blurb)[];
                 if (existing == null) return;
 
+                bool hasCqb = false;
+                bool hasTrench = false;
                 for (int i = 0; i < existing.Length; i++)
                 {
-                    if (existing[i].Scene == MapSceneId)
-                    {
-                        mapsRegistered = true;
-                        return;
-                    }
+                    if (existing[i].Scene == MapSceneId) hasCqb = true;
+                    else if (existing[i].Scene == TrenchMapSceneId) hasTrench = true;
                 }
 
-                var updated = new (string Scene, string Name, string Blurb)[existing.Length + 1];
-                Array.Copy(existing, updated, existing.Length);
-                updated[existing.Length] = (
-                    MapSceneId,
-                    "Комната CQB (Тест)",
-                    "Тактический CQB-комплекс 44x32 м без тяжёлых текстур (макс. FPS): 13 связанных комнат, фланговые коридоры с L-углами, пробитые окна, бетонные колонны, простреливаемые стены (дерево/гипсокартон), укрытия и чистый NavMesh для тестов ИИ, пленных, ранений и оружия."
-                );
-                fi.SetValue(null, updated);
+                if (hasCqb && hasTrench)
+                {
+                    mapsRegistered = true;
+                    return;
+                }
+
+                var list = new List<(string Scene, string Name, string Blurb)>(existing.Length + 2);
+                list.AddRange(existing);
+                if (!hasCqb)
+                {
+                    list.Add((
+                        MapSceneId,
+                        "Комната CQB (Тест)",
+                        "Тактический CQB-комплекс 44x32 м без тяжёлых текстур (макс. FPS): 13 связанных комнат, фланговые коридоры с L-углами, пробитые окна, бетонные колонны, простреливаемые стены (дерево/гипсокартон), укрытия и чистый NavMesh для тестов ИИ, пленных, ранений и оружия."
+                    ));
+                }
+                if (!hasTrench)
+                {
+                    list.Add((
+                        TrenchMapSceneId,
+                        "Окопный редут (Тест)",
+                        "Ультралёгкая окопная арена 56x36 м (макс. FPS): две зеркальные линии окопов, широкие ходы сообщения (>=3.4 м), центральный холм-редут с пологими подъёмами (20°), фланговые траншеи, брустверы и чистый NavMesh для тестов СВД, подавления, флангов и CASEVAC."
+                    ));
+                }
+                fi.SetValue(null, list.ToArray());
                 mapsRegistered = true;
-                Plugin.Log?.LogInfo("[TestRoom] Registered 'Комната CQB (Тест)' in SceneFlow.Maps!");
+                Plugin.Log?.LogInfo("[TestRoom] Registered 'Комната CQB (Тест)' and 'Окопный редут (Тест)' in SceneFlow.Maps!");
             }
             catch (Exception ex)
             {
@@ -148,8 +244,14 @@ namespace DummyWarMod.Maps
 
         public static void LaunchTestRoom()
         {
-            PendingTestRoom = true;
+            PendingArena = PendingArenaKind.CqbRoom;
             SceneFlow.ToBattle(MapSceneId);
+        }
+
+        public static void LaunchTrenchRedoubt()
+        {
+            PendingArena = PendingArenaKind.TrenchRedoubt;
+            SceneFlow.ToBattle(TrenchMapSceneId);
         }
 
         private void Awake()
@@ -171,21 +273,28 @@ namespace DummyWarMod.Maps
         {
             CleanupRoom();
 
-            if (PendingTestRoom && scene.name == "CombatZone")
+            if (PendingArena != PendingArenaKind.None && scene.name == "CombatZone")
             {
-                PendingTestRoom = false;
-                StartCoroutine(BuildRoomRoutine(spawnDefaultSquads: !DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled));
+                PendingArenaKind kind = PendingArena;
+                PendingArena = PendingArenaKind.None;
+                StartCoroutine(BuildArenaRoutine(kind, spawnDefaultSquads: !DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled));
             }
             else if (scene.name != "CombatZone" && scene.name.IndexOf("Load", StringComparison.OrdinalIgnoreCase) < 0)
             {
-                PendingTestRoom = false;
+                PendingArena = PendingArenaKind.None;
             }
         }
 
         public IEnumerator BuildRoomForTestLab()
         {
             CleanupRoom();
-            yield return BuildRoomRoutine(spawnDefaultSquads: false);
+            yield return BuildArenaRoutine(PendingArenaKind.CqbRoom, spawnDefaultSquads: false);
+        }
+
+        public IEnumerator BuildTrenchRoomForTestLab()
+        {
+            CleanupRoom();
+            yield return BuildArenaRoutine(PendingArenaKind.TrenchRedoubt, spawnDefaultSquads: false);
         }
 
         public void CleanupRoomForTestLab()
@@ -196,6 +305,7 @@ namespace DummyWarMod.Maps
         private void CleanupRoom()
         {
             buildGeneration++;
+            ActiveArenaKind = PendingArenaKind.None;
             IsTestRoomActive = false;
             NavMeshReady = false;
 
@@ -227,6 +337,9 @@ namespace DummyWarMod.Maps
             DestroyMaterial(ref matCrate);
             DestroyMaterial(ref matAccentAlpha);
             DestroyMaterial(ref matAccentBravo);
+            DestroyMaterial(ref matTrenchEarth);
+            DestroyMaterial(ref matTrenchBerm);
+            DestroyMaterial(ref matSandbag);
         }
 
         private static void DestroyMaterial(ref Material mat)
@@ -267,11 +380,15 @@ namespace DummyWarMod.Maps
             if (matCrate == null) matCrate = Make("TestRoom_WoodCrate", new Color(0.45f, 0.36f, 0.25f), 0.12f);
             if (matAccentAlpha == null) matAccentAlpha = Make("TestRoom_AlphaMarker", new Color(0.22f, 0.48f, 0.82f), 0.10f);
             if (matAccentBravo == null) matAccentBravo = Make("TestRoom_BravoMarker", new Color(0.80f, 0.26f, 0.24f), 0.10f);
+            if (matTrenchEarth == null) matTrenchEarth = Make("TestRoom_TrenchEarth", new Color(0.35f, 0.30f, 0.24f), 0.06f);
+            if (matTrenchBerm == null) matTrenchBerm = Make("TestRoom_TrenchBerm", new Color(0.37f, 0.41f, 0.27f), 0.05f);
+            if (matSandbag == null) matSandbag = Make("TestRoom_Sandbag", new Color(0.62f, 0.56f, 0.43f), 0.05f);
         }
 
-        private IEnumerator BuildRoomRoutine(bool spawnDefaultSquads)
+        private IEnumerator BuildArenaRoutine(PendingArenaKind kind, bool spawnDefaultSquads)
         {
             int gen = ++buildGeneration;
+            ActiveArenaKind = kind;
             IsTestRoomActive = true;
             NavMeshReady = false;
 
@@ -294,7 +411,7 @@ namespace DummyWarMod.Maps
                 if (oldCovers[i] != null) oldCovers[i].gameObject.SetActive(false);
             }
 
-            // Hide distant town renderers below y = 35 to keep GPU/CPU ultra-light inside the Test Room!
+            // Hide distant town renderers below y = 35 to keep GPU/CPU ultra-light inside the procedural arena!
             MeshRenderer[] allRends = FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
             for (int i = 0; i < allRends.Length; i++)
             {
@@ -305,6 +422,96 @@ namespace DummyWarMod.Maps
                 mr.enabled = false;
             }
 
+            if (kind == PendingArenaKind.TrenchRedoubt)
+            {
+                BuildTrenchRedoubtGeometry();
+            }
+            else
+            {
+                BuildCqbKillhouseGeometry();
+            }
+
+            // Let PhysX register all new BoxColliders cleanly
+            Physics.SyncTransforms();
+            yield return null;
+            if (gen != buildGeneration) yield break;
+            yield return null;
+            if (gen != buildGeneration) yield break;
+
+            // 4. Bake crisp real-time NavMesh directly over the procedural arena!
+            yield return BakeRoomNavMeshRoutine(gen, kind);
+            if (gen != buildGeneration) yield break;
+
+            // 5. Point BattleDirector team bases & camera directly into the arena!
+            float spawnX = kind == PendingArenaKind.TrenchRedoubt ? TrenchSpawnXOffset : SpawnXOffset;
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir != null)
+            {
+                if (dir.Teams != null && dir.Teams.Length >= 2)
+                {
+                    if (dir.Teams[0].Base != null) dir.Teams[0].Base.position = RoomOrigin + new Vector3(-spawnX, 0.05f, 0f);
+                    if (dir.Teams[1].Base != null) dir.Teams[1].Base.position = RoomOrigin + new Vector3(spawnX, 0.05f, 0f);
+                }
+
+                // Clear any old town soldiers so the room starts completely clean & lag-free
+                ClearAllSoldiers();
+                yield return null;
+                if (gen != buildGeneration) yield break;
+
+                if (spawnDefaultSquads)
+                {
+                    Vector3 westBase = RoomOrigin + new Vector3(-spawnX, 0.05f, 0f);
+                    Vector3 eastBase = RoomOrigin + new Vector3(spawnX, 0.05f, 0f);
+                    int perTeam = kind == PendingArenaKind.TrenchRedoubt ? TrenchDefaultSkirmishPerTeam : DefaultSkirmishPerTeam;
+                    for (int i = 0; i < perTeam; i++)
+                    {
+                        bool spawnAFirst = (i & 1) == 0;
+                        for (int step = 0; step < 2; step++)
+                        {
+                            int team = ((step == 0) == spawnAFirst) ? 0 : 1;
+                            Vector3 p, laneObj;
+                            float yaw;
+                            CombatBrain.Role role;
+                            if (kind == PendingArenaKind.TrenchRedoubt)
+                                GetTrenchSpawnSlot(team, i, out p, out yaw, out role, out laneObj);
+                            else
+                                GetDefaultSpawnSlot(team, i, out p, out yaw, out role, out laneObj);
+
+                            if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
+                            if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
+                            CombatBrain b = dir.Spawn(team, p, role, yaw);
+                            if (b != null)
+                            {
+                                if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
+                                    b.RosterIndex = i;
+                                b.Objective = laneObj;
+                                b.HasObjective = true;
+                                b.HomeBase = team == 0 ? westBase : eastBase;
+                                b.HasHome = true;
+                                b.Attack = true;
+                            }
+                        }
+                    }
+                }
+
+                if (kind == PendingArenaKind.TrenchRedoubt)
+                {
+                    dir.LookFrom(RoomOrigin + new Vector3(0f, 26f, -32f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
+                    dir.Notice?.Invoke("Окопный редут 56x36м готов! F — вселиться, Л (K) — арсенал/лечение/спавн, Y — команды пленным");
+                }
+                else
+                {
+                    dir.LookFrom(RoomOrigin + new Vector3(0f, 24f, -28f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
+                    dir.Notice?.Invoke("CQB-комплекс 44x32м готов! F — вселиться, Л (K) — арсенал/лечение/спавн, Y — команды пленным");
+                }
+            }
+
+            TacticalCombatManager.Instance?.RebuildSpatialGrids();
+            Plugin.Log?.LogInfo($"[TestRoom] Arena '{kind}' built at {RoomOrigin} | NavMeshReady={NavMeshReady} | Covers={CoverPoint.All.Count}");
+        }
+
+        private void BuildCqbKillhouseGeometry()
+        {
             // 2. Build 44m x 32m multi-room CQB Killhouse geometry at RoomOrigin (0, 80, 0)
             //    X: -22..+22, Z: -16..+16, wall height H=3.8m, all doorways >= 2.6m wide for wedge-free NavMesh flow.
             roomRoot = new GameObject("DummyWarMod_CQBTestRoom");
@@ -549,77 +756,198 @@ namespace DummyWarMod.Maps
             AddCover(new Vector3(2.15f, 0f, -8.35f), Vector3.forward, low: false);  // SouthCross->Atrium doorway corner E
             AddCover(new Vector3(5.35f, 0f, -11.7f), Vector3.left, low: false);     // SE->SouthCross doorway corner
             AddCover(new Vector3(10.90f, 0f, -11.0f), Vector3.left, low: true);     // SE Warehouse crate
+        }
 
-            // Let PhysX register all new BoxColliders cleanly
-            Physics.SyncTransforms();
-            yield return null;
-            if (gen != buildGeneration) yield break;
-            yield return null;
-            if (gen != buildGeneration) yield break;
+        /// <summary>
+        /// Ultra-lightweight 56x36m Mirrored Trench Redoubt ("Окопный редут"):
+        /// - All trenches >= 3.4m wide, zero floor gaps, monotonic 20.56 deg ramps onto 1.20m central redoubt plateau
+        /// - ~70 untextured matte primitives for max FPS on Intel UHD + ~40 CoverPoints
+        /// </summary>
+        private void BuildTrenchRedoubtGeometry()
+        {
+            roomRoot = new GameObject("DummyWarMod_TrenchRedoubt");
+            roomRoot.transform.position = RoomOrigin;
 
-            // 4. Bake crisp real-time NavMesh directly over the 44x32m CQB Complex!
-            yield return BakeRoomNavMeshRoutine(gen);
-            if (gen != buildGeneration) yield break;
+            const float W = TrenchMapWidth;  // 56m (X: -28 .. +28)
+            const float D = TrenchMapDepth;  // 36m (Z: -18 .. +18)
+            const float H = 3.6f;            // Perimeter berm/wall height
+            const float T = 0.45f;           // Perimeter thickness
+            const float BermH = 1.20f;       // Elevated earth berm / plateau height
+            const float ParapetH = 1.04f;    // Waist-high sandbag firing parapet
 
-            // 5. Point BattleDirector team bases & camera directly into the CQB Complex!
-            BattleDirector dir = BattleDirector.Instance;
-            if (dir != null)
+            // Solid continuous earth floor (top at y = 0 local / 80 world)
+            AddBox("TrenchFloor", new Vector3(0f, -0.35f, 0f), new Vector3(W + 2f, 0.7f, D + 2f), matTrenchEarth);
+
+            // Outer Perimeter Berms
+            AddBox("PerimeterWall_North", new Vector3(0f, H * 0.5f, D * 0.5f + T * 0.5f), new Vector3(W + T * 2f, H, T), matOuterWall);
+            AddBox("PerimeterWall_South", new Vector3(0f, H * 0.5f, -D * 0.5f - T * 0.5f), new Vector3(W + T * 2f, H, T), matOuterWall);
+            AddBox("PerimeterWall_West", new Vector3(-W * 0.5f - T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matOuterWall);
+            AddBox("PerimeterWall_East", new Vector3(W * 0.5f + T * 0.5f, H * 0.5f, 0f), new Vector3(T, H, D), matOuterWall);
+
+            // Subtle spawn markers at X = +-24.8
+            AddBox("FloorStripe_Alpha", new Vector3(-25.0f, 0.01f, 0f), new Vector3(0.45f, 0.02f, 28f), matAccentAlpha, withCollider: false);
+            AddBox("FloorStripe_Bravo", new Vector3(25.0f, 0.01f, 0f), new Vector3(0.45f, 0.02f, 28f), matAccentBravo, withCollider: false);
+
+            // Staging yard supply crates (keeps X = +-22.5 spawn strip completely clear)
+            AddBox("WoodCrate_AlphaStageN", new Vector3(-25.6f, 0.56f, 7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
+            AddBox("WoodCrate_AlphaStageS", new Vector3(-25.6f, 0.56f, -7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
+            AddBox("WoodCrate_BravoStageN", new Vector3(25.6f, 0.56f, 7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
+            AddBox("WoodCrate_BravoStageS", new Vector3(25.6f, 0.56f, -7.2f), new Vector3(1.1f, 1.12f, 2.2f), matCrate);
+
+            // ------------------------------------------------------------------
+            // A. MIRRORED TRENCH COMPLEXES (West Alpha: X=-20.2..-11.2, East Bravo: +11.2..+20.2)
+            //    3 wide 3.4m communication trenches at Z = -10.5, 0.0, +10.5
+            //    + 3.4m North/South flanking trench lanes at Z = +14.6..+18.0 and Z = -18.0..-14.6
+            // ------------------------------------------------------------------
+            float[] bankCentersZ = { -13.4f, -5.25f, 5.25f, 13.4f };
+            float[] bankLengthsZ = { 2.4f, 7.1f, 7.1f, 2.4f };
+            for (int side = -1; side <= 1; side += 2)
             {
-                if (dir.Teams != null && dir.Teams.Length >= 2)
-                {
-                    if (dir.Teams[0].Base != null) dir.Teams[0].Base.position = RoomOrigin + new Vector3(-SpawnXOffset, 0.05f, 0f);
-                    if (dir.Teams[1].Base != null) dir.Teams[1].Base.position = RoomOrigin + new Vector3(SpawnXOffset, 0.05f, 0f);
-                }
+                string tag = side < 0 ? "Alpha" : "Bravo";
+                float rearBankX = side * 18.2f;     // X: +-16.2 .. +-20.2 (4.0m thick bank)
+                float revetX = side * 16.15f;       // Timber trench lining
+                float parapetX = side * 11.9f;      // X: +-11.2 .. +-12.6 (1.4m sandbag parapet)
+                Vector3 faceOut = new Vector3(-side, 0f, 0f);
+                Vector3 faceIn = new Vector3(side, 0f, 0f);
 
-                // Clear any old town soldiers so the room starts completely clean & lag-free
-                ClearAllSoldiers();
-                yield return null;
-                if (gen != buildGeneration) yield break;
-
-                if (spawnDefaultSquads)
+                for (int bi = 0; bi < bankCentersZ.Length; bi++)
                 {
-                    // Spawn an interleaved, wedge-free 7v7 CQB skirmish across West (NW/SW) and East (NE/SE) wings!
-                    Vector3 westBase = RoomOrigin + new Vector3(-SpawnXOffset, 0.05f, 0f);
-                    Vector3 eastBase = RoomOrigin + new Vector3(SpawnXOffset, 0.05f, 0f);
-                    for (int i = 0; i < DefaultSkirmishPerTeam; i++)
+                    float zc = bankCentersZ[bi];
+                    float lz = bankLengthsZ[bi];
+                    AddBox($"EarthBank_{tag}_{bi}", new Vector3(rearBankX, BermH * 0.5f, zc), new Vector3(4.0f, BermH, lz), matTrenchBerm);
+                    AddBox($"TimberRevet_{tag}_{bi}", new Vector3(revetX, BermH * 0.5f, zc), new Vector3(0.10f, BermH + 0.02f, lz), matWood, withCollider: false);
+                    AddBox($"SandbagParapet_{tag}_{bi}", new Vector3(parapetX, ParapetH * 0.5f, zc), new Vector3(1.40f, ParapetH, lz), matSandbag);
+
+                    // Frontline trench firing cover facing No-Man's-Land & rear cover inside staging exit
+                    AddCover(new Vector3(side * 13.25f, 0f, zc), faceOut, low: true);
+                    if (lz > 4f)
                     {
-                        bool spawnAFirst = (i & 1) == 0;
-                        for (int step = 0; step < 2; step++)
-                        {
-                            int team = ((step == 0) == spawnAFirst) ? 0 : 1;
-                            GetDefaultSpawnSlot(team, i, out Vector3 p, out float yaw, out CombatBrain.Role role, out Vector3 laneObj);
-                            if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
-                            if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
-                            CombatBrain b = dir.Spawn(team, p, role, yaw);
-                            if (b != null)
-                            {
-                                if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
-                                    b.RosterIndex = i;
-                                b.Objective = laneObj;
-                                b.HasObjective = true;
-                                b.HomeBase = team == 0 ? westBase : eastBase;
-                                b.HasHome = true;
-                                b.Attack = true;
-                            }
-                        }
+                        AddCover(new Vector3(side * 13.25f, 0f, zc - 2.0f), faceOut, low: true);
+                        AddCover(new Vector3(side * 13.25f, 0f, zc + 2.0f), faceOut, low: true);
+                        AddCover(new Vector3(side * 20.95f, 0f, zc), faceOut, low: false); // Rear bank staging corner
+                    }
+                    else
+                    {
+                        AddCover(new Vector3(side * 16.95f, 0f, zc + (zc > 0 ? 1.85f : -1.85f)), faceOut, low: false); // Flanking lane corner
                     }
                 }
 
-                dir.LookFrom(RoomOrigin + new Vector3(0f, 24f, -28f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
-                dir.Notice?.Invoke("CQB-комплекс 44x32м готов! F — вселиться, Л (K) — арсенал/лечение/спавн, Y — команды пленным");
+                // Exit jamb covers at communication trenches (Z = +-10.5, 0)
+                AddCover(new Vector3(side * 11.25f, 0f, 2.25f), faceOut, low: true);
+                AddCover(new Vector3(side * 11.25f, 0f, -2.25f), faceOut, low: true);
+                AddCover(new Vector3(side * 11.25f, 0f, 8.25f), faceOut, low: true);
+                AddCover(new Vector3(side * 11.25f, 0f, -8.25f), faceOut, low: true);
+                AddCover(new Vector3(side * 10.65f, 0f, 4.8f), faceIn, low: true);  // Reverse-side cover for attackers
+                AddCover(new Vector3(side * 10.65f, 0f, -4.8f), faceIn, low: true);
             }
 
-            TacticalCombatManager.Instance?.RebuildSpatialGrids();
-            Plugin.Log?.LogInfo($"[TestRoom] 44x32m CQB Complex built at {RoomOrigin} | NavMeshReady={NavMeshReady} | Covers={CoverPoint.All.Count}");
+            // ------------------------------------------------------------------
+            // B. CENTRAL ELEVATED HILL REDOUBT (Plateau X: -4.2..+4.2, Z: -4.8..+4.8, top y=1.20m)
+            //    4 monotonic 20.56 deg ramps (run=3.20m, rise=1.20m, width=3.40m) with zero seams!
+            // ------------------------------------------------------------------
+            AddBox("CentralRedoubt_Plateau", new Vector3(0f, BermH * 0.5f, 0f), new Vector3(8.4f, BermH, 9.6f), matTrenchBerm);
+
+            AddRamp("RedoubtRamp_West", new Vector3(-7.4f, 0f, 0f), new Vector3(-4.2f, BermH, 0f), 3.4f, 0.36f, matTrenchEarth);
+            AddRamp("RedoubtRamp_East", new Vector3(7.4f, 0f, 0f), new Vector3(4.2f, BermH, 0f), 3.4f, 0.36f, matTrenchEarth);
+            AddRamp("RedoubtRamp_North", new Vector3(0f, 0f, 8.0f), new Vector3(0f, BermH, 4.8f), 3.4f, 0.36f, matTrenchEarth);
+            AddRamp("RedoubtRamp_South", new Vector3(0f, 0f, -8.0f), new Vector3(0f, BermH, -4.8f), 3.4f, 0.36f, matTrenchEarth);
+
+            // Staggered sandbag L-parapets & central crate bunker on top of the plateau (y = 1.20m)
+            float pTop = BermH;
+            AddBox("RedoubtParapet_NW_X", new Vector3(-3.0f, pTop + ParapetH * 0.5f, 3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_NW_Z", new Vector3(-3.75f, pTop + ParapetH * 0.5f, 2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
+            AddBox("RedoubtParapet_NE_X", new Vector3(3.0f, pTop + ParapetH * 0.5f, 3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_NE_Z", new Vector3(3.75f, pTop + ParapetH * 0.5f, 2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
+            AddBox("RedoubtParapet_SW_X", new Vector3(-3.0f, pTop + ParapetH * 0.5f, -3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_SW_Z", new Vector3(-3.75f, pTop + ParapetH * 0.5f, -2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
+            AddBox("RedoubtParapet_SE_X", new Vector3(3.0f, pTop + ParapetH * 0.5f, -3.8f), new Vector3(2.2f, ParapetH, 0.65f), matSandbag);
+            AddBox("RedoubtParapet_SE_Z", new Vector3(3.75f, pTop + ParapetH * 0.5f, -2.75f), new Vector3(0.65f, ParapetH, 1.8f), matSandbag);
+            AddBox("RedoubtCenter_Crate", new Vector3(0f, pTop + 0.52f, 0f), new Vector3(1.3f, 1.04f, 1.3f), matCrate);
+
+            // Plateau elevated CoverPoints (y = 1.20m)
+            AddCover(new Vector3(-2.75f, pTop, 2.55f), Vector3.left, low: true);
+            AddCover(new Vector3(-2.75f, pTop, -2.55f), Vector3.left, low: true);
+            AddCover(new Vector3(2.75f, pTop, 2.55f), Vector3.right, low: true);
+            AddCover(new Vector3(2.75f, pTop, -2.55f), Vector3.right, low: true);
+            AddCover(new Vector3(-1.15f, pTop, 0f), Vector3.left, low: true);
+            AddCover(new Vector3(1.15f, pTop, 0f), Vector3.right, low: true);
+
+            // ------------------------------------------------------------------
+            // C. NORTH & SOUTH FLANKING TRENCH LANES (Z: +14.6..+18.0 & -18.0..-14.6)
+            //    Separated by 1.20m earth berms with two 3.4m breaches (X=-5.5..-2.1 & +2.1..+5.5)
+            // ------------------------------------------------------------------
+            for (int zSign = -1; zSign <= 1; zSign += 2)
+            {
+                string ns = zSign > 0 ? "North" : "South";
+                float bermZ = zSign * 14.0f;
+                AddBox($"FlankBerm_{ns}_W", new Vector3(-8.35f, BermH * 0.5f, bermZ), new Vector3(5.7f, BermH, 1.2f), matTrenchBerm);
+                AddBox($"FlankBerm_{ns}_Mid", new Vector3(0f, BermH * 0.5f, bermZ), new Vector3(4.2f, BermH, 1.2f), matTrenchBerm);
+                AddBox($"FlankBerm_{ns}_E", new Vector3(8.35f, BermH * 0.5f, bermZ), new Vector3(5.7f, BermH, 1.2f), matTrenchBerm);
+
+                // Staggered baffles inside the 3.4m lane (always leaving >= 2.2m walkway around them)
+                AddBox($"FlankBaffle_{ns}_W", new Vector3(-6.2f, ParapetH * 0.5f, zSign * 15.2f), new Vector3(0.75f, ParapetH, 1.2f), matSandbag);
+                AddBox($"FlankBaffle_{ns}_Mid", new Vector3(0f, ParapetH * 0.5f, zSign * 17.3f), new Vector3(0.75f, ParapetH, 1.2f), matSandbag);
+                AddBox($"FlankBaffle_{ns}_E", new Vector3(6.2f, ParapetH * 0.5f, zSign * 15.2f), new Vector3(0.75f, ParapetH, 1.2f), matSandbag);
+
+                AddCover(new Vector3(-7.05f, 0f, zSign * 15.2f), Vector3.right, low: true);
+                AddCover(new Vector3(7.05f, 0f, zSign * 15.2f), Vector3.left, low: true);
+                AddCover(new Vector3(-0.85f, 0f, zSign * 17.2f), Vector3.right, low: true);
+                AddCover(new Vector3(0.85f, 0f, zSign * 17.2f), Vector3.left, low: true);
+            }
+
+            // ------------------------------------------------------------------
+            // D. NO-MAN'S-LAND FORWARD SANDBAG CRATERS & CRATES
+            // ------------------------------------------------------------------
+            AddBox("NoMansSandbag_NW", new Vector3(-6.8f, ParapetH * 0.5f, 9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: -26f);
+            AddBox("NoMansSandbag_SW", new Vector3(-6.8f, ParapetH * 0.5f, -9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: 26f);
+            AddBox("NoMansSandbag_NE", new Vector3(6.8f, ParapetH * 0.5f, 9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: 26f);
+            AddBox("NoMansSandbag_SE", new Vector3(6.8f, ParapetH * 0.5f, -9.6f), new Vector3(0.75f, ParapetH, 2.2f), matSandbag, withCollider: true, yawDeg: -26f);
+
+            AddCover(new Vector3(-7.65f, 0f, 9.6f), Vector3.right, low: true);
+            AddCover(new Vector3(-7.65f, 0f, -9.6f), Vector3.right, low: true);
+            AddCover(new Vector3(7.65f, 0f, 9.6f), Vector3.left, low: true);
+            AddCover(new Vector3(7.65f, 0f, -9.6f), Vector3.left, low: true);
+
+            AddBox("NoMansCrate_N", new Vector3(-4.2f, 0.54f, 10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
+            AddBox("NoMansCrate_NE", new Vector3(4.2f, 0.54f, 10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
+            AddBox("NoMansCrate_S", new Vector3(-4.2f, 0.54f, -10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
+            AddBox("NoMansCrate_SE", new Vector3(4.2f, 0.54f, -10.6f), new Vector3(1.3f, 1.08f, 1.1f), matCrate);
         }
 
-        private IEnumerator BakeRoomNavMeshRoutine(int gen)
+        private GameObject AddRamp(string name, Vector3 pBot, Vector3 pTop, float width, float thickness, Material mat)
+        {
+            Vector3 delta = pTop - pBot;
+            float slopeLen = delta.magnitude;
+            if (slopeLen < 0.05f) return null;
+
+            Vector3 fwd = delta / slopeLen;
+            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+            Vector3 up = Vector3.Cross(fwd, right).normalized;
+            Vector3 topMid = (pBot + pTop) * 0.5f - fwd * 0.07f;
+
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.layer = 0;
+            go.transform.SetParent(roomRoot.transform, false);
+            go.transform.localPosition = topMid - up * (thickness * 0.5f);
+            go.transform.localRotation = Quaternion.LookRotation(fwd, up);
+            go.transform.localScale = new Vector3(width, thickness, slopeLen + 0.18f);
+
+            Renderer r = go.GetComponent<Renderer>();
+            if (r != null && mat != null) r.sharedMaterial = mat;
+            return go;
+        }
+
+        private IEnumerator BakeRoomNavMeshRoutine(int gen, PendingArenaKind kind)
         {
             if (gen != buildGeneration || roomRoot == null) yield break;
 
             List<NavMeshBuildMarkup> markups = new List<NavMeshBuildMarkup>();
             List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>(160);
-            Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), new Vector3(54f, 10f, 42f));
+            Vector3 boundsSize = kind == PendingArenaKind.TrenchRedoubt
+                ? new Vector3(68f, 12f, 48f)
+                : new Vector3(54f, 10f, 42f);
+            Bounds worldBounds = new Bounds(RoomOrigin + new Vector3(0f, 2f, 0f), boundsSize);
 
             NavMeshBuilder.CollectSources(worldBounds, 1 << 0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
 
@@ -647,22 +975,48 @@ namespace DummyWarMod.Maps
                 Plugin.Log?.LogWarning($"[TestRoom] Runtime NavMesh bake timed out after {waited:0.00}s (sources={sources.Count})");
             }
 
-            bool centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 2.2f), out _, 3f, -1);
-            bool westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-SpawnXOffset, 0.2f, 5.7f), out NavMeshHit westHit, 3f, -1);
-            bool eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(SpawnXOffset, 0.2f, 5.7f), out NavMeshHit eastHit, 3f, -1);
-            bool northOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-1.8f, 0.2f, 12.0f), out _, 3f, -1);
-            bool southOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-1.8f, 0.2f, -10.5f), out _, 3f, -1);
+            bool westOk, eastOk, centerOk, northOk, southOk;
+            NavMeshHit westHit, eastHit, centerHit;
+            bool pathWE = false;
+            bool pathHill = true;
 
-            bool pathComplete = false;
-            if (westOk && eastOk)
+            if (kind == PendingArenaKind.TrenchRedoubt)
             {
-                NavMeshPath testPath = new NavMeshPath();
-                pathComplete = NavMesh.CalculatePath(westHit.position, eastHit.position, -1, testPath)
-                    && testPath.status == NavMeshPathStatus.PathComplete;
+                centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 1.3f, 0f), out centerHit, 3f, -1);
+                westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-TrenchSpawnXOffset, 0.2f, 0f), out westHit, 3f, -1);
+                eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(TrenchSpawnXOffset, 0.2f, 0f), out eastHit, 3f, -1);
+                northOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 16.0f), out _, 3f, -1);
+                southOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, -16.0f), out _, 3f, -1);
+                if (westOk && eastOk)
+                {
+                    NavMeshPath p1 = new NavMeshPath();
+                    pathWE = NavMesh.CalculatePath(westHit.position, eastHit.position, -1, p1)
+                        && p1.status == NavMeshPathStatus.PathComplete;
+                }
+                if (westOk && centerOk)
+                {
+                    NavMeshPath p2 = new NavMeshPath();
+                    pathHill = NavMesh.CalculatePath(westHit.position, centerHit.position, -1, p2)
+                        && p2.status == NavMeshPathStatus.PathComplete;
+                }
+            }
+            else
+            {
+                centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 0.2f, 2.2f), out _, 3f, -1);
+                westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-SpawnXOffset, 0.2f, 5.7f), out westHit, 3f, -1);
+                eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(SpawnXOffset, 0.2f, 5.7f), out eastHit, 3f, -1);
+                northOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-1.8f, 0.2f, 12.0f), out _, 3f, -1);
+                southOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-1.8f, 0.2f, -10.5f), out _, 3f, -1);
+                if (westOk && eastOk)
+                {
+                    NavMeshPath p1 = new NavMeshPath();
+                    pathWE = NavMesh.CalculatePath(westHit.position, eastHit.position, -1, p1)
+                        && p1.status == NavMeshPathStatus.PathComplete;
+                }
             }
 
-            NavMeshReady = centerOk && westOk && eastOk && northOk && southOk && pathComplete;
-            Plugin.Log?.LogInfo($"[TestRoom] Runtime NavMesh baked: sources={sources.Count}, ready={NavMeshReady} (C={centerOk}, W={westOk}, E={eastOk}, N={northOk}, S={southOk}, PathWE={pathComplete})");
+            NavMeshReady = centerOk && westOk && eastOk && northOk && southOk && pathWE && pathHill;
+            Plugin.Log?.LogInfo($"[TestRoom] Runtime NavMesh baked ({kind}): sources={sources.Count}, ready={NavMeshReady} (C={centerOk}, W={westOk}, E={eastOk}, N={northOk}, S={southOk}, PathWE={pathWE}, PathHill={pathHill})");
         }
 
         private static void ClearAllSoldiers()
@@ -751,7 +1105,7 @@ namespace DummyWarMod.Maps
     }
 
     /// <summary>
-    /// Redirects SceneFlow.ToBattle("TestRoom") / LoadingScreen.Load("TestRoom") to CombatZone + TestRoomBuilder.
+    /// Redirects SceneFlow.ToBattle("TestRoom" / "TrenchRedoubt") / LoadingScreen.Load(...) to CombatZone + TestRoomBuilder.
     /// </summary>
     public static class MapPatches
     {
@@ -762,12 +1116,17 @@ namespace DummyWarMod.Maps
             {
                 if (scene == TestRoomBuilder.MapSceneId)
                 {
-                    TestRoomBuilder.PendingTestRoom = true;
+                    TestRoomBuilder.PendingArena = PendingArenaKind.CqbRoom;
+                    scene = "CombatZone";
+                }
+                else if (scene == TestRoomBuilder.TrenchMapSceneId)
+                {
+                    TestRoomBuilder.PendingArena = PendingArenaKind.TrenchRedoubt;
                     scene = "CombatZone";
                 }
                 else
                 {
-                    TestRoomBuilder.PendingTestRoom = false;
+                    TestRoomBuilder.PendingArena = PendingArenaKind.None;
                 }
             }
         }
@@ -779,12 +1138,17 @@ namespace DummyWarMod.Maps
             {
                 if (scene == TestRoomBuilder.MapSceneId)
                 {
-                    TestRoomBuilder.PendingTestRoom = true;
+                    TestRoomBuilder.PendingArena = PendingArenaKind.CqbRoom;
+                    scene = "CombatZone";
+                }
+                else if (scene == TestRoomBuilder.TrenchMapSceneId)
+                {
+                    TestRoomBuilder.PendingArena = PendingArenaKind.TrenchRedoubt;
                     scene = "CombatZone";
                 }
                 else if (scene != "CombatZone")
                 {
-                    TestRoomBuilder.PendingTestRoom = false;
+                    TestRoomBuilder.PendingArena = PendingArenaKind.None;
                 }
             }
         }

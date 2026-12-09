@@ -266,13 +266,21 @@ namespace DummyWarMod.TestLab
                 TestLabErrorListener.Reset();
                 TacticalCombatManager.Instance?.ResetAll();
 
-                // If running a procedural CQB scenario, build the house & bake its runtime NavMesh!
+                // If running a procedural arena scenario, build the geometry & bake its runtime NavMesh!
                 if ((scenario == "cqb_room" || scenario == "playtest_cqb") && TestRoomBuilder.Instance != null)
                 {
                     yield return TestRoomBuilder.Instance.BuildRoomForTestLab();
                     if (!TestRoomBuilder.NavMeshReady)
                     {
                         TestLabErrorListener.Record("CQB Test Room runtime NavMesh failed to bake!", false);
+                    }
+                }
+                else if (scenario == "trench_lab" && TestRoomBuilder.Instance != null)
+                {
+                    yield return TestRoomBuilder.Instance.BuildTrenchRoomForTestLab();
+                    if (!TestRoomBuilder.NavMeshReady)
+                    {
+                        TestLabErrorListener.Record("Trench Redoubt runtime NavMesh failed to bake!", false);
                     }
                 }
 
@@ -976,6 +984,39 @@ namespace DummyWarMod.TestLab
                     SpawnOpposingFormations(dir, mid - axis * 26f, mid + axis * 26f, right, 8, mid + axis * 26f, mid - axis * 26f, true, true, out spawnedA, out spawnedB);
                     break;
 
+                case "trench_lab":
+                    // Procedural Trench Redoubt (56x36m mirrored trench complex with central elevated plateau & >=3.4m trenches)
+                    {
+                        Vector3 tOrg = TestRoomBuilder.RoomOrigin;
+                        Vector3 westBase = tOrg + new Vector3(-TestRoomBuilder.TrenchSpawnXOffset, 0.05f, 0f);
+                        Vector3 eastBase = tOrg + new Vector3(TestRoomBuilder.TrenchSpawnXOffset, 0.05f, 0f);
+                        for (int i = 0; i < TestRoomBuilder.TrenchDefaultSkirmishPerTeam; i++)
+                        {
+                            bool spawnAFirst = (i & 1) == 0;
+                            for (int step = 0; step < 2; step++)
+                            {
+                                int team = ((step == 0) == spawnAFirst) ? 0 : 1;
+                                TestRoomBuilder.GetTrenchSpawnSlot(team, i, out Vector3 p, out float yaw, out CombatBrain.Role role, out Vector3 laneObj);
+                                if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
+                                if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
+                                CombatBrain b = dir.Spawn(team, p, role, yaw);
+                                if (b != null)
+                                {
+                                    if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
+                                        b.RosterIndex = i;
+                                    b.Objective = laneObj;
+                                    b.HasObjective = true;
+                                    b.HomeBase = team == 0 ? westBase : eastBase;
+                                    b.HasHome = true;
+                                    b.Attack = true;
+                                    if (team == 0) spawnedA++; else spawnedB++;
+                                }
+                            }
+                        }
+                        dir.LookFrom(tOrg + new Vector3(0f, 26f, -32f), tOrg + new Vector3(0f, 1.0f, -1.0f));
+                    }
+                    break;
+
                 case "playtest":
                 case "autopilot":
                     SpawnOpposingFormations(dir, mid - axis * 30f, mid + axis * 30f, right, 10, baseB, baseA, true, true, out spawnedA, out spawnedB);
@@ -1030,8 +1071,8 @@ namespace DummyWarMod.TestLab
                     break;
             }
 
-            // Position observer camera nicely over the battle (except cqb_room, playtest_cqb & civilians which set custom framing)
-            if (scenario != "cqb_room" && scenario != "playtest_cqb" && scenario != "civilians")
+            // Position observer camera nicely over the battle (except cqb_room, playtest_cqb, trench_lab & civilians which set custom framing)
+            if (scenario != "cqb_room" && scenario != "playtest_cqb" && scenario != "trench_lab" && scenario != "civilians")
             {
                 Vector3 lookAt = mid + Vector3.up * 1.5f;
                 dir.LookFrom(mid - right * 28f + Vector3.up * 18f, lookAt);
