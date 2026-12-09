@@ -22,12 +22,17 @@ namespace DummyWarMod.TestLab
     {
         public static readonly string[] AllScenarios =
         {
-            "10v10", "50v50", "100v100", "trenches", "hills", "buildings", "cqb_room", "wounded", "cover", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit", "optics_audit", "stability"
+            "10v10", "50v50", "100v100", "trenches", "hills", "buildings", "cqb_room", "wounded", "cover", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit", "optics_audit", "stability"
         };
 
         public static readonly string[] SmokeScenarios =
         {
-            "10v10", "cqb_room", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit"
+            "10v10", "cqb_room", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit"
+        };
+
+        public static readonly string[] ExtraScenarios =
+        {
+            "playtest", "autopilot", "playtest_cqb", "playtest_trench", "playtest_urban"
         };
 
         public static bool AutoRunEnabled { get; private set; }
@@ -89,7 +94,8 @@ namespace DummyWarMod.TestLab
                 else if (low.StartsWith("--timescale="))
                 {
                     if (float.TryParse(a.Substring("--timescale=".Length), System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out float ts))
+                        System.Globalization.CultureInfo.InvariantCulture, out float ts)
+                        && !float.IsNaN(ts) && !float.IsInfinity(ts))
                     {
                         TimeScale = Mathf.Clamp(ts, 0.5f, 8.0f);
                     }
@@ -97,7 +103,8 @@ namespace DummyWarMod.TestLab
                 else if (low.StartsWith("--duration="))
                 {
                     if (float.TryParse(a.Substring("--duration=".Length), System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out float dur))
+                        System.Globalization.CultureInfo.InvariantCulture, out float dur)
+                        && !float.IsNaN(dur) && !float.IsInfinity(dur))
                     {
                         float clamped = Mathf.Clamp(dur, 8f, 14400f);
                         if (Mathf.Abs(clamped - dur) > 0.5f)
@@ -110,7 +117,11 @@ namespace DummyWarMod.TestLab
                 else if (low.StartsWith("--output="))
                 {
                     string o = a.Substring("--output=".Length).Trim().Trim('"');
-                    if (!string.IsNullOrEmpty(o)) OutputDir = o;
+                    if (!string.IsNullOrEmpty(o))
+                    {
+                        try { OutputDir = Path.GetFullPath(o); }
+                        catch (Exception ex) { Plugin.Log?.LogWarning($"[AI_TEST_LAB] Invalid --output path '{o}': {ex.Message}"); }
+                    }
                 }
                 else if (low.StartsWith("--ram-limit-mb="))
                 {
@@ -175,9 +186,24 @@ namespace DummyWarMod.TestLab
             for (int i = 0; i < parts.Length; i++)
             {
                 string p = parts[i].Trim().ToLowerInvariant();
-                if (!string.IsNullOrEmpty(p)) ScenarioQueue.Add(p);
+                if (string.IsNullOrEmpty(p)) continue;
+                if (!IsKnownScenario(p))
+                {
+                    Plugin.Log?.LogWarning($"[AI_TEST_LAB] Unknown scenario '{p}' will fall back to default 10v10 skirmish.");
+                }
+                ScenarioQueue.Add(p);
             }
             if (ScenarioQueue.Count == 0) ScenarioQueue.Add("10v10");
+        }
+
+        public static bool IsKnownScenario(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < AllScenarios.Length; i++)
+                if (string.Equals(AllScenarios[i], name, StringComparison.OrdinalIgnoreCase)) return true;
+            for (int i = 0; i < ExtraScenarios.Length; i++)
+                if (string.Equals(ExtraScenarios[i], name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
     }
 }
