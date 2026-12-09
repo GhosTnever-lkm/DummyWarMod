@@ -85,8 +85,8 @@ namespace DummyWarMod.Simulation
                     };
                 }
 
-                // Intermediate rifle rounds (5.45x39 / 5.56x45: energy 1.65..3.09)
-                if (impactEnergy >= 1.65f)
+                // Intermediate rifle rounds (5.45x39 / 5.56x45: energy 1.32..3.09 even at 120-200m range)
+                if (impactEnergy >= 1.32f)
                 {
                     // Plate reliably stops 1-2 rifle hits (2 durability points), 3rd hit shatters plate and penetrates!
                     if (priorPlateHits >= 2)
@@ -111,7 +111,7 @@ namespace DummyWarMod.Simulation
                     };
                 }
 
-                // Pistol / SMG / low-energy fragment (energy < 1.65): plate stops up to 4 hits cleanly
+                // Pistol / SMG / low-energy fragment (energy < 1.32): plate stops up to 4 hits cleanly
                 if (priorPlateHits < 4)
                 {
                     return new ArmorEvalResult
@@ -159,7 +159,7 @@ namespace DummyWarMod.Simulation
                 }
 
                 // Intermediate rifle: penetrates direct hits, glances off steep angles with concussion
-                if (impactEnergy >= 1.45f)
+                if (impactEnergy >= 1.28f)
                 {
                     bool glance = incidenceDot < 0.55f && rng01 < 0.65f;
                     if (glance)
@@ -242,7 +242,7 @@ namespace DummyWarMod.Simulation
             }
 
             // Standard intermediate rifle (AK-74, HK416, AK-200)
-            if (energy >= 1.55f)
+            if (energy >= 1.28f)
             {
                 float extraTrauma = (isChest ? 38f : 30f) * SimMath.Clamp(energy / 1.95f, 0.80f, 1.30f) * civMult;
                 float extraBleed = (isChest ? 145f : 115f) * civMult;

@@ -764,7 +764,7 @@ namespace DummyWarMod.Tactics
                     else if (d < 28f)
                     {
                         // CRITICAL FIX: Require REAL Line-of-Sight so bots NEVER surrender to enemies behind concrete walls!
-                        bool canSee = true;
+                        bool canSee = false;
                         if (miBrainCanSee != null)
                         {
                             try { canSee = (bool)miBrainCanSee.Invoke(__instance, new object[] { headPos, o }); }
@@ -1327,7 +1327,7 @@ namespace DummyWarMod.Tactics
                 CivilianManager.Instance?.BroadcastDanger(at, 1.0f);
                 if (!ModConfig.EnableAntiStuckAndNavFixes.Value) return true;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
-                if (mgr == null || CombatBrain.All.Count < 24 || mgr.SoldierGrid.Count == 0) return true;
+                if (mgr == null || mgr.SoldierGrid.Count == 0) return true;
 
                 // In large battles, rate-limit shot-hearing broadcasts slightly while keeping close reaction instant
                 bool suppressed = shooter != null && shooter.Rifle != null && shooter.Rifle.Def != null && shooter.Rifle.Def.Suppressed;
@@ -1606,6 +1606,33 @@ namespace DummyWarMod.Tactics
             }
         }
 
+        private static bool EvaluateOpenFieldSelfAidBlock(CombatBrain brain, SoldierTacticalState st, float underFireWindowSec, out float openBleed)
+        {
+            openBleed = 0f;
+            if (brain.Body != null && fiBrainWounds != null)
+            {
+                WoundBleeding wb = fiBrainWounds.GetValue(brain.Body) as WoundBleeding;
+                if (wb != null) openBleed = wb.OpenBleeding;
+            }
+
+            Vector3 pos = TacticalCombatManager.SafePos(brain);
+            CoverPoint cp = TacticalCombatManager.GetVanillaCover(brain);
+            bool inCover = cp != null && (cp.Position - pos).sqrMagnitude < 2.6f * 2.6f;
+            bool underFire = brain.Suppression > 0.14f || (brain.Body != null && Time.time - brain.Body.LastAttackTime < underFireWindowSec);
+            bool onGround = brain.Body != null && brain.Body.Phase == ActiveRagdollPhase.OnGround;
+            float enemyDist = brain.Enemy != null ? Vector3.Distance(pos, TacticalCombatManager.SafePos(brain.Enemy)) : 999f;
+
+            return !BotPersonalityModel.CanSafelySelfBandage(
+                inCover,
+                underFire,
+                Mathf.Max(brain.Suppression, st.LastSuppression.Level),
+                brain.EnemyVisible,
+                enemyDist,
+                onGround,
+                openBleed,
+                in st.Traits);
+        }
+
         // Prevent bots from foolishly kneeling to bandage in the middle of an open field under fire!
         [HarmonyPatch(typeof(CombatBrain), "WantsSelfAid")]
         private static class Patch_CombatBrain_WantsSelfAid
@@ -1616,6 +1643,13 @@ namespace DummyWarMod.Tactics
                     return true;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return true;
+
+                SoldierTacticalState st = mgr.GetState(__instance);
+                if (Time.time < st.NextOpenFieldAidBlockUntil)
+                {
+                    __result = false;
+                    return false;
+                }
 
                 float openBleed = 0f;
                 if (__instance.Body != null && fiBrainWounds != null)
@@ -1630,35 +1664,20 @@ namespace DummyWarMod.Tactics
                     return true;
                 }
 
-                SoldierTacticalState st = mgr.GetState(__instance);
                 // Block bandaging during acute bone-shatter collapse scream (first 3.0s) or while cowering under enemy gun barrel!
                 if (st.LastPose.WinningState == ExclusivePoseState.DefensiveHandShield
                     || (st.LastPose.WinningState == ExclusivePoseState.BoneFractureAgony && st.LastPose.BonePhase == BoneAgonyPhase.CollapseAndScream))
                 {
                     try { miBrainEndAid?.Invoke(__instance, null); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidPoseGate", ex); }
+                    st.NextOpenFieldAidBlockUntil = Time.time + 0.45f;
+                    __result = false;
                     return false;
                 }
-                Vector3 pos = TacticalCombatManager.SafePos(__instance);
-                CoverPoint cp = TacticalCombatManager.GetVanillaCover(__instance);
-                bool inCover = cp != null && (cp.Position - pos).sqrMagnitude < 2.6f * 2.6f;
-                bool underFire = __instance.Suppression > 0.14f || (__instance.Body != null && Time.time - __instance.Body.LastAttackTime < 5.0f);
-                bool onGround = __instance.Body != null && __instance.Body.Phase == ActiveRagdollPhase.OnGround;
-
-                float enemyDist = __instance.Enemy != null ? Vector3.Distance(pos, TacticalCombatManager.SafePos(__instance.Enemy)) : 999f;
-                bool safe = BotPersonalityModel.CanSafelySelfBandage(
-                    inCover,
-                    underFire,
-                    Mathf.Max(__instance.Suppression, st.LastSuppression.Level),
-                    __instance.EnemyVisible,
-                    enemyDist,
-                    onGround,
-                    openBleed,
-                    in st.Traits);
-
-                if (!safe)
+                if (EvaluateOpenFieldSelfAidBlock(__instance, st, 5.0f, out _))
                 {
                     TacticalTelemetry.OpenFieldBandagesBlocked++;
+                    st.NextOpenFieldAidBlockUntil = Time.time + 0.45f;
                     __result = false;
                     return false;
                 }
@@ -1685,19 +1704,10 @@ namespace DummyWarMod.Tactics
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidPoseGate", ex); }
                     return false;
                 }
-                Vector3 pos = TacticalCombatManager.SafePos(__instance);
-                CoverPoint cp = TacticalCombatManager.GetVanillaCover(__instance);
-                bool inCover = cp != null && (cp.Position - pos).sqrMagnitude < 2.6f * 2.6f;
-                bool underFire = __instance.Suppression > 0.14f || (__instance.Body != null && Time.time - __instance.Body.LastAttackTime < 4.5f);
-                float enemyDist = __instance.Enemy != null ? Vector3.Distance(pos, TacticalCombatManager.SafePos(__instance.Enemy)) : 999f;
-
-                if (!BotPersonalityModel.CanSafelySelfBandage(
-                    inCover, underFire, Mathf.Max(__instance.Suppression, st.LastSuppression.Level),
-                    __instance.EnemyVisible, enemyDist,
-                    __instance.Body != null && __instance.Body.Phase == ActiveRagdollPhase.OnGround,
-                    0.25f, in st.Traits))
+                if (EvaluateOpenFieldSelfAidBlock(__instance, st, 4.5f, out _))
                 {
                     TacticalTelemetry.OpenFieldBandagesBlocked++;
+                    st.NextOpenFieldAidBlockUntil = Time.time + 0.45f;
                     try { miBrainEndAid?.Invoke(__instance, null); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalPatches.EndAidOpenField", ex); }
                     try { miBrainEnter?.Invoke(__instance, new object[] { CombatBrain.Mode.Alert }); }
@@ -2014,6 +2024,7 @@ namespace DummyWarMod.Tactics
                     }
 
                     body.Orders = o;
+                    return;
                 }
 
                 // Priority 3: Fake-surrender / disarmed bot rushing to snatch a dropped weapon off the floor!
@@ -2105,13 +2116,7 @@ namespace DummyWarMod.Tactics
                     SoldierTacticalState st = TacticalCombatManager.Instance.GetState(__instance.Brain);
                     if (st != null)
                     {
-                        RagdollBody rag = __instance.Body;
-                        int side = 0;
-                        if ((rag.Thighs != null && rag.Thighs.Length > 1 && part == rag.Thighs[1])
-                            || (rag.Shins != null && rag.Shins.Length > 1 && part == rag.Shins[1])
-                            || (rag.UpperArms != null && rag.UpperArms.Length > 1 && part == rag.UpperArms[1])
-                            || (rag.Forearms != null && rag.Forearms.Length > 1 && part == rag.Forearms[1]))
-                            side = 1;
+                        int side = Mathf.Max(0, TacticalCombatManager.GetLimbSide(__instance.Body, part));
 
                         Vector3 lp = part.transform.InverseTransformPoint(point);
                         bool nearKnee = (part.Region == BodyRegion.Thigh && lp.y < -0.12f) || (part.Region == BodyRegion.Shin && lp.y > 0.11f);

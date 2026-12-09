@@ -110,6 +110,10 @@ namespace DummyWarMod.Tactics
         public Vector3 TrackedOrderGoal;
         public bool HasTrackedOrder;
 
+        // Anti-spam cooldown for open-field bandaging check + cached visual look
+        public float NextOpenFieldAidBlockUntil;
+        public SoldierLook CachedLook;
+
         // Lifecycle tracking
         public bool WasAlive = true;
         public bool WasPanicked;
@@ -172,6 +176,8 @@ namespace DummyWarMod.Tactics
         private float nextTacticalStep;
         private float nextCoordStep;
         private int lastCoverCount = -1;
+        private int tacticalStepParity;
+        private int coordStepParity;
 
         // Reflection helpers into CombatBrain / ArenaTarget private/internal members
         private static readonly FieldInfo fiBleeding = AccessTools.Field(typeof(ArenaTarget), "bleeding");
@@ -417,6 +423,26 @@ namespace DummyWarMod.Tactics
             return b.transform.position;
         }
 
+        public static int GetLimbSide(RagdollBody rag, HitZone zone)
+        {
+            if (rag == null || zone == null) return -1;
+            if ((rag.Thighs != null && rag.Thighs.Length >= 2 && zone == rag.Thighs[0])
+                || (rag.Shins != null && rag.Shins.Length >= 2 && zone == rag.Shins[0])
+                || (rag.Feet != null && rag.Feet.Length >= 2 && zone == rag.Feet[0])
+                || (rag.UpperArms != null && rag.UpperArms.Length >= 2 && zone == rag.UpperArms[0])
+                || (rag.Forearms != null && rag.Forearms.Length >= 2 && zone == rag.Forearms[0])
+                || (rag.Hands != null && rag.Hands.Length >= 2 && zone == rag.Hands[0]))
+                return 0;
+            if ((rag.Thighs != null && rag.Thighs.Length >= 2 && zone == rag.Thighs[1])
+                || (rag.Shins != null && rag.Shins.Length >= 2 && zone == rag.Shins[1])
+                || (rag.Feet != null && rag.Feet.Length >= 2 && zone == rag.Feet[1])
+                || (rag.UpperArms != null && rag.UpperArms.Length >= 2 && zone == rag.UpperArms[1])
+                || (rag.Forearms != null && rag.Forearms.Length >= 2 && zone == rag.Forearms[1])
+                || (rag.Hands != null && rag.Hands.Length >= 2 && zone == rag.Hands[1]))
+                return 1;
+            return -1;
+        }
+
         public static void SetVanillaSuppression(CombatBrain brain, float val)
         {
             if (brain == null || piSuppression == null) return;
@@ -569,18 +595,7 @@ namespace DummyWarMod.Tactics
             if (kind == WoundAnimKind.None || kind == WoundAnimKind.NeckArtery)
                 return; // NeckArtery is driven with full bespoke precision by TriggerNeckWound
 
-            int side = -1;
-            if (zone != null)
-            {
-                if ((rag.Thighs != null && rag.Thighs.Length >= 2 && zone == rag.Thighs[0])
-                    || (rag.Shins != null && rag.Shins.Length >= 2 && zone == rag.Shins[0])
-                    || (rag.UpperArms != null && rag.UpperArms.Length >= 2 && zone == rag.UpperArms[0])
-                    || (rag.Forearms != null && rag.Forearms.Length >= 2 && zone == rag.Forearms[0])
-                    || (rag.Hands != null && rag.Hands.Length >= 2 && zone == rag.Hands[0]))
-                    side = 0;
-                else if (isThigh || isShinOrFoot || isArm)
-                    side = 1;
-            }
+            int side = GetLimbSide(rag, zone);
 
             SoldierTacticalState st = GetState(target.Brain);
             st.WoundAnim.Trigger(kind, energy, side);
@@ -644,15 +659,7 @@ namespace DummyWarMod.Tactics
             Vector3 dir = shotDir.sqrMagnitude > 1e-6f ? shotDir.normalized : Vector3.forward;
 
             // Compute exact side index for bilateral limbs (0 = Left, 1 = Right)
-            int side = -1;
-            if ((rag.Thighs != null && rag.Thighs.Length >= 2 && zone == rag.Thighs[0])
-                || (rag.Shins != null && rag.Shins.Length >= 2 && zone == rag.Shins[0])
-                || (rag.UpperArms != null && rag.UpperArms.Length >= 2 && zone == rag.UpperArms[0])
-                || (rag.Forearms != null && rag.Forearms.Length >= 2 && zone == rag.Forearms[0])
-                || (rag.Hands != null && rag.Hands.Length >= 2 && zone == rag.Hands[0]))
-                side = 0;
-            else if (zone.Region == BodyRegion.Thigh || zone.Region == BodyRegion.Shin || zone.Region == BodyRegion.UpperArm || zone.Region == BodyRegion.Forearm || zone.Region == BodyRegion.Hand)
-                side = 1;
+            int side = GetLimbSide(rag, zone);
 
             // 1. 3D ray trace through our 20-organ + 17-bone AnatomyModel
             AnatomicalOrgan organs = AnatomicalOrgan.None;
@@ -690,7 +697,7 @@ namespace DummyWarMod.Tactics
                 // Trigger native joint fracture & visual limb kink on limb HitZones!
                 if (zone.Joint != null && !zone.Fractured && !zone.Lost && zone.Region != BodyRegion.Head && zone.Region != BodyRegion.Chest)
                 {
-                    try { target.BreakBone(zone, worldPoint, dir, Mathf.Clamp01(energy * 0.45f)); }
+                    try { target.BreakBone(zone, worldPoint, dir, Mathf.Clamp(energy * 0.45f, 0.35f, 0.75f)); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.BreakBone", ex); }
                 }
             }
@@ -762,7 +769,7 @@ namespace DummyWarMod.Tactics
                         WeaponDropPickupSystem.DropWeaponToWorld(target.Brain, target.Rifle, dir * 0.7f + Vector3.up * 0.25f);
                     }
 
-                    int variant = (st.InstanceId + Time.frameCount) % 3;
+                    int variant = UnityEngine.Random.Range(0, 3);
                     st.WoundAnim.Trigger(WoundAnimKind.SpinalParalysis, energy, -1, variant);
                     st.WoundTargetZone = zone;
                     st.WoundLocalPoint = zone.transform.InverseTransformPoint(worldPoint);
@@ -788,12 +795,6 @@ namespace DummyWarMod.Tactics
                     bool isLegOrPelvis = zone.IsLeg || zone.Region == BodyRegion.Pelvis || outcome.KneeShatteredNow;
                     bool isArmBone = zone.Region == BodyRegion.UpperArm || zone.Region == BodyRegion.Forearm || zone.Region == BodyRegion.Hand
                         || (bones & (BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.RightShoulderClavicle)) != 0;
-
-                    if ((isArmBone || isLegOrPelvis) && zone != null && !zone.Fractured && zone.Joint != null)
-                    {
-                        try { target.BreakBone(zone, worldPoint, dir, 0.55f); }
-                        catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.BreakBone", ex); }
-                    }
 
                     if (isArmBone && side >= 0 && side <= 1)
                     {
@@ -1565,7 +1566,7 @@ namespace DummyWarMod.Tactics
             // Drop weapon immediately so BOTH hands are free to desperately clutch the neck!
             if (target.Armed && target.Rifle != null)
             {
-                target.Rifle.Drop(chestTf.right * 1.1f + Vector3.up * 0.45f, false);
+                WeaponDropPickupSystem.DropWeaponToWorld(target.Brain, target.Rifle, chestTf.right * 1.1f + Vector3.up * 0.45f, autoSwitchNext: false);
             }
 
             // Register heavy arterial wound on Chest/Neck for native decals & bleeding pool
@@ -1638,7 +1639,7 @@ namespace DummyWarMod.Tactics
                 {
                     if (target.Armed && target.Rifle != null)
                     {
-                        target.Rifle.Drop(chestRight * 0.9f + Vector3.up * 0.3f, false);
+                        WeaponDropPickupSystem.DropWeaponToWorld(b, target.Rifle, chestRight * 0.9f + Vector3.up * 0.3f, autoSwitchNext: false);
                     }
 
                     if (rag.Hands != null && rag.Hands.Length >= 2)
@@ -1925,9 +1926,11 @@ namespace DummyWarMod.Tactics
             bool medOn = ModConfig.EnableMedicalOverhaul.Value;
             bool antiStuckOn = ModConfig.EnableAntiStuckAndNavFixes.Value;
 
-            for (int i = 0; i < all.Count; i++)
+            bool reverseStep = (tacticalStepParity++ & 1) != 0;
+            int allCount = all.Count;
+            for (int idx = 0; idx < allCount; idx++)
             {
-                CombatBrain b = all[i];
+                CombatBrain b = all[reverseStep ? (allCount - 1 - idx) : idx];
                 if (b == null) continue;
                 SoldierTacticalState st = GetState(b);
                 int t = Mathf.Clamp(b.Team, 0, 1);
@@ -2441,8 +2444,16 @@ namespace DummyWarMod.Tactics
                 else teamList1.Add(b);
             }
 
-            CoordinateTeam(0, teamList0);
-            CoordinateTeam(1, teamList1);
+            if ((coordStepParity++ & 1) == 0)
+            {
+                CoordinateTeam(0, teamList0);
+                CoordinateTeam(1, teamList1);
+            }
+            else
+            {
+                CoordinateTeam(1, teamList1);
+                CoordinateTeam(0, teamList0);
+            }
         }
 
         private void CoordinateTeam(int team, List<CombatBrain> squad)
@@ -2538,7 +2549,7 @@ namespace DummyWarMod.Tactics
                                 Mathf.Clamp01(mate.Suppression),
                                 (mst.Traits.Courage + mst.Traits.Discipline) * 0.5f,
                                 Time.time,
-                                mst.InstanceId ^ Time.frameCount);
+                                UnityEngine.Random.Range(1, int.MaxValue));
                             mst.LastSquadReport = mst.SquadIntel.CurrentReport;
 
                             Vector3 fuzzyWorld = ToUnity(mst.LastSquadReport.EstimatedPos);
@@ -2883,7 +2894,10 @@ namespace DummyWarMod.Tactics
                 AimedAtByEnemy = true,
                 WitnessedPowExecution = st.Memory.WitnessedPowExecution,
                 DistrustPenalty = st.Memory.ComputeSurrenderDistrust(),
-                MercyTrustBonus = st.Memory.ComputeMercyTrustBonus()
+                MercyTrustBonus = st.Memory.ComputeMercyTrustBonus(),
+                MatchElapsedSec = MatchElapsedSeconds,
+                CommanderRallyActive = st.IsRallySteeled,
+                Archetype = st.Traits.Archetype
             });
 
             if (decision.ShouldSurrender)

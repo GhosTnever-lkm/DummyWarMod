@@ -159,6 +159,7 @@ namespace DummyWarMod.TestLab
             {
                 string sc = TestLabConfig.ScenarioQueue[i];
                 yield return ExecuteScenario(sc, interactive: false);
+                WriteReports();
 
                 // Clean RAM between scenarios so 8GB machines never run out of memory!
                 CleanupBetweenScenarios();
@@ -636,18 +637,15 @@ namespace DummyWarMod.TestLab
             switch (scenario)
             {
                 case "10v10":
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 32f, right, 10, baseB, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 32f, right, 10, baseA, true);
+                    SpawnOpposingFormations(dir, mid - axis * 32f, mid + axis * 32f, right, 10, baseB, baseA, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "50v50":
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 42f, right, 50, baseB, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 42f, right, 50, baseA, true);
+                    SpawnOpposingFormations(dir, mid - axis * 42f, mid + axis * 42f, right, 50, baseB, baseA, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "100v100":
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 50f, right, 100, baseB, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 50f, right, 100, baseA, true);
+                    SpawnOpposingFormations(dir, mid - axis * 50f, mid + axis * 50f, right, 100, baseB, baseA, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "trenches":
@@ -720,8 +718,7 @@ namespace DummyWarMod.TestLab
 
                 case "civilians":
                     // Mixed civilians (Men, Women, Children, Elderly) near active firefight verifying evacuation, child protection & zero team pollution
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 26f, right, 5, mid + axis * 24f, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 26f, right, 5, mid - axis * 24f, true);
+                    SpawnOpposingFormations(dir, mid - axis * 26f, mid + axis * 26f, right, 5, mid + axis * 24f, mid - axis * 24f, true, true, out spawnedA, out spawnedB);
                     if (CivilianManager.Instance != null)
                     {
                         CivilianManager.Instance.SpawnFamily(mid - right * 4f);
@@ -733,8 +730,7 @@ namespace DummyWarMod.TestLab
                 case "perfidy":
                     // Tests Fake Surrender ambush (unguarded/captor turned away -> draws concealed pistol/grabs weapon!)
                     // vs Disarmed POW ([4] Disarm -> foiled cleanly!) + WeaponDropPickup!
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 24f, right, 4, mid + axis * 20f, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 24f, right, 4, mid - axis * 20f, true);
+                    SpawnOpposingFormations(dir, mid - axis * 24f, mid + axis * 24f, right, 4, mid + axis * 20f, mid - axis * 20f, true, true, out spawnedA, out spawnedB);
                     {
                         CombatBrain captor = dir.Spawn(0, mid - right * 3f, CombatBrain.Role.Rifleman, 270f); // Facing AWAY from POW!
                         CombatBrain faker = dir.Spawn(1, mid + right * 2f, CombatBrain.Role.Rifleman, 270f);
@@ -782,16 +778,14 @@ namespace DummyWarMod.TestLab
 
                 case "realism_audit":
                     // Live combat verifying SVD <=2-hit torso lethality, open-field anti-bandage, femoral/wound animations & map smoke culling!
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 26f, right, 8, mid + axis * 26f, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 26f, right, 8, mid - axis * 26f, true);
+                    SpawnOpposingFormations(dir, mid - axis * 26f, mid + axis * 26f, right, 8, mid + axis * 26f, mid - axis * 26f, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "anatomy_audio":
                 case "v24_audit":
                     // Live verification of 31-weapon arsenal, 20-organ anatomy (spinal paralysis without instant death),
                     // localized body deformation, voice director anti-spam & opening-second grenade discipline!
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 24f, right, 6, mid + axis * 24f, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 24f, right, 6, mid - axis * 24f, true);
+                    SpawnOpposingFormations(dir, mid - axis * 24f, mid + axis * 24f, right, 6, mid + axis * 24f, mid - axis * 24f, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "optics_audit":
@@ -814,8 +808,7 @@ namespace DummyWarMod.TestLab
 
                 case "stability":
                     // Extended CaptureMode battle with waves, points, morale, medics & prisoners (supports 20-30+ min endurance!)
-                    spawnedA = SpawnFormation(dir, 0, baseA, right, 15, baseB, true);
-                    spawnedB = SpawnFormation(dir, 1, baseB, right, 15, baseA, true);
+                    SpawnOpposingFormations(dir, baseA, baseB, right, 15, baseB, baseA, true, true, out spawnedA, out spawnedB);
                     CaptureMode cap = CaptureMode.Begin(dir);
                     int startTickets = Mathf.Max(220, Mathf.RoundToInt(TestLabConfig.ScenarioDurationSec * 0.9f));
                     cap.StartTickets = startTickets;
@@ -825,8 +818,7 @@ namespace DummyWarMod.TestLab
                     break;
 
                 default:
-                    spawnedA = SpawnFormation(dir, 0, mid - axis * 30f, right, 10, baseB, true);
-                    spawnedB = SpawnFormation(dir, 1, mid + axis * 30f, right, 10, baseA, true);
+                    SpawnOpposingFormations(dir, mid - axis * 30f, mid + axis * 30f, right, 10, baseB, baseA, true, true, out spawnedA, out spawnedB);
                     break;
             }
 
@@ -1549,6 +1541,75 @@ namespace DummyWarMod.TestLab
             ModConfig.RenderTargetHeight.Value = prevRenderH;
         }
 
+        private static void SpawnOpposingFormations(
+            BattleDirector dir,
+            Vector3 centerA,
+            Vector3 centerB,
+            Vector3 rightA,
+            int count,
+            Vector3 objectiveA,
+            Vector3 objectiveB,
+            bool attackA,
+            bool attackB,
+            out int spawnedA,
+            out int spawnedB)
+        {
+            // Interleave Team 0 and Team 1 spawns AND mirror rightB = -rightA so:
+            // 1) Team 0 never holds all early slots in CombatBrain.All
+            // 2) Both formations mirror-face each other with Commanders (i=0) protected in the rear rank!
+            spawnedA = 0;
+            spawnedB = 0;
+            Vector3 fwdA = Vector3.Cross(rightA, Vector3.up).normalized;
+            Vector3 rightB = -rightA;
+            Vector3 fwdB = -fwdA;
+            int cols = Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(count * 1.6f)), 4, 16);
+
+            for (int i = 0; i < count; i++)
+            {
+                int col = i % cols;
+                int row = i / cols;
+                float xOff = (col - cols * 0.5f) * 3.0f;
+                float zOff = (row - (count / (float)cols) * 0.5f) * 3.1f;
+
+                CombatBrain.Role role = (i == 0) ? CombatBrain.Role.Commander
+                    : ((i % 7 == 6 || (count >= 4 && count < 7 && i == count - 1)) ? CombatBrain.Role.Medic
+                    : (i % 6 == 3 ? CombatBrain.Role.Gunner
+                    : (i % 9 == 4 ? CombatBrain.Role.Sniper : CombatBrain.Role.Rifleman)));
+
+                bool spawnAFirst = (i & 1) == 0;
+                for (int step = 0; step < 2; step++)
+                {
+                    int team = ((step == 0) == spawnAFirst) ? 0 : 1;
+                    Vector3 ctr = team == 0 ? centerA : centerB;
+                    Vector3 rt = team == 0 ? rightA : rightB;
+                    Vector3 fw = team == 0 ? fwdA : fwdB;
+                    Vector3 obj = team == 0 ? objectiveA : objectiveB;
+                    bool atk = team == 0 ? attackA : attackB;
+
+                    Vector3 candidate = ctr + rt * xOff + fw * zOff;
+                    if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 14f, -1))
+                        candidate = hit.position;
+                    else if (NavMesh.SamplePosition(ctr, out NavMeshHit hit2, 24f, -1))
+                        candidate = hit2.position + new Vector3((col % 5 - 2) * 1.4f, 0f, (row % 5 - 2) * 1.4f);
+
+                    CombatBrain b = dir.Spawn(team, candidate, role);
+                    if (b != null)
+                    {
+                        if (dir.RosterOf(team) != null && i < dir.RosterOf(team).Units.Count)
+                        {
+                            b.RosterIndex = i;
+                        }
+                        b.Attack = atk;
+                        b.Objective = obj;
+                        b.HasObjective = true;
+                        b.HomeBase = ctr;
+                        b.HasHome = true;
+                        if (team == 0) spawnedA++; else spawnedB++;
+                    }
+                }
+            }
+        }
+
         private static int SpawnFormation(BattleDirector dir, int team, Vector3 center, Vector3 right, int count, Vector3 objective, bool attack)
         {
             Vector3 fwd = Vector3.Cross(right, Vector3.up).normalized;
@@ -1569,7 +1630,7 @@ namespace DummyWarMod.TestLab
                     candidate = hit2.position + new Vector3((col % 5 - 2) * 1.4f, 0f, (row % 5 - 2) * 1.4f);
 
                 CombatBrain.Role role = (i == 0) ? CombatBrain.Role.Commander
-                    : (i % 7 == 6 ? CombatBrain.Role.Medic
+                    : ((i % 7 == 6 || (count >= 4 && count < 7 && i == count - 1)) ? CombatBrain.Role.Medic
                     : (i % 6 == 3 ? CombatBrain.Role.Gunner
                     : (i % 9 == 4 ? CombatBrain.Role.Sniper : CombatBrain.Role.Rifleman)));
 
@@ -1758,8 +1819,7 @@ namespace DummyWarMod.TestLab
             axis.Normalize();
             Vector3 right = Vector3.Cross(Vector3.up, axis).normalized;
 
-            SpawnFormation(dir, 0, baseA, right, 15, baseB, true);
-            SpawnFormation(dir, 1, baseB, right, 15, baseA, true);
+            SpawnOpposingFormations(dir, baseA, baseB, right, 15, baseB, baseA, true, true, out _, out _);
             CaptureMode nextCap = CaptureMode.Begin(dir);
             nextCap.StartTickets = 300;
             nextCap.Tickets[0] = 300;
@@ -1802,6 +1862,14 @@ namespace DummyWarMod.TestLab
                 Destroy(b.gameObject);
             }
             CombatBrain.All.Clear();
+            CarriedRifle[] looseGuns = FindObjectsByType<CarriedRifle>(FindObjectsSortMode.None);
+            for (int i = 0; i < looseGuns.Length; i++)
+            {
+                if (looseGuns[i] != null && looseGuns[i].Owner == null)
+                {
+                    Destroy(looseGuns[i].gameObject);
+                }
+            }
             Ballistics.Instance?.Clear();
             ShotEffects.Instance?.Clear();
         }
@@ -1809,6 +1877,7 @@ namespace DummyWarMod.TestLab
         private static void CleanupBetweenScenarios()
         {
             if (BattleDirector.Instance != null) ClearAllSoldiers(BattleDirector.Instance);
+            CivilianManager.Instance?.ClearAllCivilians();
             TacticalCombatManager.Instance?.ResetAll();
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -1939,6 +2008,13 @@ namespace DummyWarMod.TestLab
                 {
                     if (s > 0) json.Append(", ");
                     json.Append($"\"{Esc(r.Screenshots[s])}\"");
+                }
+                json.AppendLine("],");
+                json.Append("      \"errors\": [");
+                for (int e = 0; e < r.Errors.Count; e++)
+                {
+                    if (e > 0) json.Append(", ");
+                    json.Append($"\"{Esc(r.Errors[e])}\"");
                 }
                 json.AppendLine("]");
                 json.Append("    }");

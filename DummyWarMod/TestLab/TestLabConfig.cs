@@ -99,7 +99,12 @@ namespace DummyWarMod.TestLab
                     if (float.TryParse(a.Substring("--duration=".Length), System.Globalization.NumberStyles.Float,
                         System.Globalization.CultureInfo.InvariantCulture, out float dur))
                     {
-                        ScenarioDurationSec = Mathf.Clamp(dur, 8f, 2400f);
+                        float clamped = Mathf.Clamp(dur, 8f, 14400f);
+                        if (Mathf.Abs(clamped - dur) > 0.5f)
+                        {
+                            Plugin.Log?.LogWarning($"[AI_TEST_LAB] --duration={dur:0} clamped to {clamped:0}s (supported 8..14400s).");
+                        }
+                        ScenarioDurationSec = clamped;
                     }
                 }
                 else if (low.StartsWith("--output="))
