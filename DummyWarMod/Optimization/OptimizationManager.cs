@@ -27,6 +27,7 @@ namespace DummyWarMod.Optimization
         private float nextSceneSweep;
         private float nextRamSweep;
         private float nextEmergencyGcAt;
+        private float nextCrowdTrimAt;
         private float smoothDt = 1f / 60f;
         private float lastApplyTime = -10f;
         private float vanillaFarClip = -1f;
@@ -93,6 +94,7 @@ namespace DummyWarMod.Optimization
             verifiedFlatCorpses.Clear();
             appliedCorpseLod.Clear();
             lastAppliedSolverPreset = -1;
+            nextCrowdTrimAt = 0f;
             nextSceneSweep = Time.unscaledTime + 1.0f;
             ApplyAllSettings();
         }
@@ -357,6 +359,21 @@ namespace DummyWarMod.Optimization
                     if (ReconstructionDemo.Instance.SurfaceBlood != null)
                     {
                         ReconstructionDemo.Instance.SurfaceBlood.TrimDry(1500);
+                    }
+                }
+            }
+            else if (aliveRanked.Count >= 120 && Time.unscaledTime >= nextCrowdTrimAt)
+            {
+                // Massive battle (100v100) proactive maintenance trim even when RamLimitMb is generous
+                nextCrowdTrimAt = Time.unscaledTime + 6.0f;
+                if (ShotEffects.Instance != null) ShotEffects.Instance.Trim(0.35f);
+                if (CasingSystem.Instance != null) CasingSystem.Instance.Trim(0.55f);
+                if (ReconstructionDemo.Instance != null)
+                {
+                    ReconstructionDemo.Instance.TrimDebris(0.55f);
+                    if (ReconstructionDemo.Instance.SurfaceBlood != null)
+                    {
+                        ReconstructionDemo.Instance.SurfaceBlood.TrimDry(1000);
                     }
                 }
             }
