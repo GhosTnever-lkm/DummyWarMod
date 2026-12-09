@@ -456,6 +456,26 @@ namespace DummyWarMod.Maps
                     if (dir.Teams[1].Base != null) dir.Teams[1].Base.position = RoomOrigin + new Vector3(spawnX, 0.05f, 0f);
                 }
 
+                // Relocate BattleDirector Prisons & cached prisonPoint[] into the y=80 staging wings so AI POW escorts stay on the arena NavMesh!
+                Vector3 westPrison = RoomOrigin + new Vector3(-(spawnX + 1.5f), 0.05f, 0f);
+                Vector3 eastPrison = RoomOrigin + new Vector3(spawnX + 1.5f, 0.05f, 0f);
+                if (NavMesh.SamplePosition(westPrison, out NavMeshHit wpHit, 3f, -1)) westPrison = wpHit.position;
+                if (NavMesh.SamplePosition(eastPrison, out NavMeshHit epHit, 3f, -1)) eastPrison = epHit.position;
+                if (dir.Prisons != null && dir.Prisons.Length >= 2)
+                {
+                    if (dir.Prisons[0] != null) dir.Prisons[0].position = westPrison;
+                    if (dir.Prisons[1] != null) dir.Prisons[1].position = eastPrison;
+                }
+                if (TacticalReflectionCache.DirectorPrisonPointRef != null)
+                {
+                    Vector3[] pp = TacticalReflectionCache.DirectorPrisonPointRef(dir);
+                    if (pp != null && pp.Length >= 2)
+                    {
+                        pp[0] = westPrison;
+                        pp[1] = eastPrison;
+                    }
+                }
+
                 // Clear any old town soldiers so the room starts completely clean & lag-free
                 ClearAllSoldiers();
                 yield return null;

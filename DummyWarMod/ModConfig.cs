@@ -140,10 +140,10 @@ namespace DummyWarMod
 
         private static void BindAll(ConfigFile cfg)
         {
-            KeybindLayoutVersion = cfg.Bind("Hotkeys", "KeybindLayoutVersion", 0, "Internal hotkey layout migration version (2 = conflict-free English layout)");
-            MenuKey = cfg.Bind("Hotkeys", "ModMenuKey", KeyCode.F8, "Open Mod Menu: Optimization, Combat, Test Lab & Hotkeys (F8)");
-            WorkbenchKey = cfg.Bind("Hotkeys", "WeaponWorkbenchKey", KeyCode.F7, "Open Arsenal, Weapon Modding, Healing & Spawn Menu (F7)");
-            AutopilotKey = cfg.Bind("Hotkeys", "AutopilotToggleKey", KeyCode.F6, "Toggle Smart Autopilot Bot ON/OFF (F6)");
+            KeybindLayoutVersion = cfg.Bind("Hotkeys", "KeybindLayoutVersion", 0, "Internal hotkey layout migration version (3 = conflict-free English letter layout without F-keys)");
+            MenuKey = cfg.Bind("Hotkeys", "ModMenuKey", KeyCode.P, "Open Mod Menu: Optimization, Combat, Test Lab & Hotkeys (P)");
+            WorkbenchKey = cfg.Bind("Hotkeys", "WeaponWorkbenchKey", KeyCode.O, "Open Arsenal, Weapon Modding, Healing & Spawn Menu (O)");
+            AutopilotKey = cfg.Bind("Hotkeys", "AutopilotToggleKey", KeyCode.L, "Toggle Smart Autopilot Bot ON/OFF (L)");
             FlashlightKey = cfg.Bind("Hotkeys", "FlashlightToggleKey", KeyCode.J, "Toggle attached Tactical Flashlight (J)");
             LaserKey = cfg.Bind("Hotkeys", "LaserToggleKey", KeyCode.K, "Toggle attached Tactical Laser / IR (K)");
             ThermalModeKey = cfg.Bind("Hotkeys", "ThermalPaletteKey", KeyCode.I, "Cycle Thermal Scope palette: White-Hot / Black-Hot / Amber (I)");
@@ -151,19 +151,19 @@ namespace DummyWarMod
             SquadCommandKey = cfg.Bind("Hotkeys", "SquadCommandKey", KeyCode.U, "Open player squad tactical command menu (U — free, no conflict with T SlowMotion)");
             DropWeaponKey = cfg.Bind("Hotkeys", "DropWeaponKey", KeyCode.M, "Drop / throw currently held weapon onto the ground (M)");
 
-            // One-time migration from legacy mixed RU/EN & colliding layouts (K/Л+U, L, O, T=SlowMotion) -> v2 clean English zero-conflict layout
-            if (KeybindLayoutVersion.Value < 2)
+            // One-time migration to v3 clean English letter-only layout (no F-keys, zero vanilla conflicts)
+            if (KeybindLayoutVersion.Value < 3)
             {
-                MenuKey.Value = KeyCode.F8;
-                WorkbenchKey.Value = KeyCode.F7;
-                AutopilotKey.Value = KeyCode.F6;
+                MenuKey.Value = KeyCode.P;
+                WorkbenchKey.Value = KeyCode.O;
+                AutopilotKey.Value = KeyCode.L;
                 FlashlightKey.Value = KeyCode.J;
                 LaserKey.Value = KeyCode.K;
                 ThermalModeKey.Value = KeyCode.I;
                 PrisonerCommandKey.Value = KeyCode.Y;
                 SquadCommandKey.Value = KeyCode.U;
                 DropWeaponKey.Value = KeyCode.M;
-                KeybindLayoutVersion.Value = 2;
+                KeybindLayoutVersion.Value = 3;
             }
 
             EnableSuppressionOverhaul = cfg.Bind("Tactics", "EnableSuppressionOverhaul", true, "Realistic suppression: soldiers fear incoming fire, flinch, seek cover and pin prone");

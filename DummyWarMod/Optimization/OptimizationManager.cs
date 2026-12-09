@@ -4,6 +4,7 @@ using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
+using DummyWarMod.Weapons;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
@@ -44,6 +45,7 @@ namespace DummyWarMod.Optimization
         private bool sceneScanned;
         private int lastAppliedSolverPreset = -1;
         private bool lastAppliedLodEnabled;
+        private int lastPixelLightCount = -1;
 
         public float CurrentFps => 1f / Mathf.Max(0.0001f, smoothDt);
         public float FrameMs => smoothDt * 1000f;
@@ -109,7 +111,8 @@ namespace DummyWarMod.Optimization
 
             // 1. Quality / Rendering settings (100% unstripped QualitySettings APIs!)
             QualitySettings.lodBias = Mathf.Clamp(ModConfig.LodBias.Value, 0.35f, 1.5f);
-            QualitySettings.pixelLightCount = ModConfig.DisableDynamicLights.Value ? 0 : (ModConfig.ShadowMode.Value == 0 ? 1 : 2);
+            lastPixelLightCount = -1;
+            UpdatePixelLightCount();
 
             // 2. Shadows
             if (ModConfig.ShadowDistance.Value >= 0f)
@@ -284,6 +287,24 @@ namespace DummyWarMod.Optimization
                 nextSolverSweep = now + 0.60f;
                 UpdatePhysicsAndAiLod();
                 ApplyCameraSettings();
+                UpdatePixelLightCount();
+            }
+        }
+
+        private void UpdatePixelLightCount()
+        {
+            int lightingMode = ModConfig.LightingMode != null ? ModConfig.LightingMode.Value : 0;
+            int minForLighting = MapOptModel.GetLightingProfile(lightingMode).MinPixelLightCount;
+            if (TacticalModules.HasAnyActiveFlashlight)
+            {
+                minForLighting = Mathf.Max(minForLighting, 2);
+            }
+            int baseCount = ModConfig.DisableDynamicLights.Value ? 0 : (ModConfig.ShadowMode.Value == 0 ? 1 : 2);
+            int targetCount = Mathf.Max(baseCount, minForLighting);
+            if (lastPixelLightCount != targetCount)
+            {
+                lastPixelLightCount = targetCount;
+                QualitySettings.pixelLightCount = targetCount;
             }
         }
 

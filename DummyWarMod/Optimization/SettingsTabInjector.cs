@@ -78,8 +78,8 @@ namespace DummyWarMod.Optimization
                 PlaceDirect(title.rectTransform, new Vector2(0f, 1f), new Vector2(4f, 0f), new Vector2(900f, 30f));
 
                 Text blurb = UIKit.Label(page,
-                    ru ? "Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими! (Быстрое меню в бою: F8)"
-                       : "Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution! (In-game quick menu: F8)",
+                    ru ? $"Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими! (Быстрое меню в бою: {ModConfig.MenuKey.Value})"
+                       : $"Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution! (In-game quick menu: {ModConfig.MenuKey.Value})",
                     14, UIKit.Muted);
                 PlaceDirect(blurb.rectTransform, new Vector2(0f, 1f), new Vector2(4f, -30f), new Vector2(1120f, 22f));
 
@@ -265,6 +265,14 @@ namespace DummyWarMod.Optimization
                        : new[] { "Off (Vanilla)", "Balanced (No Smoke/Birds)", "Max FPS (No Clutter)" },
                     ModConfig.MapOptimizationLevel.Value,
                     i => ModConfig.MapOptimizationLevel.Value = i);
+
+                AddSelect(
+                    ru ? "Время суток / Освещение карты" : "Battlefield Lighting (Day / Dusk / Night)",
+                    ru ? "Сумерки и Ночь затемняют небо и свет под ПНВ 1ПН93, тепловизор FLIR, ИК-лазер и тактические фонари." : "Dusk and Night darken sky & ambient lighting for NVG, FLIR thermal, IR laser & flashlights.",
+                    ru ? new[] { "День (Ваниль)", "Сумерки", "Ночь" }
+                       : new[] { "Day (Vanilla)", "Dusk / Twilight", "Night" },
+                    ModConfig.LightingMode != null ? ModConfig.LightingMode.Value : 0,
+                    i => { if (ModConfig.LightingMode != null) ModConfig.LightingMode.Value = i; });
 
                 // === RENDERING & GEOMETRY ===
                 AddSelect(
