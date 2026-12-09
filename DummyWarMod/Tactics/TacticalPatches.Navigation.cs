@@ -21,17 +21,92 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch(typeof(CombatBrain), "NextCorner")]
         private static class Patch_CombatBrain_NextCorner
         {
+            private static bool TryResolveNavigationGoalOverride(CombatBrain brain, SoldierTacticalState st, Vector3 here, out Vector3 overrideGoal)
+            {
+                overrideGoal = default;
+                if (st == null) return false;
+
+                // Priority 1: temporary anti-stuck detour always wins
+                if (Time.time < st.DetourUntil)
+                {
+                    overrideGoal = st.ActiveDetourTarget;
+                    return true;
+                }
+
+                if (brain.PlayerControlled || !brain.Alive || brain.Captive != CombatBrain.Captivity.None)
+                    return false;
+                if (st.LastMorale.State == MoraleState.Panicked)
+                    return false;
+
+                // Never hijack medic/CASEVAC, escort, down or surrender movement
+                CombatBrain.Mode mode = brain.Current;
+                if (mode != CombatBrain.Mode.Advance && mode != CombatBrain.Mode.Fight && mode != CombatBrain.Mode.Alert)
+                    return false;
+                if (brain.EscortOf != null)
+                    return false;
+                if (TacticalReflectionCache.BrainDraggingRef != null && TacticalReflectionCache.BrainDraggingRef(brain) != null)
+                    return false;
+
+                // Priority 2: active hit reaction cover sprint/crawl
+                if (Time.time < st.HitReactionUntil && st.HasHitReactionGoal)
+                {
+                    if (Flat(st.HitReactionGoal - here).sqrMagnitude > 2.25f)
+                    {
+                        overrideGoal = st.HitReactionGoal;
+                        return true;
+                    }
+                    return false;
+                }
+
+                // Priority 3: controlled fighting withdrawal (prevents Objective <-> WithdrawGoal ping-pong)
+                if (st.LastDecision.Intent == TacticalIntent.TacticalWithdraw
+                    && st.HasWithdrawGoal && Time.time < st.WithdrawGoalUntil)
+                {
+                    if (Flat(st.WithdrawGoal - here).sqrMagnitude > 4.0f)
+                    {
+                        overrideGoal = st.WithdrawGoal;
+                        return true;
+                    }
+                    return false;
+                }
+
+                // Priority 4: coordinated squad flank waypoint during Advance (prevents Objective <-> FlankWaypoint ping-pong)
+                if (ModConfig.EnableTacticalCoordination.Value
+                    && mode == CombatBrain.Mode.Advance
+                    && st.HasFlankWaypoint
+                    && (st.Role == FireteamRole.FlankLeft || st.Role == FireteamRole.FlankRight)
+                    && brain.Suppression < 0.65f)
+                {
+                    bool closeVisibleEnemy = brain.EnemyVisible && brain.Enemy != null
+                        && Flat(TacticalCombatManager.SafePos(brain.Enemy) - here).sqrMagnitude < 90.25f;
+                    if (!closeVisibleEnemy)
+                    {
+                        float wpDist = Flat(st.FlankWaypoint - here).magnitude;
+                        float arriveDist = wpDist < 16f ? 2.8f : 5.0f;
+                        if (wpDist > arriveDist)
+                        {
+                            overrideGoal = st.FlankWaypoint;
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            }
+
             private static bool Prefix(CombatBrain __instance, Vector3 goal, ref Vector3 __result)
             {
                 if (!ModConfig.EnableAntiStuckAndNavFixes.Value || __instance == null) return true;
 
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 SoldierTacticalState st = mgr != null ? mgr.GetState(__instance) : null;
+                Vector3 here = TacticalCombatManager.SafePos(__instance);
 
-                // Apply temporary anti-stuck detour if active
-                if (st != null && Time.time < st.DetourUntil)
+                // Resolve tactical navigation overrides BEFORE path diffing so vanilla Advance/Fight
+                // and our Postfix hooks never ping-pong goal <-> dest and trigger double NavMesh.CalculatePath!
+                if (TryResolveNavigationGoalOverride(__instance, st, here, out Vector3 overriddenGoal))
                 {
-                    goal = st.ActiveDetourTarget;
+                    goal = overriddenGoal;
                 }
 
                 if (TacticalReflectionCache.BrainHasDestRef == null || TacticalReflectionCache.BrainDestRef == null
@@ -43,7 +118,6 @@ namespace DummyWarMod.Tactics
                     return true;
                 }
 
-                Vector3 here = TacticalCombatManager.SafePos(__instance);
                 bool hasDest = TacticalReflectionCache.BrainHasDestRef(__instance);
                 Vector3 dest = TacticalReflectionCache.BrainDestRef(__instance);
                 float nextPath = TacticalReflectionCache.BrainNextPathRef(__instance);
@@ -500,7 +574,15 @@ namespace DummyWarMod.Tactics
                             if (Flat(st.WithdrawGoal - here).magnitude > 2.0f)
                             {
                                 orders.Speed = body.RunSpeed * Mathf.Clamp(speedMult, 0.95f, 1.15f);
-                                TacticalReflectionCache.BrainSteer(__instance, st.WithdrawGoal, ref orders);
+                                bool alreadySteeredToGoal = orders.Move
+                                    && TacticalReflectionCache.BrainHasDestRef != null
+                                    && TacticalReflectionCache.BrainDestRef != null
+                                    && TacticalReflectionCache.BrainHasDestRef(__instance)
+                                    && (TacticalReflectionCache.BrainDestRef(__instance) - st.WithdrawGoal).sqrMagnitude < 1.0f;
+                                if (!alreadySteeredToGoal)
+                                {
+                                    TacticalReflectionCache.BrainSteer(__instance, st.WithdrawGoal, ref orders);
+                                }
                                 orders.Strafe = true;
                                 orders.Face = true;
                                 orders.FaceTo = threatPos;
@@ -572,7 +654,15 @@ namespace DummyWarMod.Tactics
                             ? TacticalCombatManager.SafePos(__instance.Enemy)
                             : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
                         if (body != null) orders.Speed = body.RunSpeed * Mathf.Clamp(speedMult, 0.95f, 1.15f);
-                        TacticalReflectionCache.BrainSteer(__instance, st.WithdrawGoal, ref orders);
+                        bool alreadySteeredToGoal = orders.Move
+                            && TacticalReflectionCache.BrainHasDestRef != null
+                            && TacticalReflectionCache.BrainDestRef != null
+                            && TacticalReflectionCache.BrainHasDestRef(__instance)
+                            && (TacticalReflectionCache.BrainDestRef(__instance) - st.WithdrawGoal).sqrMagnitude < 1.0f;
+                        if (!alreadySteeredToGoal)
+                        {
+                            TacticalReflectionCache.BrainSteer(__instance, st.WithdrawGoal, ref orders);
+                        }
                         orders.Strafe = true;
                         orders.Face = true;
                         orders.FaceTo = threatPos;
@@ -627,7 +717,15 @@ namespace DummyWarMod.Tactics
                     float arriveDist = wpDist < 16f ? 2.8f : 5.0f;
                     if (wpDist > arriveDist)
                     {
-                        TacticalReflectionCache.BrainSteer(__instance, st.FlankWaypoint, ref orders);
+                        bool alreadySteeredToWp = orders.Move
+                            && TacticalReflectionCache.BrainHasDestRef != null
+                            && TacticalReflectionCache.BrainDestRef != null
+                            && TacticalReflectionCache.BrainHasDestRef(__instance)
+                            && (TacticalReflectionCache.BrainDestRef(__instance) - st.FlankWaypoint).sqrMagnitude < 1.0f;
+                        if (!alreadySteeredToWp)
+                        {
+                            TacticalReflectionCache.BrainSteer(__instance, st.FlankWaypoint, ref orders);
+                        }
                     }
                     else
                     {
