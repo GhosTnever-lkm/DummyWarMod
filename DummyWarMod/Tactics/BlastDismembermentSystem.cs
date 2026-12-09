@@ -22,8 +22,10 @@ namespace DummyWarMod.Tactics
     /// </summary>
     public static class BlastDismembermentPatches
     {
-        private const int MaxSeverPerBlast = 4;
-        private const int MaxSeverPerVictim = 2;
+        private const int MaxSeverPerStandardBlast = 2;
+        private const int MaxSeverPerHeavyBlast = 3;
+        private const int MaxSeverPerVictimStandard = 1;
+        private const int MaxSeverPerVictimHeavy = 2;
         private const int MaxGlobalStumps = 24;
 
         // Matches vanilla ReconstructionDemo.Detonate LOS mask: ignores IgnoreRaycast (layer 2) & Ragdoll parts (layer 8)
@@ -483,22 +485,29 @@ namespace DummyWarMod.Tactics
         {
             private static void Prefix()
             {
-                ReconstructionDemo.Dismemberment = ModConfig.EnableBlastDismemberment.Value;
+                // Suppress vanilla uncapped Detonate dismemberment so ONLY our calibrated, LOS-checked, capped
+                // DismembermentModel runs (fixes double-dipping dismemberment causing 7-8 severs per 7-8 deaths!)
+                ReconstructionDemo.Dismemberment = false;
             }
 
             private static void Postfix(ReconstructionDemo __instance, Vector3 centre, float power)
             {
-                if (!ModConfig.EnableBlastDismemberment.Value || __instance == null || __instance.Targets == null)
+                bool enabled = ModConfig.EnableBlastDismemberment.Value;
+                ReconstructionDemo.Dismemberment = enabled;
+                if (!enabled || __instance == null || __instance.Targets == null)
                     return;
 
                 float clampedPower = Mathf.Clamp(power, 0.5f, 3.0f);
-                float scanRadius = 4.2f * Mathf.Sqrt(clampedPower);
+                bool heavyBlast = clampedPower >= 1.8f;
+                int maxBlastSevers = heavyBlast ? MaxSeverPerHeavyBlast : MaxSeverPerStandardBlast;
+                int maxVictimSevers = heavyBlast ? MaxSeverPerVictimHeavy : MaxSeverPerVictimStandard;
+                float scanRadius = 3.6f * Mathf.Sqrt(clampedPower);
                 float coarseRadiusSq = (scanRadius + 1.35f) * (scanRadius + 1.35f);
 
                 IReadOnlyList<ArenaTarget> targets = __instance.Targets;
                 int blastSeverCount = 0;
 
-                for (int ti = 0; ti < targets.Count && blastSeverCount < MaxSeverPerBlast; ti++)
+                for (int ti = 0; ti < targets.Count && blastSeverCount < maxBlastSevers; ti++)
                 {
                     ArenaTarget target = targets[ti];
                     if (target == null || target.Body == null || target.Body.Chest == null || target.Body.Chest.Body == null)
@@ -533,7 +542,7 @@ namespace DummyWarMod.Tactics
                     int victimSeverCount = 0;
                     Vector3 losOrigin = centre + Vector3.up * 0.12f;
 
-                    for (int ci = 0; ci < candidateScratch.Count && victimSeverCount < MaxSeverPerVictim && blastSeverCount < MaxSeverPerBlast; ci++)
+                    for (int ci = 0; ci < candidateScratch.Count && victimSeverCount < maxVictimSevers && blastSeverCount < maxBlastSevers; ci++)
                     {
                         LimbCandidate cand = candidateScratch[ci];
                         HitZone zone = cand.Zone;

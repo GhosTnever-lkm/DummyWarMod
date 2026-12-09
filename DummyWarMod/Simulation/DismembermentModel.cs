@@ -51,7 +51,8 @@ namespace DummyWarMod.Simulation
             float baseRange = GetBaseRangeMeters(region);
             if (baseRange <= 0f) return 0f;
 
-            float clampedPower = SimMath.Clamp(blastPower, 0.5f, 3.0f);
+            float safePower = (float.IsNaN(blastPower) || float.IsInfinity(blastPower)) ? 1.0f : blastPower;
+            float clampedPower = SimMath.Clamp(safePower, 0.5f, 3.0f);
             float effectivePower = hasLineOfSight ? clampedPower : (clampedPower * 0.25f);
             return baseRange * (float)Math.Sqrt(effectivePower);
         }
@@ -64,13 +65,14 @@ namespace DummyWarMod.Simulation
             bool alreadyDead,
             float rng01)
         {
-            if (!CanRegionDismember(region))
+            if (!CanRegionDismember(region) || float.IsNaN(distMeters) || float.IsInfinity(distMeters))
             {
                 return default;
             }
 
             float baseRange = GetBaseRangeMeters(region);
-            float clampedPower = SimMath.Clamp(blastPower, 0.5f, 3.0f);
+            float safePower = (float.IsNaN(blastPower) || float.IsInfinity(blastPower)) ? 1.0f : blastPower;
+            float clampedPower = SimMath.Clamp(safePower, 0.5f, 3.0f);
             // Solid walls/cover cut effective blast overpressure & shrapnel power by 75%
             float effectivePower = hasLineOfSight ? clampedPower : (clampedPower * 0.25f);
             float powerScale = (float)Math.Sqrt(effectivePower);
@@ -126,19 +128,20 @@ namespace DummyWarMod.Simulation
                     return default;
             }
 
-            // Sharp proximity falloff so outer edge of blast is rarer while point-blank (<0.8m) is devastating
-            float chance = (0.18f + 0.80f * SimMath.Pow(prox, 0.85f)) * regionBias;
+            // Steep proximity falloff: point-blank (<0.8m) stays devastating while outer 1.5..2.8m edge is rare (prevents CQB meatgrinder)
+            float chance = (0.06f + 0.78f * SimMath.Pow(prox, 1.55f)) * regionBias;
             if (!hasLineOfSight)
             {
-                chance *= 0.25f;
+                chance *= 0.22f;
             }
             if (alreadyDead)
             {
-                chance *= 0.85f;
+                chance *= 0.45f;
             }
-            chance = SimMath.Clamp(chance, 0f, 0.96f);
+            chance = SimMath.Clamp(chance, 0f, 0.88f);
 
-            float roll = SimMath.Clamp01(rng01);
+            float safeRng = (float.IsNaN(rng01) || float.IsInfinity(rng01)) ? 1f : rng01;
+            float roll = SimMath.Clamp01(safeRng);
             bool sever = roll < chance;
             if (!sever)
             {
