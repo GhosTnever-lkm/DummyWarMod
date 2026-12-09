@@ -46,6 +46,7 @@ namespace DummyWarMod.Weapons
         private readonly Dictionary<int, RifleModState> states = new Dictionary<int, RifleModState>();
         private static readonly Dictionary<int, WeaponReliabilityState> reliabilityStates = new Dictionary<int, WeaponReliabilityState>();
         private static float lastJamClickSoundAt = -10f;
+        private static int suppressReloadKeyFrame = -1;
         private readonly List<int> pruneIds = new List<int>(16);
         private CarriedRifle lastPossessedRifle;
         private Camera lastScopeCam;
@@ -195,8 +196,9 @@ namespace DummyWarMod.Weapons
                 }
             }
 
-            // Hotkeys (only when not typing / paused / autopilot locked)
-            if (!GameMenu.Blocking && !SandboxEditor.Editing && !Autopilot.AutopilotManager.IsActive && rifle != null && !rifle.Launcher)
+            // Hotkeys (only when not typing / paused / menu open / autopilot locked)
+            if (!GameMenu.Blocking && !SandboxEditor.Editing && !SandboxEditor.Typing && !TreatmentScreen.Active && !UI.ModUI.IsAnyWindowOpen
+                && !Autopilot.AutopilotManager.IsActive && rifle != null && !rifle.Launcher)
             {
                 if (Input.GetKeyDown(ModConfig.FlashlightKey.Value))
                 {
@@ -213,13 +215,6 @@ namespace DummyWarMod.Weapons
                 if (rifle.ReloadProgress > 0.01f && IsWeaponJammed(rifle))
                 {
                     TryClearJam(rifle, showNotice: false);
-                }
-                if (Input.GetKeyDown(KeyCode.R) && IsWeaponJammed(rifle))
-                {
-                    if (TryClearJam(rifle, showNotice: true))
-                    {
-                        try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClearClick", ex); }
-                    }
                 }
             }
         }
@@ -283,7 +278,7 @@ namespace DummyWarMod.Weapons
                 return null;
             CarriedRifle r = dir.Possessed.Body != null ? dir.Possessed.Body.Rifle : null;
             if (r == null || !IsWeaponJammed(r)) return null;
-            return "[КЛИН ОРУЖИЯ!] Нажмите [R] — устранить задержку";
+            return $"[КЛИН ОРУЖИЯ!] Нажмите [{Keys.Label(Keys.Act.Reload)}] — устранить задержку";
         }
 
         private void LateUpdate()
@@ -944,7 +939,8 @@ namespace DummyWarMod.Weapons
 
                 float dispFactor = 1f;
 
-                if (!r.Launcher && ModConfig.WeaponJamMode != null && ModConfig.WeaponJamMode.Value > 0)
+                if (!r.Launcher && r.Held && !r.Empty && r.ReloadProgress <= 0.01f
+                    && ModConfig.WeaponJamMode != null && ModConfig.WeaponJamMode.Value > 0)
                 {
                     int id = r.GetInstanceID();
                     if (reliabilityStates.Count >= 512 && !reliabilityStates.ContainsKey(id))
@@ -976,6 +972,11 @@ namespace DummyWarMod.Weapons
 
                     WeaponShotReliabilityResult res = WeaponReliabilityModel.EvaluateShot(ref relState, in inp);
                     reliabilityStates[id] = relState;
+
+                    if (isPlayerManual && res.NewlyJammed)
+                    {
+                        dir.Notice?.Invoke($"Клин оружия! Нажмите [{Keys.Label(Keys.Act.Reload)}]");
+                    }
 
                     if (res.ShotBlockedByJam)
                     {
@@ -1012,6 +1013,57 @@ namespace DummyWarMod.Weapons
                 if (__state.Def != null)
                 {
                     __state.Def.Dispersion = __state.SavedDisp;
+                }
+            }
+        }
+
+        // Suppress vanilla reload for the rest of the frame when clearing a jam on a non-empty magazine
+        [HarmonyPatch(typeof(Keys), nameof(Keys.Down))]
+        private static class Patch_Keys_Down_WeaponMod
+        {
+            private static bool Prefix(Keys.Act a, ref bool __result)
+            {
+                if (a == Keys.Act.Reload && suppressReloadKeyFrame == Time.frameCount)
+                {
+                    __result = false;
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(BattleDirector), "Control")]
+        private static class Patch_BattleDirector_Control_JamClear
+        {
+            private static void Prefix(BattleDirector __instance)
+            {
+                suppressReloadKeyFrame = -1;
+                if (__instance == null || __instance.Mode != BattleDirector.ViewMode.Possessed
+                    || __instance.Possessed == null || !__instance.Possessed.Alive)
+                {
+                    return;
+                }
+                if (GameMenu.Blocking || SandboxEditor.Editing || SandboxEditor.Typing
+                    || TreatmentScreen.Active || UI.ModUI.IsAnyWindowOpen || Autopilot.AutopilotManager.IsActive)
+                {
+                    return;
+                }
+                CarriedRifle rifle = __instance.Possessed.Body != null ? __instance.Possessed.Body.Rifle : null;
+                if (rifle == null || rifle.Launcher || !IsWeaponJammed(rifle))
+                {
+                    return;
+                }
+                if (Keys.Down(Keys.Act.Reload))
+                {
+                    bool hadLoadedRounds = rifle.Loaded > 0;
+                    if (TryClearJam(rifle, showNotice: true))
+                    {
+                        if (hadLoadedRounds)
+                        {
+                            suppressReloadKeyFrame = Time.frameCount;
+                        }
+                        try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("WeaponModSystem.JamClearClick", ex); }
+                    }
                 }
             }
         }
