@@ -437,5 +437,32 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(fullDrySec) || float.IsInfinity(fullDrySec) || fullDrySec <= 1f) return 1f;
             return SimMath.Clamp01(ageSec / fullDrySec);
         }
+
+        /// <summary>
+        /// Evaluates expanding death blood-pool diameter under a settled corpse (smooth ease-out pooling over 6..10s).
+        /// </summary>
+        public static float EvaluateDeathPoolDiameterM(float elapsedSec, float durationSec, float startDiameterM, float maxDiameterM)
+        {
+            float start = (float.IsNaN(startDiameterM) || float.IsInfinity(startDiameterM)) ? 0.16f : SimMath.Max(0.05f, startDiameterM);
+            float maxD = (float.IsNaN(maxDiameterM) || float.IsInfinity(maxDiameterM)) ? 0.72f : SimMath.Max(start, maxDiameterM);
+            if (float.IsNaN(elapsedSec) || float.IsInfinity(elapsedSec) || elapsedSec <= 0f) return start;
+            if (float.IsNaN(durationSec) || float.IsInfinity(durationSec) || durationSec <= 0.1f) return maxD;
+
+            float u = SimMath.Clamp01(elapsedSec / durationSec);
+            float ease = 1f - (float)Math.Pow(1f - u, 2.2);
+            return SimMath.Lerp(start, maxD, SimMath.Clamp01(ease));
+        }
+
+        /// <summary>
+        /// Evaluates fading alpha [0..1] for bloody boot footprints left after stepping through wet floor blood.
+        /// </summary>
+        public static float EvaluateFootprintAlpha(int stepIndex, int maxSteps, float baseAlpha = 0.80f)
+        {
+            if (stepIndex < 0 || maxSteps <= 0 || stepIndex >= maxSteps) return 0f;
+            if (float.IsNaN(baseAlpha) || float.IsInfinity(baseAlpha) || baseAlpha <= 0f) return 0f;
+
+            float frac = 1f - (float)stepIndex / maxSteps;
+            return SimMath.Clamp01(baseAlpha * (0.20f + 0.80f * frac * frac));
+        }
     }
 }

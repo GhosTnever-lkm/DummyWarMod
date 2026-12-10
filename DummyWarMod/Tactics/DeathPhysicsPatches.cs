@@ -25,6 +25,8 @@ namespace DummyWarMod.Tactics
             public bool FromBlastOrDismember;
             public bool FromDismemberment;
             public float Energy;
+            public Vector3 ShotDirection;
+            public Vector3 HitPoint;
             public float RecordedAt;
         }
 
@@ -147,6 +149,8 @@ namespace DummyWarMod.Tactics
                     FromBlastOrDismember = false,
                     FromDismemberment = false,
                     Energy = safeEnergy,
+                    ShotDirection = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.zero,
+                    HitPoint = point,
                     RecordedAt = Time.time
                 };
             }
@@ -286,12 +290,19 @@ namespace DummyWarMod.Tactics
                 if (TacticalReflectionCache.TargetResidualRef != null)
                     TacticalReflectionCache.TargetResidualRef(__instance) = safeResidual;
 
-                // Instant CNS collapse / fatal blast: drop held weapon immediately out of limp fingers
-                if (spec.DropWeaponImmediately && __instance.Armed && __instance.Rifle != null)
+                // Clean physical weapon release on acute deaths so rifles drop naturally beside the fallen body
+                bool cleanDropWeapon = spec.DropWeaponImmediately || spec.Kind == DeathProfileKind.ThoracicAgonyCrumple;
+                if (cleanDropWeapon && __instance.Armed && __instance.Rifle != null)
                 {
                     try
                     {
-                        __instance.Rifle.Drop(Vector3.down * 0.35f, false);
+                        Vector3 bodyVel = (__instance.Body.Chest != null && __instance.Body.Chest.Body != null)
+                            ? Vector3.ClampMagnitude(__instance.Body.Chest.Body.velocity, 3.5f)
+                            : Vector3.zero;
+                        Vector3 sideKick = __instance.Body.Chest != null
+                            ? __instance.Body.Chest.transform.right * 0.28f
+                            : Vector3.right * 0.25f;
+                        __instance.Rifle.Drop(bodyVel * 0.35f + Vector3.down * 0.30f + sideKick, false);
                     }
                     catch (Exception ex)
                     {
@@ -299,28 +310,129 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                // Instant CNS collapse: immediately release joint motor stiffness so body drops straight down like strings cut!
+                // Weighted "knee-buckle crouch-fold" collapse kinematics (breaks leg support first so knees fold
+                // forward and pelvis drops with realistic body weight before toppling with shot lean & corpse stacking)
+                ApplyWeightedKneeBuckleCrumple(__instance.Body, spec, hasCtx ? ctx.ShotDirection : Vector3.zero);
+
+                // Schedule an expanding dark-crimson death blood pool beneath the settled corpse
+                WallBloodDecalPool.RegisterDeathBloodPool(
+                    __instance,
+                    highVolume: fromBlast || hitHeart || lastRegion == AnatomicalRegion.Head || hitBrainstem);
+
+                TacticalTelemetry.DeathPhysicsApplied++;
+            }
+
+            private static void ApplyWeightedKneeBuckleCrumple(RagdollBody rag, DeathPhysicsSpec spec, Vector3 shotDir)
+            {
+                if (rag == null || rag.Pelvis == null || rag.Pelvis.Body == null) return;
+
+                // Measure pelvis height relative to lowest foot/shin (zero raycasts, works accurately on any floor/2nd story!)
+                float pelvisY = rag.Pelvis.Body.position.y;
+                float minFootY = pelvisY;
+                if (rag.Feet != null)
+                {
+                    for (int i = 0; i < rag.Feet.Length; i++)
+                    {
+                        HitZone f = rag.Feet[i];
+                        if (f != null && !f.Lost && f.Body != null && f.Body.position.y < minFootY)
+                            minFootY = f.Body.position.y;
+                    }
+                }
+                if (minFootY >= pelvisY - 0.10f && rag.Shins != null)
+                {
+                    for (int i = 0; i < rag.Shins.Length; i++)
+                    {
+                        HitZone s = rag.Shins[i];
+                        if (s != null && !s.Lost && s.Body != null && s.Body.position.y < minFootY)
+                            minFootY = s.Body.position.y;
+                    }
+                }
+                float pelvisHeightAboveFeet = pelvisY - minFootY;
+
+                Vector3 bodyFwd = rag.Pelvis.transform.forward;
+                bodyFwd.y = 0f;
+                if (bodyFwd.sqrMagnitude < 1e-4f) bodyFwd = Vector3.forward;
+                bodyFwd.Normalize();
+
+                Vector3 shotHoriz = shotDir;
+                shotHoriz.y = 0f;
+                if (shotHoriz.sqrMagnitude > 1e-4f) shotHoriz.Normalize();
+                float fwdDot = shotHoriz.sqrMagnitude > 1e-4f ? Vector3.Dot(shotHoriz, bodyFwd) : 0f;
+
+                KneeBuckleKinematics kb = DeathPhysicsModel.EvaluateKneeBuckleKinematics(spec.Kind, fwdDot, pelvisHeightAboveFeet);
+
+                // 1. Instant CNS collapse releases ALL joint stiffness immediately ("puppet strings cut")
                 if (spec.Kind == DeathProfileKind.InstantCnsCollapse)
                 {
-                    RagdollBody rag = __instance.Body;
                     if (rag.Parts != null)
                     {
                         for (int i = 0; i < rag.Parts.Count; i++)
                         {
                             HitZone part = rag.Parts[i];
                             if (part == null || part.Lost || part.Joint == null) continue;
-                            float damp = part.Body != null ? (part.Body.mass * 0.12f) : 0f;
+                            float damp = part.Body != null ? (part.Body.mass * 0.14f) : 0f;
                             JointMotor.Apply(part, part.RestRelative, 0f, damp, 1000f, 1f, forceWrite: true);
                         }
                     }
+                }
+                else if (kb.ApplyBuckle)
+                {
+                    // 2. Non-CNS deaths break leg/knee support immediately so knees buckle first while upper torso crumples!
+                    ReleaseLegJointsForBuckle(rag.Thighs, 0.16f);
+                    ReleaseLegJointsForBuckle(rag.Shins, 0.14f);
+                    ReleaseLegJointsForBuckle(rag.Feet, 0.12f);
+                }
 
-                    if (spec.CollapseDownwardBias > 0f && rag.Pelvis != null && rag.Pelvis.Body != null && !rag.Pelvis.Body.isKinematic)
+                if (!kb.ApplyBuckle)
+                {
+                    if (spec.Kind == DeathProfileKind.InstantCnsCollapse && spec.CollapseDownwardBias > 0f && !rag.Pelvis.Body.isKinematic)
                     {
                         rag.Pelvis.Body.AddForce(Vector3.down * spec.CollapseDownwardBias, ForceMode.VelocityChange);
                     }
+                    return;
                 }
 
-                TacticalTelemetry.DeathPhysicsApplied++;
+                // 3. Drop pelvis vertically under body weight + subtle shot-lean bias
+                if (!rag.Pelvis.Body.isKinematic)
+                {
+                    Vector3 pelvisDelta = Vector3.down * kb.PelvisDropSpeed + shotHoriz * (kb.ShotLeanFollow * 0.42f);
+                    rag.Pelvis.Body.AddForce(pelvisDelta, ForceMode.VelocityChange);
+                }
+
+                // 4. Push knees gently forward so both knees flex forward anatomically into a crouch-fold!
+                if (rag.Shins != null)
+                {
+                    for (int i = 0; i < rag.Shins.Length; i++)
+                    {
+                        HitZone shin = rag.Shins[i];
+                        if (shin == null || shin.Lost || shin.Body == null || shin.Body.isKinematic) continue;
+                        // Upper end of shin (patella/knee joint) pops slightly forward relative to body facing
+                        Vector3 kneePt = shin.Body.worldCenterOfMass + shin.transform.up * 0.16f;
+                        Vector3 kneeImpulse = bodyFwd * (kb.KneeForwardPop * shin.Body.mass * 0.65f);
+                        shin.Body.AddForceAtPosition(kneeImpulse, kneePt, ForceMode.Impulse);
+                    }
+                }
+
+                // 5. Fold chest naturally forward/downward over buckling knees, steered by lean & shot momentum
+                if (rag.Chest != null && rag.Chest.Body != null && !rag.Chest.Body.isKinematic)
+                {
+                    Vector3 chestDelta = (bodyFwd * kb.ChestForwardFold
+                        + shotHoriz * (kb.ShotLeanFollow * 0.55f)
+                        + Vector3.down * (kb.PelvisDropSpeed * 0.32f)) * 0.55f;
+                    rag.Chest.Body.AddForce(Vector3.ClampMagnitude(chestDelta, 1.45f), ForceMode.VelocityChange);
+                }
+            }
+
+            private static void ReleaseLegJointsForBuckle(HitZone[] zones, float dampScale)
+            {
+                if (zones == null) return;
+                for (int i = 0; i < zones.Length; i++)
+                {
+                    HitZone z = zones[i];
+                    if (z == null || z.Lost || z.Joint == null) continue;
+                    float damp = z.Body != null ? (z.Body.mass * dampScale) : 0f;
+                    JointMotor.Apply(z, z.RestRelative, 0f, damp, 1000f, 1f, forceWrite: true);
+                }
             }
         }
     }

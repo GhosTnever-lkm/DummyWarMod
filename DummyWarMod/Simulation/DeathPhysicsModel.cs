@@ -32,6 +32,16 @@ namespace DummyWarMod.Simulation
         public float DownwardBuckle;
     }
 
+    public struct KneeBuckleKinematics
+    {
+        public bool ApplyBuckle;
+        public float PelvisDropSpeed;
+        public float KneeForwardPop;
+        public float ChestForwardFold;
+        public float ShotLeanFollow;
+        public float UpperBodyCrumpleDamp;
+    }
+
     /// <summary>
     /// Pure simulation model for anatomically grounded death physics profiles and weight-calibrated ballistic
     /// hit impulses (instant CNS "puppet-string cut" collapse, cortical fencing spasm + residual twitches,
@@ -226,6 +236,93 @@ namespace DummyWarMod.Simulation
                 TorqueImpulseNm = torque,
                 UpwardBias = upBias,
                 DownwardBuckle = downBuckle
+            };
+        }
+
+        /// <summary>
+        /// Computes weighted "knee-buckle crouch-fold" kinematics on death (inspired by Ashfront ragdoll weight):
+        /// breaks leg support first so both knees flex forward and the pelvis drops vertically into a heavy crumple
+        /// before gravity and shot momentum topple the upper torso naturally.
+        /// </summary>
+        public static KneeBuckleKinematics EvaluateKneeBuckleKinematics(
+            DeathProfileKind kind,
+            float hitDirForwardDot,
+            float pelvisHeightAboveFeetM)
+        {
+            if (float.IsNaN(pelvisHeightAboveFeetM) || float.IsInfinity(pelvisHeightAboveFeetM) || pelvisHeightAboveFeetM < 0.48f)
+            {
+                return default;
+            }
+
+            float dot = (float.IsNaN(hitDirForwardDot) || float.IsInfinity(hitDirForwardDot))
+                ? 0f
+                : SimMath.Clamp(hitDirForwardDot, -1f, 1f);
+            // Standing full height (~0.85..1.05m) gets full buckle; already crouched (~0.55m) gets scaled buckle
+            float standScale = SimMath.Clamp((pelvisHeightAboveFeetM - 0.42f) / 0.48f, 0.30f, 1.0f);
+
+            float pelvisDrop;
+            float kneeFwd;
+            float chestFold;
+            float shotFollow;
+            float upperDamp;
+
+            switch (kind)
+            {
+                case DeathProfileKind.InstantCnsCollapse:
+                    pelvisDrop = 0.96f;
+                    kneeFwd = 1.15f;
+                    chestFold = 0.64f;
+                    shotFollow = 0.46f;
+                    upperDamp = 0.22f;
+                    break;
+                case DeathProfileKind.ThoracicAgonyCrumple:
+                    pelvisDrop = 0.80f;
+                    kneeFwd = 1.28f;
+                    chestFold = 0.84f;
+                    shotFollow = 0.55f;
+                    upperDamp = 0.56f;
+                    break;
+                case DeathProfileKind.ExsanguinationSlump:
+                    pelvisDrop = 0.56f;
+                    kneeFwd = 0.88f;
+                    chestFold = 0.72f;
+                    shotFollow = 0.20f;
+                    upperDamp = 0.68f;
+                    break;
+                case DeathProfileKind.CerebralFencingSpasm:
+                    pelvisDrop = 0.42f;
+                    kneeFwd = 0.52f;
+                    chestFold = 0.25f;
+                    shotFollow = 0.35f;
+                    upperDamp = 0.30f;
+                    break;
+                default: // BlastTraumaCollapse
+                    pelvisDrop = 0.52f;
+                    kneeFwd = 0.62f;
+                    chestFold = 0.34f;
+                    shotFollow = 0.85f;
+                    upperDamp = 0.16f;
+                    break;
+            }
+
+            // Shot from behind pushes chest into deeper forward fold; shot from front lets knees buckle then topple back/side
+            if (dot > 0.20f)
+            {
+                chestFold *= 1.24f;
+            }
+            else if (dot < -0.25f)
+            {
+                chestFold *= 0.62f;
+            }
+
+            return new KneeBuckleKinematics
+            {
+                ApplyBuckle = true,
+                PelvisDropSpeed = SimMath.Clamp(pelvisDrop * standScale, 0.18f, 1.25f),
+                KneeForwardPop = SimMath.Clamp(kneeFwd * standScale, 0.22f, 1.45f),
+                ChestForwardFold = SimMath.Clamp(chestFold * standScale, 0.10f, 1.15f),
+                ShotLeanFollow = SimMath.Clamp(shotFollow, 0.10f, 1.0f),
+                UpperBodyCrumpleDamp = upperDamp
             };
         }
     }

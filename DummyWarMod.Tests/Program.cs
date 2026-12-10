@@ -114,6 +114,7 @@ namespace DummyWarMod.Tests
             Run("AnatomyBallistics: energy-lost proportional impulse (stopped vs exit) & bounded live flinch", TestBallisticImpulseAndLocalFlinch);
             Run("DeepAnatomy: expanded major vessels (Subclavian/Iliac/Popliteal/Radial/VenaCava) & joints (Elbow/Ankle/Scapula)", TestExpandedAnatomyVesselsAndJoints);
             Run("Dismemberment: ballistic heavy-caliber/multi-hit half-limb sever & systolic arterial stump pulse (tourniquet cutoff)", TestBallisticDismembermentAndStumpPulse);
+            Run("AshfrontJuice: weighted knee-buckle crumple kinematics, expanding death pools & fading bloody footprints", TestAshfrontKneeBucklePoolsAndFootprints);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -4091,6 +4092,40 @@ namespace DummyWarMod.Tests
                 $"Diastolic trough ({diastolic:0.00}) must be far lower than systolic jet peak ({peakFull:0.00})");
             Assert(withTourniquet == 0f && whenDead == 0f && bledOut == 0f,
                 "Stump arterial jets must stop completely (0) on tourniquet, death, or exsanguination");
+        }
+
+        private static void TestAshfrontKneeBucklePoolsAndFootprints()
+        {
+            // 1. Standing CNS & Thoracic deaths produce weighted knee-buckle crouch-fold kinematics; prone/low does NOT
+            var standCns = DeathPhysicsModel.EvaluateKneeBuckleKinematics(DeathProfileKind.InstantCnsCollapse, hitDirForwardDot: 0.1f, pelvisHeightAboveFeetM: 0.92f);
+            var standBackShot = DeathPhysicsModel.EvaluateKneeBuckleKinematics(DeathProfileKind.ThoracicAgonyCrumple, hitDirForwardDot: 0.85f, pelvisHeightAboveFeetM: 0.92f);
+            var standFrontShot = DeathPhysicsModel.EvaluateKneeBuckleKinematics(DeathProfileKind.ThoracicAgonyCrumple, hitDirForwardDot: -0.85f, pelvisHeightAboveFeetM: 0.92f);
+            var alreadyProne = DeathPhysicsModel.EvaluateKneeBuckleKinematics(DeathProfileKind.InstantCnsCollapse, hitDirForwardDot: 0f, pelvisHeightAboveFeetM: 0.25f);
+            var nanHeight = DeathPhysicsModel.EvaluateKneeBuckleKinematics(DeathProfileKind.InstantCnsCollapse, float.NaN, float.NaN);
+
+            Assert(standCns.ApplyBuckle && standCns.PelvisDropSpeed >= 0.70f && standCns.KneeForwardPop >= 0.85f,
+                $"Standing CNS death must trigger strong knee-buckle & pelvis drop (drop={standCns.PelvisDropSpeed:0.00}, knee={standCns.KneeForwardPop:0.00})");
+            Assert(standBackShot.ChestForwardFold > standFrontShot.ChestForwardFold * 1.4f,
+                "Shot from behind must drive deeper forward chest fold than frontal shot");
+            Assert(!alreadyProne.ApplyBuckle && !nanHeight.ApplyBuckle,
+                "Prone/low or NaN pelvis height must cleanly skip standing knee-buckle");
+
+            // 2. Expanding death blood pool smoothly grows from startDiameterM to maxDiameterM
+            float p0 = BallisticPenetrationModel.EvaluateDeathPoolDiameterM(0f, 8f, 0.18f, 0.84f);
+            float pEarly = BallisticPenetrationModel.EvaluateDeathPoolDiameterM(2f, 8f, 0.18f, 0.84f);
+            float pMid = BallisticPenetrationModel.EvaluateDeathPoolDiameterM(5f, 8f, 0.18f, 0.84f);
+            float pEnd = BallisticPenetrationModel.EvaluateDeathPoolDiameterM(8f, 8f, 0.18f, 0.84f);
+            float pNan = BallisticPenetrationModel.EvaluateDeathPoolDiameterM(float.NaN, 8f, 0.18f, 0.84f);
+            Assert(Math.Abs(p0 - 0.18f) < 1e-4f && pEarly > 0.40f && pMid > pEarly && Math.Abs(pEnd - 0.84f) < 1e-4f && Math.Abs(pNan - 0.18f) < 1e-4f,
+                $"Death blood pool expansion invalid: p0={p0:0.00}, p2={pEarly:0.00}, p5={pMid:0.00}, p8={pEnd:0.00}");
+
+            // 3. Bloody boot footprints fade monotonically across 5 steps and zero out past maxSteps
+            float fp0 = BallisticPenetrationModel.EvaluateFootprintAlpha(0, 5, 0.80f);
+            float fp2 = BallisticPenetrationModel.EvaluateFootprintAlpha(2, 5, 0.80f);
+            float fp4 = BallisticPenetrationModel.EvaluateFootprintAlpha(4, 5, 0.80f);
+            float fpOut = BallisticPenetrationModel.EvaluateFootprintAlpha(5, 5, 0.80f);
+            Assert(fp0 > 0.75f && fp2 < fp0 && fp4 > 0.10f && fp4 < fp2 && fpOut == 0f,
+                $"Bloody footprint alpha curve invalid: {fp0:0.00} -> {fp2:0.00} -> {fp4:0.00} -> {fpOut:0.00}");
         }
     }
 }
