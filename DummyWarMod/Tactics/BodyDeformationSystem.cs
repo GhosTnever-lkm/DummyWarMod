@@ -4,6 +4,7 @@ using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
+using DummyWarMod.Tactics.TerminalBallistics;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -96,6 +97,7 @@ namespace DummyWarMod.Tactics
             ClearAllClones();
             BlastDismembermentPatches.ResetSceneState();
             DeathPhysicsPatches.ResetSceneState();
+            BallisticPenetrationPipeline.ResetSceneState();
             if (Instance == this) Instance = null;
         }
 
@@ -104,6 +106,7 @@ namespace DummyWarMod.Tactics
             ClearAllClones();
             BlastDismembermentPatches.ResetSceneState();
             DeathPhysicsPatches.ResetSceneState();
+            BallisticPenetrationPipeline.ResetSceneState();
         }
 
         private static void EnsureGoreMaterials()

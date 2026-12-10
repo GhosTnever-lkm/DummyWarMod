@@ -7,6 +7,7 @@ using CombatSandbox.Demo;
 using DummyWarMod.Audio;
 using DummyWarMod.Civilians;
 using DummyWarMod.Simulation;
+using DummyWarMod.Tactics.TerminalBallistics;
 using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
@@ -59,18 +60,55 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch]
         private static class Patch_Ballistics_Segment
         {
+            private struct SegmentPreState
+            {
+                public HitZone PrevLast;
+                public Vector3 PreVelocity;
+                public Vector3 EntryPoint;
+            }
+
             private static MethodBase TargetMethod() => TacticalReflectionCache.RoundType != null
                 ? AccessTools.Method(typeof(Ballistics), "Segment", new[] { TacticalReflectionCache.RoundType, typeof(Vector3), typeof(Vector3), typeof(Vector3).MakeByRefType() })
                 : AccessTools.Method(typeof(Ballistics), "Segment");
 
-            private static void Postfix(object r, Vector3 a, Vector3 b, ref Vector3 velocity, ref bool __result)
+            private static void Prefix(object r, ref Vector3 a, Vector3 b, ref Vector3 velocity, out SegmentPreState __state)
             {
-                if (!ModConfig.EnableBallisticsOverhaul.Value || !__result || r == null) return;
+                __state = default;
+                if (r == null) return;
+                __state.PreVelocity = velocity;
+                __state.PrevLast = TacticalReflectionCache.RoundRefsReady
+                    ? TacticalReflectionCache.RoundLastRef(r)
+                    : (TacticalReflectionCache.fiRoundLast?.GetValue(r) as HitZone);
+
+                if (!BallisticPenetrationPipeline.IsActive) return;
+                BallisticPenetrationPipeline.OnSegmentBeforeVanilla(r, ref a, b, velocity, out __state.EntryPoint);
+            }
+
+            private static void Postfix(object r, Vector3 a, Vector3 b, ref Vector3 velocity, ref bool __result, SegmentPreState __state)
+            {
+                if (!ModConfig.EnableBallisticsOverhaul.Value || r == null) return;
                 bool useFast = TacticalReflectionCache.RoundRefsReady;
                 if (!useFast && (TacticalReflectionCache.fiRoundDone == null || TacticalReflectionCache.fiRoundEnd == null)) return;
 
+                // Trigger physical anatomy penetration whenever vanilla struck a new HitZone (even if vanilla kept Done=false on high-speed pass-through!)
+                if (BallisticPenetrationPipeline.IsActive)
+                {
+                    HitZone curLast = useFast
+                        ? TacticalReflectionCache.RoundLastRef(r)
+                        : (TacticalReflectionCache.fiRoundLast?.GetValue(r) as HitZone);
+                    if (curLast != null && curLast != __state.PrevLast)
+                    {
+                        if (BallisticPenetrationPipeline.OnSegmentAfterBodyHit(r, a, b, __state.PreVelocity, __state.EntryPoint, curLast, ref velocity))
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                if (!__result) return;
                 bool done = useFast ? TacticalReflectionCache.RoundDoneRef(r) : (bool)TacticalReflectionCache.fiRoundDone.GetValue(r);
                 if (!done) return;
+
                 string end = useFast ? TacticalReflectionCache.RoundEndRef(r) : TacticalReflectionCache.fiRoundEnd.GetValue(r) as string;
                 if (string.IsNullOrEmpty(end) || !end.StartsWith("on ")) return;
 
@@ -176,6 +214,31 @@ namespace DummyWarMod.Tactics
                         ShotEffects.Instance.Ricochet(hit.point, outDir, hit.normal);
                     }
                 }
+            }
+        }
+
+        [HarmonyPatch]
+        private static class Patch_Ballistics_Finish
+        {
+            private static MethodBase TargetMethod() => TacticalReflectionCache.RoundType != null
+                ? AccessTools.Method(typeof(Ballistics), "Finish", new[] { TacticalReflectionCache.RoundType })
+                : AccessTools.Method(typeof(Ballistics), "Finish");
+
+            private static void Postfix(object r)
+            {
+                BallisticPenetrationPipeline.ReleaseRoundState(r);
+            }
+        }
+
+        [HarmonyPatch(typeof(ArenaTarget), nameof(ArenaTarget.Initialize), new[] { typeof(RagdollBody), typeof(Vector3) })]
+        private static class Patch_ArenaTarget_Initialize_AnatomyRig
+        {
+            private static void Postfix(ArenaTarget __instance, RagdollBody body)
+            {
+                if (body == null || __instance == null) return;
+                // Build child trigger rig immediately while within the active near-camera budget (<= 24);
+                // in 50v50 / 100v100, OptimizationManager dynamically enables the 24 closest living soldiers!
+                AnatomyHitboxRig.EnsureOn(body, __instance, respectBudget: true);
             }
         }
 

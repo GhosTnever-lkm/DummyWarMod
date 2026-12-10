@@ -359,6 +359,7 @@ namespace DummyWarMod.Diagnostics
             Field(tAt, "nextTwitch", typeof(float), critical: false);
             Field(tAt, "ResidualReflexSeconds", typeof(float), critical: false);
             Method(tAt, "LookArmour", Type.EmptyTypes, critical: true);
+            Method(tAt, "Initialize", new[] { typeof(RagdollBody), typeof(Vector3) }, critical: true);
             Method(tAt, "UpdateHealth", Type.EmptyTypes, critical: true);
             Method(tAt, "Enter", new[] { typeof(ActiveRagdollPhase) }, critical: true);
             Method(tAt, "Die", new[] { typeof(DeathCause) }, critical: true);
@@ -470,6 +471,7 @@ namespace DummyWarMod.Diagnostics
             Method(tBal, "Draw", new[] { tRound, typeof(Transform) }, critical: false);
             Method(tBal, "Step", new[] { tRound, typeof(float) }, critical: true);
             Method(tBal, "Segment", new[] { tRound, typeof(Vector3), typeof(Vector3), typeof(Vector3).MakeByRefType() }, critical: true);
+            Method(tBal, "Finish", new[] { tRound }, critical: true);
             Field(tBal, "StreakTime", typeof(float), critical: false);
             Field(tBal, "TracerLimit", typeof(int), critical: false);
             Field(tRound, "Position", typeof(Vector3), critical: true);
@@ -491,6 +493,7 @@ namespace DummyWarMod.Diagnostics
             // 5. CaptureMode, CapturePoint, ReconstructionDemo, SceneFlow, Input & Editor
             // =====================================================================
             Field(typeof(CaptureMode), "stuck", typeof(Dictionary<CapturePoint, float>[]), critical: true);
+            Field(typeof(ReconstructionDemo), "traces", typeof(BloodTracePool), critical: false);
             Method(typeof(CaptureMode), "Send", new[] { typeof(CombatBrain), typeof(CapturePoint), typeof(bool), typeof(bool), typeof(Vector3), typeof(CaptureMode.Assault) }, critical: true);
             Method(typeof(CaptureMode), "Think", new[] { typeof(int) }, critical: true);
             Method(typeof(CapturePoint), "Push", new[] { typeof(float) }, critical: true);

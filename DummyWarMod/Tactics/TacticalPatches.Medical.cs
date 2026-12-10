@@ -5,6 +5,7 @@ using DummyWarMod.Audio;
 using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
+using DummyWarMod.Tactics.TerminalBallistics;
 using HarmonyLib;
 using UnityEngine;
 
@@ -393,6 +394,7 @@ namespace DummyWarMod.Tactics
                     {
                         VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance.Brain, VoiceCategory.PainHit);
                     }
+                    BallisticPenetrationPipeline.NotifyArmorStopped(__instance);
                     __result = ArenaTarget.Protection.Plate;
                     return false;
                 }
@@ -410,6 +412,7 @@ namespace DummyWarMod.Tactics
                         if (__instance.Brain != null)
                             VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance.Brain, VoiceCategory.PainHit);
                     }
+                    BallisticPenetrationPipeline.NotifyArmorStopped(__instance);
                     __result = ArenaTarget.Protection.Helmet;
                     return false;
                 }

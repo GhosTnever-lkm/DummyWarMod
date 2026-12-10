@@ -109,6 +109,9 @@ namespace DummyWarMod.Tests
             Run("Missions: 10 tactical missions catalog across 6 maps & all 7 objective state machines", TestMissionCatalogAndAllTenMissions);
             Run("IDEA-008: AmmoScavengeModel caliber groups, belt separation, 8-mag cap & donor drain", TestAmmoScavengeModelIdea008);
             Run("IDEA-011: FlashbangImpact LOS wall occlusion, facing scaling, falloff & NaN safety", TestFlashbangModelIdea011);
+            Run("AnatomyBallistics: tissue specs, bone deflection & multi-target collateral penetration", TestAnatomyTissueAndPenetrationCollateral);
+            Run("AnatomyBallistics: backface-free exit point & 1.5-3m angle/vessel wall blood splatter", TestBackfaceFreeExitAndWallSplatter);
+            Run("AnatomyBallistics: energy-lost proportional impulse (stopped vs exit) & bounded live flinch", TestBallisticImpulseAndLocalFlinch);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -3792,6 +3795,153 @@ namespace DummyWarMod.Tests
             var nanLook = GrenadeDisciplineModel.EvaluateFlashbangImpact(3.0f, float.NaN, hasLineOfSight: true);
             Assert(nanLook.Affected && !float.IsNaN(nanLook.BlindDurationSec) && !float.IsNaN(nanLook.PlayerFlashAlpha),
                 "NaN lookDot must never corrupt flashbang outputs");
+        }
+
+        private static void TestAnatomyTissueAndPenetrationCollateral()
+        {
+            // 1. Tissue property hierarchy: bone costs/deflects/transfers more than soft flesh; major vessels spray hardest
+            TissueSpec flesh = AnatomyTissueModel.ForKind(TissueKind.SoftFlesh);
+            TissueSpec bone = AnatomyTissueModel.ForKind(TissueKind.CorticalBone);
+            TissueSpec skull = AnatomyTissueModel.ForKind(TissueKind.SkullBone);
+            TissueSpec aorta = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Aorta);
+            TissueSpec carotid = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.CarotidArtery);
+            Assert(bone.PenetrationCost > flesh.PenetrationCost && bone.ImpulseMultiplier > flesh.ImpulseMultiplier && bone.BoneDeflectionMaxDeg > 5f,
+                "Cortical bone must have higher penetrationCost, impulseMultiplier, and deflection than soft flesh");
+            Assert(skull.BoneDeflectionMaxDeg > bone.BoneDeflectionMaxDeg, "Skull must have stronger curved deflection than flat bone");
+            Assert(aorta.Bleed.IsArterial && aorta.Bleed.WallSplatterMultiplier >= 2.0f && carotid.Bleed.WallSplatterMultiplier >= 2.0f,
+                "Major arterial vessels must carry >= 2.0x wall splatter profile");
+
+            // 2. Initial penetration power ordering across calibers & pellets
+            float p9mm = BallisticPenetrationModel.ComputeInitialPenetrationPower(0.008f, 360f, false, false);
+            float p545 = BallisticPenetrationModel.ComputeInitialPenetrationPower(0.0038f, 880f, false, false);
+            float p762r = BallisticPenetrationModel.ComputeInitialPenetrationPower(0.0096f, 830f, false, false);
+            float p50bmg = BallisticPenetrationModel.ComputeInitialPenetrationPower(0.043f, 890f, false, false);
+            float pellet = BallisticPenetrationModel.ComputeInitialPenetrationPower(0.0035f, 390f, false, true);
+            Assert(pellet < p9mm && p9mm < p545 && p545 < p762r && p762r < p50bmg,
+                $"Expected penetration power hierarchy pellet({pellet:0.00}) < 9mm({p9mm:0.00}) < 5.45({p545:0.00}) < 7.62R({p762r:0.00}) < .50({p50bmg:0.00})");
+
+            // 3. Rifle 5.45/7.62R pierces target #1 and retains enough power to pierce target #2 (collateral!)
+            TissueSpec chestSoft = AnatomyTissueModel.ForRegionBase(AnatomicalRegion.Chest);
+            var hit1 = BallisticPenetrationModel.EvaluateTissuePass(new PenetrationStepInput
+            {
+                RemainingPower = p762r,
+                IncomingSpeedMps = 830f,
+                IncomingEnergy = 3.30f,
+                Direction = new SimVec3(0f, 0f, 1f),
+                HitNormal = new SimVec3(0.45f, 0f, -0.89f),
+                Tissue = bone, // Passes through bone too!
+                ThicknessScale = 1.0f,
+                Seed01 = 0.75f
+            });
+            Assert(hit1.BulletExited && !hit1.BulletStopped, "7.62x54R must exit target #1 for collateral");
+            Assert(hit1.DeflectedByBone && hit1.DeflectionDeg >= 1.5f && hit1.DeflectionDeg <= bone.BoneDeflectionMaxDeg,
+                $"Bone pass must deflect bullet within [1.5..{bone.BoneDeflectionMaxDeg}] deg, got {hit1.DeflectionDeg}");
+            Assert(hit1.EnergyLost > 0.1f && hit1.EnergyLost < 3.30f, "Exiting bullet must only dump partial lost energy");
+
+            // Target #2 (collateral hit using remaining power/speed/energy & deflected exit direction!)
+            var hit2 = BallisticPenetrationModel.EvaluateTissuePass(new PenetrationStepInput
+            {
+                RemainingPower = hit1.RemainingPower,
+                IncomingSpeedMps = hit1.RemainingSpeedMps,
+                IncomingEnergy = hit1.RemainingEnergy,
+                Direction = hit1.ExitDirection,
+                HitNormal = new SimVec3(0f, 0f, -1f),
+                Tissue = chestSoft,
+                ThicknessScale = 1.0f,
+                Seed01 = 0.5f
+            });
+            Assert(hit2.BulletExited && hit2.RemainingSpeedMps >= BallisticPenetrationModel.MinExitSpeedMps,
+                "7.62x54R must be capable of piercing collateral target #2 cleanly");
+
+            // 4. Low-power buckshot pellet stops inside target #1 and dumps 100% energy
+            var pelletStop = BallisticPenetrationModel.EvaluateTissuePass(new PenetrationStepInput
+            {
+                RemainingPower = pellet,
+                IncomingSpeedMps = 390f,
+                IncomingEnergy = 0.45f,
+                Direction = new SimVec3(0f, 0f, 1f),
+                HitNormal = new SimVec3(0f, 0f, -1f),
+                Tissue = chestSoft,
+                ThicknessScale = 1.0f,
+                Seed01 = 0.5f
+            });
+            Assert(pelletStop.BulletStopped && !pelletStop.BulletExited && Math.Abs(pelletStop.EnergyLost - 0.45f) < 1e-4f,
+                "Stopped pellet must dump 100% of remaining energy into the body");
+
+            // 5. NaN safety
+            var nanRes = BallisticPenetrationModel.EvaluateTissuePass(new PenetrationStepInput
+            {
+                RemainingPower = float.NaN,
+                IncomingSpeedMps = float.NaN,
+                IncomingEnergy = float.NaN,
+                Direction = new SimVec3(0f, 0f, 1f),
+                Tissue = bone
+            });
+            Assert(nanRes.BulletStopped && !float.IsNaN(nanRes.EnergyLost), "NaN inputs must stop safely without NaN outputs");
+        }
+
+        private static void TestBackfaceFreeExitAndWallSplatter()
+        {
+            // 1. Backface-free analytical OBB exit (front Z=-0.12 -> exit Z=+0.12 along +Z)
+            bool okBox = BallisticPenetrationModel.TryComputeLocalBoxExit(
+                new SimVec3(0f, 0f, -0.12f), new SimVec3(0f, 0f, 1f),
+                new SimVec3(0f, 0f, 0f), new SimVec3(0.16f, 0.22f, 0.12f),
+                out SimVec3 exitB, out SimVec3 nrmB, out float chordB);
+            Assert(okBox && Math.Abs(exitB.Z - 0.12f) < 0.01f && nrmB.Z > 0.9f && chordB > 0.20f,
+                $"Analytical OBB exit failed: z={exitB.Z:0.000}, nz={nrmB.Z:0.00}, chord={chordB:0.000}");
+
+            // 2. Backface-free analytical Sphere exit
+            bool okSph = BallisticPenetrationModel.TryComputeLocalSphereExit(
+                new SimVec3(0f, 0f, -0.09f), new SimVec3(0f, 0f, 1f),
+                new SimVec3(0f, 0f, 0f), 0.09f,
+                out SimVec3 exitS, out SimVec3 nrmS, out float chordS);
+            Assert(okSph && exitS.Z > 0.08f && nrmS.Z > 0.9f && chordS > 0.16f,
+                $"Analytical Sphere exit failed: z={exitS.Z:0.000}, chord={chordS:0.000}");
+
+            // 3. Wall blood splatter ray strictly within [1.5 .. 3.0] m, scales with vessel + oblique angle
+            BleedProfile softBleed = AnatomyTissueModel.ForKind(TissueKind.SoftFlesh).Bleed;
+            BleedProfile vesselBleed = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.CarotidArtery).Bleed;
+
+            var softPerp = BallisticPenetrationModel.EvaluateWallSplatter(1.0f, 1.2f, 1.0f, in softBleed, hitMajorVessel: false);
+            var softGrazing = BallisticPenetrationModel.EvaluateWallSplatter(1.0f, 1.2f, 0.40f, in softBleed, hitMajorVessel: false);
+            var vesselSpray = BallisticPenetrationModel.EvaluateWallSplatter(1.8f, 1.2f, 0.95f, in vesselBleed, hitMajorVessel: true);
+
+            Assert(softPerp.MaxRayDistanceM >= 1.5f && softPerp.MaxRayDistanceM <= 3.0f,
+                $"Soft splatter ray must stay in [1.5..3.0]m, got {softPerp.MaxRayDistanceM}");
+            Assert(vesselSpray.MaxRayDistanceM >= 2.4f && vesselSpray.MaxRayDistanceM <= 3.0f,
+                $"Major vessel splatter ray must reach [2.4..3.0]m, got {vesselSpray.MaxRayDistanceM}");
+            Assert(softGrazing.TangentStretch > 2.0f && Math.Abs(softPerp.TangentStretch - 1.0f) < 1e-4f,
+                $"Oblique wall hit must elongate splatter along tangent, got {softGrazing.TangentStretch:0.00}");
+            Assert(vesselSpray.ArterialBrightRed && vesselSpray.BaseSizeM > softPerp.BaseSizeM * 1.25f,
+                "Major vessel exit must spawn brighter arterial and larger wall splatter");
+        }
+
+        private static void TestBallisticImpulseAndLocalFlinch()
+        {
+            // 1. Stopped bullet delivers STRICTLY MORE impulse (100% transfer) than through-and-through exit!
+            var stopped = BallisticHitReactionModel.EvaluateImpactAndFlinch(
+                AnatomicalRegion.Chest, incomingEnergy: 2.0f, energyLost: 2.0f, tissueImpulseMultiplier: 1.0f, bulletStopped: true, targetAlive: true);
+            var exited = BallisticHitReactionModel.EvaluateImpactAndFlinch(
+                AnatomicalRegion.Chest, incomingEnergy: 2.0f, energyLost: 0.70f, tissueImpulseMultiplier: 1.0f, bulletStopped: false, targetAlive: true);
+            Assert(Math.Abs(stopped.EnergyTransferRatio - 1.0f) < 1e-4f && exited.EnergyTransferRatio < 0.50f,
+                "Stopped bullet must transfer 100%, exiting bullet only lost fraction");
+            Assert(stopped.LinearImpulseNs > exited.LinearImpulseNs * 1.25f,
+                $"Stopped impulse ({stopped.LinearImpulseNs:0.0}) must substantially exceed exiting impulse ({exited.LinearImpulseNs:0.0})");
+
+            // 2. Bone tissue multiplier increases kinetic impulse over soft flesh
+            var boneHit = BallisticHitReactionModel.EvaluateImpactAndFlinch(
+                AnatomicalRegion.Thigh, 2.0f, 1.1f, AnatomyTissueModel.ForKind(TissueKind.CorticalBone).ImpulseMultiplier, false, true);
+            var fleshHit = BallisticHitReactionModel.EvaluateImpactAndFlinch(
+                AnatomicalRegion.Thigh, 2.0f, 1.1f, AnatomyTissueModel.ForKind(TissueKind.SoftFlesh).ImpulseMultiplier, false, true);
+            Assert(boneHit.LinearImpulseNs > fleshHit.LinearImpulseNs, "Bone impact must transfer more impulse than soft flesh");
+
+            // 3. Live local flinch is strictly angle-bounded per region and disabled on dead targets
+            var liveHead = BallisticHitReactionModel.EvaluateImpactAndFlinch(AnatomicalRegion.Head, 5.0f, 5.0f, 1.48f, true, targetAlive: true);
+            var deadHead = BallisticHitReactionModel.EvaluateImpactAndFlinch(AnatomicalRegion.Head, 5.0f, 5.0f, 1.48f, true, targetAlive: false);
+            Assert(liveHead.ApplyLocalFlinch && liveHead.FlinchTargetAngleDeg <= 18.0f && liveHead.FlinchDurationSec <= 0.36f,
+                $"Live head flinch must stay capped <=18 deg, got {liveHead.FlinchTargetAngleDeg}");
+            Assert(!deadHead.ApplyLocalFlinch && deadHead.LinearImpulseNs > liveHead.LinearImpulseNs,
+                "Dead target must not trigger live spring flinch and should receive unattenuated ragdoll impulse");
         }
     }
 }

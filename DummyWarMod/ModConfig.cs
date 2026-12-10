@@ -28,6 +28,7 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnableTacticalCoordination;
         public static ConfigEntry<bool> EnablePlayerSquadCommands;
         public static ConfigEntry<bool> EnableBallisticsOverhaul;
+        public static ConfigEntry<bool> EnablePhysicalAnatomyBallistics;
         public static ConfigEntry<bool> EnableAntiStuckAndNavFixes;
         public static ConfigEntry<bool> EnableRealisticLethality;
         public static ConfigEntry<bool> EnableHitReactionsAndSmartBandage;
@@ -174,6 +175,7 @@ namespace DummyWarMod
             EnableTacticalCoordination = cfg.Bind("Tactics", "EnableTacticalCoordination", true, "Squad roles (Base of Fire, Flank Left/Right, Assault), killzone avoidance and CaptureMode fixes");
             EnablePlayerSquadCommands = cfg.Bind("Tactics", "EnablePlayerSquadCommands", true, "Enable quick player tactical squad commands (Follow, Hold, Suppress, Flank, Free)");
             EnableBallisticsOverhaul = cfg.Bind("Tactics", "EnableBallisticsOverhaul", true, "Transonic drag, distance energy drop, obstacle material penetration and enhanced ricochets");
+            EnablePhysicalAnatomyBallistics = cfg.Bind("Tactics", "EnablePhysicalAnatomyBallistics", true, "Child AnatomyLayer trigger hitboxes (organs/bones/vessels), bone deflection, collateral penetration, energy-lost flinch & pooled exit wall blood decals");
             EnableAntiStuckAndNavFixes = cfg.Bind("Tactics", "EnableAntiStuckAndNavFixes", true, "SpatialGrid O(1) avoidance/cover, wider NavMesh sampling, dynamic path budget and anti-stuck recovery");
             EnableRealisticLethality = cfg.Bind("Tactics", "EnableRealisticLethality", true, "Realistic armor penetration & torso lethality (SVD 7.62x54R drops/kills in 1-2 torso shots instead of 4-5!)");
             EnableHitReactionsAndSmartBandage = cfg.Bind("Tactics", "EnableHitReactionsAndSmartBandage", true, "Individual personality hit reactions + forbid bots from bandaging in open fields under fire");
