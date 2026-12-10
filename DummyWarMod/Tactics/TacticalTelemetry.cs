@@ -55,6 +55,10 @@ namespace DummyWarMod.Tactics
         public static int FriendlyDesertersShot;
         public static int LimbsDismembered;
         public static int DeathPhysicsApplied;
+        public static int CollateralHitsRecorded;
+        public static int BoneDeflectionsRecorded;
+        public static int VesselHitsRecorded;
+        public static int WallBloodDecalsSpawned;
 
         public static int AutopilotShotsFired;
         public static int AutopilotGrenadesThrown;
@@ -124,6 +128,10 @@ namespace DummyWarMod.Tactics
             FriendlyDesertersShot = 0;
             LimbsDismembered = 0;
             DeathPhysicsApplied = 0;
+            CollateralHitsRecorded = 0;
+            BoneDeflectionsRecorded = 0;
+            VesselHitsRecorded = 0;
+            WallBloodDecalsSpawned = 0;
 
             AutopilotShotsFired = 0;
             AutopilotGrenadesThrown = 0;

@@ -12,6 +12,7 @@ using DummyWarMod.Maps;
 using DummyWarMod.Missions;
 using DummyWarMod.Optimization;
 using DummyWarMod.Tactics;
+using DummyWarMod.Tactics.TerminalBallistics;
 using DummyWarMod.TestLab;
 using DummyWarMod.UI;
 using DummyWarMod.Weapons;
@@ -94,6 +95,9 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<WeaponDropPickupSystem>();
                 runtimeHost.AddComponent<FlashbangSystem>();
                 runtimeHost.AddComponent<BodyDeformationSystem>();
+                runtimeHost.AddComponent<LocalFlinchController>();
+                runtimeHost.AddComponent<WallBloodDecalPool>();
+                AnatomyZoneCollider.EnsureLayerIsolation();
                 runtimeHost.AddComponent<VoiceSoundManager>();
                 runtimeHost.AddComponent<TacticalCombatManager>();
                 runtimeHost.AddComponent<CivilianManager>();

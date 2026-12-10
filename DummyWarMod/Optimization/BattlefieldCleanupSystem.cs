@@ -6,6 +6,7 @@ using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Tactics;
+using DummyWarMod.Tactics.TerminalBallistics;
 using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
@@ -201,6 +202,8 @@ namespace DummyWarMod.Optimization
                         BloodField.Instance.Reset();
                         report.BloodCleared = true;
                     }
+                    WallBloodDecalPool.ClearAllDecalsStatic();
+                    LocalFlinchController.Instance?.ClearAll();
                 }
 
                 // 8. Dead bodies & dead civilians (optional)

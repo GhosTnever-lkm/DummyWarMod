@@ -4,6 +4,7 @@ using CombatSandbox.Demo;
 using DummyWarMod.Audio;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
+using DummyWarMod.Tactics.TerminalBallistics;
 using DummyWarMod.Weapons;
 using UnityEngine;
 using UnityEngine.AI;
@@ -113,19 +114,31 @@ namespace DummyWarMod.Tactics
             // Compute exact side index for bilateral limbs (0 = Left, 1 = Right)
             int side = GetLimbSide(rag, zone);
 
-            // 1. 3D ray trace through our 20-organ + 17-bone AnatomyModel
+            // 1. Physical AnatomyLayer trigger hits (RaycastNonAlloc + Vessel SphereCastNonAlloc)
+            //    merged with analytical AnatomyModel fallback (covers FarMinimal LOD & non-ballistic ApplyShot)
             AnatomicalOrgan organs = AnatomicalOrgan.None;
             BoneFractureFlags bones = BoneFractureFlags.None;
             OrganHitOutcome outcome = default;
             if (!helmetStopped && ModConfig.EnableDeepAnatomy.Value)
             {
-                float span = zone.Shape != null ? Mathf.Clamp(zone.Shape.bounds.size.magnitude, 0.25f, 0.70f) : 0.45f;
-                Vector3 localA = zone.transform.InverseTransformPoint(worldPoint - dir * 0.03f);
-                Vector3 localB = zone.transform.InverseTransformPoint(worldPoint + dir * span);
-                AnatomicalRegion reg = BodyDeformationSystem.MapRegion(zone.Region);
-                int sIdx = side >= 0 ? side : 0;
-                organs = AnatomyModel.TraceOrgans(reg, ToSim(localA), ToSim(localB), sIdx);
-                bones = AnatomyModel.TraceBones(reg, ToSim(localA), ToSim(localB), sIdx, energy);
+                bool gotPhysical = BallisticPenetrationPipeline.TryConsumeTargetHandoff(
+                    target.GetInstanceID(), 0, out BallisticHitTelemetryHandoff handoff) && handoff.HasPhysicalAnatomyHits;
+                if (gotPhysical)
+                {
+                    organs |= handoff.TracedOrgans;
+                    if (energy >= 0.35f) bones |= handoff.TracedBones;
+                }
+
+                if (!gotPhysical)
+                {
+                    float span = zone.Shape != null ? Mathf.Clamp(zone.Shape.bounds.size.magnitude, 0.25f, 0.70f) : 0.45f;
+                    Vector3 localA = zone.transform.InverseTransformPoint(worldPoint - dir * 0.03f);
+                    Vector3 localB = zone.transform.InverseTransformPoint(worldPoint + dir * span);
+                    AnatomicalRegion reg = BodyDeformationSystem.MapRegion(zone.Region);
+                    int sIdx = side >= 0 ? side : 0;
+                    organs = AnatomyModel.TraceOrgans(reg, ToSim(localA), ToSim(localB), sIdx);
+                    bones = AnatomyModel.TraceBones(reg, ToSim(localA), ToSim(localB), sIdx, energy);
+                }
             }
 
             SoldierTacticalState st = target.Brain != null ? GetState(target.Brain) : null;

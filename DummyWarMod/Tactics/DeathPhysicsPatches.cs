@@ -4,6 +4,7 @@ using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
+using DummyWarMod.Tactics.TerminalBallistics;
 using HarmonyLib;
 using UnityEngine;
 
@@ -171,7 +172,14 @@ namespace DummyWarMod.Tactics
                     lastHits[id] = ctx;
                 }
 
-                // Apply weight-calibrated supplementary kinetic impulse & rotational snap torque (never kinematic!)
+                // When physical anatomy ballistics pipeline is active, exact energy-lost proportional impulse
+                // and bounded live-segment flinch are applied by LocalFlinchController in BallisticPenetrationPipeline.
+                if (BallisticPenetrationPipeline.IsActive)
+                {
+                    return;
+                }
+
+                // Fallback impulse when physical anatomy ballistics toggle is disabled
                 Rigidbody rb = zone.Body;
                 if (rb == null || rb.isKinematic) return;
 

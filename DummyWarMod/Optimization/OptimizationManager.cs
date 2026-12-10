@@ -4,6 +4,7 @@ using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
+using DummyWarMod.Tactics.TerminalBallistics;
 using DummyWarMod.Weapons;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -457,6 +458,14 @@ namespace DummyWarMod.Optimization
                     if (lod.Tier <= PhysicsLodTier.MidReduced) activeDynCount++;
                     ApplyPartPhysicsLod(t, st, in lod, budget.DisableWoundDecals, forceReapplyPhysics);
                 }
+
+                // Keep physical AnatomyLayer trigger colliders active on the closest <=24 living soldiers;
+                // distant soldiers use zero-cost analytical AnatomyModel fallback to protect 50v50 / 100v100 FPS!
+                if (t.Body != null)
+                {
+                    bool wantRig = !t.Frozen && !t.Static && rank < AnatomyHitboxRig.MaxActiveAnatomyRigs && lod.Tier < PhysicsLodTier.UltraFarMinimal;
+                    AnatomyHitboxRig.SetActiveOn(t.Body, t, wantRig);
+                }
             }
 
             // 2. Dead corpses: NEVER freeze/static until fully fallen & settled on the ground!
@@ -734,6 +743,12 @@ namespace DummyWarMod.Optimization
                     }
                 }
                 if (st != null) st.AppliedLodTier = lod.Tier;
+
+                // Always disable child AnatomyLayer trigger colliders on dead corpses
+                if (t.Body.Dead)
+                {
+                    AnatomyHitboxRig.SetActiveOn(t.Body, t, false);
+                }
             }
 
             if (!skipDecals)
