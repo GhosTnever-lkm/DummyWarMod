@@ -89,7 +89,8 @@ namespace DummyWarMod.Tactics
                 OtherArmedCaptorAlliesWithin12m = otherCaptorAllies,
                 HasConcealedWeapon = hasConcealed,
                 DroppedWeaponWithin5m = looseGun != null,
-                CompletelyDisarmed = st.CompletelyDisarmed
+                CompletelyDisarmed = st.CompletelyDisarmed,
+                CurrentPosture = st.PowCommand
             });
 
             if (trigger)
@@ -103,8 +104,14 @@ namespace DummyWarMod.Tactics
             if (b == null || !b.Alive || st == null) return;
 
             st.Perfidy = PerfidyState.AmbushTriggered;
+            st.SurrenderStage = SurrenderPhase.None;
+            st.HesitationConfronter = null;
+            st.DirectDemandCount = 0;
             st.CurrentEmotion = BotEmotion.Rage;
             st.PowCommand = PrisonerCommand.None;
+            st.SurrenderStage = SurrenderPhase.None;
+            st.HesitationConfronter = null;
+            st.DirectDemandCount = 0;
             st.PlayerCaptor = null;
             st.WasCaptiveBeforeDeath = false; // Legitimate combatant again — shooting them is NOT a POW execution!
             if (ActivePowMenuTarget == b) ClosePowMenu();
@@ -402,6 +409,9 @@ namespace DummyWarMod.Tactics
             b.CaptivityDecided = false;
 
             st.PowCommand = PrisonerCommand.None;
+            st.SurrenderStage = SurrenderPhase.None;
+            st.HesitationConfronter = null;
+            st.DirectDemandCount = 0;
             st.PlayerCaptor = null;
             st.OriginalCaptor = null;
             st.CaptorWasAlive = false;
@@ -599,17 +609,27 @@ namespace DummyWarMod.Tactics
                     dir.Notice?.Invoke($"Пленный {target.name}: ЛЁГ НА ЗЕМЛЮ!");
                     break;
 
-                case 4: // Drop ALL weapons, pistol, RPG, grenades (and foil fake surrender!)
+                case 4: // Search & Drop ALL weapons, pistol, RPG, grenades (foils fake surrender + kneels prisoner + scavenges compatible rounds!)
+                    st.PowCommand = PrisonerCommand.KneelDown;
+                    target.Captive = CombatBrain.Captivity.Held;
+                    st.PowHoldPosition = SafePos(target);
+                    target.PrisonPoint = st.PowHoldPosition;
+
+                    CarriedRifle pSlot = target.Primary;
+                    CarriedRifle sSlot = target.Sidearm;
+                    CarriedRifle shSlot = target.Shotgun;
                     int items = DisarmCompletely(target, out bool foiled);
+                    int bonusRounds = TryConfiscateCompatibleAmmoForPlayer(player, pSlot, sSlot, shSlot);
+                    string ammoNote = bonusRounds > 0 ? $" (+{bonusRounds} трофейн. патр.)" : "";
                     if (foiled)
                     {
-                        dir.Notice?.Invoke($"ОБЫСК: У {target.name} НАЙДЕНО И ИЗЪЯТО СКРЫТОЕ ОРУЖИЕ ({items} ед.)! Обман предотвращён!");
+                        dir.Notice?.Invoke($"ОБЫСК: У {target.name} НАЙДЕНО И ИЗЪЯТО СКРЫТОЕ ОРУЖИЕ ({items} ед.){ammoNote}! Обман предотвращён!");
                     }
                     else
                     {
                         dir.Notice?.Invoke(items > 0
-                            ? $"Пленный {target.name} СБРОСИЛ ВСЁ ОРУЖИЕ и гранаты ({items} ед.)!"
-                            : $"Пленный {target.name} уже полностью безоружен.");
+                            ? $"ОБЫСК: {target.name} на коленях и полностью разоружён ({items} ед.){ammoNote}."
+                            : $"ОБЫСК: {target.name} на коленях, оружия при себе нет{ammoNote}.");
                     }
                     break;
 
@@ -723,81 +743,276 @@ namespace DummyWarMod.Tactics
                 return;
             }
 
-            // Demand surrender from active enemy!
+            // Demand surrender from active enemy — shout carries to ALL visible enemies in a 38-deg cone up to 16m (group CQB compliance!)
             Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, VoiceCategory.PowDemandSurrender);
-            st.Morale.OnSurrenderDemand(1.35f);
-            st.Suppression.AddCombatShock(0.28f);
 
-            Vector3 tPos = SafePos(bestTarget);
-            int enemyAllies = 0;
-            int ourNearby = 1;
-            SoldierGrid.QueryRadius(tPos.x, tPos.z, 25f, queryScratch);
-            for (int i = 0; i < queryScratch.Count; i++)
+            int surrenderedGroupCount = 0;
+            int hesitatingGroupCount = 0;
+            CombatBrain primaryCaptured = null;
+
+            SoldierGrid.QueryRadius(playerPos.x, playerPos.z, 25f, helperQueryScratch);
+            for (int cIdx = 0; cIdx < helperQueryScratch.Count; cIdx++)
             {
-                CombatBrain o = queryScratch[i];
-                if (o == null || o == bestTarget || o == player || !o.Alive || o.Captive != CombatBrain.Captivity.None) continue;
-                if (o.Team == bestTarget.Team && o.Body != null && o.Body.Armed) enemyAllies++;
-                else if (o.Team == player.Team) ourNearby++;
+                CombatBrain cand = helperQueryScratch[cIdx];
+                if (cand == null || !cand.Alive || cand.Team == player.Team || cand.Captive != CombatBrain.Captivity.None)
+                    continue;
+                bool isPrimary = cand == bestTarget;
+                Vector3 candPos = SafePos(cand);
+                float distToPlayer = Vector3.Distance(playerPos, candPos);
+                if (!isPrimary)
+                {
+                    if (distToPlayer > 16f || distToPlayer < 0.4f) continue;
+                    Vector3 toCand = (candPos + Vector3.up * 0.5f) - camPos;
+                    if (Vector3.Angle(camFwd, toCand / Mathf.Max(0.1f, toCand.magnitude)) > 38f) continue;
+                    if (!HasClearThreatLineOfSight(camPos, candPos + Vector3.up * 1.15f)) continue;
+                }
+
+                SoldierTacticalState cst = GetState(cand);
+                if (cst == null) continue;
+                if (cst.Memory.WitnessedPowExecution)
+                {
+                    cst.Morale.OnObjectiveCaptured();
+                    if (isPrimary)
+                    {
+                        dir.Notice?.Invoke($"{cand.name} ВИДЕЛ расстрел пленного и НИКОГДА НЕ СДАСТСЯ! Сражается до конца!");
+                    }
+                    continue;
+                }
+
+                // Track repeated escalating Y demands within 8s window
+                if (Time.time - cst.LastDirectDemandAt <= 8.5f) cst.DirectDemandCount++;
+                else cst.DirectDemandCount = 1;
+                cst.LastDirectDemandAt = Time.time;
+
+                float demandWeight = isPrimary ? 1.35f : 0.90f;
+                cst.Morale.OnSurrenderDemand(demandWeight);
+                cst.Suppression.AddCombatShock(isPrimary ? 0.30f : 0.18f);
+
+                // If target was ALREADY hesitating with lowered weapon, a second Y shout breaks them cleanly!
+                if (cst.SurrenderStage == SurrenderPhase.Hesitating)
+                {
+                    CompleteSurrenderTransition(cand, cst, player, playerTriggered: true);
+                    surrenderedGroupCount++;
+                    if (primaryCaptured == null || isPrimary) primaryCaptured = cand;
+                    continue;
+                }
+
+                int armedAllies = 0;
+                int surrenderedAllies = 0;
+                int visibleEnemies = 1;
+                float nearestEnemy = distToPlayer;
+                bool surroundedL = false;
+                bool surroundedR = false;
+                Transform cTf = cand.Body != null && cand.Body.Body != null && cand.Body.Body.Chest != null
+                    ? cand.Body.Body.Chest.transform : cand.transform;
+                Vector3 cRight = cTf.right; cRight.y = 0f;
+                if (cRight.sqrMagnitude < 1e-4f) cRight = Vector3.right;
+                cRight.Normalize();
+
+                SoldierGrid.QueryRadius(candPos.x, candPos.z, 26f, queryScratch);
+                for (int j = 0; j < queryScratch.Count; j++)
+                {
+                    CombatBrain o = queryScratch[j];
+                    if (o == null || o == cand || o == player || !o.Alive) continue;
+                    Vector3 oPos = SafePos(o);
+                    float d = FlatDist(oPos, candPos);
+                    if (o.Team == cand.Team)
+                    {
+                        if (o.Captive != CombatBrain.Captivity.None) { if (d <= 14f) surrenderedAllies++; }
+                        else if (d <= 24f && o.Body != null && o.Body.Armed && o.Severity < 0.6f) armedAllies++;
+                    }
+                    else if (o.Captive == CombatBrain.Captivity.None && d <= 26f)
+                    {
+                        visibleEnemies++;
+                        if (d < nearestEnemy) nearestEnemy = d;
+                        if (d <= 15f)
+                        {
+                            float side = Vector3.Dot(oPos - candPos, cRight);
+                            if (side < -1.5f) surroundedL = true;
+                            else if (side > 1.5f) surroundedR = true;
+                        }
+                    }
+                }
+
+                bool outOfAmmo = cand.Body != null && cand.Body.Rifle != null && cand.Body.Rifle.Empty;
+                bool unarmed = cand.Body == null || !cand.Body.Armed;
+                var sIn = new SurrenderInput
+                {
+                    Morale = cst.Morale.Morale,
+                    Suppression = Mathf.Max(cand.Suppression, cst.LastSuppression.Level),
+                    InjurySeverity = cand.Severity,
+                    OutOfAmmo = outOfAmmo,
+                    Unarmed = unarmed,
+                    NearbyArmedAllies = armedAllies,
+                    NearbyVisibleEnemies = visibleEnemies,
+                    NearestEnemyDist = nearestEnemy,
+                    DirectDemandShouted = true,
+                    DirectDemandCount = cst.DirectDemandCount,
+                    AimedAtByEnemy = isPrimary || distToPlayer < 11f,
+                    WitnessedPowExecution = cst.Memory.WitnessedPowExecution,
+                    DistrustPenalty = cst.Memory.ComputeSurrenderDistrust(),
+                    MercyTrustBonus = cst.Memory.ComputeMercyTrustBonus(),
+                    MatchElapsedSec = MatchElapsedSeconds,
+                    CommanderRallyActive = cst.IsRallySteeled,
+                    CommissarDeterrenceActive = cst.IsCommissarDeterred,
+                    RecentlyLiberated = (Time.time - cst.LiberatedAt) < 30f,
+                    Archetype = cst.Traits.Archetype,
+                    IsFlashedOrConcussed = Time.time < cst.BlindedUntil,
+                    NearbySurrenderedAllies = surrenderedAllies,
+                    Surrounded = (surroundedL && surroundedR) || (visibleEnemies >= 3 && nearestEnemy <= 12f)
+                };
+                var decision = PrisonerModel.EvaluateSurrender(in sIn);
+                if (decision.ShouldSurrender)
+                {
+                    CompleteSurrenderTransition(cand, cst, player, playerTriggered: true);
+                    surrenderedGroupCount++;
+                    if (primaryCaptured == null || isPrimary) primaryCaptured = cand;
+                }
+                else if (PrisonerModel.ShouldEnterSurrenderHesitation(in sIn, in decision))
+                {
+                    BeginSurrenderHesitation(cand, cst, player);
+                    hesitatingGroupCount++;
+                }
             }
 
-            bool outOfAmmo = bestTarget.Body != null && bestTarget.Body.Rifle != null && bestTarget.Body.Rifle.Empty;
-            bool unarmed = bestTarget.Body == null || !bestTarget.Body.Armed;
-            var decision = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            if (surrenderedGroupCount > 0 && primaryCaptured != null)
             {
-                Morale = st.Morale.Morale,
-                Suppression = Mathf.Max(bestTarget.Suppression, st.LastSuppression.Level),
-                InjurySeverity = bestTarget.Severity,
-                OutOfAmmo = outOfAmmo,
-                Unarmed = unarmed,
-                NearbyArmedAllies = enemyAllies,
-                NearbyVisibleEnemies = ourNearby,
-                NearestEnemyDist = Vector3.Distance(playerPos, tPos),
-                DirectDemandShouted = true,
-                AimedAtByEnemy = true,
-                WitnessedPowExecution = st.Memory.WitnessedPowExecution,
-                DistrustPenalty = st.Memory.ComputeSurrenderDistrust(),
-                MercyTrustBonus = st.Memory.ComputeMercyTrustBonus(),
-                MatchElapsedSec = MatchElapsedSeconds,
-                CommanderRallyActive = st.IsRallySteeled,
-                CommissarDeterrenceActive = st.IsCommissarDeterred,
-                RecentlyLiberated = (Time.time - st.LiberatedAt) < 30f,
-                Archetype = st.Traits.Archetype
-            });
-
-            if (decision.ShouldSurrender)
-            {
-                bestTarget.Surrender();
-                Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(bestTarget, VoiceCategory.PleadMercy);
-                EvaluatePerfidyOnSurrender(bestTarget);
-                // Drop main rifle immediately; if faking surrender, they secretly keep stowed sidearm/grenade unless player runs [4] Disarm!
-                if (st.Perfidy == PerfidyState.FakingSurrender)
-                {
-                    if (bestTarget.Primary != null)
-                        WeaponDropPickupSystem.DropWeaponToWorld(bestTarget, bestTarget.Primary, Vector3.right * 0.9f + Vector3.up * 0.4f);
-                }
-                else
-                {
-                    DisarmCompletely(bestTarget);
-                }
-                bestTarget.Captor = player;
-                bestTarget.Captive = CombatBrain.Captivity.Held;
-                bestTarget.CaptivityDecided = true;
-                bestTarget.PrisonPoint = tPos;
-                st.PlayerCaptor = player;
-                st.OriginalCaptor = player;
-                st.CaptorWasAlive = player != null && player.Alive;
-                st.CaptorNeutralizedAt = -100f;
-                st.PowCommand = PrisonerCommand.HoldHere;
-                ActivePowMenuTarget = bestTarget;
-                PowMenuExpiresAt = Time.unscaledTime + 7.0f;
-                TacticalTelemetry.SurrenderEvents++;
-                dir.Notice?.Invoke($"{bestTarget.name} БРОСИЛ ВИНТОВКУ И СДАЛСЯ! [4] Обыскать/разоружить полностью, [1-6] Приказы!");
+                ActivePowMenuTarget = primaryCaptured;
+                PowMenuExpiresAt = Time.unscaledTime + 7.5f;
+                string extra = surrenderedGroupCount > 1 ? $" (+ ещё {surrenderedGroupCount - 1} рядом!)" : "";
+                string hesNote = hesitatingGroupCount > 0 ? $" | Колеблются: {hesitatingGroupCount}" : "";
+                dir.Notice?.Invoke($"{primaryCaptured.name} БРОСИЛ ОРУЖИЕ И СДАЛСЯ!{extra}{hesNote} [4] Обыскать, [1-6] Приказы!");
             }
-            else
+            else if (hesitatingGroupCount > 0)
+            {
+                dir.Notice?.Invoke(hesitatingGroupCount == 1
+                    ? $"{bestTarget.name} КОЛЕБЛЕТСЯ (опустил ствол)! Нажмите Y ещё раз или держите на прицеле!"
+                    : $"{hesitatingGroupCount} бойцов КОЛЕБЛЮТСЯ (опустили стволы)! Повторите Y чтобы дожать!");
+            }
+            else if (!st.Memory.WitnessedPowExecution)
             {
                 string arch = BotPersonalityModel.ArchetypeNameRu(st.LastDecision.EffectiveArchetype);
-                dir.Notice?.Invoke($"{bestTarget.name} [{arch}] отказывается сдаться (мораль {st.Morale.Morale:0}%, подавите его огнём!)");
+                dir.Notice?.Invoke($"{bestTarget.name} [{arch}] отказывается сдаться (мораль {st.Morale.Morale:0}%, подавите огнём или флешкой!)");
             }
+        }
+
+        public void BeginSurrenderHesitation(CombatBrain b, SoldierTacticalState st, CombatBrain confronter)
+        {
+            if (b == null || st == null || !b.Alive || b.Captive != CombatBrain.Captivity.None) return;
+            if (st.SurrenderStage == SurrenderPhase.Hesitating) return;
+
+            st.SurrenderStage = SurrenderPhase.Hesitating;
+            st.HesitationStartedAt = Time.time;
+            st.HesitationConfronter = confronter;
+            st.CurrentEmotion = BotEmotion.Fear;
+            VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.DefensiveCowerPlead);
+        }
+
+        private void StepSurrenderHesitation(CombatBrain b, SoldierTacticalState st, Vector3 pos)
+        {
+            float elapsed = Time.time - st.HesitationStartedAt;
+            CombatBrain conf = st.HesitationConfronter;
+            bool confAlive = conf != null && conf.Alive && conf.Captive == CombatBrain.Captivity.None;
+            float confDist = confAlive ? Vector3.Distance(pos, SafePos(conf)) : 999f;
+            bool aimedAtClose = confAlive && confDist <= 14f;
+            bool isFlashed = Time.time < st.BlindedUntil;
+            bool unarmedOrDry = b.Body == null || !b.Body.Armed || (b.Body.Rifle != null && b.Body.Rifle.Empty);
+
+            var outcome = PrisonerModel.EvaluateHesitationOutcome(
+                st.Traits.Archetype,
+                elapsed,
+                st.Morale.Morale,
+                Mathf.Max(b.Suppression, st.LastSuppression.Level),
+                st.DirectDemandCount,
+                aimedAtClose,
+                isFlashed,
+                unarmedOrDry,
+                UnityEngine.Random.value);
+
+            if (outcome.Action == HesitationAction.ComplySurrender)
+            {
+                CompleteSurrenderTransition(b, st, confAlive ? conf : null, playerTriggered: confAlive && conf.PlayerControlled);
+            }
+            else if (outcome.Action == HesitationAction.DesperateSnapFire)
+            {
+                st.SurrenderStage = SurrenderPhase.None;
+                st.HesitationConfronter = null;
+                st.NextSurrenderCheck = Time.time + 5.0f;
+                st.CurrentEmotion = BotEmotion.Rage;
+                if (confAlive) b.Reveal(conf);
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.PerfidyAmbush);
+            }
+        }
+
+        public void CompleteSurrenderTransition(CombatBrain target, SoldierTacticalState st, CombatBrain captor, bool playerTriggered)
+        {
+            if (target == null || st == null || !target.Alive) return;
+            if (st.Memory.NeverSurrender || st.IsCommissarDeterred) return;
+
+            st.SurrenderStage = SurrenderPhase.DroppingWeapon;
+            st.HesitationConfronter = null;
+            st.SurrenderedAt = Time.time;
+            st.SurrenderGraceUntil = Time.time + 1.85f;
+            st.NextPowPleadVoiceAt = Time.time + UnityEngine.Random.Range(4.0f, 7.0f);
+
+            // Realistically toss primary rifle forward-side onto the ground BEFORE hands rise!
+            Transform chest = (target.Body != null && target.Body.Body != null && target.Body.Body.Chest != null)
+                ? target.Body.Body.Chest.transform : target.transform;
+            if (target.Primary != null && (target.Primary.Held || target.Primary.Slung))
+            {
+                WeaponDropPickupSystem.DropWeaponToWorld(target, target.Primary, chest.forward * 1.15f + chest.right * 0.65f + Vector3.up * 0.45f, autoSwitchNext: false);
+            }
+
+            bool calledSurrender = false;
+            if (target.Captive == CombatBrain.Captivity.None)
+            {
+                target.Surrender();
+                calledSurrender = true;
+            }
+
+            if (!calledSurrender)
+            {
+                EvaluatePerfidyOnSurrender(target);
+            }
+            if (st.Perfidy != PerfidyState.FakingSurrender)
+            {
+                DisarmCompletely(target);
+            }
+
+            if (playerTriggered && captor != null)
+            {
+                target.Captor = captor;
+                target.Captive = CombatBrain.Captivity.Held;
+                target.CaptivityDecided = true;
+                target.PrisonPoint = SafePos(target);
+                st.PlayerCaptor = captor;
+                st.OriginalCaptor = captor;
+                st.CaptorWasAlive = captor.Alive;
+                st.CaptorNeutralizedAt = -100f;
+                st.PowCommand = PrisonerCommand.HoldHere;
+            }
+            else if (captor != null)
+            {
+                st.OriginalCaptor = captor;
+                st.CaptorWasAlive = captor.Alive;
+                st.CaptorNeutralizedAt = -100f;
+            }
+
+            if (!calledSurrender)
+            {
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PleadMercy);
+                HandleAllyWitnessedSurrender(target);
+            }
+        }
+
+        private static int TryConfiscateCompatibleAmmoForPlayer(CombatBrain player, CarriedRifle primary, CarriedRifle sidearm, CarriedRifle shotgun)
+        {
+            if (player == null || !player.Alive) return 0;
+            int total = 0;
+            if (primary != null && WeaponDropPickupSystem.TryScavengeAmmo(player, primary, out int r1)) total += r1;
+            if (sidearm != null && WeaponDropPickupSystem.TryScavengeAmmo(player, sidearm, out int r2)) total += r2;
+            if (shotgun != null && WeaponDropPickupSystem.TryScavengeAmmo(player, shotgun, out int r3)) total += r3;
+            return total;
         }
     }
 }

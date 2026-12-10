@@ -99,21 +99,31 @@ namespace DummyWarMod.Tactics
                 // Witnessed POW execution or active commissar deterrence -> NEVER surrenders!
                 if (st.Memory.NeverSurrender || st.IsCommissarDeterred) return false;
 
-                // Quick exit for healthy armed soldiers with decent morale
+                // Quick exit for healthy armed soldiers with decent morale (unless flashed/concussed!)
                 bool outOfAmmo = __instance.Body != null && __instance.Body.Rifle != null && __instance.Body.Rifle.Empty;
                 bool unarmed = __instance.Body == null || !__instance.Body.Armed;
-                if (st.Morale.Morale > 30f && !outOfAmmo && !unarmed) return false;
+                bool isFlashed = Time.time < st.BlindedUntil;
+                if (st.Morale.Morale > 30f && !outOfAmmo && !unarmed && !isFlashed) return false;
 
                 Vector3 pos = TacticalCombatManager.SafePos(__instance);
                 Vector3 headPos = (__instance.Body != null && __instance.Body.Body != null && __instance.Body.Body.Head != null)
                     ? __instance.Body.Body.Head.Body.position
                     : pos + Vector3.up * 1.45f;
+                Vector3 myRight = (__instance.Body != null && __instance.Body.Body != null && __instance.Body.Body.Chest != null)
+                    ? __instance.Body.Body.Chest.transform.right : __instance.transform.right;
+                myRight.y = 0f;
+                if (myRight.sqrMagnitude < 1e-4f) myRight = Vector3.right;
+                myRight.Normalize();
 
                 mgr.SoldierGrid.QueryRadius(pos.x, pos.z, 30f, scratchBrains);
                 int armedAllies = 0;
+                int surrenderedAllies = 0;
                 int visibleEnemies = 0;
                 float nearestEnemy = 999f;
+                CombatBrain nearestEnemyBrain = null;
                 bool aimedAt = false;
+                bool surroundedL = false;
+                bool surroundedR = false;
                 bool ruthlessAllyWatching = false;
                 bool deterrableByWatch = st.Traits.Archetype == BotArchetype.Disciplined
                     || st.Traits.Archetype == BotArchetype.Stoic
@@ -122,11 +132,16 @@ namespace DummyWarMod.Tactics
                 for (int i = 0; i < scratchBrains.Count; i++)
                 {
                     CombatBrain o = scratchBrains[i];
-                    if (o == null || o == __instance || !o.Alive || o.Captive != CombatBrain.Captivity.None) continue;
+                    if (o == null || o == __instance || !o.Alive) continue;
                     Vector3 oPos = TacticalCombatManager.SafePos(o);
                     float d = Flat(oPos - pos).magnitude;
                     if (o.Team == __instance.Team)
                     {
+                        if (o.Captive != CombatBrain.Captivity.None)
+                        {
+                            if (d <= 14f) surrenderedAllies++;
+                            continue;
+                        }
                         if (d < 24f && o.Body != null && o.Body.Armed && o.Severity < 0.6f)
                         {
                             armedAllies++;
@@ -144,7 +159,7 @@ namespace DummyWarMod.Tactics
                             }
                         }
                     }
-                    else if (d < 28f)
+                    else if (o.Captive == CombatBrain.Captivity.None && d < 28f)
                     {
                         // CRITICAL FIX: Require REAL Line-of-Sight so bots NEVER surrender to enemies behind concrete walls!
                         bool canSee = false;
@@ -160,7 +175,17 @@ namespace DummyWarMod.Tactics
                         if (!canSee) continue;
 
                         visibleEnemies++;
-                        if (d < nearestEnemy) nearestEnemy = d;
+                        if (d < nearestEnemy)
+                        {
+                            nearestEnemy = d;
+                            nearestEnemyBrain = o;
+                        }
+                        if (d <= 15f)
+                        {
+                            float side = Vector3.Dot(oPos - pos, myRight);
+                            if (side < -1.5f) surroundedL = true;
+                            else if (side > 1.5f) surroundedR = true;
+                        }
                         if (d < 15f && o.Body != null && o.Body.Rifle != null)
                         {
                             Vector3 toMe = pos - oPos;
@@ -170,7 +195,7 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                var decision = PrisonerModel.EvaluateSurrender(new SurrenderInput
+                var sIn = new SurrenderInput
                 {
                     Morale = st.Morale.Morale,
                     Suppression = Mathf.Max(__instance.Suppression, st.LastSuppression.Level),
@@ -189,14 +214,30 @@ namespace DummyWarMod.Tactics
                     CommanderRallyActive = st.IsRallySteeled,
                     CommissarDeterrenceActive = st.IsCommissarDeterred || ruthlessAllyWatching,
                     RecentlyLiberated = (Time.time - st.LiberatedAt) < 30f,
-                    Archetype = st.Traits.Archetype
-                });
+                    Archetype = st.Traits.Archetype,
+                    IsFlashedOrConcussed = isFlashed,
+                    NearbySurrenderedAllies = surrenderedAllies,
+                    Surrounded = (surroundedL && surroundedR) || (visibleEnemies >= 3 && nearestEnemy <= 12f)
+                };
 
+                var decision = PrisonerModel.EvaluateSurrender(in sIn);
                 if (decision.ShouldSurrender)
                 {
-                    __instance.Surrender();
+                    // Nearby AI captor realistically shouts "Бросай оружие!" when forcing an enemy to surrender
+                    if (nearestEnemyBrain != null && !nearestEnemyBrain.PlayerControlled && nearestEnemy <= 15f)
+                    {
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(nearestEnemyBrain, VoiceCategory.PowDemandSurrender);
+                    }
+                    mgr.CompleteSurrenderTransition(__instance, st, nearestEnemyBrain, playerTriggered: false);
                 }
-                // Skip vanilla's duplicate surrender roll so surrender is evaluated ONCE with realistic criteria!
+                else if (PrisonerModel.ShouldEnterSurrenderHesitation(in sIn, in decision) && st.SurrenderStage == SurrenderPhase.None)
+                {
+                    if (nearestEnemyBrain != null && !nearestEnemyBrain.PlayerControlled && nearestEnemy <= 15f)
+                    {
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(nearestEnemyBrain, VoiceCategory.PowDemandSurrender);
+                    }
+                    mgr.BeginSurrenderHesitation(__instance, st, nearestEnemyBrain);
+                }
                 return false;
             }
         }
@@ -280,23 +321,64 @@ namespace DummyWarMod.Tactics
                 if (mgr == null) return;
                 SoldierTacticalState st = mgr.GetState(__instance);
                 ArenaTarget body = __instance.Body;
+                Vector3 here = TacticalCombatManager.SafePos(__instance);
 
-                if (st.PowCommand == PrisonerCommand.FollowEscort && st.PlayerCaptor != null && st.PlayerCaptor.Alive)
+                CombatBrain activeCaptor = st.PlayerCaptor != null && st.PlayerCaptor.Alive
+                    ? st.PlayerCaptor
+                    : (__instance.Captor != null && __instance.Captor.Alive ? __instance.Captor : st.OriginalCaptor);
+                bool hasCaptor = activeCaptor != null && activeCaptor.Alive;
+                Vector3 capPos = hasCaptor ? TacticalCombatManager.SafePos(activeCaptor) : (here + __instance.transform.forward * 4f);
+                float capDist = hasCaptor ? Flat(capPos - here).magnitude : 20f;
+
+                float sup = Mathf.Max(__instance.Suppression, st.LastSuppression.Level);
+                bool blastOrCrossfire = st.Suppression.FlinchTimer > 0.12f || sup >= 0.62f;
+                float age = st.SurrenderedAt > 0f ? Mathf.Max(0f, Time.time - st.SurrenderedAt) : 5f;
+                bool legInjured = st.Anatomy.LeftLegOrKneeBroken || st.Anatomy.RightLegOrKneeBroken || __instance.Severity >= 0.55f;
+                bool armBroken = st.LastPose.LeftArmForceLimp || st.LastPose.RightArmForceLimp;
+
+                PrisonerPosturePlan plan = PrisonerModel.EvaluatePrisonerPosture(
+                    st.PowCommand, sup, blastOrCrossfire, age, capDist, legInjured, armBroken, st.Perfidy);
+                st.LastPowPosture = plan;
+                st.SurrenderStage = plan.Phase;
+
+                // Apply realistic posture & movement cleanly through one unified arbiter!
+                orders.HandsUp = plan.HandsUp;
+                orders.HandsBehindHead = plan.HandsBehindHead;
+                orders.Crouch = plan.Crouch01;
+                orders.Hunch = plan.Hunch01;
+                orders.Prone = plan.Prone;
+                orders.StayDown = plan.Prone;
+                orders.Carry = RifleCarry.Loose;
+
+                if (plan.Prone)
                 {
                     if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
-                    Vector3 capPos = TacticalCombatManager.SafePos(st.PlayerCaptor);
-                    Vector3 here = TacticalCombatManager.SafePos(__instance);
-                    float d = Flat(capPos - here).magnitude;
-                    orders.HandsBehindHead = true;
-                    orders.HandsUp = false;
-                    orders.Prone = false;
-                    orders.StayDown = false;
-                    orders.Crouch = 0f;
-                    orders.Carry = RifleCarry.Loose;
-                    if (d > 2.4f && d < 40f && TacticalReflectionCache.BrainSteer != null)
+                    orders.Move = false;
+                    if (body != null && !body.Prone && body.Phase == ActiveRagdollPhase.Walking)
                     {
-                        Vector3 followSpot = capPos - Flat(capPos - here).normalized * 2.0f;
-                        orders.Speed = body != null ? body.WalkSpeed * 1.18f : 1.5f;
+                        body.GoProne();
+                    }
+                }
+                else if (plan.Kneel)
+                {
+                    orders.Move = false;
+                    orders.Face = plan.FaceCaptor;
+                    if (plan.FaceCaptor) orders.FaceTo = capPos;
+                    if (body != null && body.Phase == ActiveRagdollPhase.Walking && !body.KneelingHeld)
+                    {
+                        body.HoldKneel(true, capPos, ArenaTarget.KneelWork.Press, -1);
+                    }
+                }
+                else if (st.PowCommand == PrisonerCommand.FollowEscort && hasCaptor)
+                {
+                    if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
+                    if (capDist > 2.3f && capDist < 42f && TacticalReflectionCache.BrainSteer != null)
+                    {
+                        Vector3 dirToCap = Flat(capPos - here);
+                        Vector3 followSpot = dirToCap.sqrMagnitude > 0.01f
+                            ? (capPos - dirToCap.normalized * 1.95f)
+                            : capPos;
+                        orders.Speed = (body != null ? body.WalkSpeed : 1.5f) * plan.SpeedMult;
                         TacticalReflectionCache.BrainSteer(__instance, followSpot, ref orders);
                     }
                     else
@@ -306,66 +388,13 @@ namespace DummyWarMod.Tactics
                         orders.FaceTo = capPos;
                     }
                 }
-                else if (st.PowCommand == PrisonerCommand.KneelDown)
-                {
-                    Vector3 lookAt = (st.PlayerCaptor != null && st.PlayerCaptor.Alive)
-                        ? TacticalCombatManager.SafePos(st.PlayerCaptor)
-                        : (TacticalCombatManager.SafePos(__instance) + Vector3.forward * 3f);
-                    orders.HandsBehindHead = true;
-                    orders.HandsUp = false;
-                    orders.Move = false;
-                    orders.Prone = false;
-                    orders.StayDown = false;
-                    orders.Crouch = 1f;
-                    orders.Hunch = 0.25f;
-                    orders.Face = true;
-                    orders.FaceTo = lookAt;
-                    if (body != null && body.Phase == ActiveRagdollPhase.Walking && !body.KneelingHeld)
-                    {
-                        body.HoldKneel(true, lookAt, ArenaTarget.KneelWork.Press, -1);
-                    }
-                }
-                else if (st.PowCommand == PrisonerCommand.LieProne)
-                {
-                    if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
-                    orders.HandsBehindHead = true;
-                    orders.HandsUp = false;
-                    orders.Move = false;
-                    orders.Prone = true;
-                    orders.StayDown = true;
-                    orders.Crouch = 1f;
-                    if (body != null && !body.Prone && body.Phase == ActiveRagdollPhase.Walking)
-                    {
-                        body.GoProne();
-                    }
-                }
-                else if (st.PowCommand == PrisonerCommand.HoldHere)
-                {
-                    if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
-                    orders.HandsUp = true;
-                    orders.HandsBehindHead = false;
-                    orders.Prone = false;
-                    orders.StayDown = false;
-                    orders.Move = false;
-                    orders.Crouch = 0f;
-                    if (st.PlayerCaptor != null && st.PlayerCaptor.Alive)
-                    {
-                        orders.Face = true;
-                        orders.FaceTo = TacticalCombatManager.SafePos(st.PlayerCaptor);
-                    }
-                }
                 else if (st.PowCommand == PrisonerCommand.Released)
                 {
                     if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
-                    orders.HandsUp = false;
-                    orders.HandsBehindHead = false;
-                    orders.Prone = false;
-                    orders.StayDown = false;
-                    orders.Hunch = 0.65f;
                     Vector3 home = BattleDirector.Instance != null ? BattleDirector.Instance.BasePoint(__instance.Team) : __instance.PrisonPoint;
-                    if (Flat(home - TacticalCombatManager.SafePos(__instance)).magnitude > 3f && TacticalReflectionCache.BrainSteer != null)
+                    if (Flat(home - here).magnitude > 3f && TacticalReflectionCache.BrainSteer != null)
                     {
-                        orders.Speed = body != null ? body.RunSpeed * 0.85f : 2.8f;
+                        orders.Speed = (body != null ? body.RunSpeed : 2.8f) * plan.SpeedMult;
                         TacticalReflectionCache.BrainSteer(__instance, home, ref orders);
                     }
                     else
@@ -373,8 +402,38 @@ namespace DummyWarMod.Tactics
                         orders.Move = false;
                     }
                 }
+                else if (st.PowCommand == PrisonerCommand.MarchToRearPowPoint)
+                {
+                    if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
+                    if (Flat(__instance.PrisonPoint - here).magnitude > 2.4f && TacticalReflectionCache.BrainSteer != null)
+                    {
+                        orders.Speed = (body != null ? body.WalkSpeed : 1.5f) * plan.SpeedMult;
+                        TacticalReflectionCache.BrainSteer(__instance, __instance.PrisonPoint, ref orders);
+                    }
+                    else
+                    {
+                        orders.Move = false;
+                    }
+                }
+                else
+                {
+                    if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
+                    orders.Move = false;
+                    if (plan.FaceCaptor)
+                    {
+                        orders.Face = true;
+                        orders.FaceTo = capPos;
+                    }
+                }
 
-                // Subtle behavioral tell for observant players: a faking prisoner lowers one hand nervously toward holster/hip!
+                // Periodic human pleading / begging under fire or close aim (strictly rate-limited 7..12s, zero spam!)
+                if (plan.WantsPleadVoice && Time.time >= st.NextPowPleadVoiceAt)
+                {
+                    st.NextPowPleadVoiceAt = Time.time + UnityEngine.Random.Range(7.5f, 12.5f);
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, VoiceCategory.PleadMercy);
+                }
+
+                // Subtle behavioral tell for observant players: a faking prisoner lowers right hand nervously toward holster/hip!
                 if (st.Perfidy == PerfidyState.FakingSurrender && body != null && body.Body != null && body.Body.Pelvis != null)
                 {
                     orders.HandsBehindHead = false;
@@ -389,7 +448,7 @@ namespace DummyWarMod.Tactics
                 }
 
                 // Respect fractured arms on prisoners: a broken arm hangs limp and NEVER yanks behind the head!
-                if (st.LastPose.LeftArmForceLimp || st.LastPose.RightArmForceLimp)
+                if (armBroken)
                 {
                     orders.HandsBehindHead = false;
                     orders.HandsUp = st.LastPose.UseLeftArm || st.LastPose.UseRightArm;

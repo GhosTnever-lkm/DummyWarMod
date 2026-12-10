@@ -300,6 +300,55 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
+                // Priority 2.5: Human Surrender Hesitation Standoff (weapon lowered, shaking, backing off — NOT shooting!)
+                if (st.SurrenderStage == SurrenderPhase.Hesitating && __instance.Captive == CombatBrain.Captivity.None)
+                {
+                    CombatOrders o = body.Orders;
+                    o.Active = true;
+                    o.Carry = RifleCarry.Loose;
+                    o.Crouch = 0.28f;
+                    o.Hunch = 0.34f;
+                    o.HandsUp = false;
+                    o.HandsBehindHead = false;
+                    o.Prone = false;
+                    Vector3 threatPos = (st.HesitationConfronter != null && st.HesitationConfronter.Alive)
+                        ? TacticalCombatManager.SafePos(st.HesitationConfronter)
+                        : (__instance.Enemy != null ? TacticalCombatManager.SafePos(__instance.Enemy) : TacticalCombatManager.SafePos(__instance) + __instance.transform.forward * 4f);
+                    o.Face = true;
+                    o.FaceTo = threatPos;
+                    Vector3 away = Flat(TacticalCombatManager.SafePos(__instance) - threatPos);
+                    if (away.sqrMagnitude > 0.1f && away.sqrMagnitude < 5.5f * 5.5f && TacticalReflectionCache.BrainSteer != null)
+                    {
+                        o.Speed = body.WalkSpeed * 0.55f;
+                        TacticalReflectionCache.BrainSteer(__instance, TacticalCombatManager.SafePos(__instance) + away.normalized * 2.0f, ref o);
+                    }
+                    else
+                    {
+                        o.Move = false;
+                    }
+                    body.Orders = o;
+                    return;
+                }
+
+                // Cease fire grace window: humane AI soldiers hold fire when target is actively dropping weapon to surrender!
+                if (__instance.Enemy != null && __instance.Enemy.Alive && !__instance.PlayerControlled
+                    && st.Traits.Archetype != BotArchetype.Fanatic && st.Traits.Archetype != BotArchetype.Vengeful)
+                {
+                    SoldierTacticalState enemySt = mgr.GetState(__instance.Enemy);
+                    if (enemySt != null && enemySt.Perfidy != PerfidyState.AmbushTriggered
+                        && (Time.time < enemySt.SurrenderGraceUntil || enemySt.SurrenderStage == SurrenderPhase.DroppingWeapon))
+                    {
+                        CombatOrders o = body.Orders;
+                        o.Active = true;
+                        o.Move = false;
+                        o.Face = true;
+                        o.FaceTo = TacticalCombatManager.SafePos(__instance.Enemy);
+                        o.Carry = RifleCarry.Aim;
+                        body.Orders = o;
+                        return;
+                    }
+                }
+
                 // Priority 3: Fake-surrender / disarmed bot rushing to snatch a dropped weapon off the floor!
                 if (st.AmbushScrambleWeapon != null && !body.Armed && __instance.Captive == CombatBrain.Captivity.None
                     && !st.AmbushScrambleWeapon.Held && !st.AmbushScrambleWeapon.Stowed && TacticalReflectionCache.BrainSteer != null)

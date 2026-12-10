@@ -21,6 +21,44 @@ namespace DummyWarMod.Simulation
         FoiledByDisarm = 3    // Captor confiscated all concealed weapons via [4] Disarm!
     }
 
+    public enum SurrenderPhase
+    {
+        None = 0,
+        Hesitating = 1,        // Weapon lowered under aim/demand, shaking & deciding whether to drop or snap-fire
+        DroppingWeapon = 2,    // Actively tossing rifle aside & raising empty hands
+        HandsUpCompliant = 3,  // Standing with hands raised facing captor
+        KneelingCompliant = 4, // On knees, hands behind head
+        DuckingCrossfire = 5,  // Flinching/kneeling/prone under bullets or blasts instead of standing stiffly
+        EscortMoving = 6       // Walking/jogging under escort or to rear POW point
+    }
+
+    public enum HesitationAction
+    {
+        KeepHesitating = 0,
+        ComplySurrender = 1,
+        DesperateSnapFire = 2
+    }
+
+    public struct HesitationDecision
+    {
+        public HesitationAction Action;
+        public string Reason;
+    }
+
+    public struct PrisonerPosturePlan
+    {
+        public SurrenderPhase Phase;
+        public bool HandsUp;
+        public bool HandsBehindHead;
+        public bool Kneel;
+        public bool Prone;
+        public float Crouch01;
+        public float Hunch01;
+        public float SpeedMult;
+        public bool FaceCaptor;
+        public bool WantsPleadVoice;
+    }
+
     public struct PerfidyPlanInput
     {
         public BotTraits Traits;
@@ -42,6 +80,7 @@ namespace DummyWarMod.Simulation
         public bool HasConcealedWeapon;
         public bool DroppedWeaponWithin5m;
         public bool CompletelyDisarmed;
+        public PrisonerCommand CurrentPosture; // Kneeling/prone makes sudden draw significantly harder!
     }
 
     public struct SurrenderInput
@@ -64,6 +103,10 @@ namespace DummyWarMod.Simulation
         public bool CommissarDeterrenceActive; // Ruthless ally / commissar watching or recently shot deserter -> blocks surrender!
         public bool RecentlyLiberated;     // Just broke out of captivity -> resists immediate passive re-surrender carousel!
         public BotArchetype Archetype;     // Soldier's character heavily influences willingness to surrender
+        public bool IsFlashedOrConcussed;  // Blinded by Zarya-2 flashbang or blast concussed -> sharp surrender boost
+        public int NearbySurrenderedAllies;// Domino collapse: teammates nearby already dropped weapons
+        public int DirectDemandCount;      // Escalating psychological pressure on repeated Y shouts (1, 2, 3+)
+        public bool Surrounded;            // Enemies closing from multiple angles / point-blank encirclement
     }
 
     public struct PrisonerLiberationInput
@@ -187,14 +230,14 @@ namespace DummyWarMod.Simulation
             float matchElapsed = (float.IsNaN(input.MatchElapsedSec) || float.IsInfinity(input.MatchElapsedSec)) ? 0f : input.MatchElapsedSec;
 
             // Opening-phase combat discipline: armed soldiers don't throw hands up in the first 18s of a battle
-            // unless directly demanded by the player or completely unarmed!
-            if (matchElapsed > 0f && matchElapsed < 18f && !input.DirectDemandShouted && !input.Unarmed)
+            // unless directly demanded by the player, flashed/concussed, or completely unarmed!
+            if (matchElapsed > 0f && matchElapsed < 18f && !input.DirectDemandShouted && !input.Unarmed && !input.IsFlashedOrConcussed)
             {
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.05f, Reason = "early_battle_resolve" };
             }
 
             // Commander rally shout ("Не сдаваться!") keeps armed soldiers fighting!
-            if (input.CommanderRallyActive && !input.Unarmed && !input.DirectDemandShouted && morale > 8f)
+            if (input.CommanderRallyActive && !input.Unarmed && !input.DirectDemandShouted && !input.IsFlashedOrConcussed && morale > 8f)
             {
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.12f, Reason = "commander_rally_active" };
             }
@@ -208,15 +251,17 @@ namespace DummyWarMod.Simulation
 
             // Strong squad presence prevents premature mass surrender: an armed soldier with ammo inside an active
             // fireteam of 3+ armed buddies retreats/cowers instead of throwing hands up mid-firefight!
-            if (input.NearbyArmedAllies >= 3 && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted)
+            bool dominoCollapse = input.NearbySurrenderedAllies >= 2
+                && (input.Archetype == BotArchetype.Coward || input.Archetype == BotArchetype.Rookie || input.Archetype == BotArchetype.Cautious);
+            if (input.NearbyArmedAllies >= 3 && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted && !dominoCollapse)
             {
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.08f, Reason = "squad_still_intact" };
             }
-            if (input.NearbyArmedAllies >= 2 && morale > 10f && !input.Unarmed)
+            if (input.NearbyArmedAllies >= 2 && morale > 10f && !input.Unarmed && !input.IsFlashedOrConcussed && !dominoCollapse)
             {
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.10f, Reason = "allies_present" };
             }
-            if (input.NearbyArmedAllies >= 1 && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted && morale > 18f)
+            if (input.NearbyArmedAllies >= 1 && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted && !input.IsFlashedOrConcussed && !dominoCollapse && morale > 18f)
             {
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.18f, Reason = "buddy_still_fighting" };
             }
@@ -235,13 +280,33 @@ namespace DummyWarMod.Simulation
                 score += 0.22f;
             }
 
+            if (input.IsFlashedOrConcussed)
+            {
+                score += 0.42f;
+            }
+            if (input.NearbySurrenderedAllies > 0)
+            {
+                score += Math.Min(2, input.NearbySurrenderedAllies) * 0.20f;
+            }
+            if (input.Surrounded)
+            {
+                score += 0.24f;
+            }
+
             if (input.NearbyArmedAllies == 0) score += 0.32f;
             else if (!input.DirectDemandShouted && !input.Unarmed) score -= Math.Min(2, input.NearbyArmedAllies) * 0.22f;
             if (input.NearestEnemyDist < 12f) score += 0.22f;
             if (input.NearbyVisibleEnemies >= 2) score += 0.20f;
             if (input.NearbyVisibleEnemies >= 4 && input.NearbyArmedAllies == 0) score += 0.18f;
             if (input.AimedAtByEnemy) score += 0.22f;
-            if (input.DirectDemandShouted) score += 0.55f;
+            if (input.DirectDemandShouted)
+            {
+                score += 0.55f;
+                if (input.DirectDemandCount >= 2)
+                {
+                    score += Math.Min(2, input.DirectDemandCount - 1) * 0.20f;
+                }
+            }
 
             // Personality modifier
             switch (input.Archetype)
@@ -319,8 +384,11 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static bool ShouldTriggerFakeSurrenderAmbush(in PerfidyAmbushInput input)
         {
-            if (float.IsNaN(input.FakeDurationSec) || float.IsInfinity(input.FakeDurationSec) || input.FakeDurationSec < 1.8f)
-                return false; // Wait at least 1.8s so captor relaxes
+            float minWait = input.CurrentPosture == PrisonerCommand.LieProne
+                ? 4.4f
+                : (input.CurrentPosture == PrisonerCommand.KneelDown ? 3.0f : 1.8f);
+            if (float.IsNaN(input.FakeDurationSec) || float.IsInfinity(input.FakeDurationSec) || input.FakeDurationSec < minWait)
+                return false; // Wait until captor relaxes (kneeling/prone makes pulling a weapon much slower!)
 
             // Cannot ambush without a weapon to grab or concealed pistol/grenade!
             bool hasMeans = (!input.CompletelyDisarmed && input.HasConcealedWeapon) || input.DroppedWeaponWithin5m;
@@ -339,13 +407,18 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(input.CaptorDist) || float.IsInfinity(input.CaptorDist) || input.CaptorDist < 0f || input.CaptorDist > 22f)
                 return false;
 
-            // Prime opening: captor turned their back / looked away (> 52 deg) OR is reloading/bandaging!
-            if (aimAway >= 52f && input.CaptorDist <= 16f)
+            float reqAngle = input.CurrentPosture == PrisonerCommand.LieProne
+                ? 85f
+                : (input.CurrentPosture == PrisonerCommand.KneelDown ? 68f : 52f);
+
+            // Prime opening: captor turned their back / looked away OR is reloading/bandaging!
+            if (aimAway >= reqAngle && input.CaptorDist <= 16f)
                 return true;
-            if (input.CaptorReloadingOrBandaging && input.CaptorDist <= 14f)
+            if (input.CaptorReloadingOrBandaging && input.CaptorDist <= 14f && input.CurrentPosture != PrisonerCommand.LieProne)
                 return true;
-            // Or captor walked right up close (< 3.5m) without disarming and looked slightly aside (> 28 deg)
-            if (input.CaptorDist <= 3.5f && aimAway >= 28f && input.FakeDurationSec >= 3.0f)
+            // Or captor walked right up close (< 3.5m) without disarming and looked slightly aside
+            if (input.CurrentPosture != PrisonerCommand.LieProne && input.CurrentPosture != PrisonerCommand.KneelDown
+                && input.CaptorDist <= 3.5f && aimAway >= 28f && input.FakeDurationSec >= 3.0f)
                 return true;
 
             return false;
@@ -672,6 +745,272 @@ namespace DummyWarMod.Simulation
                 Kind = AllySurrenderReactionKind.None,
                 Reason = "passive_witness"
             };
+        }
+
+        /// <summary>
+        /// Evaluates whether a pressured soldier enters a realistic human "hesitation" standoff
+        /// (weapon lowered, shaking, backing up) before either complying with surrender or snapping back into fire.
+        /// </summary>
+        public static bool ShouldEnterSurrenderHesitation(in SurrenderInput input, in SurrenderDecision eval)
+        {
+            if (eval.ShouldSurrender) return false;
+            if (input.WitnessedPowExecution || input.DistrustPenalty >= 0.95f || input.CommissarDeterrenceActive)
+                return false;
+            if (input.Archetype == BotArchetype.Fanatic || input.Archetype == BotArchetype.Vengeful)
+                return false;
+            if (input.NearbyVisibleEnemies <= 0 || float.IsNaN(input.NearestEnemyDist) || input.NearestEnemyDist > 18f)
+                return false;
+
+            float threshold = (!input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted) ? 1.38f : 1.0f;
+            float margin = input.DirectDemandShouted ? 0.42f : 0.24f;
+            return eval.SurrenderScore >= (threshold - margin);
+        }
+
+        /// <summary>
+        /// Resolves an active hesitation standoff: repeated Y demands, close aim, flashbangs, or low morale
+        /// break the soldier into genuine surrender; stalling or bold archetypes may snap back into desperate fire!
+        /// </summary>
+        public static HesitationDecision EvaluateHesitationOutcome(
+            BotArchetype archetype,
+            float hesitationElapsedSec,
+            float morale,
+            float suppression,
+            int demandCount,
+            bool aimedAtClose,
+            bool isFlashed,
+            bool unarmedOrDry,
+            float rng01)
+        {
+            float elapsed = (float.IsNaN(hesitationElapsedSec) || float.IsInfinity(hesitationElapsedSec)) ? 0f : SimMath.Max(0f, hesitationElapsedSec);
+            float mor = (float.IsNaN(morale) || float.IsInfinity(morale)) ? 50f : SimMath.Clamp(morale, 0f, 100f);
+            float sup = (float.IsNaN(suppression) || float.IsInfinity(suppression)) ? 0f : SimMath.Clamp01(suppression);
+            float u = (float.IsNaN(rng01) || float.IsInfinity(rng01)) ? 0.5f : SimMath.Clamp01(rng01);
+
+            // Immediate compliance on overwhelming pressure (flashed, 2nd+ demand shout, or dry gun under aim)
+            if ((isFlashed && elapsed >= 0.30f) || (demandCount >= 2 && elapsed >= 0.35f) || (unarmedOrDry && aimedAtClose && elapsed >= 0.40f))
+            {
+                return new HesitationDecision { Action = HesitationAction.ComplySurrender, Reason = "overwhelming_pressure_comply" };
+            }
+
+            // Natural human freeze/hesitation window (~0.95..1.95s) so surrender NEVER feels like a robotic instant toggle!
+            float minDecisionTime = (archetype == BotArchetype.Coward || archetype == BotArchetype.Rookie) ? 0.85f : 1.20f;
+            if (elapsed < minDecisionTime)
+            {
+                return new HesitationDecision { Action = HesitationAction.KeepHesitating, Reason = "hesitating_under_aim" };
+            }
+
+            // Compute compliance likelihood based on character + sustained threat
+            float complyChance = 0.52f;
+            if (aimedAtClose) complyChance += 0.22f;
+            if (mor < 28f) complyChance += 0.18f;
+            if (sup > 0.45f) complyChance += 0.14f;
+            if (unarmedOrDry) complyChance += 0.25f;
+
+            switch (archetype)
+            {
+                case BotArchetype.Coward: complyChance += 0.30f; break;
+                case BotArchetype.Rookie: complyChance += 0.20f; break;
+                case BotArchetype.Cautious: complyChance += 0.14f; break;
+                case BotArchetype.MedicHeart: complyChance += 0.18f; break;
+                case BotArchetype.Aggressive: complyChance -= 0.28f; break;
+                case BotArchetype.Stoic: complyChance -= 0.24f; break;
+                case BotArchetype.Deceiver: complyChance += 0.16f; break; // Deceiver gladly pretends to comply!
+            }
+            if (!aimedAtClose && elapsed >= 1.5f) complyChance -= 0.30f;
+            complyChance = SimMath.Clamp(complyChance, 0.08f, 0.96f);
+
+            if (u < complyChance)
+            {
+                return new HesitationDecision { Action = HesitationAction.ComplySurrender, Reason = "broke_under_standoff" };
+            }
+
+            if (elapsed >= 2.15f || (!aimedAtClose && elapsed >= 1.45f))
+            {
+                return new HesitationDecision { Action = HesitationAction.DesperateSnapFire, Reason = "snapped_back_to_fight" };
+            }
+
+            return new HesitationDecision { Action = HesitationAction.KeepHesitating, Reason = "wavering" };
+        }
+
+        /// <summary>
+        /// Computes realistic, responsive posture &amp; movement for a captive soldier:
+        /// drops weapon first, ducks/kneels/goes prone under crossfire or blasts (never stands stiffly in bullet fire!),
+        /// kneels with hands behind head when captor approaches, limps when leg-wounded, and hides subtle perfidy tells.
+        /// </summary>
+        public static PrisonerPosturePlan EvaluatePrisonerPosture(
+            PrisonerCommand cmd,
+            float suppression,
+            bool blastOrCrossfireNearby,
+            float timeSinceSurrender,
+            float captorDist,
+            bool legInjured,
+            bool armBroken,
+            PerfidyState perfidy)
+        {
+            float sup = (float.IsNaN(suppression) || float.IsInfinity(suppression)) ? 0f : SimMath.Clamp01(suppression);
+            float age = (float.IsNaN(timeSinceSurrender) || float.IsInfinity(timeSinceSurrender)) ? 10f : SimMath.Max(0f, timeSinceSurrender);
+            float cDist = (float.IsNaN(captorDist) || float.IsInfinity(captorDist) || captorDist < 0f) ? 20f : captorDist;
+            bool faking = perfidy == PerfidyState.FakingSurrender;
+            float legMult = legInjured ? 0.56f : 1.0f;
+
+            // 1. Mercy release: unarmed hurried retreat toward home, hunkered down
+            if (cmd == PrisonerCommand.Released)
+            {
+                return new PrisonerPosturePlan
+                {
+                    Phase = SurrenderPhase.EscortMoving,
+                    HandsUp = false,
+                    HandsBehindHead = false,
+                    Kneel = false,
+                    Prone = false,
+                    Crouch01 = 0f,
+                    Hunch01 = sup > 0.30f ? 0.85f : 0.60f,
+                    SpeedMult = (sup > 0.30f ? 1.10f : 0.88f) * legMult,
+                    FaceCaptor = false,
+                    WantsPleadVoice = false
+                };
+            }
+
+            // 2. Initial weapon-drop transition (first 0.65s after throwing gun down): hands shooting straight up!
+            if (age < 0.65f && cmd != PrisonerCommand.LieProne && cmd != PrisonerCommand.FollowEscort)
+            {
+                return new PrisonerPosturePlan
+                {
+                    Phase = SurrenderPhase.DroppingWeapon,
+                    HandsUp = true,
+                    HandsBehindHead = false,
+                    Kneel = false,
+                    Prone = false,
+                    Crouch01 = 0.15f,
+                    Hunch01 = 0.25f,
+                    SpeedMult = 0f,
+                    FaceCaptor = true,
+                    WantsPleadVoice = true
+                };
+            }
+
+            // 3. Explicit Lie Prone command
+            if (cmd == PrisonerCommand.LieProne)
+            {
+                return new PrisonerPosturePlan
+                {
+                    Phase = SurrenderPhase.DuckingCrossfire,
+                    HandsUp = false,
+                    HandsBehindHead = !armBroken && !faking,
+                    Kneel = false,
+                    Prone = true,
+                    Crouch01 = 1f,
+                    Hunch01 = 0.5f,
+                    SpeedMult = 0f,
+                    FaceCaptor = false,
+                    WantsPleadVoice = sup > 0.35f
+                };
+            }
+
+            // 4. Escort / March to rear: adaptive speed, ducking under fire, limping if leg injured!
+            if (cmd == PrisonerCommand.FollowEscort || cmd == PrisonerCommand.MarchToRearPowPoint)
+            {
+                bool underHeavyBlast = blastOrCrossfireNearby && sup >= 0.72f;
+                if (underHeavyBlast)
+                {
+                    return new PrisonerPosturePlan
+                    {
+                        Phase = SurrenderPhase.DuckingCrossfire,
+                        HandsUp = armBroken,
+                        HandsBehindHead = !armBroken && !faking,
+                        Kneel = true,
+                        Prone = false,
+                        Crouch01 = 1f,
+                        Hunch01 = 0.70f,
+                        SpeedMult = 0f,
+                        FaceCaptor = false,
+                        WantsPleadVoice = true
+                    };
+                }
+
+                float pace = (cmd == PrisonerCommand.FollowEscort && cDist > 5.5f) ? 1.38f : 1.05f;
+                return new PrisonerPosturePlan
+                {
+                    Phase = SurrenderPhase.EscortMoving,
+                    HandsUp = armBroken || faking,
+                    HandsBehindHead = !armBroken && !faking,
+                    Kneel = false,
+                    Prone = false,
+                    Crouch01 = sup > 0.35f ? 0.35f : 0f,
+                    Hunch01 = sup > 0.35f ? 0.55f : 0.18f,
+                    SpeedMult = pace * legMult,
+                    FaceCaptor = cDist <= 2.6f,
+                    WantsPleadVoice = sup > 0.45f
+                };
+            }
+
+            // 5. Instinctive crossfire/explosion ducking: NEVER stand stiffly like a mannequin while bullets fly!
+            if (blastOrCrossfireNearby || sup >= 0.42f)
+            {
+                bool dropProne = blastOrCrossfireNearby || sup >= 0.70f || legInjured;
+                return new PrisonerPosturePlan
+                {
+                    Phase = SurrenderPhase.DuckingCrossfire,
+                    HandsUp = false,
+                    HandsBehindHead = !armBroken && !faking,
+                    Kneel = !dropProne,
+                    Prone = dropProne,
+                    Crouch01 = 1f,
+                    Hunch01 = 0.62f,
+                    SpeedMult = 0f,
+                    FaceCaptor = !dropProne && cDist < 12f,
+                    WantsPleadVoice = true
+                };
+            }
+
+            // 6. Explicit Kneel OR natural transition to kneeling once captor is close (< 8m) or after 2.6s of waiting!
+            bool autoKneel = cmd == PrisonerCommand.KneelDown
+                || (!faking && (legInjured || age >= 2.6f || cDist <= 7.5f));
+            if (autoKneel)
+            {
+                return new PrisonerPosturePlan
+                {
+                    Phase = SurrenderPhase.KneelingCompliant,
+                    HandsUp = armBroken || faking,
+                    HandsBehindHead = !armBroken && !faking,
+                    Kneel = true,
+                    Prone = false,
+                    Crouch01 = 1f,
+                    Hunch01 = 0.30f,
+                    SpeedMult = 0f,
+                    FaceCaptor = true,
+                    WantsPleadVoice = cDist < 6.5f
+                };
+            }
+
+            // 7. Initial compliant hands-up facing captor
+            return new PrisonerPosturePlan
+            {
+                Phase = SurrenderPhase.HandsUpCompliant,
+                HandsUp = true,
+                HandsBehindHead = false,
+                Kneel = false,
+                Prone = false,
+                Crouch01 = 0.10f,
+                Hunch01 = faking ? 0.24f : 0.14f,
+                SpeedMult = 0f,
+                FaceCaptor = true,
+                WantsPleadVoice = cDist < 8.5f
+            };
+        }
+
+        public static string PhaseLabelRu(SurrenderPhase phase)
+        {
+            switch (phase)
+            {
+                case SurrenderPhase.Hesitating: return "Колеблется (опустил ствол)";
+                case SurrenderPhase.DroppingWeapon: return "Бросает оружие";
+                case SurrenderPhase.HandsUpCompliant: return "Руки вверх";
+                case SurrenderPhase.KneelingCompliant: return "На коленях (руки за голову)";
+                case SurrenderPhase.DuckingCrossfire: return "Прижался к земле под огнём!";
+                case SurrenderPhase.EscortMoving: return "Движется под конвоем";
+                default: return "Сдался";
+            }
         }
 
         public static PrisonerCommand NextPlayerCommand(PrisonerCommand current)

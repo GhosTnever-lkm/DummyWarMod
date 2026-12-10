@@ -296,13 +296,19 @@ namespace DummyWarMod.UI
                     if (tgt != null && st != null)
                     {
                         string cmdStr = PrisonerModel.CommandLabelRu(st.PowCommand);
+                        string phaseStr = PrisonerModel.PhaseLabelRu(st.LastPowPosture.Phase);
                         string arch = BotPersonalityModel.ArchetypeNameRu(st.LastDecision.EffectiveArchetype);
                         string emo = BotPersonalityModel.EmotionNameRu(st.CurrentEmotion);
-                        string armHint = st.CompletelyDisarmed ? "Безоружен" : "НЕ обыскан! ([4] обыскать)";
+                        bool suspiciousClose = !st.CompletelyDisarmed && st.Perfidy == PerfidyState.FakingSurrender
+                            && BattleDirector.Instance != null && BattleDirector.Instance.Possessed != null
+                            && Vector3.Distance(TacticalCombatManager.SafePos(BattleDirector.Instance.Possessed), TacticalCombatManager.SafePos(tgt)) <= 6.5f;
+                        string armHint = st.CompletelyDisarmed
+                            ? "Обыскан (безоружен)"
+                            : (suspiciousClose ? "НЕ обыскан! (нервно тянется к поясу — [4]!)" : "НЕ обыскан! ([4] обыскать)");
                         powHudTitle.text = $"ПЛЕННЫЙ: {tgt.name}";
                         powHudBody.text =
-                            $"Статус: {cmdStr}  |  {arch} ({emo})\n" +
-                            $"Оружие: {armHint}\n\n" +
+                            $"Поза: {phaseStr} ({cmdStr})\n" +
+                            $"Характер: {arch} ({emo})  |  {armHint}\n\n" +
                             "[1]  Идти за мной (Конвой)\n" +
                             "[2]  Встать на колени!\n" +
                             "[3]  Лечь на землю!\n" +

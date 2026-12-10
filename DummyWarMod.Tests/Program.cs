@@ -115,6 +115,7 @@ namespace DummyWarMod.Tests
             Run("DeepAnatomy: expanded major vessels (Subclavian/Iliac/Popliteal/Radial/VenaCava) & joints (Elbow/Ankle/Scapula)", TestExpandedAnatomyVesselsAndJoints);
             Run("Dismemberment: ballistic heavy-caliber/multi-hit half-limb sever & systolic arterial stump pulse (tourniquet cutoff)", TestBallisticDismembermentAndStumpPulse);
             Run("AshfrontJuice: weighted knee-buckle crumple kinematics, expanding death pools & fading bloody footprints", TestAshfrontKneeBucklePoolsAndFootprints);
+            Run("SurrenderOverhaul: hesitation standoff, flashbang/domino collapse, crossfire ducking & prone perfidy block", TestSurrenderOverhaulHesitationDominoAndCrossfire);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -2777,7 +2778,7 @@ namespace DummyWarMod.Tests
 
             int yIdx = tcmSrc.IndexOf("void HandlePlayerPrisonerInput(", StringComparison.Ordinal);
             Assert(yIdx >= 0, "Missing void HandlePlayerPrisonerInput(");
-            string yWindow = tcmSrc.Substring(yIdx, Math.Min(8000, tcmSrc.Length - yIdx));
+            string yWindow = tcmSrc.Substring(yIdx, Math.Min(14000, tcmSrc.Length - yIdx));
             Assert(yWindow.Contains("Archetype =") && yWindow.Contains("MatchElapsedSec =")
                 && yWindow.Contains("CommanderRallyActive =") && yWindow.Contains("CommissarDeterrenceActive ="),
                 "Y-key HandlePlayerPrisonerInput must pass Archetype, MatchElapsedSec, CommanderRallyActive & CommissarDeterrenceActive");
@@ -4126,6 +4127,60 @@ namespace DummyWarMod.Tests
             float fpOut = BallisticPenetrationModel.EvaluateFootprintAlpha(5, 5, 0.80f);
             Assert(fp0 > 0.75f && fp2 < fp0 && fp4 > 0.10f && fp4 < fp2 && fpOut == 0f,
                 $"Bloody footprint alpha curve invalid: {fp0:0.00} -> {fp2:0.00} -> {fp4:0.00} -> {fpOut:0.00}");
+        }
+
+        private static void TestSurrenderOverhaulHesitationDominoAndCrossfire()
+        {
+            // 1. Flashbang / domino surrender / repeated Y shout realistically breaks borderline soldiers!
+            var baseInput = new SurrenderInput
+            {
+                Morale = 36f, Suppression = 0.25f, NearbyArmedAllies = 1, NearbyVisibleEnemies = 1,
+                NearestEnemyDist = 14f, DirectDemandShouted = true, AimedAtByEnemy = true,
+                MatchElapsedSec = 25f, Archetype = BotArchetype.Disciplined
+            };
+            var firstEval = PrisonerModel.EvaluateSurrender(in baseInput);
+            Assert(!firstEval.ShouldSurrender && PrisonerModel.ShouldEnterSurrenderHesitation(in baseInput, in firstEval),
+                $"Borderline disciplined soldier under Y demand should hesitate first (score={firstEval.SurrenderScore:0.00})");
+
+            var flashedInput = baseInput;
+            flashedInput.IsFlashedOrConcussed = true;
+            Assert(PrisonerModel.EvaluateSurrender(in flashedInput).ShouldSurrender,
+                "Flashed/concussed soldier under close Y demand must surrender immediately");
+
+            var dominoInput = baseInput;
+            dominoInput.NearbySurrenderedAllies = 2;
+            dominoInput.DirectDemandCount = 2;
+            Assert(PrisonerModel.EvaluateSurrender(in dominoInput).ShouldSurrender,
+                "Domino surrendered allies + 2nd Y demand must break borderline soldier into surrender");
+
+            // 2. Hesitation resolution: holds briefly, breaks on 2nd demand, bold archetype can snap-fire if unguarded!
+            var holdEarly = PrisonerModel.EvaluateHesitationOutcome(BotArchetype.Disciplined, 0.40f, 32f, 0.3f, demandCount: 1, aimedAtClose: true, isFlashed: false, unarmedOrDry: false, rng01: 0.5f);
+            var secondShout = PrisonerModel.EvaluateHesitationOutcome(BotArchetype.Disciplined, 0.45f, 32f, 0.3f, demandCount: 2, aimedAtClose: true, isFlashed: false, unarmedOrDry: false, rng01: 0.9f);
+            var snapBack = PrisonerModel.EvaluateHesitationOutcome(BotArchetype.Aggressive, 2.30f, 45f, 0.1f, demandCount: 1, aimedAtClose: false, isFlashed: false, unarmedOrDry: false, rng01: 0.95f);
+            Assert(holdEarly.Action == HesitationAction.KeepHesitating && secondShout.Action == HesitationAction.ComplySurrender && snapBack.Action == HesitationAction.DesperateSnapFire,
+                $"Hesitation transitions invalid: early={holdEarly.Action}, 2nd={secondShout.Action}, snap={snapBack.Action}");
+
+            // 3. Prisoner postures: drop weapon -> auto-kneel when captor close -> duck prone under crossfire -> limp on escort!
+            var dropPhase = PrisonerModel.EvaluatePrisonerPosture(PrisonerCommand.None, 0.1f, false, timeSinceSurrender: 0.25f, captorDist: 6f, legInjured: false, armBroken: false, PerfidyState.None);
+            var autoKneel = PrisonerModel.EvaluatePrisonerPosture(PrisonerCommand.None, 0.1f, false, timeSinceSurrender: 3.5f, captorDist: 5f, legInjured: false, armBroken: false, PerfidyState.None);
+            var crossfire = PrisonerModel.EvaluatePrisonerPosture(PrisonerCommand.HoldHere, 0.78f, true, timeSinceSurrender: 4.0f, captorDist: 8f, legInjured: false, armBroken: false, PerfidyState.None);
+            var limpEscort = PrisonerModel.EvaluatePrisonerPosture(PrisonerCommand.FollowEscort, 0.1f, false, timeSinceSurrender: 5.0f, captorDist: 6f, legInjured: true, armBroken: false, PerfidyState.None);
+            var healthyEscort = PrisonerModel.EvaluatePrisonerPosture(PrisonerCommand.FollowEscort, 0.1f, false, timeSinceSurrender: 5.0f, captorDist: 6f, legInjured: false, armBroken: false, PerfidyState.None);
+            Assert(dropPhase.Phase == SurrenderPhase.DroppingWeapon && dropPhase.HandsUp, "First 0.65s must be DroppingWeapon hands-up");
+            Assert(autoKneel.Phase == SurrenderPhase.KneelingCompliant && autoKneel.Kneel && autoKneel.HandsBehindHead, "Waiting captive near captor must naturally kneel with hands behind head");
+            Assert(crossfire.Phase == SurrenderPhase.DuckingCrossfire && crossfire.Prone, "Captive under heavy crossfire/blast must drop prone instead of standing stiffly");
+            Assert(limpEscort.SpeedMult < healthyEscort.SpeedMult * 0.70f, "Leg-injured captive must visibly limp slower under escort");
+
+            // 4. Kneeling & prone commands significantly impede fake-surrender ambush!
+            var standAmbush = new PerfidyAmbushInput
+            {
+                FakeDurationSec = 2.4f, CaptorDist = 8f, CaptorAimAngleAwayDeg = 60f, CaptorAlive = true,
+                HasConcealedWeapon = true, CurrentPosture = PrisonerCommand.HoldHere
+            };
+            var proneAmbush = standAmbush;
+            proneAmbush.CurrentPosture = PrisonerCommand.LieProne;
+            Assert(PrisonerModel.ShouldTriggerFakeSurrenderAmbush(in standAmbush) && !PrisonerModel.ShouldTriggerFakeSurrenderAmbush(in proneAmbush),
+                "Prone posture must prevent premature fake-surrender ambush that succeeds while standing");
         }
     }
 }

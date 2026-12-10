@@ -77,6 +77,14 @@ namespace DummyWarMod.Tactics
 
         public PrisonerCommand PowCommand = PrisonerCommand.None;
         public PerfidyState Perfidy = PerfidyState.None;
+        public SurrenderPhase SurrenderStage = SurrenderPhase.None;
+        public float HesitationStartedAt = -100f;
+        public CombatBrain HesitationConfronter;
+        public int DirectDemandCount;
+        public float LastDirectDemandAt = -100f;
+        public float NextPowPleadVoiceAt;
+        public float SurrenderGraceUntil = -100f;
+        public PrisonerPosturePlan LastPowPosture;
         public float FakeSurrenderStartedAt = -100f;
         public float SurrenderedAt = -100f;
         public float LiberatedAt = -100f;
@@ -997,6 +1005,13 @@ namespace DummyWarMod.Tactics
                             TriggerCommanderRallyAura(b, pos);
                         }
                     }
+                }
+
+                // 3b. Active surrender hesitation standoff resolution (drop weapon vs snap back to fight)
+                if (st.SurrenderStage == SurrenderPhase.Hesitating && b.Captive == CombatBrain.Captivity.None
+                    && ModConfig.EnablePrisonerOverhaul.Value && !b.PlayerControlled)
+                {
+                    StepSurrenderHesitation(b, st, pos);
                 }
 
                 // 4. Deep Prisoner Liberation / Return-to-Combat check
