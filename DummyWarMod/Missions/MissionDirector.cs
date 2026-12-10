@@ -146,6 +146,13 @@ namespace DummyWarMod.Missions
             SetSandboxHold(false);
             Time.timeScale = 1f;
 
+            // Issue tactical non-lethal flashbangs ("Zarya-2") for CQB/hostage/assault missions
+            int fbIssue = (ActiveDef.MapKind == MissionMapKind.CqbRoom
+                || ActiveDef.MapKind == MissionMapKind.AssaultHouse
+                || ActiveDef.ObjectiveKind == MissionObjectiveKind.HostageRescue) ? 3 : 2;
+            FlashbangSystem.SetPlayerFlashbangs(fbIssue);
+            FlashbangSystem.ResetFlashOverlay();
+
             BattleDirector dir = BattleDirector.Instance;
             if (dir != null)
             {

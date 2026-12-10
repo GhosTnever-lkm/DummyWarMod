@@ -438,6 +438,8 @@ namespace DummyWarMod.Tactics
             bool dragged = b.DraggedBy != null;
             bool captive = b.Captive != CombatBrain.Captivity.None;
 
+            bool flashBlindedShield = now < st.BlindedUntil && st.BlindShieldEyes;
+
             var poseOut = st.PoseArbiter.Evaluate(now, new PoseArbiterInput
             {
                 IsDead = dead,
@@ -447,7 +449,7 @@ namespace DummyWarMod.Tactics
                 IsPerformingSelfAid = selfAid,
                 IsOnGround = onGround,
                 IsKneelingOrCrippled = kneelingOrCrippled,
-                InjurySeverity = b.Severity,
+                InjurySeverity = flashBlindedShield ? Mathf.Max(b.Severity, 0.48f) : b.Severity,
                 LegsParalyzed = st.Anatomy.LegsParalyzed,
                 ArmsParalyzed = st.Anatomy.ArmsParalyzed,
                 LeftArmBroken = st.Anatomy.LeftArmBroken || (rag.UpperArms != null && rag.UpperArms.Length > 0 && rag.UpperArms[0] != null && (rag.UpperArms[0].Fractured || rag.UpperArms[0].Lost)),
@@ -461,10 +463,10 @@ namespace DummyWarMod.Tactics
                 BoneAgonyAgeSec = st.PoseArbiter.BoneAgonyAge(now),
                 BoneAgonyLimbSide = st.PoseArbiter.BoneFractureSide,
                 ActiveHitReactionMove = now < st.HitReactionUntil && st.HasHitReactionGoal,
-                EnemyApproachingClose = st.EnemyApproachingClose,
+                EnemyApproachingClose = st.EnemyApproachingClose || flashBlindedShield,
                 EnemyAimingDirectlyAtMe = st.EnemyAimingAtMe,
-                NearestEnemyDist = st.NearestThreatDist,
-                HoldingFirearmReadyToShootBack = target.Armed && target.Rifle != null && !target.Rifle.Empty && !captive,
+                NearestEnemyDist = flashBlindedShield ? Mathf.Min(st.NearestThreatDist, 3.0f) : st.NearestThreatDist,
+                HoldingFirearmReadyToShootBack = !flashBlindedShield && target.Armed && target.Rifle != null && !target.Rifle.Empty && !captive,
                 Archetype = st.Traits.Archetype
             });
             st.LastPose = poseOut;

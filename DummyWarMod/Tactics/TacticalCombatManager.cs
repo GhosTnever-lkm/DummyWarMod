@@ -125,6 +125,12 @@ namespace DummyWarMod.Tactics
         // Low-light muzzle flash unmasking timer (IDEA-002G: zero-GC lookup in CanSee/AimWithError)
         public float MuzzleFlashUntil = -100f;
 
+        // Flashbang ("Zarya-2", IDEA-011) temporary blindness & aim penalty + AI ammo scavenge throttle (IDEA-008)
+        public float BlindedUntil = -100f;
+        public float BlindAimPenaltyDeg;
+        public bool BlindShieldEyes;
+        public float NextAmmoScavengeAt;
+
         // Anti-stuck tracker
         public Vector3 LastProgressPos;
         public float StuckTimer;
@@ -578,6 +584,15 @@ namespace DummyWarMod.Tactics
 
                 if (!b.Alive) continue;
                 st.WasCaptiveBeforeDeath = b.Captive != CombatBrain.Captivity.None && st.Perfidy != PerfidyState.AmbushTriggered;
+                if (st.BlindShieldEyes && Time.time >= st.BlindedUntil)
+                {
+                    st.BlindShieldEyes = false;
+                    st.BlindAimPenaltyDeg = 0f;
+                }
+                else if (st.BlindAimPenaltyDeg > 0f && Time.time >= st.BlindedUntil)
+                {
+                    st.BlindAimPenaltyDeg = 0f;
+                }
                 st.Memory.Step(dt);
                 st.Anatomy.Step(dt);
                 st.LastAnatomy = st.Anatomy.GetSnapshot();
@@ -616,6 +631,13 @@ namespace DummyWarMod.Tactics
                         else
                             st.AmbushScrambleWeapon = nearGun;
                     }
+                }
+                else if (!b.PlayerControlled && b.Captive == CombatBrain.Captivity.None
+                    && b.Body != null && b.Body.Armed && b.Body.Rifle != null && !b.Body.Rifle.Launcher
+                    && Time.time >= st.NextAmmoScavengeAt)
+                {
+                    st.NextAmmoScavengeAt = Time.time + 2.5f;
+                    WeaponDropPickupSystem.TryAiScavengeAmmo(b);
                 }
 
                 // Spread POW execution warning among nearby squadmates (< 15m) so unit stops trusting surrender

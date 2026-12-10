@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Audio;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
@@ -29,6 +31,8 @@ namespace DummyWarMod.Weapons
 
         private float nextHoverScan;
         private float lastPickupAt = -10f;
+        private static int suppressUseKeyFrame = -1;
+        private static readonly List<int> scavengeScratchMags = new List<int>(16);
         private static readonly FieldInfo fiRifleShape = AccessTools.Field(typeof(CarriedRifle), "shape");
         private static readonly FieldInfo fiRifleMagShape = AccessTools.Field(typeof(CarriedRifle), "magazineShape");
         private static readonly AccessTools.FieldRef<CarriedRifle, BoxCollider> refRifleShape = BindBoxColliderRef(fiRifleShape, "CarriedRifle.shape");
@@ -161,15 +165,25 @@ namespace DummyWarMod.Weapons
                 UpdateHoveredWeapon(dir, player);
             }
 
-            // 3. Pick up hovered weapon on E (Keys.Act.Use)
+            // 3. Pick up hovered weapon on E, OR scavenge compatible ammo on Alt+E (IDEA-008)!
             if (!Autopilot.AutopilotManager.IsActive
                 && HoveredWeapon != null
                 && Time.unscaledTime - lastPickupAt > 0.35f
                 && Keys.Down(Keys.Act.Use))
             {
+                bool altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
                 CarriedRifle targetGun = HoveredWeapon;
-                if (PickupWorldWeapon(player, targetGun))
+                if (altHeld && TryScavengeAmmo(player, targetGun, out int roundsTaken))
                 {
+                    suppressUseKeyFrame = Time.frameCount;
+                    lastPickupAt = Time.unscaledTime;
+                    string cal = targetGun.Def != null ? targetGun.Def.Caliber : "";
+                    dir.Notice?.Invoke($"Забрано боеприпасов ({cal}): +{roundsTaken} патр.");
+                    UpdateHoveredWeapon(dir, player);
+                }
+                else if (!altHeld && PickupWorldWeapon(player, targetGun))
+                {
+                    suppressUseKeyFrame = Time.frameCount;
                     lastPickupAt = Time.unscaledTime;
                     HoveredWeapon = null;
                     PickupPromptText = null;
@@ -226,7 +240,134 @@ namespace DummyWarMod.Weapons
                 CarriedRifle replaced = ResolveReplacedSlot(player, best.Def, out _);
                 string repName = (replaced != null && replaced.Def != null) ? replaced.Def.Name : null;
                 string swapHint = string.IsNullOrEmpty(repName) ? "  (в свободный слот)" : $"  (заменит {repName})";
-                PickupPromptText = $"[{keyLbl}] Подобрать {best.Def.Name}  ({best.Loaded}/{best.Def.Magazine}){swapHint}";
+                int scavengeRounds = PreviewScavengeRounds(player, best);
+                string scavHint = scavengeRounds > 0 ? $"   |   [Alt+{keyLbl}] Забрать патроны (+{scavengeRounds})" : "";
+                PickupPromptText = $"[{keyLbl}] Подобрать {best.Def.Name}  ({best.Loaded}/{best.Def.Magazine}){swapHint}{scavHint}";
+            }
+        }
+
+        public static AmmoCompatGroup ResolveWeaponAmmoGroup(CarriedRifle rifle)
+        {
+            if (rifle == null || rifle.Def == null) return AmmoCompatGroup.None;
+            WeaponDef d = rifle.Def;
+            bool isLauncher = rifle.Launcher || d.Class == WeaponClass.Launcher || d.Lobbed;
+            bool isMg = d.Class == WeaponClass.MachineGun;
+            return AmmoScavengeModel.ResolveGroup(d.Id, d.Caliber, d.Magazine, isLauncher, isMg);
+        }
+
+        public static int PreviewScavengeRounds(CombatBrain actor, CarriedRifle donor)
+        {
+            if (actor == null || actor.Body == null || actor.Body.Rifle == null || donor == null || donor.Def == null)
+                return 0;
+            CarriedRifle recv = actor.Body.Rifle;
+            if (recv == donor || recv.Def == null) return 0;
+            var gRecv = ResolveWeaponAmmoGroup(recv);
+            var gDonor = ResolveWeaponAmmoGroup(donor);
+            if (!AmmoScavengeModel.AreCompatible(gRecv, gDonor)) return 0;
+            int curSpare = recv.Spare != null ? recv.Spare.Count : 0;
+            var plan = AmmoScavengeModel.PlanTransfer(
+                gRecv, gDonor, recv.Def.Magazine, curSpare, recv.Def.BoxMagazine,
+                donor.Rounds, donor.Spare, null, AmmoScavengeModel.DefaultMaxSpareMags);
+            return plan.TotalRoundsTaken;
+        }
+
+        public static bool TryScavengeAmmo(CombatBrain actor, CarriedRifle donor, out int roundsTaken)
+        {
+            roundsTaken = 0;
+            if (actor == null || !actor.Alive || actor.Body == null || actor.Body.Rifle == null || donor == null || donor.Def == null)
+                return false;
+            if (donor.Held || donor.Stowed || IsSlungOnLivingOwner(donor))
+                return false;
+
+            CarriedRifle recv = actor.Body.Rifle;
+            if (recv == donor || recv.Def == null) return false;
+
+            var gRecv = ResolveWeaponAmmoGroup(recv);
+            var gDonor = ResolveWeaponAmmoGroup(donor);
+            if (!AmmoScavengeModel.AreCompatible(gRecv, gDonor)) return false;
+
+            if (recv.Spare == null) return false;
+            var plan = AmmoScavengeModel.PlanTransfer(
+                gRecv, gDonor, recv.Def.Magazine, recv.Spare.Count, recv.Def.BoxMagazine,
+                donor.Rounds, donor.Spare, scavengeScratchMags, AmmoScavengeModel.DefaultMaxSpareMags);
+
+            if (!plan.CanScavenge) return false;
+
+            // Remove taken spare magazines from donor first
+            if (donor.Spare != null && plan.DonorSpareRemoved > 0)
+            {
+                int leftToRemove = plan.DonorSpareRemoved;
+                for (int i = donor.Spare.Count - 1; i >= 0 && leftToRemove > 0; i--)
+                {
+                    if (donor.Spare[i] > 0)
+                    {
+                        donor.Spare.RemoveAt(i);
+                        leftToRemove--;
+                    }
+                }
+            }
+
+            // Update donor loaded rounds (writable field CarriedRifle.Rounds!)
+            donor.Rounds = plan.DonorRemainingRounds;
+
+            // Append scavenged magazines to receiver
+            for (int i = 0; i < scavengeScratchMags.Count; i++)
+            {
+                recv.Spare.Add(scavengeScratchMags[i]);
+            }
+            scavengeScratchMags.Clear();
+
+            roundsTaken = plan.TotalRoundsTaken;
+            if (!TestLab.TestLabConfig.IsHeadless)
+            {
+                try { WeaponAudioManager.PlayJamClearClick(donor.transform.position); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("WeaponDropPickup.ScavengeSound", ex); }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Zero-alloc AI ammo scavenging: if an AI soldier is completely dry (0 spare mags, <=3 rounds)
+        /// and stands within 2.6m of a compatible dropped gun, grab its magazines!
+        /// </summary>
+        public static bool TryAiScavengeAmmo(CombatBrain bot)
+        {
+            if (bot == null || !bot.Alive || bot.PlayerControlled || bot.Captive != CombatBrain.Captivity.None) return false;
+            if (bot.Body == null || bot.Body.Rifle == null || bot.Body.Rifle.Def == null || bot.Body.Rifle.Launcher) return false;
+            CarriedRifle held = bot.Body.Rifle;
+            if (held.Rounds > 3) return false;
+            if (held.Spare != null && held.Spare.Count > 0) return false;
+
+            var gRecv = ResolveWeaponAmmoGroup(held);
+            if (gRecv == AmmoCompatGroup.None) return false;
+
+            Vector3 pos = TacticalCombatManager.SafePos(bot);
+            const float maxDistSq = 2.65f * 2.65f;
+            for (int i = WorldDroppedWeapons.Count - 1; i >= 0; i--)
+            {
+                CarriedRifle cand = WorldDroppedWeapons[i];
+                if (cand == null || cand == held || cand.Held || cand.Stowed || IsSlungOnLivingOwner(cand)) continue;
+                if (!cand.gameObject.activeInHierarchy) continue;
+                if ((cand.transform.position - pos).sqrMagnitude > maxDistSq) continue;
+                if (TryScavengeAmmo(bot, cand, out _))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [HarmonyPatch(typeof(Keys), nameof(Keys.Down))]
+        private static class Patch_Keys_Down_ScavengeSuppress
+        {
+            private static bool Prefix(Keys.Act a, ref bool __result)
+            {
+                if (a == Keys.Act.Use && suppressUseKeyFrame == Time.frameCount)
+                {
+                    __result = false;
+                    return false;
+                }
+                return true;
             }
         }
 

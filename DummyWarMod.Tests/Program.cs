@@ -107,6 +107,8 @@ namespace DummyWarMod.Tests
             Run("Reg[REG-011]: CIV-001/005, AG-003..006 PoseArbiter/Dismember/Neck & WeaponReliability 0.90/22s", TestRegressionCiv001005Ag003006AndReliability);
             Run("Reg[REG-012]: IDEA-002C lighting profiles, WPN-007 IR PiP, REF-013 POW & TAC-006 autopilot", TestRegressionLightingPowConvoyAutopilotAndIrLaser);
             Run("Missions: 10 tactical missions catalog across 6 maps & all 7 objective state machines", TestMissionCatalogAndAllTenMissions);
+            Run("IDEA-008: AmmoScavengeModel caliber groups, belt separation, 8-mag cap & donor drain", TestAmmoScavengeModelIdea008);
+            Run("IDEA-011: FlashbangImpact LOS wall occlusion, facing scaling, falloff & NaN safety", TestFlashbangModelIdea011);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -3696,6 +3698,100 @@ namespace DummyWarMod.Tests
             for (int i = 0; i < 4 && stWipe.Status == MissionStatus.Active; i++)
                 stWipe = MissionModel.Step(m01, stWipe, new MissionTickInput { Dt = 1.0f, AliveAllies = 0, AliveEnemies = 5 });
             Assert(stWipe.Status == MissionStatus.Defeat, "Allies wipeout after 3s grace must cause Defeat");
+        }
+
+        private static void TestAmmoScavengeModelIdea008()
+        {
+            // 1. Caliber normalization across Latin/Cyrillic symbols + cross-rifle compatibility
+            var ak74 = AmmoScavengeModel.ResolveGroup("ak74", "5.45×39 мм", 30, false, false);
+            var aks74u = AmmoScavengeModel.ResolveGroup("aks74u", "5.45х39 mm", 30, false, false);
+            var rpk74 = AmmoScavengeModel.ResolveGroup("rpk74", "5.45x39", 45, false, true);
+            Assert(ak74 == AmmoCompatGroup.Rifle545 && aks74u == AmmoCompatGroup.Rifle545 && rpk74 == AmmoCompatGroup.Rifle545,
+                "AK-74, AKS-74U and RPK-74M must share Rifle545 group");
+            Assert(AmmoScavengeModel.AreCompatible(ak74, rpk74), "5.45 rifles must be compatible");
+
+            var asval = AmmoScavengeModel.ResolveGroup("asval", "9×39 мм", 20, false, false);
+            var vss = AmmoScavengeModel.ResolveGroup("vss", "9x39 mm", 10, false, false);
+            var vec45 = AmmoScavengeModel.ResolveGroup("custom45", ".45 ACP", 25, false, false);
+            Assert(asval == AmmoCompatGroup.Subsonic9x39 && AmmoScavengeModel.AreCompatible(asval, vss),
+                "AS Val and VSS must share Subsonic9x39");
+            Assert(vec45 == AmmoCompatGroup.Smg45Acp && !AmmoScavengeModel.AreCompatible(ak74, vec45),
+                ".45 ACP must map to Smg45Acp without colliding with 5.45");
+
+            // 2. Belt-fed MGs stay strictly separate from box-fed rifles; launchers excluded
+            var svd = AmmoScavengeModel.ResolveGroup("svd", "7.62×54R мм", 10, false, false);
+            var pkm = AmmoScavengeModel.ResolveGroup("pkm", "7.62×54R мм", 100, false, true);
+            var m4 = AmmoScavengeModel.ResolveGroup("m4", "5.56x45", 30, false, false);
+            var m249 = AmmoScavengeModel.ResolveGroup("m249", "5.56x45", 100, false, true);
+            var rpg = AmmoScavengeModel.ResolveGroup("rpg7", "85 мм", 1, true, false);
+            Assert(svd == AmmoCompatGroup.Rifle762x54R && pkm == AmmoCompatGroup.Belt762x54R && !AmmoScavengeModel.AreCompatible(svd, pkm),
+                "Belt-fed PKM must NOT share mags with box-fed SVD");
+            Assert(m4 == AmmoCompatGroup.Rifle556 && m249 == AmmoCompatGroup.Belt556 && !AmmoScavengeModel.AreCompatible(m4, m249),
+                "Belt-fed M249 must NOT share mags with M4");
+            Assert(rpg == AmmoCompatGroup.None && !AmmoScavengeModel.AreCompatible(rpg, rpg),
+                "Launchers must never scavenge");
+
+            // 3. Exact transfer, mag-cap clamping, 8-mag spare cap, and zero infinite-ammo exploit
+            var taken = new List<int>();
+            var donorSpares = new List<int> { 45, 0, 28, 30 };
+            var plan = AmmoScavengeModel.PlanTransfer(
+                ak74, rpk74, receiverMagCap: 30, receiverCurrentSpareCount: 6, receiverBoxMagazine: true,
+                donorLoadedRounds: 40, donorSpareMags: donorSpares, outAddedMags: taken);
+            Assert(plan.CanScavenge, "Receiver with 6/8 mags must be able to scavenge 2 mags");
+            Assert(plan.MagazinesAdded == 2 && taken.Count == 2, $"Expected 2 mags capped at 8 total, got {plan.MagazinesAdded}");
+            Assert(taken[0] == 30 && taken[1] == 28, $"Expected [30, 28] clamped to AK-74 cap, got [{taken[0]}, {taken[1]}]");
+            Assert(plan.DonorSpareRemoved == 2 && plan.DonorRemainingRounds == 40, "Loaded donor rounds remain untouched when slots filled by spares");
+
+            // 4. Full receiver (8/8 spare mags) cannot hoard more
+            var fullPlan = AmmoScavengeModel.PlanTransfer(
+                ak74, aks74u, receiverMagCap: 30, receiverCurrentSpareCount: 8, receiverBoxMagazine: true,
+                donorLoadedRounds: 30, donorSpareMags: new List<int> { 30 }, outAddedMags: taken);
+            Assert(!fullPlan.CanScavenge && fullPlan.TotalRoundsTaken == 0, "8/8 spare mags cap must block hoarding");
+
+            // 5. Stripping loaded mag from donor with empty spares leaves donor at 0 (no repeat exploit)
+            var stripLoaded = AmmoScavengeModel.PlanTransfer(
+                ak74, aks74u, receiverMagCap: 30, receiverCurrentSpareCount: 2, receiverBoxMagazine: true,
+                donorLoadedRounds: 24, donorSpareMags: new List<int> { 0 }, outAddedMags: taken);
+            Assert(stripLoaded.CanScavenge && stripLoaded.TotalRoundsTaken == 24 && stripLoaded.DonorRemainingRounds == 0,
+                "Loaded rounds must be stripped cleanly and leave donor at 0");
+            var secondTry = AmmoScavengeModel.PlanTransfer(
+                ak74, aks74u, receiverMagCap: 30, receiverCurrentSpareCount: 3, receiverBoxMagazine: true,
+                donorLoadedRounds: stripLoaded.DonorRemainingRounds, donorSpareMags: new List<int> { 0 }, outAddedMags: taken);
+            Assert(!secondTry.CanScavenge, "Already drained donor gun must yield 0 rounds on repeat");
+        }
+
+        private static void TestFlashbangModelIdea011()
+        {
+            // 1. Solid wall (LOS == false) strictly protects soldier even at 1.5m
+            var behindWall = GrenadeDisciplineModel.EvaluateFlashbangImpact(1.5f, 1.0f, hasLineOfSight: false);
+            Assert(!behindWall.Affected && behindWall.BlindDurationSec == 0f && !behindWall.TriggerHandShield,
+                "Solid wall must completely block flashbang");
+
+            // 2. Outside 10.5m radius or invalid/NaN distance -> unaffected
+            var tooFar = GrenadeDisciplineModel.EvaluateFlashbangImpact(10.6f, 1.0f, hasLineOfSight: true);
+            var nanDist = GrenadeDisciplineModel.EvaluateFlashbangImpact(float.NaN, 1.0f, hasLineOfSight: true);
+            var negDist = GrenadeDisciplineModel.EvaluateFlashbangImpact(-1.0f, 1.0f, hasLineOfSight: true);
+            Assert(!tooFar.Affected && !nanDist.Affected && !negDist.Affected,
+                "Out-of-range, NaN or negative distance must return unaffected");
+
+            // 3. Direct close look vs turned away vs edge of room
+            var directClose = GrenadeDisciplineModel.EvaluateFlashbangImpact(2.0f, 0.95f, hasLineOfSight: true);
+            var turnedAway = GrenadeDisciplineModel.EvaluateFlashbangImpact(2.0f, -0.85f, hasLineOfSight: true);
+            var farLooking = GrenadeDisciplineModel.EvaluateFlashbangImpact(9.0f, 0.90f, hasLineOfSight: true);
+            Assert(directClose.Affected && directClose.TriggerHandShield, "Close direct flash must blind and trigger eye-shielding");
+            Assert(directClose.BlindDurationSec > turnedAway.BlindDurationSec && directClose.AimPenaltyDeg > turnedAway.AimPenaltyDeg,
+                "Looking directly into flash must blind longer & degrade aim more than turning away");
+            Assert(directClose.BlindDurationSec > farLooking.BlindDurationSec,
+                "Closer flash must blind longer than far flash");
+            Assert(directClose.BlindDurationSec >= 1.6f && directClose.BlindDurationSec <= 5.0f,
+                $"Blind duration must stay within [1.6..5.0]s, got {directClose.BlindDurationSec}");
+            Assert(directClose.AimPenaltyDeg >= 4.0f && directClose.AimPenaltyDeg <= 11.5f,
+                $"Aim penalty must stay within [4..11.5] deg, got {directClose.AimPenaltyDeg}");
+
+            // 4. NaN lookDot falls back cleanly without producing NaN outputs
+            var nanLook = GrenadeDisciplineModel.EvaluateFlashbangImpact(3.0f, float.NaN, hasLineOfSight: true);
+            Assert(nanLook.Affected && !float.IsNaN(nanLook.BlindDurationSec) && !float.IsNaN(nanLook.PlayerFlashAlpha),
+                "NaN lookDot must never corrupt flashbang outputs");
         }
     }
 }

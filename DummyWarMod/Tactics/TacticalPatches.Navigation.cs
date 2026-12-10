@@ -496,6 +496,20 @@ namespace DummyWarMod.Tactics
                 if (__instance == null || other == null) return true;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
 
+                // Flashbang ("Zarya-2") temporary blindness cutoff beyond point-blank 2.6m
+                if (mgr != null && !__instance.PlayerControlled)
+                {
+                    SoldierTacticalState viewerSt = mgr.GetState(__instance);
+                    if (viewerSt != null && Time.time < viewerSt.BlindedUntil)
+                    {
+                        if ((TacticalCombatManager.SafePos(other) - eye).sqrMagnitude > 2.6f * 2.6f)
+                        {
+                            __result = false;
+                            return false;
+                        }
+                    }
+                }
+
                 int lightingMode = ModConfig.LightingMode.Value;
                 if (lightingMode > 0 && other.Body != null)
                 {

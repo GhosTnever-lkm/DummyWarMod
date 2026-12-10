@@ -36,11 +36,38 @@ namespace DummyWarMod.Weapons
         private bool registeredAsActiveFlashlight;
         private int trackedFlashlightOwnerId;
         private bool lastLaserHit;
+        private float nextAiLaserRaycastAt;
+        private Vector3 cachedLaserEndPos;
+        private float cachedLaserBestDist = 160f;
+        private bool cachedLaserHit;
 
         private const int SolidMask = -5; // Everything except IgnoreRaycast
+        private const float AiLaserRaycastIntervalSec = 0.083f; // ~12 Hz cap for non-player AI lasers (Intel UHD safe)
 
         public static bool HasAnyActiveFlashlight => ActiveFlashlights.Count > 0;
         public static bool IrLasersVisible => irVisOverride;
+
+        /// <summary>
+        /// Counts currently active SpotLight flashlights owned by non-player AI soldiers
+        /// so squad-arming presets strictly obey the Intel UHD cap (&lt;= 2 active AI lights).
+        /// </summary>
+        public static int CountActiveAiFlashlights()
+        {
+            int count = 0;
+            for (int i = ActiveFlashlights.Count - 1; i >= 0; i--)
+            {
+                TacticalModules tm = ActiveFlashlights[i];
+                if (tm == null)
+                {
+                    ActiveFlashlights.RemoveAt(i);
+                    continue;
+                }
+                if (tm.Rifle == null || !tm.Rifle.Held || tm.spotLight == null || !tm.spotLight.enabled) continue;
+                CombatBrain b = tm.Rifle.Owner != null ? tm.Rifle.Owner.Brain : null;
+                if (b != null && !b.PlayerControlled && b.Alive) count++;
+            }
+            return count;
+        }
 
         /// <summary>
         /// Zero-GC O(1) query for night/dusk AI vision (CanSee): true if target currently holds a lit tactical flashlight.
@@ -393,24 +420,51 @@ namespace DummyWarMod.Weapons
             if (Mathf.Abs(dirSq - 1f) > 1e-3f) dir /= Mathf.Sqrt(dirSq);
 
             float maxDist = 160f;
-            Vector3 endPos = origin + dir * maxDist;
-            bool hitSomething = false;
+            bool isNonPlayerAi = Rifle.Owner != null && Rifle.Owner.Brain != null && !Rifle.Owner.Brain.PlayerControlled;
+            bool runRaycast = !isNonPlayerAi || Time.time >= nextAiLaserRaycastAt;
 
-            RagdollBody ownerBody = (Rifle.Owner != null) ? Rifle.Owner.Body : null;
-            Transform rifleTf = Rifle.transform;
-            int hitCount = Physics.RaycastNonAlloc(origin, dir, rayBuffer, maxDist, SolidMask, QueryTriggerInteraction.Ignore);
-            float best = maxDist;
-            for (int i = 0; i < hitCount; i++)
+            Vector3 endPos;
+            bool hitSomething;
+            float best;
+
+            if (runRaycast)
             {
-                RaycastHit h = rayBuffer[i];
-                if (h.collider == null || h.distance < 0.08f || h.distance >= best) continue;
-                Transform ht = h.collider.transform;
-                if (ht == rifleTf || ht.IsChildOf(rifleTf)) continue;
-                HitZone hz = ShotQuery.ZoneOf(h.collider);
-                if (hz != null && ownerBody != null && hz.Owner == ownerBody) continue;
-                best = h.distance;
-                endPos = h.point - dir * 0.008f;
-                hitSomething = true;
+                if (isNonPlayerAi)
+                {
+                    // Slight per-instance stagger avoids synchronized raycast spikes across a 6-man squad
+                    float jitter = ((GetInstanceID() & 7) * 0.004f);
+                    nextAiLaserRaycastAt = Time.time + AiLaserRaycastIntervalSec + jitter;
+                }
+
+                endPos = origin + dir * maxDist;
+                hitSomething = false;
+                best = maxDist;
+
+                RagdollBody ownerBody = (Rifle.Owner != null) ? Rifle.Owner.Body : null;
+                Transform rifleTf = Rifle.transform;
+                int hitCount = Physics.RaycastNonAlloc(origin, dir, rayBuffer, maxDist, SolidMask, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < hitCount; i++)
+                {
+                    RaycastHit h = rayBuffer[i];
+                    if (h.collider == null || h.distance < 0.08f || h.distance >= best) continue;
+                    Transform ht = h.collider.transform;
+                    if (ht == rifleTf || ht.IsChildOf(rifleTf)) continue;
+                    HitZone hz = ShotQuery.ZoneOf(h.collider);
+                    if (hz != null && ownerBody != null && hz.Owner == ownerBody) continue;
+                    best = h.distance;
+                    endPos = h.point - dir * 0.008f;
+                    hitSomething = true;
+                }
+
+                cachedLaserEndPos = endPos;
+                cachedLaserBestDist = best;
+                cachedLaserHit = hitSomething;
+            }
+            else
+            {
+                best = cachedLaserBestDist;
+                hitSomething = cachedLaserHit;
+                endPos = hitSomething ? cachedLaserEndPos : (origin + dir * best);
             }
 
             lastLaserHit = hitSomething;

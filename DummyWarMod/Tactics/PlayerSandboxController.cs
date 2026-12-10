@@ -24,6 +24,11 @@ namespace DummyWarMod.Tactics
         public static bool GodModeEnabled;
         public static bool InfiniteAmmoEnabled;
         public static string SelectedGrenadeId = "f1";
+        public static string SelectedPresetId = "cqb";
+        public const int MaxSquadEquipCount = 6;
+        public const int MaxActiveAiFlashlights = 2;
+
+        private static readonly System.Collections.Generic.List<CombatBrain> squadEquipScratch = new System.Collections.Generic.List<CombatBrain>(32);
 
         private void Awake()
         {
@@ -126,8 +131,12 @@ namespace DummyWarMod.Tactics
                 pst.HasHitReactionGoal = false;
                 pst.HitReactionUntil = -100f;
                 pst.WasDefensiveShielding = false;
+                pst.BlindedUntil = -100f;
+                pst.BlindAimPenaltyDeg = 0f;
+                pst.BlindShieldEyes = false;
                 pst.LastPose = default;
             }
+            FlashbangSystem.ResetFlashOverlay();
         }
 
         public static bool FullHealPlayer()
@@ -178,6 +187,9 @@ namespace DummyWarMod.Tactics
                     st.HasHitReactionGoal = false;
                     st.HitReactionUntil = -100f;
                     st.WasDefensiveShielding = false;
+                    st.BlindedUntil = -100f;
+                    st.BlindAimPenaltyDeg = 0f;
+                    st.BlindShieldEyes = false;
                     st.LastPose = default;
                     st.TargetedByFriendlyCommissar = false;
                     st.DeserterExecutionTarget = null;
@@ -189,6 +201,7 @@ namespace DummyWarMod.Tactics
                     st.Morale.Reset(100f);
                 }
                 TacticalCombatManager.SetVanillaSuppression(player, 0f);
+                FlashbangSystem.ResetFlashOverlay();
                 BattleDirector.Instance?.Notice?.Invoke("Полное лечение выполнено (100% кровь, раны и боль сняты)!");
                 return true;
             }
@@ -285,9 +298,141 @@ namespace DummyWarMod.Tactics
             player.Tourniquets = Mathf.Max(player.Tourniquets, 5);
             player.Injectors = Mathf.Max(player.Injectors, 5);
             player.Grenades = Mathf.Max(player.Grenades, 5);
+            FlashbangSystem.RefillPlayerFlashbangs(3);
 
-            BattleDirector.Instance?.Notice?.Invoke("Боекомплект, гранаты (×5) и аптечка (Бинты ×10, Жгуты ×5, Обезбол ×5) пополнены!");
+            BattleDirector.Instance?.Notice?.Invoke("Боекомплект, гранаты (×5), Заря-2 (×3) и аптечка (Бинты ×10, Жгуты ×5, Обезбол ×5) пополнены!");
             return true;
+        }
+
+        public static bool ApplyPresetToPlayer(SquadLoadoutPreset preset)
+        {
+            if (preset == null) return false;
+            CombatBrain player = GetPlayer();
+            if (player == null || player.Body == null) return false;
+
+            SelectedPresetId = string.IsNullOrEmpty(preset.Id) ? "cqb" : preset.Id;
+            string weaponId = !string.IsNullOrEmpty(preset.WeaponId) && WeaponCatalog.Get(preset.WeaponId) != null
+                ? preset.WeaponId
+                : "ak74";
+
+            GiveWeaponToPlayer(weaponId);
+            CarriedRifle rifle = player.Body.Rifle;
+            if (rifle != null && !rifle.Launcher && WeaponModSystem.Instance != null && preset.Config != null)
+            {
+                WeaponAttachmentConfig cfg = preset.Config.Clone();
+                cfg.WeaponId = weaponId;
+                WeaponModSystem.Instance.ApplyAttachments(rifle, cfg, savePreset: false);
+            }
+
+            if (string.Equals(preset.Id, "cqb", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(preset.Id, "night", StringComparison.OrdinalIgnoreCase))
+            {
+                FlashbangSystem.RefillPlayerFlashbangs(3);
+            }
+
+            BattleDirector.Instance?.Notice?.Invoke($"Применён комплект «{preset.NameRu}»");
+            return true;
+        }
+
+        /// <summary>
+        /// Arms up to MaxSquadEquipCount (6) closest living allied AI soldiers within radiusMeters (20m)
+        /// using the selected preset, strictly obeying Intel UHD limits (&lt;= 2 active AI SpotLights,
+        /// savePreset: false, zero PiP scopes for AI).
+        /// </summary>
+        public static int ApplyPresetToNearbySquad(SquadLoadoutPreset preset, float radiusMeters = 20f)
+        {
+            if (preset == null) return 0;
+            CombatBrain player = GetPlayer();
+            if (player == null || player.Body == null) return 0;
+
+            string weaponId = !string.IsNullOrEmpty(preset.WeaponId) && WeaponCatalog.Get(preset.WeaponId) != null
+                ? preset.WeaponId
+                : "ak74";
+            WeaponDef def = WeaponCatalog.Get(weaponId);
+            if (def == null || def.Class == WeaponClass.Launcher || def.Lobbed || def.Pistol) return 0;
+
+            Vector3 pPos = TacticalCombatManager.SafePos(player);
+            float radSq = radiusMeters * radiusMeters;
+
+            squadEquipScratch.Clear();
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || b == player || !b.Alive || b.PlayerControlled) continue;
+                if (b.Team != player.Team || b.Captive != CombatBrain.Captivity.None) continue;
+                if (b.Body == null || b.Body.Vehicle != null) continue;
+                if ((TacticalCombatManager.SafePos(b) - pPos).sqrMagnitude > radSq) continue;
+                squadEquipScratch.Add(b);
+            }
+
+            if (squadEquipScratch.Count == 0)
+            {
+                BattleDirector.Instance?.Notice?.Invoke($"Рядом (<{radiusMeters:0} м) нет живых союзников для экипировки");
+                return 0;
+            }
+
+            // Sort closest first (simple insertion sort, zero delegate allocation)
+            for (int i = 1; i < squadEquipScratch.Count; i++)
+            {
+                CombatBrain key = squadEquipScratch[i];
+                float keyD = (TacticalCombatManager.SafePos(key) - pPos).sqrMagnitude;
+                int j = i - 1;
+                while (j >= 0 && (TacticalCombatManager.SafePos(squadEquipScratch[j]) - pPos).sqrMagnitude > keyD)
+                {
+                    squadEquipScratch[j + 1] = squadEquipScratch[j];
+                    j--;
+                }
+                squadEquipScratch[j + 1] = key;
+            }
+
+            int limit = Mathf.Min(squadEquipScratch.Count, MaxSquadEquipCount);
+            int activeAiLights = TacticalModules.CountActiveAiFlashlights();
+            int equipped = 0;
+
+            for (int i = 0; i < limit; i++)
+            {
+                CombatBrain ally = squadEquipScratch[i];
+                try
+                {
+                    CarriedRifle targetRifle = ally.Primary != null ? ally.Primary : ally.Body.Rifle;
+                    if (targetRifle == null || targetRifle.Launcher) continue;
+
+                    targetRifle.SetWeapon(def);
+                    targetRifle.Rounds = def.Magazine;
+                    targetRifle.IssueMagazines();
+                    SoldierLook look = ally.GetComponent<SoldierLook>();
+                    if (look != null) look.FitMagazines(targetRifle);
+
+                    if (WeaponModSystem.Instance != null && preset.Config != null)
+                    {
+                        WeaponAttachmentConfig aiCfg = preset.Config.Clone();
+                        aiCfg.WeaponId = weaponId;
+                        if (aiCfg.FlashlightEnum != FlashlightType.None && aiCfg.FlashlightOn)
+                        {
+                            if (activeAiLights < MaxActiveAiFlashlights)
+                            {
+                                activeAiLights++;
+                            }
+                            else
+                            {
+                                aiCfg.FlashlightOn = false;
+                            }
+                        }
+                        WeaponModSystem.Instance.ApplyAttachments(targetRifle, aiCfg, savePreset: false);
+                    }
+                    equipped++;
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log?.LogWarning($"[Sandbox] SquadEquip({ally.name}) failed: {ex.Message}");
+                }
+            }
+
+            squadEquipScratch.Clear();
+            BattleDirector.Instance?.Notice?.Invoke(
+                $"Отряд экипирован («{preset.NameRu}»): {equipped} бойцов (лимит 6, фонарей ИИ ≤ {MaxActiveAiFlashlights})");
+            return equipped;
         }
 
         private static void RefillRifle(CarriedRifle r)

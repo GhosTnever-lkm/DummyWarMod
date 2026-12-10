@@ -26,6 +26,16 @@ namespace DummyWarMod.Simulation
         public string Reason;
     }
 
+    public struct FlashbangImpactResult
+    {
+        public bool Affected;
+        public float BlindDurationSec;
+        public float AimPenaltyDeg;
+        public float SuppressionShock;
+        public float PlayerFlashAlpha;
+        public bool TriggerHandShield;
+    }
+
     /// <summary>
     /// Pure simulation model preventing early-match mass grenade spam.
     /// Enforces staggered match-start hold windows, squad/team/sector throw coordination,
@@ -35,6 +45,42 @@ namespace DummyWarMod.Simulation
     {
         public const float DefaultTeamCooldownSec = 7.5f;
         public const float DefaultSectorCooldownSec = 14.0f;
+        public const float FlashbangMaxRadiusM = 10.5f;
+
+        /// <summary>
+        /// Pure simulation evaluation of non-lethal flashbang ("Zarya-2") detonation impact.
+        /// Respects line-of-sight wall occlusion, viewing angle (turning away softens flash),
+        /// distance falloff, and NaN/Infinity safety. Produces zero lethal damage.
+        /// </summary>
+        public static FlashbangImpactResult EvaluateFlashbangImpact(float distMeters, float lookDot, bool hasLineOfSight)
+        {
+            if (!hasLineOfSight)
+                return default;
+            if (!(distMeters >= 0f && distMeters <= FlashbangMaxRadiusM) || float.IsInfinity(distMeters))
+                return default;
+
+            float safeLook = (float.IsNaN(lookDot) || float.IsInfinity(lookDot))
+                ? 0f
+                : SimMath.Clamp(lookDot, -1f, 1f);
+
+            float distFactor = SimMath.Clamp01(1f - distMeters / FlashbangMaxRadiusM);
+            float facing01 = SimMath.Clamp01((safeLook + 0.35f) / 0.90f);
+            float facingMult = 0.44f + 0.56f * facing01;
+
+            float intensity = SimMath.Clamp01((0.30f + 0.70f * distFactor) * facingMult);
+            if (intensity < 0.14f)
+                return default;
+
+            return new FlashbangImpactResult
+            {
+                Affected = true,
+                BlindDurationSec = SimMath.Clamp(1.6f + 3.4f * intensity, 1.6f, 5.0f),
+                AimPenaltyDeg = SimMath.Clamp(4.0f + 7.5f * intensity, 4.0f, 11.5f),
+                SuppressionShock = SimMath.Clamp(0.35f + 0.60f * intensity, 0.35f, 0.95f),
+                PlayerFlashAlpha = SimMath.Clamp(0.45f + 0.55f * intensity, 0.45f, 1.0f),
+                TriggerHandShield = intensity >= 0.42f
+            };
+        }
 
         /// <summary>
         /// Computes a staggered per-soldier initial hold time (seconds after match start)

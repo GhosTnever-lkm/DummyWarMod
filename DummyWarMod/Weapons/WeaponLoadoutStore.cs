@@ -8,15 +8,150 @@ using UnityEngine;
 namespace DummyWarMod.Weapons
 {
     [Serializable]
+    public sealed class SquadLoadoutPreset
+    {
+        public string Id = "";
+        public string NameRu = "";
+        public string WeaponId = "ak74";
+        public WeaponAttachmentConfig Config = new WeaponAttachmentConfig();
+
+        public SquadLoadoutPreset Clone()
+        {
+            return new SquadLoadoutPreset
+            {
+                Id = Id ?? "",
+                NameRu = NameRu ?? "",
+                WeaponId = WeaponId ?? "ak74",
+                Config = Config != null ? Config.Clone() : new WeaponAttachmentConfig()
+            };
+        }
+    }
+
+    [Serializable]
     internal sealed class WeaponStoreBlob
     {
         public List<WeaponAttachmentConfig> Items = new List<WeaponAttachmentConfig>();
+        public SquadLoadoutPreset CustomPreset;
     }
 
     public static class WeaponLoadoutStore
     {
         private static readonly Dictionary<string, WeaponAttachmentConfig> saved = new Dictionary<string, WeaponAttachmentConfig>(StringComparer.OrdinalIgnoreCase);
+        private static SquadLoadoutPreset customPreset;
         private static string filePath;
+
+        public static readonly SquadLoadoutPreset[] BuiltInPresets =
+        {
+            new SquadLoadoutPreset
+            {
+                Id = "cqb",
+                NameRu = "Штурм CQB",
+                WeaponId = "ak74",
+                Config = new WeaponAttachmentConfig
+                {
+                    WeaponId = "ak74",
+                    Optic = (int)OpticType.EOTech_Holo,
+                    Muzzle = (int)MuzzleType.Compensator_DTK,
+                    Laser = (int)LaserType.Red_PEQ15,
+                    LaserOn = true,
+                    Flashlight = (int)FlashlightType.Tactical_SureFire,
+                    FlashlightOn = true,
+                    Grip = (int)GripType.Vertical_Grip,
+                    MagAmmo = (int)MagAmmoType.ExtendedMag
+                }
+            },
+            new SquadLoadoutPreset
+            {
+                Id = "night",
+                NameRu = "Ночной ПНВ/ИК",
+                WeaponId = "asval",
+                Config = new WeaponAttachmentConfig
+                {
+                    WeaponId = "asval",
+                    Optic = (int)OpticType.NVG_1PN93_1_6x,
+                    Muzzle = (int)MuzzleType.Suppressor_SOCOM,
+                    Laser = (int)LaserType.IR_Tactical,
+                    LaserOn = true,
+                    Flashlight = (int)FlashlightType.Tactical_SureFire,
+                    FlashlightOn = false,
+                    Grip = (int)GripType.Angled_AFG,
+                    MagAmmo = (int)MagAmmoType.Subsonic_Stealth
+                }
+            },
+            new SquadLoadoutPreset
+            {
+                Id = "sniper",
+                NameRu = "Снайпер",
+                WeaponId = "svd",
+                Config = new WeaponAttachmentConfig
+                {
+                    WeaponId = "svd",
+                    Optic = (int)OpticType.Leupold_3_12x,
+                    Muzzle = (int)MuzzleType.Suppressor_Heavy,
+                    Laser = (int)LaserType.None,
+                    LaserOn = false,
+                    Flashlight = (int)FlashlightType.None,
+                    FlashlightOn = false,
+                    Grip = (int)GripType.Bipod,
+                    MagAmmo = (int)MagAmmoType.Stock
+                }
+            }
+        };
+
+        public static SquadLoadoutPreset GetCustomPreset()
+        {
+            if (customPreset != null && !string.IsNullOrEmpty(customPreset.WeaponId))
+            {
+                var copy = customPreset.Clone();
+                copy.Id = "custom";
+                copy.NameRu = "Свой";
+                SanitizeConfig(copy.Config);
+                return copy;
+            }
+            return new SquadLoadoutPreset
+            {
+                Id = "custom",
+                NameRu = "Свой",
+                WeaponId = "ak74",
+                Config = new WeaponAttachmentConfig
+                {
+                    WeaponId = "ak74",
+                    Optic = (int)OpticType.MicroT2_RedDot,
+                    Muzzle = (int)MuzzleType.Suppressor_SOCOM,
+                    Grip = (int)GripType.Angled_AFG
+                }
+            };
+        }
+
+        public static bool HasSavedCustomPreset => customPreset != null && !string.IsNullOrEmpty(customPreset.WeaponId);
+
+        public static void SaveCustomPreset(string weaponId, WeaponAttachmentConfig cfg)
+        {
+            if (string.IsNullOrEmpty(weaponId)) return;
+            var clean = cfg != null ? cfg.Clone() : new WeaponAttachmentConfig();
+            clean.WeaponId = weaponId;
+            SanitizeConfig(clean);
+            customPreset = new SquadLoadoutPreset
+            {
+                Id = "custom",
+                NameRu = "Свой",
+                WeaponId = weaponId,
+                Config = clean
+            };
+            Save();
+        }
+
+        public static SquadLoadoutPreset GetPresetById(string id)
+        {
+            if (string.Equals(id, "custom", StringComparison.OrdinalIgnoreCase))
+                return GetCustomPreset();
+            for (int i = 0; i < BuiltInPresets.Length; i++)
+            {
+                if (string.Equals(BuiltInPresets[i].Id, id, StringComparison.OrdinalIgnoreCase))
+                    return BuiltInPresets[i].Clone();
+            }
+            return BuiltInPresets[0].Clone();
+        }
 
         public static void Init(string configDir)
         {
@@ -74,6 +209,7 @@ namespace DummyWarMod.Weapons
         public static void Load()
         {
             saved.Clear();
+            customPreset = null;
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return;
             try
             {
@@ -90,6 +226,14 @@ namespace DummyWarMod.Weapons
                         }
                     }
                 }
+                if (blob?.CustomPreset != null && !string.IsNullOrEmpty(blob.CustomPreset.WeaponId))
+                {
+                    var cp = blob.CustomPreset.Clone();
+                    cp.Id = "custom";
+                    cp.NameRu = "Свой";
+                    SanitizeConfig(cp.Config);
+                    customPreset = cp;
+                }
             }
             catch (Exception ex)
             {
@@ -105,7 +249,7 @@ namespace DummyWarMod.Weapons
                 string dir = Path.GetDirectoryName(filePath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-                var blob = new WeaponStoreBlob();
+                var blob = new WeaponStoreBlob { CustomPreset = customPreset };
                 foreach (var kv in saved) blob.Items.Add(kv.Value);
                 string json = JsonUtility.ToJson(blob, true);
                 string tmp = filePath + ".tmp";

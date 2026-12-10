@@ -92,6 +92,7 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<OptimizationManager>();
                 runtimeHost.AddComponent<MapOptimizer>();
                 runtimeHost.AddComponent<WeaponDropPickupSystem>();
+                runtimeHost.AddComponent<FlashbangSystem>();
                 runtimeHost.AddComponent<BodyDeformationSystem>();
                 runtimeHost.AddComponent<VoiceSoundManager>();
                 runtimeHost.AddComponent<TacticalCombatManager>();

@@ -325,6 +325,8 @@ namespace DummyWarMod.Tactics
                     extra += (st.LastMorale.AccuracyMult - 1f) * 2.2f;
                 if (ModConfig.EnableMedicalOverhaul.Value)
                     extra += st.LastMedical.AimPenaltyDeg * 0.5f;
+                if (Time.time < st.BlindedUntil && st.BlindAimPenaltyDeg > 0.01f)
+                    extra += st.BlindAimPenaltyDeg;
 
                 int lighting = ModConfig.LightingMode.Value;
                 if (lighting > 0)

@@ -43,6 +43,8 @@ namespace DummyWarMod.Audio
         private static AudioClip reloadPistolClip;
         private static AudioClip dryFireClickClip;
         private static AudioClip jamClearSlideClip;
+        private static AudioClip flashbangBangClip;
+        private const float FlashbangMaxDistanceSq = 70f * 70f;
 
         private static bool initialized;
         private static int boneVariant;
@@ -412,6 +414,54 @@ namespace DummyWarMod.Audio
 
             lastJamClearAt = now;
             ac.Foley(worldPos, jamClearSlideClip, Mathf.Clamp(volume * 0.95f, 0.25f, 1.25f), 16f);
+        }
+
+        /// <summary>
+        /// Plays a crisp 3D non-lethal flashbang ("Zarya-2") bang via Acoustics.Foley.
+        /// Strictly clean wideband crack + low thump (NO tinnitus ring / NO audio LPF per IDEA-004 [NO]).
+        /// </summary>
+        public static void PlayFlashbangBang(Vector3 worldPos, float volume = 1f)
+        {
+            if (!TryPrepareSpatialAudio(worldPos, FlashbangMaxDistanceSq, ref volume, out Acoustics ac)) return;
+            if (flashbangBangClip == null) flashbangBangClip = BuildFlashbangBangClip();
+            if (flashbangBangClip == null) return;
+            ac.Foley(worldPos, flashbangBangClip, Mathf.Clamp(volume * 1.15f, 0.35f, 1.35f), 55f);
+        }
+
+        private static AudioClip BuildFlashbangBangClip()
+        {
+            const int sr = 22050;
+            const int len = 6174; // ~280 ms sharp percussive crack + fast air slap
+            float[] data = new float[len];
+            uint rng = 0x7A49C31Bu;
+            float peak = 0.0001f;
+            double dc = 0.0;
+            float lp = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float noise = ((rng >> 9) / 4194304f) - 1f;
+                lp += (noise - lp) * 0.14f;
+
+                float crackEnv = Mathf.Exp(-t * 58f);
+                float bodyEnv = Mathf.Exp(-t * 17f);
+                float thumpFreq = 118f * Mathf.Exp(-t * 14f) + 46f;
+                float s = crackEnv * (noise * 0.85f)
+                    + bodyEnv * (lp * 0.55f + Mathf.Sin(TwoPi * thumpFreq * t) * 0.45f);
+
+                if (i < 10) s *= (float)i / 10f;
+                int tail = len - 1 - i;
+                if (tail < 220) s *= (float)tail / 220f;
+
+                data[i] = s;
+                dc += s;
+                float a = Mathf.Abs(s);
+                if (a > peak) peak = a;
+            }
+
+            return FinalizeProceduralClip("ModFlashbangBang", data, sr, 0.94f, dc, peak);
         }
 
         private static bool IsIntegrallySuppressedId(string id)

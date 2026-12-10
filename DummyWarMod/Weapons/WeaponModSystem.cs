@@ -49,6 +49,7 @@ namespace DummyWarMod.Weapons
         private static float lastJamClickSoundAt = -10f;
         private static int suppressReloadKeyFrame = -1;
         private readonly List<int> pruneIds = new List<int>(16);
+        private float nextPruneAt = 10f;
         private CarriedRifle lastPossessedRifle;
         private Camera lastScopeCam;
         private ThermalScopeCameraHook cachedScopeHook;
@@ -137,6 +138,26 @@ namespace DummyWarMod.Weapons
             if (Instance == this) Instance = null;
         }
 
+        public void PruneDeadStates()
+        {
+            if (states.Count == 0) return;
+            pruneIds.Clear();
+            foreach (var kv in states)
+            {
+                if (kv.Value == null || kv.Value.Rifle == null)
+                {
+                    if (kv.Value != null && kv.Value.ClonedKit != null)
+                    {
+                        Destroy(kv.Value.ClonedKit);
+                        kv.Value.ClonedKit = null;
+                    }
+                    pruneIds.Add(kv.Key);
+                }
+            }
+            for (int i = 0; i < pruneIds.Count; i++) states.Remove(pruneIds[i]);
+            pruneIds.Clear();
+        }
+
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             lastScopeCam = null;
@@ -157,25 +178,17 @@ namespace DummyWarMod.Weapons
                 return;
             }
 
-            pruneIds.Clear();
-            foreach (var kv in states)
-            {
-                if (kv.Value == null || kv.Value.Rifle == null)
-                {
-                    if (kv.Value != null && kv.Value.ClonedKit != null)
-                    {
-                        Destroy(kv.Value.ClonedKit);
-                        kv.Value.ClonedKit = null;
-                    }
-                    pruneIds.Add(kv.Key);
-                }
-            }
-            for (int i = 0; i < pruneIds.Count; i++) states.Remove(pruneIds[i]);
-            pruneIds.Clear();
+            PruneDeadStates();
         }
 
         private void Update()
         {
+            if (Time.unscaledTime >= nextPruneAt)
+            {
+                nextPruneAt = Time.unscaledTime + 10f;
+                if (states.Count > 16) PruneDeadStates();
+            }
+
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
             {
@@ -187,12 +200,23 @@ namespace DummyWarMod.Weapons
             if (rifle != lastPossessedRifle)
             {
                 lastPossessedRifle = rifle;
-                if (rifle != null && !rifle.Launcher && ModConfig.AutoApplySavedAttachments.Value)
+                if (rifle != null && !rifle.Launcher)
                 {
-                    string baseId = GetBaseWeaponId(rifle);
-                    if (WeaponLoadoutStore.HasSaved(baseId) && !states.ContainsKey(rifle.GetInstanceID()))
+                    if (states.TryGetValue(rifle.GetInstanceID(), out var existingSt) && existingSt.Config != null && !existingSt.Config.IsStock())
                     {
-                        ApplyAttachments(rifle, WeaponLoadoutStore.GetOrDefault(baseId), savePreset: false);
+                        // If player took over or picked up an AI-equipped scoped rifle, lazily build PiP ScopeSight now!
+                        if (rifle.Def != null && rifle.Def.Sight == SightKind.Scope && rifle.transform.Find("Optic") == null)
+                        {
+                            RebuildScopeSight(rifle);
+                        }
+                    }
+                    else if (ModConfig.AutoApplySavedAttachments.Value)
+                    {
+                        string baseId = GetBaseWeaponId(rifle);
+                        if (WeaponLoadoutStore.HasSaved(baseId) && !states.ContainsKey(rifle.GetInstanceID()))
+                        {
+                            ApplyAttachments(rifle, WeaponLoadoutStore.GetOrDefault(baseId), savePreset: false);
+                        }
                     }
                 }
             }
@@ -368,6 +392,9 @@ namespace DummyWarMod.Weapons
         public void ApplyAttachments(CarriedRifle rifle, WeaponAttachmentConfig cfg, bool savePreset = true)
         {
             if (rifle == null || rifle.Launcher || cfg == null) return;
+            if (states.Count > 32) PruneDeadStates();
+
+            bool isNonPlayerAi = rifle.Owner != null && rifle.Owner.Brain != null && !rifle.Owner.Brain.PlayerControlled;
 
             int id = rifle.GetInstanceID();
             if (!states.TryGetValue(id, out var st))
@@ -439,7 +466,7 @@ namespace DummyWarMod.Weapons
                 {
                     ClampAmmoToMagazine(rifle, st.OriginalDef.Magazine);
                 }
-                RebuildScopeSight(rifle);
+                if (!isNonPlayerAi) RebuildScopeSight(rifle);
                 return;
             }
 
@@ -647,8 +674,11 @@ namespace DummyWarMod.Weapons
                 ClampAmmoToMagazine(rifle, modDef.Magazine);
             }
 
-            // Rebuild PiP ScopeSight cleanly!
-            RebuildScopeSight(rifle);
+            // Rebuild PiP ScopeSight cleanly for player rifles only (AI never renders PiP scopes!)
+            if (!isNonPlayerAi)
+            {
+                RebuildScopeSight(rifle);
+            }
         }
 
         private static void ClampAmmoToMagazine(CarriedRifle rifle, int magCap)

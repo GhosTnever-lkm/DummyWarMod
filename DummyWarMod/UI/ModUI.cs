@@ -58,6 +58,7 @@ namespace DummyWarMod.UI
         private GameObject missionResultObj;
         private string lastResultMissionId;
         private MissionStatus lastResultStatus;
+        private Image flashOverlayImg;
 
         // Windows
         private GameObject menuPanelObj;
@@ -183,12 +184,34 @@ namespace DummyWarMod.UI
             missionHudObj = misBox.gameObject;
             missionHudObj.SetActive(false);
 
+            // 7. Fullscreen non-blocking Flashbang ("Zarya-2") white blind overlay (works even at pixelLightCount=0)
+            flashOverlayImg = UIKit.Box(root, "FlashbangOverlay", new Color(1f, 0.99f, 0.95f, 0f));
+            flashOverlayImg.raycastTarget = false;
+            RectTransform frt = flashOverlayImg.rectTransform;
+            frt.anchorMin = Vector2.zero;
+            frt.anchorMax = Vector2.one;
+            frt.offsetMin = Vector2.zero;
+            frt.offsetMax = Vector2.zero;
+            flashOverlayImg.transform.SetAsFirstSibling();
+            flashOverlayImg.gameObject.SetActive(false);
+
             UIKit.ApplyFont(root);
         }
 
         private void Update()
         {
             if (canvas == null) BuildBaseCanvas();
+
+            if (flashOverlayImg != null)
+            {
+                float fa = FlashbangSystem.CurrentPlayerFlashAlpha;
+                bool activeFlash = fa > 0.002f;
+                if (flashOverlayImg.gameObject.activeSelf != activeFlash)
+                    flashOverlayImg.gameObject.SetActive(activeFlash);
+                if (activeFlash)
+                    flashOverlayImg.color = new Color(1f, 0.99f, 0.95f, Mathf.Clamp01(fa));
+            }
+
             if (SandboxEditor.Typing) return;
 
             if (Input.GetKeyDown(ModConfig.MenuKey.Value))
@@ -1051,7 +1074,8 @@ namespace DummyWarMod.UI
                 $"{kWb,-6} —  Арсенал, выбор любого оружия, обвесы/тепловизор, лечение, гранаты, God Mode и спавн",
                 $"{kBot,-6} —  Включить / Выключить Умного Автопилот-Бота (блокировка ввода до повторного нажатия)",
                 $"V      —  Переключить вид камеры: 3-е лицо → 1-е лицо → Шлем → КАМЕРА ОТ АВТОМАТА (Alt+V — крепление)",
-                $"{kDrop} / E  —  Выбросить текущее оружие на землю ({kDrop}) / Подобрать ЛЮБОЕ оружие с земли (E)",
+                $"{kDrop} / E  —  Выбросить текущее оружие ({kDrop}) / Подобрать с земли (E) / Alt+E — забрать патроны совместимого калибра",
+                $"Alt+G  —  Бросить светошумовую гранату «Заря-2» (нелетальна, стена защищает, ослепляет ИИ)",
                 $"R      —  Перезарядка оружия / Устранить механический клин (при перегреве и заклинивании)",
                 $"{kPow,-6} —  Сдаться врагу (<24м) / Меню приказов пленному ([1-6], [4] обыск от ложной сдачи)",
                 $"{kSq,-6} —  Тактические команды отряду игрока (<24м): [1] За мной [2] Держать [3] Подавить [4] Фланг [5] Вольно",
@@ -1196,8 +1220,60 @@ namespace DummyWarMod.UI
             Place((RectTransform)infBtn.Button.transform, new Vector2(0f, 1f), new Vector2(356f, y), new Vector2(232f, 38f));
             y -= 48f;
 
+            // Loadout Presets + 1-click Squad Arming (IDEA-013)
+            y = AddSection(content, y, "КОМПЛЕКТЫ СНАРЯЖЕНИЯ (1 КЛИК СЕБЕ ИЛИ ОТРЯДУ <20 М)");
+            string[] pIds = { "cqb", "night", "sniper", "custom" };
+            string[] pLabels = { "Штурм CQB", "Ночной ПНВ/ИК", "Снайпер", WeaponLoadoutStore.HasSavedCustomPreset ? "Свой ★" : "Свой" };
+            for (int i = 0; i < pIds.Length; i++)
+            {
+                string pid = pIds[i];
+                bool sel = string.Equals(PlayerSandboxController.SelectedPresetId, pid, StringComparison.OrdinalIgnoreCase);
+                var pb = UIKit.MakeButton(content, pLabels[i], "", sel ? UIKit.Good : UIKit.Muted, () =>
+                {
+                    UISound.Click();
+                    PlayerSandboxController.SelectedPresetId = pid;
+                    SquadLoadoutPreset preset = WeaponLoadoutStore.GetPresetById(pid);
+                    if (!PlayerSandboxController.ApplyPresetToPlayer(preset))
+                        BattleDirector.Instance?.Notice?.Invoke("Сначала вселитесь в солдата (F)!");
+                    RebuildWorkbench();
+                }, 13, sel);
+                Place((RectTransform)pb.Button.transform, new Vector2(0f, 1f), new Vector2(8f + i * 146f, y), new Vector2(140f, 36f));
+            }
+            y -= 42f;
+
+            SquadLoadoutPreset activePreset = WeaponLoadoutStore.GetPresetById(PlayerSandboxController.SelectedPresetId);
+            var sqBtn = UIKit.MakeButton(content, $"Вооружить отряд (<20 м, макс. 6): «{activePreset.NameRu}»", "", UIKit.Accent, () =>
+            {
+                UISound.Click();
+                SquadLoadoutPreset p = WeaponLoadoutStore.GetPresetById(PlayerSandboxController.SelectedPresetId);
+                PlayerSandboxController.ApplyPresetToNearbySquad(p, 20f);
+                RebuildWorkbench();
+            }, 13, true);
+            Place((RectTransform)sqBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(364f, 36f));
+
+            var saveCustomBtn = UIKit.MakeButton(content, "Сохранить мой как «Свой»", "", UIKit.Muted, () =>
+            {
+                UISound.Click();
+                CarriedRifle r = GetPlayerRifle();
+                if (r == null || r.Launcher || WeaponModSystem.Instance == null)
+                {
+                    BattleDirector.Instance?.Notice?.Invoke("Возьмите стрелковое оружие в руки, чтобы сохранить «Свой» комплект");
+                }
+                else
+                {
+                    string baseId = WeaponModSystem.Instance.GetBaseWeaponId(r);
+                    WeaponAttachmentConfig curCfg = WeaponModSystem.Instance.GetConfig(r);
+                    WeaponLoadoutStore.SaveCustomPreset(baseId, curCfg);
+                    PlayerSandboxController.SelectedPresetId = "custom";
+                    BattleDirector.Instance?.Notice?.Invoke($"Сохранён комплект «Свой» ({r.Def?.Name ?? baseId})");
+                }
+                RebuildWorkbench();
+            }, 13);
+            Place((RectTransform)saveCustomBtn.Button.transform, new Vector2(0f, 1f), new Vector2(378f, y), new Vector2(210f, 36f));
+            y -= 46f;
+
             // Grenades selector
-            y = AddSection(content, y, "ГРАНАТЫ (ВЫДАТЬ ×5 В ИНВЕНТАРЬ)");
+            y = AddSection(content, y, "ГРАНАТЫ (ВЫДАТЬ ×5 ОСКОЛ. ИЛИ СВЕТОШУМОВУЮ «ЗАРЯ-2»)");
             string[] gIds = { "f1", "rgd5", "rgo", "mk2" };
             string[] gNames = { "Ф-1 (оскол.)", "РГД-5 (наступ.)", "РГО (ударная)", "MK2 (США)" };
             for (int i = 0; i < gIds.Length; i++)
@@ -1212,6 +1288,17 @@ namespace DummyWarMod.UI
                 }, 13);
                 Place((RectTransform)gb.Button.transform, new Vector2(0f, 1f), new Vector2(8f + i * 146f, y), new Vector2(140f, 36f));
             }
+            y -= 42f;
+
+            string fbCnt = PlayerSandboxController.InfiniteAmmoEnabled ? "∞" : FlashbangSystem.PlayerFlashbangs.ToString();
+            var fbBtn = UIKit.MakeButton(content, $"+3 Светошумовые «Заря-2» (сейчас ×{fbCnt})  —  бросок на [Alt+G]", "", UIKit.Accent, () =>
+            {
+                UISound.Click();
+                FlashbangSystem.SetPlayerFlashbangs(Mathf.Min(6, FlashbangSystem.PlayerFlashbangs + 3));
+                BattleDirector.Instance?.Notice?.Invoke($"Выданы светошумовые «Заря-2»: ×{FlashbangSystem.PlayerFlashbangs} (бросок: Alt+G)");
+                RebuildWorkbench();
+            }, 13, true);
+            Place((RectTransform)fbBtn.Button.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(580f, 36f));
             y -= 46f;
 
             // All 31 weapons from WeaponCatalog.All (16 vanilla + 15 modded)!
