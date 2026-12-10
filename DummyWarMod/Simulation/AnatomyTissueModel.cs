@@ -245,6 +245,45 @@ namespace DummyWarMod.Simulation
                     spec.Bleed.WallSplatterMultiplier = 1.80f;
                     return spec;
                 }
+                case AnatomicalOrgan.SubclavianArtery:
+                {
+                    var spec = ForKind(TissueKind.MajorVessel);
+                    spec.Bleed.BaseRateMlPerSec = 56.0f;
+                    spec.Bleed.WallSplatterMultiplier = 2.20f;
+                    return spec;
+                }
+                case AnatomicalOrgan.IliacArtery:
+                {
+                    var spec = ForKind(TissueKind.MajorVessel);
+                    spec.Bleed.BaseRateMlPerSec = 58.0f;
+                    spec.Bleed.IsInternal = true;
+                    spec.Bleed.WallSplatterMultiplier = 2.15f;
+                    return spec;
+                }
+                case AnatomicalOrgan.PoplitealArtery:
+                {
+                    var spec = ForKind(TissueKind.MajorVessel);
+                    spec.Bleed.BaseRateMlPerSec = 42.0f;
+                    spec.Bleed.WallSplatterMultiplier = 1.95f;
+                    return spec;
+                }
+                case AnatomicalOrgan.RadialArtery:
+                {
+                    var spec = ForKind(TissueKind.MajorVessel);
+                    spec.Bleed.BaseRateMlPerSec = 26.0f;
+                    spec.Bleed.WallSplatterMultiplier = 1.65f;
+                    return spec;
+                }
+                case AnatomicalOrgan.VenaCava:
+                {
+                    var spec = ForKind(TissueKind.MajorVessel);
+                    spec.Bleed.BaseRateMlPerSec = 54.0f;
+                    spec.Bleed.IsArterial = false;
+                    spec.Bleed.IsInternal = true;
+                    spec.Bleed.ArterialPulseFactor = 0.25f;
+                    spec.Bleed.WallSplatterMultiplier = 1.85f;
+                    return spec;
+                }
                 case AnatomicalOrgan.LeftLung:
                 case AnatomicalOrgan.RightLung:
                 case AnatomicalOrgan.Trachea:
@@ -281,7 +320,7 @@ namespace DummyWarMod.Simulation
                 return ForKind(TissueKind.SkullBone);
             if ((bone & (BoneFractureFlags.CervicalVertebrae | BoneFractureFlags.ThoracicVertebrae | BoneFractureFlags.LumbarVertebrae)) != 0)
                 return ForKind(TissueKind.SpinalColumn);
-            if ((bone & (BoneFractureFlags.LeftKneeJoint | BoneFractureFlags.RightKneeJoint)) != 0)
+            if ((bone & (BoneFractureFlags.LeftKneeJoint | BoneFractureFlags.RightKneeJoint | BoneFractureFlags.LeftElbowJoint | BoneFractureFlags.RightElbowJoint | BoneFractureFlags.LeftAnkleJoint | BoneFractureFlags.RightAnkleJoint)) != 0)
                 return ForKind(TissueKind.JointCartilage);
             if ((bone & BoneFractureFlags.RibCageSternum) != 0)
             {

@@ -40,7 +40,12 @@ namespace DummyWarMod.Simulation
         FemoralArtery = 1 << 18,
         FemurOrKnee = 1 << 19,
         BrachialArtery = 1 << 20,
-        ArmShoulderBone = 1 << 21
+        ArmShoulderBone = 1 << 21,
+        SubclavianArtery = 1 << 22,
+        IliacArtery = 1 << 23,
+        PoplitealArtery = 1 << 24,
+        RadialArtery = 1 << 25,
+        VenaCava = 1 << 26
     }
 
     [Flags]
@@ -63,7 +68,12 @@ namespace DummyWarMod.Simulation
         LeftKneeJoint = 1 << 13,
         RightKneeJoint = 1 << 14,
         LeftTibiaShin = 1 << 15,
-        RightTibiaShin = 1 << 16
+        RightTibiaShin = 1 << 16,
+        LeftElbowJoint = 1 << 17,
+        RightElbowJoint = 1 << 18,
+        LeftAnkleJoint = 1 << 19,
+        RightAnkleJoint = 1 << 20,
+        Scapula = 1 << 21
     }
 
     public struct OrganHitOutcome
@@ -143,16 +153,16 @@ namespace DummyWarMod.Simulation
         public string LastOrganRu { get; private set; } = "";
 
         public bool LeftArmBroken => ArmsParalyzed
-            || (Fractures & (BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.LeftHumerusForearm)) != 0;
+            || (Fractures & (BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.LeftHumerusForearm | BoneFractureFlags.LeftElbowJoint)) != 0;
 
         public bool RightArmBroken => ArmsParalyzed
-            || (Fractures & (BoneFractureFlags.RightShoulderClavicle | BoneFractureFlags.RightHumerusForearm)) != 0;
+            || (Fractures & (BoneFractureFlags.RightShoulderClavicle | BoneFractureFlags.RightHumerusForearm | BoneFractureFlags.RightElbowJoint)) != 0;
 
         public bool LeftLegOrKneeBroken => LegsParalyzed
-            || (Fractures & (BoneFractureFlags.LeftKneeJoint | BoneFractureFlags.LeftFemurShaft | BoneFractureFlags.LeftTibiaShin | BoneFractureFlags.PelvicGirdle)) != 0;
+            || (Fractures & (BoneFractureFlags.LeftKneeJoint | BoneFractureFlags.LeftFemurShaft | BoneFractureFlags.LeftTibiaShin | BoneFractureFlags.LeftAnkleJoint | BoneFractureFlags.PelvicGirdle)) != 0;
 
         public bool RightLegOrKneeBroken => LegsParalyzed
-            || (Fractures & (BoneFractureFlags.RightKneeJoint | BoneFractureFlags.RightFemurShaft | BoneFractureFlags.RightTibiaShin | BoneFractureFlags.PelvicGirdle)) != 0;
+            || (Fractures & (BoneFractureFlags.RightKneeJoint | BoneFractureFlags.RightFemurShaft | BoneFractureFlags.RightTibiaShin | BoneFractureFlags.RightAnkleJoint | BoneFractureFlags.PelvicGirdle)) != 0;
 
         public bool AnyKneeShattered => (Fractures & (BoneFractureFlags.LeftKneeJoint | BoneFractureFlags.RightKneeJoint)) != 0;
 
@@ -218,6 +228,10 @@ namespace DummyWarMod.Simulation
                         bones |= BoneFractureFlags.RightShoulderClavicle;
                     if (Capsule(localA, localB, new SimVec3(0f, -0.190f, -0.100f), new SimVec3(0f, 0.160f, -0.095f), 0.028f))
                         bones |= BoneFractureFlags.ThoracicVertebrae;
+                    if (impactEnergy >= 0.65f && (
+                        Ellipsoid(localA, localB, new SimVec3(-0.105f, 0.065f, -0.095f), new SimVec3(0.055f, 0.085f, 0.024f)) ||
+                        Ellipsoid(localA, localB, new SimVec3(0.105f, 0.065f, -0.095f), new SimVec3(0.055f, 0.085f, 0.024f))))
+                        bones |= BoneFractureFlags.Scapula;
                     break;
 
                 case AnatomicalRegion.Pelvis:
@@ -246,19 +260,32 @@ namespace DummyWarMod.Simulation
                     {
                         bones |= (sideIndex == 0) ? BoneFractureFlags.LeftKneeJoint : BoneFractureFlags.RightKneeJoint;
                     }
+                    // Ankle joint (bottom of shin: y in [-0.26, -0.16])
+                    if (Ellipsoid(localA, localB, new SimVec3(0f, -0.205f, 0.004f), new SimVec3(0.044f, 0.046f, 0.048f)))
+                    {
+                        bones |= (sideIndex == 0) ? BoneFractureFlags.LeftAnkleJoint : BoneFractureFlags.RightAnkleJoint;
+                    }
                     // Tibia / Fibula shaft
-                    else if (impactEnergy >= 0.55f && Capsule(localA, localB, new SimVec3(0f, 0.12f, 0.005f), new SimVec3(0f, -0.22f, 0f), 0.028f))
+                    else if (impactEnergy >= 0.55f && Capsule(localA, localB, new SimVec3(0f, 0.12f, 0.005f), new SimVec3(0f, -0.20f, 0f), 0.028f))
                     {
                         bones |= (sideIndex == 0) ? BoneFractureFlags.LeftTibiaShin : BoneFractureFlags.RightTibiaShin;
                     }
                     break;
 
                 case AnatomicalRegion.UpperArm:
-                    if (impactEnergy >= 0.50f && Capsule(localA, localB, new SimVec3(0f, 0.18f, 0f), new SimVec3(0f, -0.18f, 0f), 0.028f))
+                    if (Ellipsoid(localA, localB, new SimVec3(0f, -0.165f, 0f), new SimVec3(0.044f, 0.046f, 0.044f)))
+                        bones |= (sideIndex == 0) ? BoneFractureFlags.LeftElbowJoint : BoneFractureFlags.RightElbowJoint;
+                    else if (impactEnergy >= 0.50f && Capsule(localA, localB, new SimVec3(0f, 0.18f, 0f), new SimVec3(0f, -0.16f, 0f), 0.028f))
                         bones |= (sideIndex == 0) ? BoneFractureFlags.LeftHumerusForearm : BoneFractureFlags.RightHumerusForearm;
                     break;
 
                 case AnatomicalRegion.Forearm:
+                    if (Ellipsoid(localA, localB, new SimVec3(0f, 0.150f, 0f), new SimVec3(0.042f, 0.046f, 0.042f)))
+                        bones |= (sideIndex == 0) ? BoneFractureFlags.LeftElbowJoint : BoneFractureFlags.RightElbowJoint;
+                    else if (impactEnergy >= 0.45f && Capsule(localA, localB, new SimVec3(0f, 0.14f, 0f), new SimVec3(0f, -0.17f, 0f), 0.026f))
+                        bones |= (sideIndex == 0) ? BoneFractureFlags.LeftHumerusForearm : BoneFractureFlags.RightHumerusForearm;
+                    break;
+
                 case AnatomicalRegion.Hand:
                     if (impactEnergy >= 0.45f && Capsule(localA, localB, new SimVec3(0f, 0.16f, 0f), new SimVec3(0f, -0.17f, 0f), 0.026f))
                         bones |= (sideIndex == 0) ? BoneFractureFlags.LeftHumerusForearm : BoneFractureFlags.RightHumerusForearm;
@@ -315,6 +342,13 @@ namespace DummyWarMod.Simulation
                         hit |= AnatomicalOrgan.Heart;
                     if (Capsule(localA, localB, new SimVec3(-0.012f, -0.180f, -0.055f), new SimVec3(-0.012f, 0.065f, -0.050f), 0.018f))
                         hit |= AnatomicalOrgan.Aorta;
+                    if (Capsule(localA, localB, new SimVec3(0.024f, -0.175f, -0.042f), new SimVec3(0.024f, 0.085f, -0.036f), 0.018f))
+                        hit |= AnatomicalOrgan.VenaCava;
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        if (Capsule(localA, localB, new SimVec3(s * 0.025f, 0.130f, 0.022f), new SimVec3(s * 0.175f, 0.140f, 0.005f), 0.018f))
+                            hit |= AnatomicalOrgan.SubclavianArtery;
+                    }
                     if (Ellipsoid(localA, localB, new SimVec3(-0.100f, 0.035f, -0.010f), new SimVec3(0.072f, 0.125f, 0.090f)))
                         hit |= AnatomicalOrgan.LeftLung;
                     if (Ellipsoid(localA, localB, new SimVec3(0.100f, 0.035f, -0.010f), new SimVec3(0.075f, 0.130f, 0.090f)))
@@ -345,6 +379,8 @@ namespace DummyWarMod.Simulation
                         hit |= AnatomicalOrgan.PelvisBone;
                     for (int s = -1; s <= 1; s += 2)
                     {
+                        if (Capsule(localA, localB, new SimVec3(s * 0.030f, 0.045f, -0.020f), new SimVec3(s * 0.085f, -0.085f, 0.028f), 0.018f))
+                            hit |= AnatomicalOrgan.IliacArtery;
                         if (Capsule(localA, localB, new SimVec3(s * 0.062f, 0.005f, 0.040f), new SimVec3(s * 0.100f, -0.120f, 0.065f), 0.018f))
                             hit |= AnatomicalOrgan.FemoralArtery;
                     }
@@ -363,8 +399,8 @@ namespace DummyWarMod.Simulation
                 case AnatomicalRegion.Shin:
                     if (Capsule(localA, localB, new SimVec3(0f, 0.24f, 0.01f), new SimVec3(0f, -0.22f, 0f), 0.028f))
                         hit |= AnatomicalOrgan.FemurOrKnee;
-                    if (Capsule(localA, localB, new SimVec3(0f, 0.25f, -0.028f), new SimVec3(0f, 0.12f, -0.032f), 0.016f))
-                        hit |= AnatomicalOrgan.FemoralArtery;
+                    if (Capsule(localA, localB, new SimVec3(0f, 0.25f, -0.028f), new SimVec3(0f, 0.08f, -0.032f), 0.020f))
+                        hit |= AnatomicalOrgan.PoplitealArtery;
                     break;
 
                 case AnatomicalRegion.UpperArm:
@@ -379,8 +415,8 @@ namespace DummyWarMod.Simulation
 
                 case AnatomicalRegion.Forearm:
                 case AnatomicalRegion.Hand:
-                    if (Capsule(localA, localB, new SimVec3(0f, -0.08f, 0.030f), new SimVec3(0f, -0.19f, 0.028f), 0.014f))
-                        hit |= AnatomicalOrgan.BrachialArtery;
+                    if (Capsule(localA, localB, new SimVec3(0f, 0.12f, 0.024f), new SimVec3(0f, -0.18f, 0.026f), 0.017f))
+                        hit |= AnatomicalOrgan.RadialArtery;
                     if (Capsule(localA, localB, new SimVec3(0f, 0.15f, 0f), new SimVec3(0f, -0.16f, 0f), 0.022f))
                         hit |= AnatomicalOrgan.ArmShoulderBone;
                     break;
@@ -491,6 +527,32 @@ namespace DummyWarMod.Simulation
                 if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = "Аорта";
             }
 
+            if ((hit & AnatomicalOrgan.VenaCava) != 0)
+            {
+                res.ExtraInternalBleedMlPerSec += 56f * eScale;
+                res.ShockBurst = SimMath.Max(res.ShockBurst, 0.80f);
+                res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, 0.34f);
+                if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = "Полая вена";
+            }
+
+            if ((hit & AnatomicalOrgan.SubclavianArtery) != 0)
+            {
+                res.DropWeapon = true;
+                res.ExtraInternalBleedMlPerSec += 54f * eScale;
+                res.ShockBurst = SimMath.Max(res.ShockBurst, 0.78f);
+                res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, 0.32f);
+                if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = "Подключичная артерия";
+            }
+
+            if ((hit & AnatomicalOrgan.IliacArtery) != 0)
+            {
+                res.ImmediateCollapse = true;
+                res.ExtraInternalBleedMlPerSec += 58f * eScale;
+                res.ShockBurst = SimMath.Max(res.ShockBurst, 0.82f);
+                res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, 0.16f);
+                if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = "Подвздошная артерия (Таз)";
+            }
+
             if ((hit & AnatomicalOrgan.Eyes) != 0)
             {
                 Blinded = true;
@@ -597,6 +659,15 @@ namespace DummyWarMod.Simulation
                 if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = "Бедренная артерия";
             }
 
+            if ((hit & AnatomicalOrgan.PoplitealArtery) != 0)
+            {
+                res.ImmediateCollapse = true;
+                res.ExtraInternalBleedMlPerSec += 38f * eScale;
+                res.ShockBurst = SimMath.Max(res.ShockBurst, 0.70f);
+                res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, 0.18f);
+                if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = "Подколенная артерия";
+            }
+
             // KNEE JOINT SHATTER: Immediate collapse, bone-agony scream, clutch knee, then bandage, permanent severe limp!
             if ((bones & (BoneFractureFlags.LeftKneeJoint | BoneFractureFlags.RightKneeJoint)) != 0)
             {
@@ -613,40 +684,44 @@ namespace DummyWarMod.Simulation
                         : "Пробито правое колено!";
             }
             else if ((hit & AnatomicalOrgan.FemurOrKnee) != 0
-                || (bones & (BoneFractureFlags.LeftFemurShaft | BoneFractureFlags.RightFemurShaft | BoneFractureFlags.LeftTibiaShin | BoneFractureFlags.RightTibiaShin)) != 0)
+                || (bones & (BoneFractureFlags.LeftFemurShaft | BoneFractureFlags.RightFemurShaft | BoneFractureFlags.LeftTibiaShin | BoneFractureFlags.RightTibiaShin | BoneFractureFlags.LeftAnkleJoint | BoneFractureFlags.RightAnkleJoint)) != 0)
             {
                 bool isFemur = (bones & (BoneFractureFlags.LeftFemurShaft | BoneFractureFlags.RightFemurShaft)) != 0;
+                bool isAnkle = (bones & (BoneFractureFlags.LeftAnkleJoint | BoneFractureFlags.RightAnkleJoint)) != 0;
                 bool isTibia = (bones & (BoneFractureFlags.LeftTibiaShin | BoneFractureFlags.RightTibiaShin)) != 0;
                 res.BoneShatteredNow = true;
-                res.ImmediateCollapse = isFemur || safeEnergy >= 1.15f;
+                res.ImmediateCollapse = isFemur || isAnkle || safeEnergy >= 1.15f;
                 res.TriggerLimbBoneKink = true;
                 res.ExtraInternalBleedMlPerSec += (isFemur ? 12f : 6f) * eScale;
                 res.ShockBurst = SimMath.Max(res.ShockBurst, isFemur ? 0.70f : 0.56f);
-                res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, isFemur ? 0.22f : 0.32f);
+                res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, isFemur ? 0.22f : (isAnkle ? 0.26f : 0.32f));
                 if (res.PrimaryOrganRu.Length == 0)
-                    res.PrimaryOrganRu = isFemur ? "Перелом бедренной кости" : (isTibia ? "Перелом голени" : "Перелом кости ноги");
+                    res.PrimaryOrganRu = isFemur ? "Перелом бедренной кости" : (isAnkle ? "Разбит голеностоп" : (isTibia ? "Перелом голени" : "Перелом кости ноги"));
             }
 
-            if ((hit & AnatomicalOrgan.BrachialArtery) != 0)
+            if ((hit & (AnatomicalOrgan.BrachialArtery | AnatomicalOrgan.RadialArtery)) != 0)
             {
+                bool radial = (hit & AnatomicalOrgan.RadialArtery) != 0;
                 res.DropWeapon = true;
-                res.ExtraInternalBleedMlPerSec += 26f * eScale;
-                res.ShockBurst = SimMath.Max(res.ShockBurst, 0.62f);
-                if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = "Плечевая артерия";
+                res.ExtraInternalBleedMlPerSec += (radial ? 22f : 28f) * eScale;
+                res.ShockBurst = SimMath.Max(res.ShockBurst, radial ? 0.54f : 0.62f);
+                if (res.PrimaryOrganRu.Length == 0) res.PrimaryOrganRu = radial ? "Лучевая артерия (Предплечье)" : "Плечевая артерия";
             }
 
             if ((hit & AnatomicalOrgan.ArmShoulderBone) != 0
-                || (bones & (BoneFractureFlags.LeftHumerusForearm | BoneFractureFlags.RightHumerusForearm | BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.RightShoulderClavicle)) != 0)
+                || (bones & (BoneFractureFlags.LeftHumerusForearm | BoneFractureFlags.RightHumerusForearm | BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.RightShoulderClavicle | BoneFractureFlags.LeftElbowJoint | BoneFractureFlags.RightElbowJoint | BoneFractureFlags.Scapula)) != 0)
             {
-                bool rightArmHit = (bones & (BoneFractureFlags.RightHumerusForearm | BoneFractureFlags.RightShoulderClavicle)) != 0;
-                bool leftArmHit = (bones & (BoneFractureFlags.LeftHumerusForearm | BoneFractureFlags.LeftShoulderClavicle)) != 0;
+                bool rightArmHit = (bones & (BoneFractureFlags.RightHumerusForearm | BoneFractureFlags.RightShoulderClavicle | BoneFractureFlags.RightElbowJoint)) != 0;
+                bool leftArmHit = (bones & (BoneFractureFlags.LeftHumerusForearm | BoneFractureFlags.LeftShoulderClavicle | BoneFractureFlags.LeftElbowJoint)) != 0;
+                bool elbow = (bones & (BoneFractureFlags.LeftElbowJoint | BoneFractureFlags.RightElbowJoint)) != 0;
+                bool scapula = (bones & BoneFractureFlags.Scapula) != 0 && !rightArmHit && !leftArmHit;
                 res.BoneShatteredNow = true;
                 // Right arm broken always drops held weapon; left arm broken drops heavy 2H rifles (handled in runtime if !Pistol)
-                res.DropWeapon = rightArmHit || (hit & AnatomicalOrgan.ArmShoulderBone) != 0;
-                res.TriggerLimbBoneKink = true;
-                res.ShockBurst = SimMath.Max(res.ShockBurst, 0.54f);
+                res.DropWeapon = !scapula && (rightArmHit || (hit & AnatomicalOrgan.ArmShoulderBone) != 0);
+                res.TriggerLimbBoneKink = !scapula;
+                res.ShockBurst = SimMath.Max(res.ShockBurst, elbow ? 0.64f : 0.54f);
                 if (res.PrimaryOrganRu.Length == 0)
-                    res.PrimaryOrganRu = rightArmHit ? "Перелом правой руки" : (leftArmHit ? "Перелом левой руки" : "Перелом кости руки");
+                    res.PrimaryOrganRu = scapula ? "Перелом лопатки" : (elbow ? "Разбит локтевой сустав" : (rightArmHit ? "Перелом правой руки" : (leftArmHit ? "Перелом левой руки" : "Перелом кости руки")));
             }
 
             if (newlyBroken != BoneFractureFlags.None)

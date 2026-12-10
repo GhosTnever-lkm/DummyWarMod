@@ -14,6 +14,17 @@ namespace DummyWarMod.Simulation
         public float TraumaShock;
     }
 
+    public struct BallisticDismembermentResult
+    {
+        public bool ShouldSever;
+        public float SeverChance;
+        public float ThrowSpeed;
+        public float UpwardLift;
+        public float AngularTumble;
+        public float ArterialBleedRate;
+        public float TraumaShock;
+    }
+
     /// <summary>
     /// Pure simulation model for realistic close-range explosion dismemberment.
     /// Respects anatomical limb thickness (Hand/Foot -> Forearm/Shin -> UpperArm/Thigh -> point-blank Head),
@@ -170,6 +181,127 @@ namespace DummyWarMod.Simulation
                 ArterialBleedRate = bleedRate,
                 TraumaShock = shock
             };
+        }
+
+        /// <summary>
+        /// Evaluates ballistic limb amputation from heavy calibers (.50 BMG, .338 Magnum, 4-gauge KS-23M),
+        /// or repeated concentrated rifle/MG hits tearing off a lower leg ("half leg"), forearm, hand, or foot.
+        /// </summary>
+        public static BallisticDismembermentResult EvaluateBallisticDismemberment(
+            AnatomicalRegion region,
+            float impactEnergy,
+            int cumulativeHitsOnLimb,
+            bool boneShattered,
+            bool alreadyDead,
+            float rng01)
+        {
+            if (!CanRegionDismember(region) || float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy <= 0f)
+                return default;
+
+            int hits = cumulativeHitsOnLimb < 1 ? 1 : cumulativeHitsOnLimb;
+            float minSingleEnergy;
+            float multiHitEnergy;
+            int minMultiHits;
+            float baseBleed;
+            float baseShock;
+            float massFactor;
+
+            switch (region)
+            {
+                case AnatomicalRegion.Hand:
+                case AnatomicalRegion.Foot:
+                    minSingleEnergy = 2.6f;   // 12ga/4ga close, .338, .50 BMG
+                    multiHitEnergy = 0.95f;
+                    minMultiHits = 2;
+                    baseBleed = 20f;
+                    baseShock = 24f;
+                    massFactor = 1.15f;
+                    break;
+                case AnatomicalRegion.Forearm:
+                case AnatomicalRegion.Shin: // "Half arm" / "Half leg" below elbow or knee!
+                    minSingleEnergy = 3.4f;   // KS-23M 4ga / .338 / .50 BMG / SVD heavy hit
+                    multiHitEnergy = 1.15f;
+                    minMultiHits = 3;
+                    baseBleed = 38f;
+                    baseShock = 36f;
+                    massFactor = 0.95f;
+                    break;
+                case AnatomicalRegion.UpperArm:
+                case AnatomicalRegion.Thigh:
+                    minSingleEnergy = 5.6f;   // .50 BMG or heavy magnum
+                    multiHitEnergy = 1.60f;
+                    minMultiHits = 4;
+                    baseBleed = 58f;
+                    baseShock = 52f;
+                    massFactor = 0.78f;
+                    break;
+                case AnatomicalRegion.Head:
+                    minSingleEnergy = 6.2f;   // .50 BMG / point-blank 4-gauge catastrophic head destruction
+                    multiHitEnergy = 2.40f;
+                    minMultiHits = 4;
+                    baseBleed = 88f;
+                    baseShock = 100f;
+                    massFactor = 0.72f;
+                    break;
+                default:
+                    return default;
+            }
+
+            float chance = 0f;
+            if (impactEnergy >= minSingleEnergy)
+            {
+                float excess = SimMath.Clamp01((impactEnergy - minSingleEnergy) / SimMath.Max(1.5f, minSingleEnergy * 0.75f));
+                chance = 0.48f + 0.46f * excess;
+                if (boneShattered) chance += 0.14f;
+            }
+            else if (hits >= minMultiHits && impactEnergy >= multiHitEnergy && boneShattered)
+            {
+                float overHits = SimMath.Clamp01((hits - minMultiHits) * 0.25f);
+                chance = 0.32f + 0.40f * overHits;
+            }
+            else
+            {
+                return default;
+            }
+
+            if (alreadyDead) chance *= 0.65f;
+            chance = SimMath.Clamp(chance, 0f, 0.95f);
+
+            float roll = (float.IsNaN(rng01) || float.IsInfinity(rng01)) ? 1f : SimMath.Clamp01(rng01);
+            if (roll >= chance)
+            {
+                return new BallisticDismembermentResult { ShouldSever = false, SeverChance = chance };
+            }
+
+            float eScale = SimMath.Clamp((float)Math.Sqrt(SimMath.Clamp(impactEnergy, 0.8f, 14f)) * 0.55f, 0.7f, 2.2f);
+            return new BallisticDismembermentResult
+            {
+                ShouldSever = true,
+                SeverChance = chance,
+                ThrowSpeed = SimMath.Clamp(2.8f * eScale * massFactor, 2.0f, 9.5f),
+                UpwardLift = SimMath.Clamp(1.1f * eScale, 0.7f, 3.2f),
+                AngularTumble = SimMath.Clamp(6.5f * eScale * massFactor, 4.0f, 18.0f),
+                ArterialBleedRate = baseBleed * (alreadyDead ? 0.15f : 1.0f),
+                TraumaShock = alreadyDead ? 0f : baseShock
+            };
+        }
+
+        /// <summary>
+        /// Evaluates systolic arterial pulse jet intensity [0..1] from an amputated limb stump.
+        /// Stops cleanly (0) once the victim dies, bleeds out, or has a tourniquet applied!
+        /// </summary>
+        public static float EvaluateStumpArterialPulse(float timeSec, float remainingBlood01, bool tourniquetApplied, bool isDead)
+        {
+            if (isDead || tourniquetApplied) return 0f;
+            if (float.IsNaN(timeSec) || float.IsInfinity(timeSec)) return 0f;
+            if (float.IsNaN(remainingBlood01) || float.IsInfinity(remainingBlood01) || remainingBlood01 <= 0.12f) return 0f;
+
+            // Tachycardic ~115 BPM shock heart rate (~1.92 Hz) with sharp systolic jet peaks
+            float cycle = (timeSec * 1.92f) % 1.0f;
+            if (cycle < 0f) cycle += 1.0f;
+            float systolic = cycle < 0.28f ? (float)Math.Sin(cycle / 0.28f * Math.PI) : 0.10f;
+            float pressure = SimMath.Clamp01((remainingBlood01 - 0.10f) / 0.90f);
+            return SimMath.Clamp01(systolic * (0.30f + 0.70f * pressure));
         }
     }
 }

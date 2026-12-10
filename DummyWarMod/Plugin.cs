@@ -97,6 +97,7 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<BodyDeformationSystem>();
                 runtimeHost.AddComponent<LocalFlinchController>();
                 runtimeHost.AddComponent<WallBloodDecalPool>();
+                runtimeHost.AddComponent<SeveredStumpBleederSystem>();
                 AnatomyZoneCollider.EnsureLayerIsolation();
                 runtimeHost.AddComponent<VoiceSoundManager>();
                 runtimeHost.AddComponent<TacticalCombatManager>();

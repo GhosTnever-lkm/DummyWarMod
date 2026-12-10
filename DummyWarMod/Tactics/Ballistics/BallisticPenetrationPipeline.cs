@@ -532,6 +532,14 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                 LocalFlinchController.ApplyImpactAndFlinch(
                     target, zone, hitPos, dir,
                     incomingEnergy, stepRes.EnergyLost, evalSpec.ImpulseMultiplier, stepRes.BulletStopped);
+
+                // Heavy-caliber (.50 BMG / .338 / 4-gauge) or concentrated bone-shattering fire can sever limbs!
+                if (DismembermentModel.CanRegionDismember(region))
+                {
+                    BlastDismembermentPatches.TryBallisticLimbDismemberment(
+                        target, zone, hitPos, dir, incomingEnergy,
+                        boneShattered: st.StepHitBone || stepRes.DeflectedByBone);
+                }
             }
 
             // Update remaining penetration power pool

@@ -97,7 +97,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
         private bool built;
         private bool rigEnabled = true;
 
-        public const int MaxActiveAnatomyRigs = 24;
+        public const int MaxActiveAnatomyRigs = 20;
         private static int activeRigCount;
 
         public bool IsBuilt => built;
@@ -192,60 +192,103 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             }
         }
 
+        public void DisableSegmentZones(HitZone segment)
+        {
+            if (segment == null) return;
+            for (int i = 0; i < childZones.Count; i++)
+            {
+                AnatomyZoneCollider z = childZones[i];
+                if (z != null && z.ParentHitZone == segment && z.TriggerCollider != null)
+                {
+                    z.TriggerCollider.enabled = false;
+                }
+            }
+        }
+
         public void BuildFor(RagdollBody rag, ArenaTarget target)
         {
             if (built || rag == null) return;
             built = true;
             AnatomyZoneCollider.EnsureLayerIsolation();
 
-            // 1. HEAD: Brain, Skull Cranium, Jaw/Mandible, Cervical Spine
+            // 1. HEAD: Brain, Skull Cranium, Eyes, Jaw/Mandible, Cervical Spine
             if (rag.Head != null)
             {
                 AddSphere(rag.Head, target, "Anat_Brain", new Vector3(0f, 0.048f, -0.012f), 0.076f,
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Brain), AnatomicalOrgan.Brain, BoneFractureFlags.None, isVessel: false, side: -1);
                 AddSphere(rag.Head, target, "Anat_Skull", new Vector3(0f, 0.052f, -0.010f), 0.088f,
                     AnatomyTissueModel.ForBone(BoneFractureFlags.SkullCranium), AnatomicalOrgan.None, BoneFractureFlags.SkullCranium, isVessel: false, side: -1);
+                AddBox(rag.Head, target, "Anat_Eyes", new Vector3(0f, 0.018f, 0.082f), new Vector3(0.125f, 0.046f, 0.056f),
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Eyes), AnatomicalOrgan.Eyes, BoneFractureFlags.None, isVessel: false, side: -1);
                 AddBox(rag.Head, target, "Anat_Jaw", new Vector3(0f, -0.052f, 0.068f), new Vector3(0.115f, 0.072f, 0.095f),
                     AnatomyTissueModel.ForBone(BoneFractureFlags.JawMandible), AnatomicalOrgan.Jaw, BoneFractureFlags.JawMandible, isVessel: false, side: -1);
                 AddCapsuleY(rag.Head, target, "Anat_CervicalHead", new Vector3(0f, -0.080f, -0.035f), 0.026f, 0.070f,
                     AnatomyTissueModel.ForBone(BoneFractureFlags.CervicalVertebrae), AnatomicalOrgan.CervicalSpine, BoneFractureFlags.CervicalVertebrae, isVessel: false, side: -1);
             }
 
-            // 2. CHEST: Trachea, Carotids (thickened vessels), Heart, Aorta (thickened vessel), Lungs, Thoracic Spine, Sternum/Ribs, Liver
+            // 2. CHEST: Trachea, Carotids, Subclavian arteries, Clavicles, Heart, Aorta, Vena Cava, Lungs, Diaphragm, Thoracic Spine, Scapulae, Sternum/Ribs, Liver, Spleen
             if (rag.Chest != null)
             {
                 AddCapsuleY(rag.Chest, target, "Anat_Trachea", new Vector3(0f, 0.212f, 0.026f), 0.026f, 0.175f,
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Trachea), AnatomicalOrgan.Trachea, BoneFractureFlags.None, isVessel: false, side: -1);
-                // Thickened carotid vessel capsules (r = 0.026m + SphereCastNonAlloc)
                 AddCapsuleY(rag.Chest, target, "Anat_CarotidL", new Vector3(-0.036f, 0.232f, 0.018f), 0.026f, 0.145f,
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.CarotidArtery), AnatomicalOrgan.CarotidArtery, BoneFractureFlags.None, isVessel: true, side: 0);
                 AddCapsuleY(rag.Chest, target, "Anat_CarotidR", new Vector3(0.036f, 0.232f, 0.018f), 0.026f, 0.145f,
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.CarotidArtery), AnatomicalOrgan.CarotidArtery, BoneFractureFlags.None, isVessel: true, side: 1);
 
+                // Subclavian arteries & Clavicles (horizontal along X axis!)
+                AddCapsuleAxis(rag.Chest, target, "Anat_SubclavianL", new Vector3(-0.100f, 0.135f, 0.014f), 0.024f, 0.155f, 0,
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.SubclavianArtery), AnatomicalOrgan.SubclavianArtery, BoneFractureFlags.None, isVessel: true, side: 0);
+                AddCapsuleAxis(rag.Chest, target, "Anat_SubclavianR", new Vector3(0.100f, 0.135f, 0.014f), 0.024f, 0.155f, 0,
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.SubclavianArtery), AnatomicalOrgan.SubclavianArtery, BoneFractureFlags.None, isVessel: true, side: 1);
+                AddCapsuleAxis(rag.Chest, target, "Anat_ClavicleL", new Vector3(-0.105f, 0.150f, 0.032f), 0.026f, 0.160f, 0,
+                    AnatomyTissueModel.ForBone(BoneFractureFlags.LeftShoulderClavicle), AnatomicalOrgan.ArmShoulderBone, BoneFractureFlags.LeftShoulderClavicle, isVessel: false, side: 0);
+                AddCapsuleAxis(rag.Chest, target, "Anat_ClavicleR", new Vector3(0.105f, 0.150f, 0.032f), 0.026f, 0.160f, 0,
+                    AnatomyTissueModel.ForBone(BoneFractureFlags.RightShoulderClavicle), AnatomicalOrgan.ArmShoulderBone, BoneFractureFlags.RightShoulderClavicle, isVessel: false, side: 1);
+
                 AddSphere(rag.Chest, target, "Anat_Heart", new Vector3(-0.035f, -0.005f, 0.045f), 0.060f,
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Heart), AnatomicalOrgan.Heart, BoneFractureFlags.None, isVessel: false, side: -1);
-                // Thickened thoracic aorta vessel capsule
                 AddCapsuleY(rag.Chest, target, "Anat_Aorta", new Vector3(-0.012f, -0.058f, -0.052f), 0.028f, 0.245f,
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Aorta), AnatomicalOrgan.Aorta, BoneFractureFlags.None, isVessel: true, side: -1);
+                AddCapsuleY(rag.Chest, target, "Anat_VenaCava", new Vector3(0.024f, -0.045f, -0.038f), 0.026f, 0.255f,
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.VenaCava), AnatomicalOrgan.VenaCava, BoneFractureFlags.None, isVessel: true, side: -1);
 
                 AddBox(rag.Chest, target, "Anat_LungL", new Vector3(-0.100f, 0.035f, -0.010f), new Vector3(0.135f, 0.235f, 0.165f),
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.LeftLung), AnatomicalOrgan.LeftLung, BoneFractureFlags.None, isVessel: false, side: 0);
                 AddBox(rag.Chest, target, "Anat_LungR", new Vector3(0.100f, 0.035f, -0.010f), new Vector3(0.140f, 0.240f, 0.165f),
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.RightLung), AnatomicalOrgan.RightLung, BoneFractureFlags.None, isVessel: false, side: 1);
+                AddBox(rag.Chest, target, "Anat_Diaphragm", new Vector3(0f, -0.105f, 0.005f), new Vector3(0.285f, 0.044f, 0.165f),
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Diaphragm), AnatomicalOrgan.Diaphragm, BoneFractureFlags.None, isVessel: false, side: -1);
 
                 AddCapsuleY(rag.Chest, target, "Anat_ThoracicSpine", new Vector3(0f, -0.015f, -0.098f), 0.030f, 0.350f,
                     AnatomyTissueModel.ForBone(BoneFractureFlags.ThoracicVertebrae), AnatomicalOrgan.ThoracicSpine, BoneFractureFlags.ThoracicVertebrae, isVessel: false, side: -1);
+                AddBox(rag.Chest, target, "Anat_ScapulaL", new Vector3(-0.105f, 0.065f, -0.095f), new Vector3(0.095f, 0.150f, 0.038f),
+                    AnatomyTissueModel.ForBone(BoneFractureFlags.Scapula), AnatomicalOrgan.None, BoneFractureFlags.Scapula, isVessel: false, side: 0);
+                AddBox(rag.Chest, target, "Anat_ScapulaR", new Vector3(0.105f, 0.065f, -0.095f), new Vector3(0.095f, 0.150f, 0.038f),
+                    AnatomyTissueModel.ForBone(BoneFractureFlags.Scapula), AnatomicalOrgan.None, BoneFractureFlags.Scapula, isVessel: false, side: 1);
                 AddBox(rag.Chest, target, "Anat_SternumRibs", new Vector3(0f, 0.020f, 0.088f), new Vector3(0.240f, 0.210f, 0.048f),
                     AnatomyTissueModel.ForBone(BoneFractureFlags.RibCageSternum), AnatomicalOrgan.None, BoneFractureFlags.RibCageSternum, isVessel: false, side: -1);
                 AddBox(rag.Chest, target, "Anat_Liver", new Vector3(0.075f, -0.155f, 0.022f), new Vector3(0.160f, 0.095f, 0.140f),
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Liver), AnatomicalOrgan.Liver, BoneFractureFlags.None, isVessel: false, side: 1);
+                AddBox(rag.Chest, target, "Anat_Spleen", new Vector3(-0.105f, -0.150f, -0.010f), new Vector3(0.092f, 0.082f, 0.098f),
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Spleen), AnatomicalOrgan.Spleen, BoneFractureFlags.None, isVessel: false, side: 0);
             }
 
-            // 3. PELVIS: Gut, Lumbar Spine, Pelvic Girdle
+            // 3. PELVIS: Kidneys (L/R), Gut, Abdominal Aorta, Iliac Arteries (L/R), Lumbar Spine, Pelvic Girdle
             if (rag.Pelvis != null)
             {
+                AddBox(rag.Pelvis, target, "Anat_KidneyL", new Vector3(-0.078f, 0.085f, -0.058f), new Vector3(0.068f, 0.100f, 0.062f),
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Kidneys), AnatomicalOrgan.Kidneys, BoneFractureFlags.None, isVessel: false, side: 0);
+                AddBox(rag.Pelvis, target, "Anat_KidneyR", new Vector3(0.078f, 0.085f, -0.058f), new Vector3(0.068f, 0.100f, 0.062f),
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Kidneys), AnatomicalOrgan.Kidneys, BoneFractureFlags.None, isVessel: false, side: 1);
                 AddBox(rag.Pelvis, target, "Anat_Gut", new Vector3(0f, 0.020f, 0.040f), new Vector3(0.240f, 0.175f, 0.145f),
                     AnatomyTissueModel.ForOrgan(AnatomicalOrgan.StomachGut), AnatomicalOrgan.StomachGut, BoneFractureFlags.None, isVessel: false, side: -1);
+                AddCapsuleY(rag.Pelvis, target, "Anat_AbdominalAorta", new Vector3(0f, 0.040f, -0.056f), 0.026f, 0.190f,
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.Aorta), AnatomicalOrgan.Aorta, BoneFractureFlags.None, isVessel: true, side: -1);
+                AddCapsuleY(rag.Pelvis, target, "Anat_IliacL", new Vector3(-0.058f, -0.020f, 0.004f), 0.026f, 0.150f,
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.IliacArtery), AnatomicalOrgan.IliacArtery, BoneFractureFlags.None, isVessel: true, side: 0);
+                AddCapsuleY(rag.Pelvis, target, "Anat_IliacR", new Vector3(0.058f, -0.020f, 0.004f), 0.026f, 0.150f,
+                    AnatomyTissueModel.ForOrgan(AnatomicalOrgan.IliacArtery), AnatomicalOrgan.IliacArtery, BoneFractureFlags.None, isVessel: true, side: 1);
                 AddCapsuleY(rag.Pelvis, target, "Anat_LumbarSpine", new Vector3(0f, 0.018f, -0.094f), 0.030f, 0.255f,
                     AnatomyTissueModel.ForBone(BoneFractureFlags.LumbarVertebrae), AnatomicalOrgan.LumbarSpine, BoneFractureFlags.LumbarVertebrae, isVessel: false, side: -1);
                 AddBox(rag.Pelvis, target, "Anat_PelvisBone", new Vector3(0f, -0.078f, 0f), new Vector3(0.295f, 0.115f, 0.175f),
@@ -275,7 +318,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                 }
             }
 
-            // 5. SHINS: Tibia Shaft
+            // 5. SHINS: Popliteal Artery (behind knee), Tibia Shaft, Ankle Joint
             if (rag.Shins != null)
             {
                 for (int s = 0; s < rag.Shins.Length && s < 2; s++)
@@ -283,13 +326,20 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                     HitZone sh = rag.Shins[s];
                     if (sh == null) continue;
                     BoneFractureFlags tibiaFlag = s == 0 ? BoneFractureFlags.LeftTibiaShin : BoneFractureFlags.RightTibiaShin;
+                    BoneFractureFlags ankleFlag = s == 0 ? BoneFractureFlags.LeftAnkleJoint : BoneFractureFlags.RightAnkleJoint;
+                    AddCapsuleY(sh, target, s == 0 ? "Anat_PoplitealL" : "Anat_PoplitealR",
+                        new Vector3(0f, 0.165f, -0.028f), 0.026f, 0.175f,
+                        AnatomyTissueModel.ForOrgan(AnatomicalOrgan.PoplitealArtery), AnatomicalOrgan.PoplitealArtery, BoneFractureFlags.None, isVessel: true, side: s);
                     AddCapsuleY(sh, target, s == 0 ? "Anat_TibiaL" : "Anat_TibiaR",
-                        new Vector3(0f, -0.050f, 0.002f), 0.030f, 0.350f,
+                        new Vector3(0f, -0.040f, 0.002f), 0.030f, 0.330f,
                         AnatomyTissueModel.ForBone(tibiaFlag), AnatomicalOrgan.FemurOrKnee, tibiaFlag, isVessel: false, side: s);
+                    AddSphere(sh, target, s == 0 ? "Anat_AnkleL" : "Anat_AnkleR",
+                        new Vector3(0f, -0.205f, 0.004f), 0.048f,
+                        AnatomyTissueModel.ForBone(ankleFlag), AnatomicalOrgan.FemurOrKnee, ankleFlag, isVessel: false, side: s);
                 }
             }
 
-            // 6. UPPER ARMS: Thickened Brachial Artery + Humerus Bone
+            // 6. UPPER ARMS: Thickened Brachial Artery, Humerus Bone, Elbow Joint
             if (rag.UpperArms != null)
             {
                 for (int s = 0; s < rag.UpperArms.Length && s < 2; s++)
@@ -298,16 +348,20 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                     if (ua == null) continue;
                     float inner = (s == 0) ? 1f : -1f;
                     BoneFractureFlags armFlag = s == 0 ? BoneFractureFlags.LeftHumerusForearm : BoneFractureFlags.RightHumerusForearm;
+                    BoneFractureFlags elbowFlag = s == 0 ? BoneFractureFlags.LeftElbowJoint : BoneFractureFlags.RightElbowJoint;
                     AddCapsuleY(ua, target, s == 0 ? "Anat_BrachialL" : "Anat_BrachialR",
                         new Vector3(inner * 0.018f, 0f, 0.008f), 0.026f, 0.310f,
                         AnatomyTissueModel.ForOrgan(AnatomicalOrgan.BrachialArtery), AnatomicalOrgan.BrachialArtery, BoneFractureFlags.None, isVessel: true, side: s);
                     AddCapsuleY(ua, target, s == 0 ? "Anat_HumerusL" : "Anat_HumerusR",
-                        new Vector3(0f, 0f, 0f), 0.029f, 0.340f,
+                        new Vector3(0f, 0.010f, 0f), 0.029f, 0.310f,
                         AnatomyTissueModel.ForBone(armFlag), AnatomicalOrgan.ArmShoulderBone, armFlag, isVessel: false, side: s);
+                    AddSphere(ua, target, s == 0 ? "Anat_ElbowL" : "Anat_ElbowR",
+                        new Vector3(0f, -0.165f, 0f), 0.046f,
+                        AnatomyTissueModel.ForBone(elbowFlag), AnatomicalOrgan.ArmShoulderBone, elbowFlag, isVessel: false, side: s);
                 }
             }
 
-            // 7. FOREARMS: Forearm Radius/Ulna Bone
+            // 7. FOREARMS: Thickened Radial Artery + Radius/Ulna Bone
             if (rag.Forearms != null)
             {
                 for (int s = 0; s < rag.Forearms.Length && s < 2; s++)
@@ -315,6 +369,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                     HitZone fa = rag.Forearms[s];
                     if (fa == null) continue;
                     BoneFractureFlags armFlag = s == 0 ? BoneFractureFlags.LeftHumerusForearm : BoneFractureFlags.RightHumerusForearm;
+                    AddCapsuleY(fa, target, s == 0 ? "Anat_RadialL" : "Anat_RadialR",
+                        new Vector3(0f, -0.020f, 0.022f), 0.023f, 0.280f,
+                        AnatomyTissueModel.ForOrgan(AnatomicalOrgan.RadialArtery), AnatomicalOrgan.RadialArtery, BoneFractureFlags.None, isVessel: true, side: s);
                     AddCapsuleY(fa, target, s == 0 ? "Anat_ForearmBoneL" : "Anat_ForearmBoneR",
                         new Vector3(0f, 0f, 0f), 0.027f, 0.300f,
                         AnatomyTissueModel.ForBone(armFlag), AnatomicalOrgan.ArmShoulderBone, armFlag, isVessel: false, side: s);
@@ -374,11 +431,17 @@ namespace DummyWarMod.Tactics.TerminalBallistics
         private void AddCapsuleY(HitZone parent, ArenaTarget target, string name, Vector3 center, float radius, float height,
             TissueSpec spec, AnatomicalOrgan organ, BoneFractureFlags bone, bool isVessel, int side)
         {
+            AddCapsuleAxis(parent, target, name, center, radius, height, 1, spec, organ, bone, isVessel, side);
+        }
+
+        private void AddCapsuleAxis(HitZone parent, ArenaTarget target, string name, Vector3 center, float radius, float height, int axis,
+            TissueSpec spec, AnatomicalOrgan organ, BoneFractureFlags bone, bool isVessel, int side)
+        {
             GameObject go = CreateZoneChild(parent, name, center);
             CapsuleCollider cc = go.AddComponent<CapsuleCollider>();
             cc.radius = radius;
             cc.height = Mathf.Max(height, radius * 2f);
-            cc.direction = 1; // Y-axis along segment
+            cc.direction = axis;
             FinishZone(go, parent, target, cc, spec, organ, bone, isVessel, side);
         }
     }

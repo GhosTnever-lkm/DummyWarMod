@@ -293,6 +293,7 @@ namespace DummyWarMod.Optimization
             private static void Postfix()
             {
                 CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: true, showNotice: false);
+                BlastDismembermentPatches.ResetSceneState();
                 TacticalCombatManager.Instance?.ResetAll();
             }
         }
@@ -303,6 +304,7 @@ namespace DummyWarMod.Optimization
             private static void Postfix()
             {
                 CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: true, showNotice: false);
+                BlastDismembermentPatches.ResetSceneState();
                 TacticalCombatManager.Instance?.ResetAll();
             }
         }

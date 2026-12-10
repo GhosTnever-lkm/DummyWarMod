@@ -112,6 +112,8 @@ namespace DummyWarMod.Tests
             Run("AnatomyBallistics: tissue specs, bone deflection & multi-target collateral penetration", TestAnatomyTissueAndPenetrationCollateral);
             Run("AnatomyBallistics: backface-free exit point & 1.5-3m angle/vessel wall blood splatter", TestBackfaceFreeExitAndWallSplatter);
             Run("AnatomyBallistics: energy-lost proportional impulse (stopped vs exit) & bounded live flinch", TestBallisticImpulseAndLocalFlinch);
+            Run("DeepAnatomy: expanded major vessels (Subclavian/Iliac/Popliteal/Radial/VenaCava) & joints (Elbow/Ankle/Scapula)", TestExpandedAnatomyVesselsAndJoints);
+            Run("Dismemberment: ballistic heavy-caliber/multi-hit half-limb sever & systolic arterial stump pulse (tourniquet cutoff)", TestBallisticDismembermentAndStumpPulse);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
@@ -3961,6 +3963,134 @@ namespace DummyWarMod.Tests
                 $"Live head flinch must stay capped <=18 deg, got {liveHead.FlinchTargetAngleDeg}");
             Assert(!deadHead.ApplyLocalFlinch && deadHead.LinearImpulseNs > liveHead.LinearImpulseNs,
                 "Dead target must not trigger live spring flinch and should receive unattenuated ragdoll impulse");
+        }
+
+        private static void TestExpandedAnatomyVesselsAndJoints()
+        {
+            // 1. Verify all 5 new vessels in AnatomyTissueModel (arterial vs venous bleeding + wall splatter)
+            TissueSpec subclavian = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.SubclavianArtery);
+            TissueSpec iliac = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.IliacArtery);
+            TissueSpec popliteal = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.PoplitealArtery);
+            TissueSpec radial = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.RadialArtery);
+            TissueSpec venaCava = AnatomyTissueModel.ForOrgan(AnatomicalOrgan.VenaCava);
+            Assert(subclavian.Kind == TissueKind.MajorVessel && subclavian.Bleed.IsArterial && subclavian.Bleed.BaseRateMlPerSec >= 45f,
+                "SubclavianArtery must be high-pressure arterial MajorVessel");
+            Assert(iliac.Kind == TissueKind.MajorVessel && iliac.Bleed.IsArterial && iliac.Bleed.BaseRateMlPerSec >= 50f,
+                "IliacArtery must be catastrophic arterial MajorVessel");
+            Assert(popliteal.Kind == TissueKind.MajorVessel && popliteal.Bleed.IsArterial && popliteal.Bleed.BaseRateMlPerSec >= 32f,
+                "PoplitealArtery must be arterial MajorVessel behind knee");
+            Assert(radial.Kind == TissueKind.MajorVessel && radial.Bleed.IsArterial && radial.Bleed.BaseRateMlPerSec >= 18f,
+                "RadialArtery must be arterial forearm vessel");
+            Assert(venaCava.Kind == TissueKind.MajorVessel && !venaCava.Bleed.IsArterial && venaCava.Bleed.IsInternal && venaCava.Bleed.BaseRateMlPerSec >= 48f,
+                "VenaCava must be massive internal venous MajorVessel");
+
+            // 2. Verify Elbow/Ankle joints use JointCartilage and Scapula uses CorticalBone
+            TissueSpec elbowSpec = AnatomyTissueModel.ForBone(BoneFractureFlags.LeftElbowJoint);
+            TissueSpec ankleSpec = AnatomyTissueModel.ForBone(BoneFractureFlags.RightAnkleJoint);
+            TissueSpec scapulaSpec = AnatomyTissueModel.ForBone(BoneFractureFlags.Scapula);
+            Assert(elbowSpec.Kind == TissueKind.JointCartilage && ankleSpec.Kind == TissueKind.JointCartilage,
+                "Elbow and ankle joints must map to JointCartilage");
+            Assert(scapulaSpec.Kind == TissueKind.CorticalBone && scapulaSpec.BoneDeflectionMaxDeg >= 10f,
+                "Scapula must map to CorticalBone with realistic bone deflection");
+
+            // 3. Verify 3D ray tracing finds new vessels & joints in AnatomyModel
+            AnatomicalOrgan chestVessels = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest,
+                new SimVec3(-0.10f, 0.135f, -0.10f), new SimVec3(-0.10f, 0.135f, 0.12f));
+            Assert((chestVessels & AnatomicalOrgan.SubclavianArtery) != 0, "SubclavianArtery ray trace failed");
+
+            AnatomicalOrgan vcHit = AnatomyModel.TraceOrgans(AnatomicalRegion.Chest,
+                new SimVec3(0.024f, -0.04f, -0.14f), new SimVec3(0.024f, -0.04f, 0.12f));
+            Assert((vcHit & AnatomicalOrgan.VenaCava) != 0, "VenaCava ray trace failed");
+
+            AnatomicalOrgan iliacHit = AnatomyModel.TraceOrgans(AnatomicalRegion.Pelvis,
+                new SimVec3(-0.055f, -0.03f, -0.12f), new SimVec3(-0.055f, -0.03f, 0.12f));
+            Assert((iliacHit & AnatomicalOrgan.IliacArtery) != 0, "IliacArtery ray trace failed");
+
+            AnatomicalOrgan popHit = AnatomyModel.TraceOrgans(AnatomicalRegion.Shin,
+                new SimVec3(0f, 0.16f, -0.10f), new SimVec3(0f, 0.16f, 0.08f));
+            Assert((popHit & AnatomicalOrgan.PoplitealArtery) != 0, "PoplitealArtery ray trace failed");
+
+            AnatomicalOrgan radHit = AnatomyModel.TraceOrgans(AnatomicalRegion.Forearm,
+                new SimVec3(0f, -0.02f, -0.06f), new SimVec3(0f, -0.02f, 0.08f));
+            Assert((radHit & AnatomicalOrgan.RadialArtery) != 0, "RadialArtery ray trace failed");
+
+            BoneFractureFlags scapBone = AnatomyModel.TraceBones(AnatomicalRegion.Chest,
+                new SimVec3(0.105f, 0.065f, -0.15f), new SimVec3(0.105f, 0.065f, -0.04f), sideIndex: 1, impactEnergy: 1.0f);
+            Assert((scapBone & BoneFractureFlags.Scapula) != 0, "Scapula bone ray trace failed");
+
+            BoneFractureFlags elbowBone = AnatomyModel.TraceBones(AnatomicalRegion.Forearm,
+                new SimVec3(0f, 0.15f, -0.08f), new SimVec3(0f, 0.15f, 0.08f), sideIndex: 0, impactEnergy: 1.0f);
+            Assert((elbowBone & BoneFractureFlags.LeftElbowJoint) != 0, "LeftElbowJoint ray trace failed");
+
+            BoneFractureFlags ankleBone = AnatomyModel.TraceBones(AnatomicalRegion.Shin,
+                new SimVec3(0f, -0.18f, -0.08f), new SimVec3(0f, -0.18f, 0.08f), sideIndex: 1, impactEnergy: 1.0f);
+            Assert((ankleBone & BoneFractureFlags.RightAnkleJoint) != 0, "RightAnkleJoint ray trace failed");
+
+            // 4. Verify clinical consequences in ApplyOrganDamage
+            var anat = new AnatomyModel();
+            var iliacOut = anat.ApplyOrganDamage(AnatomicalOrgan.IliacArtery, 1.5f);
+            Assert(iliacOut.ImmediateCollapse && iliacOut.ExtraInternalBleedMlPerSec > 45f,
+                "IliacArtery hit must cause immediate collapse and massive hemorrhage");
+
+            var elbowOut = anat.ApplyOrganDamage(AnatomicalOrgan.None, 1.2f, BoneFractureFlags.RightElbowJoint);
+            Assert(elbowOut.DropWeapon && anat.RightArmBroken && elbowOut.BoneShatteredNow,
+                "RightElbowJoint fracture must mark RightArmBroken and drop weapon");
+
+            var ankleOut = anat.ApplyOrganDamage(AnatomicalOrgan.None, 1.2f, BoneFractureFlags.LeftAnkleJoint);
+            Assert(ankleOut.ImmediateCollapse && anat.LeftLegOrKneeBroken,
+                "LeftAnkleJoint fracture must collapse soldier and mark LeftLegOrKneeBroken");
+        }
+
+        private static void TestBallisticDismembermentAndStumpPulse()
+        {
+            // 1. .50 BMG single shot severs half-leg (Shin), forearm, thigh, and head cleanly
+            var bmgShin = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Shin, impactEnergy: 8.5f, cumulativeHitsOnLimb: 1, boneShattered: true, alreadyDead: false, rng01: 0.10f);
+            Assert(bmgShin.ShouldSever && bmgShin.ThrowSpeed >= 2.0f && bmgShin.ArterialBleedRate >= 30f,
+                "50 BMG hit on Shin must sever half-leg with arterial bleed and launch speed");
+
+            var bmgHead = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Head, impactEnergy: 8.5f, cumulativeHitsOnLimb: 1, boneShattered: true, alreadyDead: false, rng01: 0.10f);
+            Assert(bmgHead.ShouldSever && bmgHead.ArterialBleedRate >= 70f,
+                "50 BMG direct head hit must be capable of ballistic head dismemberment");
+
+            // 2. Concentrated rifle fire on Shin (half-leg): 1st/2nd hits do NOT sever, 3rd+ shattered bone hit severs!
+            var rifleHit1 = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Shin, impactEnergy: 1.45f, cumulativeHitsOnLimb: 1, boneShattered: true, alreadyDead: false, rng01: 0.01f);
+            var rifleHit2 = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Shin, impactEnergy: 1.45f, cumulativeHitsOnLimb: 2, boneShattered: true, alreadyDead: false, rng01: 0.01f);
+            var rifleHit3NoBone = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Shin, impactEnergy: 1.45f, cumulativeHitsOnLimb: 3, boneShattered: false, alreadyDead: false, rng01: 0.01f);
+            var rifleHit3Bone = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Shin, impactEnergy: 1.45f, cumulativeHitsOnLimb: 3, boneShattered: true, alreadyDead: false, rng01: 0.05f);
+            Assert(!rifleHit1.ShouldSever && !rifleHit2.ShouldSever && !rifleHit3NoBone.ShouldSever && rifleHit3Bone.ShouldSever,
+                "Concentrated 5.45/7.62 hits on Shin must require >=3 hits with shattered bone before tearing half-leg off");
+
+            // 3. Chest & Pelvis are strictly protected + NaN safety
+            var chestAttempt = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Chest, impactEnergy: 50f, cumulativeHitsOnLimb: 10, boneShattered: true, alreadyDead: false, rng01: 0f);
+            var pelvisAttempt = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Pelvis, impactEnergy: 50f, cumulativeHitsOnLimb: 10, boneShattered: true, alreadyDead: false, rng01: 0f);
+            var nanAttempt = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Shin, impactEnergy: float.NaN, cumulativeHitsOnLimb: 5, boneShattered: true, alreadyDead: false, rng01: float.NaN);
+            Assert(!chestAttempt.ShouldSever && !pelvisAttempt.ShouldSever && !nanAttempt.ShouldSever,
+                "Chest, Pelvis, and NaN inputs must never dismember");
+
+            // 4. Live systolic arterial pulse from amputated stump: beats while alive, drops with blood loss, 0 on death or tourniquet!
+            // Systolic peak around cycle = 0.14 => timeSec = 0.14 / 1.92 ~= 0.073s
+            float peakFull = DismembermentModel.EvaluateStumpArterialPulse(0.073f, remainingBlood01: 0.95f, tourniquetApplied: false, isDead: false);
+            float peakLowBlood = DismembermentModel.EvaluateStumpArterialPulse(0.073f, remainingBlood01: 0.35f, tourniquetApplied: false, isDead: false);
+            float diastolic = DismembermentModel.EvaluateStumpArterialPulse(0.32f, remainingBlood01: 0.95f, tourniquetApplied: false, isDead: false);
+            float withTourniquet = DismembermentModel.EvaluateStumpArterialPulse(0.073f, remainingBlood01: 0.95f, tourniquetApplied: true, isDead: false);
+            float whenDead = DismembermentModel.EvaluateStumpArterialPulse(0.073f, remainingBlood01: 0.95f, tourniquetApplied: false, isDead: true);
+            float bledOut = DismembermentModel.EvaluateStumpArterialPulse(0.073f, remainingBlood01: 0.10f, tourniquetApplied: false, isDead: false);
+
+            Assert(peakFull > 0.75f && peakLowBlood > 0.25f && peakLowBlood < peakFull,
+                $"Stump systolic pulse must peak strong and weaken with blood loss (full={peakFull:0.00}, low={peakLowBlood:0.00})");
+            Assert(diastolic < peakFull * 0.25f,
+                $"Diastolic trough ({diastolic:0.00}) must be far lower than systolic jet peak ({peakFull:0.00})");
+            Assert(withTourniquet == 0f && whenDead == 0f && bledOut == 0f,
+                "Stump arterial jets must stop completely (0) on tourniquet, death, or exsanguination");
         }
     }
 }
