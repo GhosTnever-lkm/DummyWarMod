@@ -3914,6 +3914,25 @@ namespace DummyWarMod.Tests
                 $"Oblique wall hit must elongate splatter along tangent, got {softGrazing.TangentStretch:0.00}");
             Assert(vesselSpray.ArterialBrightRed && vesselSpray.BaseSizeM > softPerp.BaseSizeM * 1.25f,
                 "Major vessel exit must spawn brighter arterial and larger wall splatter");
+
+            // 4. Physical flight delay, parabolic gravity drop, vertical wall gravity drips & drying curve
+            var farWall = BallisticPenetrationModel.EvaluateWallSplatter(1.8f, 2.4f, 0.95f, in vesselBleed, hitMajorVessel: true);
+            Assert(vesselSpray.FlightDelaySec > 0.01f && farWall.FlightDelaySec > vesselSpray.FlightDelaySec,
+                "Farther wall must have longer droplet flight delay");
+            Assert(farWall.GravityDropM > vesselSpray.GravityDropM && farWall.GravityDropM <= 0.34f,
+                "Farther wall splatter must drop slightly lower under gravity");
+            Assert(vesselSpray.DripCount >= 2 && vesselSpray.DripMaxLengthM > softPerp.DripMaxLengthM,
+                "Arterial vessel hit must produce >= 2 longer vertical gravity drips");
+            float dEarly = BallisticPenetrationModel.EvaluateDripRunoffProgress01(1.0f, 5.0f);
+            float dLate = BallisticPenetrationModel.EvaluateDripRunoffProgress01(4.0f, 5.0f);
+            float dEnd = BallisticPenetrationModel.EvaluateDripRunoffProgress01(5.0f, 5.0f);
+            Assert(dEarly > 0.30f && dLate > dEarly && Math.Abs(dEnd - 1.0f) < 1e-4f,
+                "Viscous gravity drip must flow fastest initially and settle cleanly at 1.0");
+            float dryFresh = BallisticPenetrationModel.EvaluateBloodDrying01(0f);
+            float dryMid = BallisticPenetrationModel.EvaluateBloodDrying01(14f);
+            float dryOld = BallisticPenetrationModel.EvaluateBloodDrying01(35f);
+            Assert(dryFresh == 0f && dryMid > 0.45f && dryMid < 0.55f && dryOld == 1f,
+                "Blood drying curve must smoothly oxidize from 0 to 1 over ~28s");
         }
 
         private static void TestBallisticImpulseAndLocalFlinch()

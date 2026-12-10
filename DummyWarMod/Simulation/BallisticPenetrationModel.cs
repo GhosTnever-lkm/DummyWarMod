@@ -32,10 +32,15 @@ namespace DummyWarMod.Simulation
     {
         public bool ShouldCastWall;
         public float MaxRayDistanceM;
+        public float FlightDelaySec;
+        public float GravityDropM;
         public float BaseSizeM;
         public float TangentStretch;
         public float Intensity01;
         public bool ArterialBrightRed;
+        public int DripCount;
+        public float DripMaxLengthM;
+        public float DripDurationSec;
     }
 
     /// <summary>
@@ -375,15 +380,62 @@ namespace DummyWarMod.Simulation
             // Closer walls get richer dense impact; distant edge fades gracefully
             float intensity = SimMath.Clamp((1.05f - 0.52f * distNorm) * (0.65f + 0.35f * SimMath.Clamp01(bleedMult * 0.65f)), 0.25f, 1.0f);
 
+            // Physical spray droplet flight speed (~11..24 m/s depending on exit energy & arterial pressure)
+            float spraySpeedMps = SimMath.Clamp(11.5f + 9.5f * energyNorm + (hitMajorVessel ? 3.5f : 0f), 10.0f, 26.0f);
+            float flightDelay = SimMath.Clamp(safeDist / spraySpeedMps, 0.01f, 0.26f);
+            // Parabolic gravity drop over flight time: 0.5 * g * t^2 (clamped to realistic wall cone drop)
+            float gravityDrop = SimMath.Clamp(0.5f * 9.81f * flightDelay * flightDelay, 0f, 0.34f);
+
+            // Gravity runners / drips on vertical walls when splatter volume is rich enough
+            int dripCount = 0;
+            float dripMaxLen = 0f;
+            float dripDur = 0f;
+            if (intensity >= 0.42f)
+            {
+                dripCount = (hitMajorVessel || strongestBleed.IsArterial)
+                    ? (intensity >= 0.72f ? 3 : 2)
+                    : (intensity >= 0.68f ? 2 : 1);
+                dripMaxLen = SimMath.Clamp(coneSize * (0.85f + 0.75f * intensity) * (hitMajorVessel ? 1.35f : 1.0f), 0.16f, 1.15f);
+                dripDur = SimMath.Clamp(3.2f + dripMaxLen * 5.2f, 3.2f, 9.0f);
+            }
+
             return new WallSplatterSpec
             {
                 ShouldCastWall = true,
                 MaxRayDistanceM = maxRay,
+                FlightDelaySec = flightDelay,
+                GravityDropM = gravityDrop,
                 BaseSizeM = coneSize,
                 TangentStretch = stretch,
                 Intensity01 = intensity,
-                ArterialBrightRed = hitMajorVessel || strongestBleed.IsArterial
+                ArterialBrightRed = hitMajorVessel || strongestBleed.IsArterial,
+                DripCount = dripCount,
+                DripMaxLengthM = dripMaxLen,
+                DripDurationSec = dripDur
             };
+        }
+
+        /// <summary>
+        /// Evaluates smooth viscous gravity drip progress [0..1] along a vertical wall
+        /// (fast initial runoff while blood is wet, exponentially decelerating as surface absorbs &amp; viscosity rises).
+        /// </summary>
+        public static float EvaluateDripRunoffProgress01(float elapsedSec, float durationSec)
+        {
+            if (float.IsNaN(elapsedSec) || float.IsInfinity(elapsedSec) || elapsedSec <= 0f) return 0f;
+            if (float.IsNaN(durationSec) || float.IsInfinity(durationSec) || durationSec <= 0.05f) return 1f;
+            float u = SimMath.Clamp01(elapsedSec / durationSec);
+            // Smooth viscous ease-out: 1 - (1 - u)^2.4
+            return SimMath.Clamp01(1f - (float)Math.Pow(1f - u, 2.4));
+        }
+
+        /// <summary>
+        /// Evaluates blood drying/oxidation darkening factor [0 = fresh bright wet blood .. 1 = dried dark maroon].
+        /// </summary>
+        public static float EvaluateBloodDrying01(float ageSec, float fullDrySec = 28f)
+        {
+            if (float.IsNaN(ageSec) || float.IsInfinity(ageSec) || ageSec <= 0f) return 0f;
+            if (float.IsNaN(fullDrySec) || float.IsInfinity(fullDrySec) || fullDrySec <= 1f) return 1f;
+            return SimMath.Clamp01(ageSec / fullDrySec);
         }
     }
 }

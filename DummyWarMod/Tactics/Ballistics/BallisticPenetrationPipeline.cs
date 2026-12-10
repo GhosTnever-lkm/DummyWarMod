@@ -567,9 +567,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             // Recompute exact backface-free exit point along deflected exit trajectory
             ComputeBackfaceFreeExitPoint(zone, hitPos, outDir, out Vector3 exitPoint, out _, out _);
 
-            // Spawn 1.5..3.0 m exit blood splatter decal on wall behind target
+            // Spawn airborne exit blood cone (Burst) + 1.5..3.0 m flight-delayed wall blood splatter & gravity drips
             WallBloodDecalPool.TrySpawnExitSplatter(
-                exitPoint, outDir, stepRes.RemainingEnergy, in evalSpec.Bleed, st.StepHitVessel, zone.Owner);
+                zone, exitPoint, outDir, stepRes.RemainingEnergy, in evalSpec.Bleed, st.StepHitVessel, zone.Owner);
 
             // Continue bullet flight for collateral hit on target #2/#3 or wall behind!
             st.CollateralTargetsHit++;
