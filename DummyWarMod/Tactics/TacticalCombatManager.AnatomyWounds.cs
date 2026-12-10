@@ -826,11 +826,12 @@ namespace DummyWarMod.Tactics
             st.HasHitReactionGoal = false;
             TacticalTelemetry.HitReactionEvents++;
 
-            if (react.Kind == HitReactionKind.DesperateSurrender && ModConfig.EnablePrisonerOverhaul.Value
-                && !st.Memory.NeverSurrender && !st.IsRallySteeled && MatchElapsedSeconds >= 18f && nearbyAllies == 0)
+            // Never suddenly throw hands up mid-gunfight on a bullet hit (causes unfair "killed POW" flags & overly frequent surrenders!):
+            // convert DesperateSurrender hit reaction into taking cover / diving prone instead!
+            if (react.Kind == HitReactionKind.DesperateSurrender)
             {
-                b.Surrender();
-                return;
+                react.Kind = HitReactionKind.DiveProneAndCrawl;
+                st.ActiveHitReaction = react.Kind;
             }
 
             if (react.DropWeapon && target.Armed && target.Rifle != null && !target.Rifle.Pistol)

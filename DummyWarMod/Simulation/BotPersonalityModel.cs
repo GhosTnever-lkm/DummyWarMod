@@ -110,7 +110,8 @@ namespace DummyWarMod.Simulation
         public int WitnessedAllyDeathsCount { get; private set; }
         public int WitnessedCivilianHarmCount { get; private set; }
 
-        public bool NeverSurrender => WitnessedPowExecution;
+        /// <summary>Legacy flag kept false: witnessing a POW death reduces personal surrender chance by archetype instead of a 100% hard lock.</summary>
+        public bool NeverSurrender => false;
 
         public void RecordPowExecutionWitnessed(bool directSight, float currentTime)
         {
@@ -151,16 +152,19 @@ namespace DummyWarMod.Simulation
 
         public float ComputeSurrenderDistrust()
         {
-            if (WitnessedPowExecution) return 1.0f;
-            return Math.Min(0.45f, WitnessedCivilianHarmCount * 0.18f);
+            float powPenalty = WitnessedPowExecution
+                ? Math.Min(0.68f, 0.36f + Math.Max(0, WitnessedExecutionCount - 1) * 0.14f)
+                : 0f;
+            float civPenalty = Math.Min(0.40f, WitnessedCivilianHarmCount * 0.16f);
+            return Math.Min(0.78f, powPenalty + civPenalty);
         }
 
         public float ComputeMercyTrustBonus()
         {
-            if (WitnessedPowExecution) return 0f;
             float baseBonus = Math.Min(0.32f, WitnessedEnemyMercyCount * 0.16f);
             float civPenalty = WitnessedCivilianHarmCount * 0.12f;
-            return Math.Max(0f, baseBonus - civPenalty);
+            float powDamp = WitnessedPowExecution ? 0.35f : 1.0f;
+            return Math.Max(0f, (baseBonus - civPenalty) * powDamp);
         }
 
         public void Reset()

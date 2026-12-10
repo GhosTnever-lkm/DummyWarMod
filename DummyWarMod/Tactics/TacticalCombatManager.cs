@@ -84,6 +84,7 @@ namespace DummyWarMod.Tactics
         public float LastDirectDemandAt = -100f;
         public float NextPowPleadVoiceAt;
         public float SurrenderGraceUntil = -100f;
+        public float LastCombatShotBeforeSurrenderAt = -100f;
         public PrisonerPosturePlan LastPowPosture;
         public float FakeSurrenderStartedAt = -100f;
         public float SurrenderedAt = -100f;
@@ -1018,18 +1019,24 @@ namespace DummyWarMod.Tactics
                 if (b.Captive != CombatBrain.Captivity.None && ModConfig.EnablePrisonerOverhaul.Value)
                 {
                     // Secured rear-camp POWs (delivered by escort via Arrive -> Captivity.Held with b.Captor == null
-                    // and escort still alive) stay held unless armed friendlies actually reach the camp!
-                    // Field captives whose captor is still assigned or was just killed ALWAYS evaluate liberation cleanly!
-                    bool captorWasKilled = st.OriginalCaptor != null
-                        && (!st.OriginalCaptor.Alive || st.OriginalCaptor.Captive != CombatBrain.Captivity.None);
+                    // and escort still alive) stay held unless armed friendlies reach them OR no enemies remain nearby!
+                    bool captorWasKilled = (st.OriginalCaptor != null && (!st.OriginalCaptor.Alive || st.OriginalCaptor.Captive != CombatBrain.Captivity.None))
+                        || (b.Captor != null && (!b.Captor.Alive || b.Captor.Captive != CombatBrain.Captivity.None));
+                    if (b.Captor != null && (!b.Captor.Alive || b.Captor.Captive != CombatBrain.Captivity.None))
+                    {
+                        b.Captor = null;
+                    }
+                    bool sectorClearedByAllies = armedAllies24 > 0 && closeEnemies16 == 0 && activeGuards10WithLos == 0 && !st.TargetedByFriendlyCommissar;
                     bool securedRearCampPow = b.Captive == CombatBrain.Captivity.Held
                         && st.PlayerCaptor == null
                         && b.Captor == null
                         && !captorWasKilled
+                        && !sectorClearedByAllies
+                        && enemies30 > 0
                         && (st.PowCommand == PrisonerCommand.None || st.PowCommand == PrisonerCommand.MarchToRearPowPoint);
-                    if (!securedRearCampPow || armedAllies24 > 0)
+                    if (!st.TargetedByFriendlyCommissar && (!securedRearCampPow || armedAllies24 > 0 || captorWasKilled))
                     {
-                        CombatBrain curCaptor = st.PlayerCaptor != null ? st.PlayerCaptor : b.Captor;
+                        CombatBrain curCaptor = (st.PlayerCaptor != null && st.PlayerCaptor.Alive) ? st.PlayerCaptor : b.Captor;
                         if (curCaptor != null)
                         {
                             if (st.OriginalCaptor != curCaptor)
@@ -1073,6 +1080,10 @@ namespace DummyWarMod.Tactics
                             {
                                 st.UnguardedSeconds = Mathf.Max(st.UnguardedSeconds, Time.time - st.CaptorNeutralizedAt);
                             }
+                            if (sectorClearedByAllies)
+                            {
+                                st.UnguardedSeconds = Mathf.Max(st.UnguardedSeconds, 1.0f);
+                            }
                         }
                         else
                         {
@@ -1081,7 +1092,8 @@ namespace DummyWarMod.Tactics
 
                         CarriedRifle nearLoose = WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 10.5f);
                         bool hasConcealed = !st.CompletelyDisarmed && ((b.Sidearm != null && !b.Sidearm.Empty) || b.Grenades > 0);
-                        bool recentlySurrenderedNoCaptor = !captorAlive && st.OriginalCaptor == null && (Time.time - st.SurrenderedAt) < 4.5f;
+                        bool recentlySurrenderedNoCaptor = !captorAlive && !captorWasKilled && !sectorClearedByAllies
+                            && st.OriginalCaptor == null && (Time.time - st.SurrenderedAt) < 4.5f;
                         var libDec = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
                         {
                             Archetype = st.Traits.Archetype,

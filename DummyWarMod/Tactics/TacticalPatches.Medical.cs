@@ -29,13 +29,24 @@ namespace DummyWarMod.Tactics
                 ArenaTarget target = zone.Owner.GetComponent<ArenaTarget>();
                 if (target == null || target.Brain == null) return;
 
-                // Only count shooting a prisoner as a POW execution if they did NOT betray via fake surrender
-                // AND were NOT shot by a friendly commissar executing a deserter!
+                // Only count shooting a prisoner as a POW execution if:
+                // - they did NOT betray via fake surrender
+                // - they were NOT shot by a friendly commissar executing a deserter
+                // - they were NOT struck within the combat-momentum grace window right after throwing hands up mid-firefight!
                 SoldierTacticalState stCheck = mgr.GetState(target.Brain);
-                bool friendlyDeserterHit = stCheck != null && stCheck.TargetedByFriendlyCommissar
-                    && target.LastAttacker != null && target.LastAttacker.Brain != null
+                bool friendlyFireOnPow = target.LastAttacker != null && target.LastAttacker.Brain != null
                     && target.LastAttacker.Brain.Team == target.Brain.Team;
-                if (!friendlyDeserterHit && PrisonerModel.CountsAsPowExecution(target.Brain.Captive != CombatBrain.Captivity.None, stCheck != null ? stCheck.Perfidy : PerfidyState.None))
+                bool friendlyDeserterHit = friendlyFireOnPow || (stCheck != null && stCheck.TargetedByFriendlyCommissar);
+                float secSinceSurrender = (stCheck != null && stCheck.SurrenderedAt > 0f)
+                    ? Mathf.Max(0f, Time.time - stCheck.SurrenderedAt)
+                    : 10f;
+                bool wasInFirefight = stCheck != null && stCheck.SurrenderedAt > 0f
+                    && (stCheck.SurrenderedAt - stCheck.LastCombatShotBeforeSurrenderAt) < 3.0f;
+                if (!friendlyDeserterHit && PrisonerModel.CountsAsPowExecution(
+                    target.Brain.Captive != CombatBrain.Captivity.None,
+                    stCheck != null ? stCheck.Perfidy : PerfidyState.None,
+                    secSinceSurrender,
+                    wasInFirefight))
                 {
                     mgr.NotifyPowExecuted(target.Brain, point);
                 }

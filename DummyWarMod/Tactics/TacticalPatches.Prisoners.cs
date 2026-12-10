@@ -94,16 +94,20 @@ namespace DummyWarMod.Tactics
                 if (mgr == null) return true;
                 SoldierTacticalState st = mgr.GetState(__instance);
                 if (Time.time < st.NextSurrenderCheck) return false;
-                st.NextSurrenderCheck = Time.time + 1.45f;
+                st.NextSurrenderCheck = Time.time + 3.4f;
 
-                // Witnessed POW execution or active commissar deterrence -> NEVER surrenders!
-                if (st.Memory.NeverSurrender || st.IsCommissarDeterred) return false;
+                // Active commissar deterrence blocks passive surrender
+                if (st.IsCommissarDeterred) return false;
+
+                // NEVER suddenly surrender in the middle of an active gunfight/burst!
+                bool inActiveFirefight = __instance.Body != null && (Time.time - __instance.Body.LastAttackTime) < 2.6f;
 
                 // Quick exit for healthy armed soldiers with decent morale (unless flashed/concussed!)
                 bool outOfAmmo = __instance.Body != null && __instance.Body.Rifle != null && __instance.Body.Rifle.Empty;
                 bool unarmed = __instance.Body == null || !__instance.Body.Armed;
                 bool isFlashed = Time.time < st.BlindedUntil;
-                if (st.Morale.Morale > 30f && !outOfAmmo && !unarmed && !isFlashed) return false;
+                if (inActiveFirefight && !isFlashed && !unarmed) return false;
+                if (st.Morale.Morale > 26f && !outOfAmmo && !unarmed && !isFlashed) return false;
 
                 Vector3 pos = TacticalCombatManager.SafePos(__instance);
                 Vector3 headPos = (__instance.Body != null && __instance.Body.Body != null && __instance.Body.Body.Head != null)
@@ -217,7 +221,9 @@ namespace DummyWarMod.Tactics
                     Archetype = st.Traits.Archetype,
                     IsFlashedOrConcussed = isFlashed,
                     NearbySurrenderedAllies = surrenderedAllies,
-                    Surrounded = (surroundedL && surroundedR) || (visibleEnemies >= 3 && nearestEnemy <= 12f)
+                    Surrounded = (surroundedL && surroundedR) || (visibleEnemies >= 3 && nearestEnemy <= 12f),
+                    InActiveFirefight = inActiveFirefight,
+                    PersonalSurrenderChance = PrisonerModel.ComputePersonalSurrenderChance(in st.Traits)
                 };
 
                 var decision = PrisonerModel.EvaluateSurrender(in sIn);
@@ -251,8 +257,8 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return true;
                 SoldierTacticalState st = mgr.GetState(__instance);
-                // Witnessed POW execution or active commissar deterrence -> NEVER surrenders!
-                if (st != null && (st.Memory.NeverSurrender || st.IsCommissarDeterred))
+                // Active commissar deterrence blocks surrender
+                if (st != null && st.IsCommissarDeterred)
                 {
                     return false;
                 }
@@ -268,7 +274,22 @@ namespace DummyWarMod.Tactics
                     if (mgr != null)
                     {
                         SoldierTacticalState st = mgr.GetState(__instance);
-                        if (st != null) st.SurrenderedAt = Time.time;
+                        if (st != null)
+                        {
+                            st.SurrenderedAt = Time.time;
+                            st.LastCombatShotBeforeSurrenderAt = __instance.Body != null ? __instance.Body.LastAttackTime : -100f;
+                            // Track who caused this surrender immediately so if that enemy dies, prisoner liberates cleanly!
+                            if (st.OriginalCaptor == null)
+                            {
+                                CombatBrain guessCaptor = __instance.Captor != null ? __instance.Captor : __instance.Enemy;
+                                if (guessCaptor != null && guessCaptor.Alive && guessCaptor.Team != __instance.Team)
+                                {
+                                    st.OriginalCaptor = guessCaptor;
+                                    st.CaptorWasAlive = true;
+                                    st.CaptorNeutralizedAt = -100f;
+                                }
+                            }
+                        }
                         mgr.EvaluatePerfidyOnSurrender(__instance);
                         mgr.HandleAllyWitnessedSurrender(__instance);
                     }

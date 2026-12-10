@@ -211,8 +211,8 @@ namespace DummyWarMod.Tactics
             if (witnessedCount > 0)
             {
                 string msg = witnessedCount == 1
-                    ? $"{firstWitnessName} видел убийство пленного — больше НЕ СДАСТСЯ! (Сражается до конца)"
-                    : $"{witnessedCount} бойцов видели убийство пленного — отряд больше НЕ СДАЁТСЯ!";
+                    ? $"{firstWitnessName} видел убийство пленного — доверие подорвано (шанс сдачи резко снижен)!"
+                    : $"{witnessedCount} бойцов видели убийство пленного — шанс сдачи отряда резко снижен!";
                 BattleDirector.Report(msg, victimTeam);
                 BattleDirector.Instance?.Notice?.Invoke(msg);
             }
@@ -425,6 +425,14 @@ namespace DummyWarMod.Tactics
             if (b.Body != null)
             {
                 if (b.Body.KneelingHeld) b.Body.HoldKneel(false, default(Vector3));
+                // Immediately drop raised hands / prone surrender posture so liberated soldiers NEVER stand with hands up!
+                CombatOrders lo = b.Body.Orders;
+                lo.HandsUp = false;
+                lo.HandsBehindHead = false;
+                lo.Prone = false;
+                lo.StayDown = false;
+                lo.Crouch = 0f;
+                b.Body.Orders = lo;
                 if (b.Body.Vitals != null) b.Body.Vitals.Stress(0.75f);
             }
             if (TacticalReflectionCache.BrainPanicUntilRef != null)
@@ -735,14 +743,6 @@ namespace DummyWarMod.Tactics
                 return;
             }
 
-            // Active enemy: check if they witnessed a POW execution!
-            if (st.Memory.WitnessedPowExecution)
-            {
-                st.Morale.OnObjectiveCaptured();
-                dir.Notice?.Invoke($"{bestTarget.name} ВИДЕЛ расстрел пленного и НИКОГДА НЕ СДАСТСЯ! Сражается до конца!");
-                return;
-            }
-
             // Demand surrender from active enemy — shout carries to ALL visible enemies in a 38-deg cone up to 16m (group CQB compliance!)
             Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, VoiceCategory.PowDemandSurrender);
 
@@ -769,15 +769,6 @@ namespace DummyWarMod.Tactics
 
                 SoldierTacticalState cst = GetState(cand);
                 if (cst == null) continue;
-                if (cst.Memory.WitnessedPowExecution)
-                {
-                    cst.Morale.OnObjectiveCaptured();
-                    if (isPrimary)
-                    {
-                        dir.Notice?.Invoke($"{cand.name} ВИДЕЛ расстрел пленного и НИКОГДА НЕ СДАСТСЯ! Сражается до конца!");
-                    }
-                    continue;
-                }
 
                 // Track repeated escalating Y demands within 8s window
                 if (Time.time - cst.LastDirectDemandAt <= 8.5f) cst.DirectDemandCount++;
@@ -859,7 +850,9 @@ namespace DummyWarMod.Tactics
                     Archetype = cst.Traits.Archetype,
                     IsFlashedOrConcussed = Time.time < cst.BlindedUntil,
                     NearbySurrenderedAllies = surrenderedAllies,
-                    Surrounded = (surroundedL && surroundedR) || (visibleEnemies >= 3 && nearestEnemy <= 12f)
+                    Surrounded = (surroundedL && surroundedR) || (visibleEnemies >= 3 && nearestEnemy <= 12f),
+                    InActiveFirefight = false,
+                    PersonalSurrenderChance = PrisonerModel.ComputePersonalSurrenderChance(in cst.Traits)
                 };
                 var decision = PrisonerModel.EvaluateSurrender(in sIn);
                 if (decision.ShouldSurrender)
@@ -889,10 +882,11 @@ namespace DummyWarMod.Tactics
                     ? $"{bestTarget.name} КОЛЕБЛЕТСЯ (опустил ствол)! Нажмите Y ещё раз или держите на прицеле!"
                     : $"{hesitatingGroupCount} бойцов КОЛЕБЛЮТСЯ (опустили стволы)! Повторите Y чтобы дожать!");
             }
-            else if (!st.Memory.WitnessedPowExecution)
+            else
             {
                 string arch = BotPersonalityModel.ArchetypeNameRu(st.LastDecision.EffectiveArchetype);
-                dir.Notice?.Invoke($"{bestTarget.name} [{arch}] отказывается сдаться (мораль {st.Morale.Morale:0}%, подавите огнём или флешкой!)");
+                string distrustNote = st.Memory.WitnessedPowExecution ? ", недоверие из-за гибели пленного" : "";
+                dir.Notice?.Invoke($"{bestTarget.name} [{arch}] отказывается сдаться (мораль {st.Morale.Morale:0}%{distrustNote} — подавите огнём или флешкой!)");
             }
         }
 
@@ -947,11 +941,12 @@ namespace DummyWarMod.Tactics
         public void CompleteSurrenderTransition(CombatBrain target, SoldierTacticalState st, CombatBrain captor, bool playerTriggered)
         {
             if (target == null || st == null || !target.Alive) return;
-            if (st.Memory.NeverSurrender || st.IsCommissarDeterred) return;
+            if (st.IsCommissarDeterred) return;
 
             st.SurrenderStage = SurrenderPhase.DroppingWeapon;
             st.HesitationConfronter = null;
             st.SurrenderedAt = Time.time;
+            st.LastCombatShotBeforeSurrenderAt = target.Body != null ? target.Body.LastAttackTime : -100f;
             st.SurrenderGraceUntil = Time.time + 1.85f;
             st.NextPowPleadVoiceAt = Time.time + UnityEngine.Random.Range(4.0f, 7.0f);
 

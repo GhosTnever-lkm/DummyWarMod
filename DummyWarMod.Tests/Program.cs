@@ -51,7 +51,7 @@ namespace DummyWarMod.Tests
             Run("Physics/AI LOD: scales budgets cleanly for 10v10, 50v50, 100v100", TestPhysicsAiLodScaling);
             Run("Corpse Fix: never freezes/disables colliders while upright or mid-fall", TestCorpseNeverFreezesUprightOrMidFall);
             Run("Bot Personality: archetypes & situational CQB/withdraw/push decisions", TestBotPersonalityAndSituationalDecisions);
-            Run("POW Memory: soldier who witnessed POW execution NEVER surrenders & fights to death", TestWitnessedPowExecutionRefusesSurrenderForever);
+            Run("POW Memory: witnessing POW death reduces surrender chance per personality (not 100% hard lock)", TestWitnessedPowExecutionRefusesSurrenderForever);
             Run("POW Mercy: sparing/releasing POW boosts enemy trust in surrender", TestEnemyMercyBoostsSurrenderTrust);
             Run("Neck Wound: throat hit triggers two-hand clutch, kneeling & systolic blood pulse", TestNeckWoundDetectionAndPulsingBleed);
             Run("Lethality: SVD 7.62x54R drops/kills armored torso in 1-2 hits (NEVER 4-5!)", TestSvdLethalityKillsInOneToTwoBodyHits);
@@ -619,37 +619,43 @@ namespace DummyWarMod.Tests
         {
             var mem = new WitnessMemory();
             mem.RecordPowExecutionWitnessed(directSight: true, currentTime: 10f);
-            Assert(mem.NeverSurrender && mem.WitnessedPowExecution && mem.VengeanceRage >= 0.99f, "Direct witness must trigger NeverSurrender + max rage");
+            Assert(!mem.NeverSurrender && mem.WitnessedPowExecution && mem.VengeanceRage >= 0.99f,
+                "Direct witness must record POW death + rage without 100% permanent NeverSurrender lock");
 
-            // Even after 100s cooling + enemy later showing mercy, memory NEVER resets!
             mem.Step(100f);
             mem.RecordEnemyMercy();
-            Assert(mem.NeverSurrender && mem.ComputeSurrenderDistrust() >= 0.99f && mem.ComputeMercyTrustBonus() == 0f,
-                "POW execution witness memory must permanently block surrender trust");
+            float distrust = mem.ComputeSurrenderDistrust();
+            Assert(distrust >= 0.35f && distrust < 0.80f,
+                $"POW execution witness distrust must reduce chance proportionally, not hard-lock 1.0 (got {distrust:0.00})");
 
-            // Extreme hopeless situation: morale=2, unarmed, out of ammo, 0 allies, 3 enemies 4m away shouting surrender
-            var dec = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            // Personality-driven surrender chance reduction: Stoic/Fanatic refuse while hopeless unarmed Coward can still surrender!
+            var stoicDec = PrisonerModel.EvaluateSurrender(new SurrenderInput
+            {
+                Morale = 10f, Suppression = 0.70f, InjurySeverity = 0.4f,
+                OutOfAmmo = false, Unarmed = false, NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 2, NearestEnemyDist = 8f,
+                DirectDemandShouted = true, AimedAtByEnemy = true,
+                Archetype = BotArchetype.Stoic,
+                WitnessedPowExecution = mem.WitnessedPowExecution,
+                DistrustPenalty = distrust,
+                MercyTrustBonus = mem.ComputeMercyTrustBonus()
+            });
+            var hopelessCowardDec = PrisonerModel.EvaluateSurrender(new SurrenderInput
             {
                 Morale = 2f, Suppression = 0.95f, InjurySeverity = 0.7f,
                 OutOfAmmo = true, Unarmed = true, NearbyArmedAllies = 0,
                 NearbyVisibleEnemies = 3, NearestEnemyDist = 4f,
                 DirectDemandShouted = true, AimedAtByEnemy = true,
+                Archetype = BotArchetype.Coward,
                 WitnessedPowExecution = mem.WitnessedPowExecution,
-                DistrustPenalty = mem.ComputeSurrenderDistrust(),
+                DistrustPenalty = distrust,
                 MercyTrustBonus = mem.ComputeMercyTrustBonus()
             });
-            Assert(!dec.ShouldSurrender && dec.Reason == "witnessed_pow_execution",
-                $"Witness of POW execution MUST refuse surrender even when cornered/unarmed (surrender={dec.ShouldSurrender}, reason={dec.Reason})");
-
-            // Situational AI switches to FightToTheDeath + Vengeful archetype
-            var rookie = new BotTraits { Archetype = BotArchetype.Rookie, Aggression = 0.35f, Caution = 0.6f, SelfPreservation = 0.9f, Initiative = 0.3f, BaseTrust = 0.85f };
-            var sitDec = BotPersonalityModel.EvaluateSituation(in rookie, mem, new SituationInput
-            {
-                Morale = 15f, Suppression = 0.6f, NearbyAllies = 0, NearbyEnemies = 3, NearestEnemyDist = 10f,
-                HasGrenades = true, OutOfAmmo = false, InCloseQuarters = true
-            });
-            Assert(sitDec.Intent == TacticalIntent.FightToTheDeath && sitDec.RefuseSurrender && sitDec.EffectiveArchetype == BotArchetype.Vengeful,
-                $"Cornered witness must enter FightToTheDeath (got {sitDec.Intent}, arch={sitDec.EffectiveArchetype})");
+            Assert(!stoicDec.ShouldSurrender && hopelessCowardDec.ShouldSurrender,
+                $"Stoic witness should refuse while hopeless unarmed Coward can still surrender (stoic={stoicDec.ShouldSurrender}/{stoicDec.SurrenderScore:0.00}, coward={hopelessCowardDec.ShouldSurrender}/{hopelessCowardDec.SurrenderScore:0.00})");
+            Assert(PrisonerModel.ComputeWitnessExecutionMultiplier(BotArchetype.Fanatic) < PrisonerModel.ComputeWitnessExecutionMultiplier(BotArchetype.Disciplined)
+                && PrisonerModel.ComputeWitnessExecutionMultiplier(BotArchetype.Disciplined) < PrisonerModel.ComputeWitnessExecutionMultiplier(BotArchetype.Coward),
+                "Witness POW execution penalty must differentiate across personalities");
         }
 
         private static void TestEnemyMercyBoostsSurrenderTrust()
@@ -4181,6 +4187,39 @@ namespace DummyWarMod.Tests
             proneAmbush.CurrentPosture = PrisonerCommand.LieProne;
             Assert(PrisonerModel.ShouldTriggerFakeSurrenderAmbush(in standAmbush) && !PrisonerModel.ShouldTriggerFakeSurrenderAmbush(in proneAmbush),
                 "Prone posture must prevent premature fake-surrender ambush that succeeds while standing");
+
+            // 5. Anti-mid-firefight sudden surrender + 2.6..3.8s combat-momentum POW execution grace + personal % + instant ally rescue!
+            var midFight = new SurrenderInput
+            {
+                Morale = 5f, Suppression = 0.9f, InjurySeverity = 0.6f, NearbyArmedAllies = 0,
+                NearbyVisibleEnemies = 3, NearestEnemyDist = 8f, DirectDemandShouted = false,
+                AimedAtByEnemy = true, MatchElapsedSec = 40f, Archetype = BotArchetype.Coward,
+                InActiveFirefight = true
+            };
+            Assert(!PrisonerModel.EvaluateSurrender(in midFight).ShouldSurrender,
+                "Armed soldier must NOT suddenly surrender mid-gunfight while actively being shot at");
+            Assert(!PrisonerModel.CountsAsPowExecution(true, PerfidyState.None, secondsSinceSurrender: 0.5f, wasInActiveFirefight: true)
+                && !PrisonerModel.CountsAsPowExecution(true, PerfidyState.None, secondsSinceSurrender: 3.0f, wasInActiveFirefight: true)
+                && PrisonerModel.CountsAsPowExecution(true, PerfidyState.None, secondsSinceSurrender: 4.2f, wasInActiveFirefight: true),
+                "Combat-momentum grace window must prevent unfair 'killed POW' flag during active gunfire");
+
+            float pCoward = PrisonerModel.ComputePersonalSurrenderChance(new BotTraits { Archetype = BotArchetype.Coward, Courage = 0.2f, SelfPreservation = 0.9f, BaseTrust = 0.8f });
+            float pStoic = PrisonerModel.ComputePersonalSurrenderChance(new BotTraits { Archetype = BotArchetype.Stoic, Courage = 0.85f, SelfPreservation = 0.3f, BaseTrust = 0.35f });
+            Assert(pCoward > pStoic * 1.6f, $"Personal surrender willingness must vary widely per personality ({pCoward:0.00} vs {pStoic:0.00})");
+
+            // Even Coward drops hands immediately when allies win the sector & captor is dead!
+            var sectorWon = PrisonerModel.EvaluatePrisonerLiberation(new PrisonerLiberationInput
+            {
+                Archetype = BotArchetype.Coward,
+                CaptorAlive = false,
+                ActiveGuardsWithin10mWithLos = 0,
+                CloseEnemiesWithin16m = 0,
+                NearbyArmedAlliesWithin24m = 2,
+                UnguardedSeconds = 0.45f,
+                RecentlySurrenderedWithoutCaptor = true
+            });
+            Assert(sectorWon.ShouldLiberate && sectorWon.Reason == "allies_won_sector_liberation",
+                $"Captive surrounded by victorious allies must drop hands immediately (got {sectorWon.ShouldLiberate}/{sectorWon.Reason})");
         }
     }
 }

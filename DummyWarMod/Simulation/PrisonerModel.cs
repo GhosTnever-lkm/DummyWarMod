@@ -107,6 +107,8 @@ namespace DummyWarMod.Simulation
         public int NearbySurrenderedAllies;// Domino collapse: teammates nearby already dropped weapons
         public int DirectDemandCount;      // Escalating psychological pressure on repeated Y shouts (1, 2, 3+)
         public bool Surrounded;            // Enemies closing from multiple angles / point-blank encirclement
+        public bool InActiveFirefight;     // Actively exchanging fire / just hit (<2.5s) -> blocks sudden mid-burst surrender!
+        public float PersonalSurrenderChance; // Optional per-soldier willingness [0.15..1.35] from BotTraits (0 = use archetype default)
     }
 
     public struct PrisonerLiberationInput
@@ -181,20 +183,64 @@ namespace DummyWarMod.Simulation
     /// </summary>
     public static class PrisonerModel
     {
-        public static SurrenderDecision EvaluateSurrender(in SurrenderInput input)
+        /// <summary>
+        /// Computes each individual soldier's personal surrender willingness factor [0.22 .. 1.30]
+        /// from their unique BotTraits (Archetype, Courage, SelfPreservation, BaseTrust).
+        /// </summary>
+        public static float ComputePersonalSurrenderChance(in BotTraits traits)
         {
-            // HARD RULE: If this soldier saw or learned that enemies execute surrendered prisoners,
-            // they will NEVER surrender — they fight to the bitter end!
-            if (input.WitnessedPowExecution || input.DistrustPenalty >= 0.95f)
+            float baseWillingness;
+            switch (traits.Archetype)
             {
-                return new SurrenderDecision
-                {
-                    ShouldSurrender = false,
-                    SurrenderScore = 0f,
-                    Reason = "witnessed_pow_execution"
-                };
+                case BotArchetype.Coward: baseWillingness = 1.12f; break;
+                case BotArchetype.Rookie: baseWillingness = 0.98f; break;
+                case BotArchetype.Cautious: baseWillingness = 0.88f; break;
+                case BotArchetype.MedicHeart: baseWillingness = 0.92f; break;
+                case BotArchetype.Deceiver: baseWillingness = 0.82f; break;
+                case BotArchetype.Disciplined: baseWillingness = 0.68f; break;
+                case BotArchetype.Stoic: baseWillingness = 0.50f; break;
+                case BotArchetype.Aggressive: baseWillingness = 0.46f; break;
+                case BotArchetype.Vengeful: baseWillingness = 0.34f; break;
+                case BotArchetype.Fanatic: baseWillingness = 0.26f; break;
+                default: baseWillingness = 0.72f; break;
             }
 
+            float selfPres = SimMath.Clamp(traits.SelfPreservation, 0.15f, 1.0f);
+            float courage = SimMath.Clamp(traits.Courage, 0.15f, 1.0f);
+            float trust = SimMath.Clamp(traits.BaseTrust, 0.20f, 1.0f);
+            float traitDelta = (selfPres - 0.5f) * 0.28f + (trust - 0.5f) * 0.22f - (courage - 0.5f) * 0.28f;
+            return SimMath.Clamp(baseWillingness + traitDelta, 0.22f, 1.30f);
+        }
+
+        /// <summary>
+        /// Computes personality-specific surrender multiplier after witnessing a POW death:
+        /// reduces surrender chance proportionally instead of a 100% permanent hard lock!
+        /// </summary>
+        public static float ComputeWitnessExecutionMultiplier(BotArchetype archetype)
+        {
+            switch (archetype)
+            {
+                case BotArchetype.Fanatic:
+                case BotArchetype.Vengeful:
+                    return 0.28f; // -72% surrender willingness
+                case BotArchetype.Stoic:
+                case BotArchetype.Aggressive:
+                    return 0.44f; // -56% surrender willingness
+                case BotArchetype.Disciplined:
+                case BotArchetype.Deceiver:
+                    return 0.56f; // -44% surrender willingness
+                case BotArchetype.Cautious:
+                case BotArchetype.MedicHeart:
+                    return 0.66f; // -34% surrender willingness
+                case BotArchetype.Rookie:
+                case BotArchetype.Coward:
+                default:
+                    return 0.72f; // -28% surrender willingness (still can break if hopeless!)
+            }
+        }
+
+        public static SurrenderDecision EvaluateSurrender(in SurrenderInput input)
+        {
             // Ruthless ally / commissar deterrence actively blocks surrender!
             if (input.CommissarDeterrenceActive)
             {
@@ -217,6 +263,17 @@ namespace DummyWarMod.Simulation
                 };
             }
 
+            // NEVER suddenly throw hands up mid-firefight while bullets are actively flying in a gunfight!
+            if (input.InActiveFirefight && !input.DirectDemandShouted && !input.IsFlashedOrConcussed && !input.Unarmed)
+            {
+                return new SurrenderDecision
+                {
+                    ShouldSurrender = false,
+                    SurrenderScore = 0.08f,
+                    Reason = "active_firefight_no_instant_surrender"
+                };
+            }
+
             if (input.NearbyVisibleEnemies <= 0
                 || float.IsNaN(input.NearestEnemyDist) || float.IsInfinity(input.NearestEnemyDist)
                 || input.NearestEnemyDist < 0f || input.NearestEnemyDist > 30f)
@@ -229,9 +286,9 @@ namespace DummyWarMod.Simulation
             float inj = (float.IsNaN(input.InjurySeverity) || float.IsInfinity(input.InjurySeverity)) ? 0f : SimMath.Clamp01(input.InjurySeverity);
             float matchElapsed = (float.IsNaN(input.MatchElapsedSec) || float.IsInfinity(input.MatchElapsedSec)) ? 0f : input.MatchElapsedSec;
 
-            // Opening-phase combat discipline: armed soldiers don't throw hands up in the first 18s of a battle
+            // Opening-phase combat discipline: armed soldiers don't throw hands up in the first 22s of a battle
             // unless directly demanded by the player, flashed/concussed, or completely unarmed!
-            if (matchElapsed > 0f && matchElapsed < 18f && !input.DirectDemandShouted && !input.Unarmed && !input.IsFlashedOrConcussed)
+            if (matchElapsed > 0f && matchElapsed < 22f && !input.DirectDemandShouted && !input.Unarmed && !input.IsFlashedOrConcussed)
             {
                 return new SurrenderDecision { ShouldSurrender = false, SurrenderScore = 0.05f, Reason = "early_battle_resolve" };
             }
@@ -267,17 +324,17 @@ namespace DummyWarMod.Simulation
             }
 
             float score = 0f;
-            if (morale < 30f)
+            if (morale < 28f)
             {
-                score += SimMath.Clamp01((30f - morale) / 28f) * 0.72f;
+                score += SimMath.Clamp01((28f - morale) / 26f) * 0.68f;
             }
-            score += supp * 0.28f;
-            if (input.Unarmed) score += 0.68f;
-            else if (input.OutOfAmmo) score += 0.45f;
+            score += supp * 0.24f;
+            if (input.Unarmed) score += 0.66f;
+            else if (input.OutOfAmmo) score += 0.44f;
 
             if (inj > 0.35f && inj < 0.85f)
             {
-                score += 0.22f;
+                score += 0.20f;
             }
 
             if (input.IsFlashedOrConcussed)
@@ -286,22 +343,22 @@ namespace DummyWarMod.Simulation
             }
             if (input.NearbySurrenderedAllies > 0)
             {
-                score += Math.Min(2, input.NearbySurrenderedAllies) * 0.20f;
+                score += Math.Min(2, input.NearbySurrenderedAllies) * 0.18f;
             }
             if (input.Surrounded)
             {
                 score += 0.24f;
             }
 
-            if (input.NearbyArmedAllies == 0) score += 0.32f;
-            else if (!input.DirectDemandShouted && !input.Unarmed) score -= Math.Min(2, input.NearbyArmedAllies) * 0.22f;
-            if (input.NearestEnemyDist < 12f) score += 0.22f;
-            if (input.NearbyVisibleEnemies >= 2) score += 0.20f;
+            if (input.NearbyArmedAllies == 0) score += 0.26f;
+            else if (!input.DirectDemandShouted && !input.Unarmed) score -= Math.Min(2, input.NearbyArmedAllies) * 0.26f;
+            if (input.NearestEnemyDist < 12f) score += 0.20f;
+            if (input.NearbyVisibleEnemies >= 2) score += 0.18f;
             if (input.NearbyVisibleEnemies >= 4 && input.NearbyArmedAllies == 0) score += 0.18f;
             if (input.AimedAtByEnemy) score += 0.22f;
             if (input.DirectDemandShouted)
             {
-                score += 0.55f;
+                score += 0.56f;
                 if (input.DirectDemandCount >= 2)
                 {
                     score += Math.Min(2, input.DirectDemandCount - 1) * 0.20f;
@@ -311,10 +368,10 @@ namespace DummyWarMod.Simulation
             // Personality modifier
             switch (input.Archetype)
             {
-                case BotArchetype.Coward: score += 0.16f; break;
-                case BotArchetype.Rookie: score += 0.08f; break;
-                case BotArchetype.Stoic: score -= 0.22f; break;
-                case BotArchetype.Aggressive: score -= 0.18f; break;
+                case BotArchetype.Coward: score += 0.14f; break;
+                case BotArchetype.Rookie: score += 0.06f; break;
+                case BotArchetype.Stoic: score -= 0.24f; break;
+                case BotArchetype.Aggressive: score -= 0.20f; break;
                 case BotArchetype.Fanatic: score -= 0.45f; break;
                 case BotArchetype.Vengeful: score -= 0.35f; break;
             }
@@ -323,21 +380,35 @@ namespace DummyWarMod.Simulation
             {
                 score += SimMath.Clamp(input.MercyTrustBonus, 0f, 0.35f);
             }
-            if (!float.IsNaN(input.DistrustPenalty) && !float.IsInfinity(input.DistrustPenalty) && input.DistrustPenalty > 0f)
+
+            // Individual personal willingness multiplier (gives every soldier a unique surrender percentage!)
+            if (!float.IsNaN(input.PersonalSurrenderChance) && !float.IsInfinity(input.PersonalSurrenderChance) && input.PersonalSurrenderChance > 0f)
             {
-                score *= (1f - SimMath.Clamp01(input.DistrustPenalty));
+                float personalMult = SimMath.Clamp(input.PersonalSurrenderChance, 0.22f, 1.30f);
+                score *= (0.45f + 0.65f * personalMult);
+            }
+
+            // Witnessing a POW execution reduces surrender probability proportionally by personality (NOT 100% hard-locked!)
+            if (input.WitnessedPowExecution)
+            {
+                score *= ComputeWitnessExecutionMultiplier(input.Archetype);
+            }
+            else if (!float.IsNaN(input.DistrustPenalty) && !float.IsInfinity(input.DistrustPenalty) && input.DistrustPenalty > 0f)
+            {
+                score *= (1f - SimMath.Clamp(input.DistrustPenalty, 0f, 0.80f));
             }
 
             if (morale > 45f && !input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted)
             {
-                score *= 0.20f;
+                score *= 0.18f;
             }
 
-            // Armed soldiers with ammo need truly hopeless conditions (>= 1.38) to surrender passively,
-            // while unarmed/dry/directly-demanded soldiers surrender at >= 1.00!
-            float threshold = (!input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted) ? 1.38f : 1.0f;
+            // High threshold (1.72) for passive armed surrender so bots surrender RARELY on their own,
+            // while unarmed / dry / directly-demanded soldiers surrender at >= 1.00!
+            float threshold = (!input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted) ? 1.72f : 1.0f;
             bool surrender = score >= threshold;
-            string reason = !surrender ? "score_below_threshold"
+            string reason = !surrender
+                ? (input.WitnessedPowExecution ? "witnessed_pow_execution_reduced" : "score_below_threshold")
                 : (input.DirectDemandShouted ? "demanded_surrender"
                     : (input.Unarmed || input.OutOfAmmo ? "disarmed_isolated" : "morale_broken"));
 
@@ -426,12 +497,22 @@ namespace DummyWarMod.Simulation
 
         /// <summary>
         /// Shooting a prisoner ONLY counts as a POW execution war-crime if they were genuinely surrendered
-        /// (NOT after they initiated a perfidious fake-surrender ambush!).
+        /// (NOT after a perfidious fake-surrender ambush, and NOT within the 2.8s combat-momentum grace window
+        /// while bullets from an active gunfight are still landing!).
         /// </summary>
         public static bool CountsAsPowExecution(bool isCaptive, PerfidyState perfidy)
         {
             if (perfidy == PerfidyState.AmbushTriggered) return false;
             return isCaptive;
+        }
+
+        public static bool CountsAsPowExecution(bool isCaptive, PerfidyState perfidy, float secondsSinceSurrender, bool wasInActiveFirefight)
+        {
+            if (!isCaptive || perfidy == PerfidyState.AmbushTriggered) return false;
+            if (float.IsNaN(secondsSinceSurrender) || float.IsInfinity(secondsSinceSurrender)) return false;
+            // Realistic combat-reaction inertia: shots fired while a target just threw hands up mid-fight are NOT executions!
+            float graceSec = wasInActiveFirefight ? 3.8f : 2.6f;
+            return secondsSinceSurrender >= graceSec;
         }
 
         public static bool ShouldRejoinFriendlies(bool captorAlive, float captorDist, int nearbyEnemiesWithin30m, int nearbyArmedAlliesWithin15m, float unguardedSeconds)
@@ -472,6 +553,28 @@ namespace DummyWarMod.Simulation
                 return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "invalid_timer" };
             }
 
+            float captorDist = (float.IsNaN(input.CaptorDist) || float.IsInfinity(input.CaptorDist) || input.CaptorDist < 0f)
+                ? 0f : input.CaptorDist;
+
+            bool captorGuarding = input.CaptorAlive && !input.CaptorIncapacitated && captorDist <= 18f;
+
+            // FAST FRIENDLY RESCUE / SECTOR WON: if armed friendlies are right here and NO enemy guard is holding them
+            // (captor dead/gone and 0 close enemies), ANY captive (even Coward/Rookie!) immediately drops hands and rejoins!
+            if (input.NearbyArmedAlliesWithin24m >= 1 && !captorGuarding && input.ActiveGuardsWithin10mWithLos == 0 && input.CloseEnemiesWithin16m == 0)
+            {
+                if (input.UnguardedSeconds >= 0.35f)
+                {
+                    return new PrisonerLiberationDecision
+                    {
+                        ShouldLiberate = true,
+                        ScrambleForWeapon = input.HasLooseWeaponWithin10m,
+                        RestoredMorale = 64f,
+                        ShoutCombatCry = false,
+                        Reason = "allies_won_sector_liberation"
+                    };
+                }
+            }
+
             if (input.RecentlySurrenderedWithoutCaptor)
             {
                 return new PrisonerLiberationDecision
@@ -480,9 +583,6 @@ namespace DummyWarMod.Simulation
                     Reason = "awaiting_captor_window"
                 };
             }
-
-            float captorDist = (float.IsNaN(input.CaptorDist) || float.IsInfinity(input.CaptorDist) || input.CaptorDist < 0f)
-                ? 0f : input.CaptorDist;
 
             // Let a faking prisoner wait for their perfidy ambush opening instead of cancelling FakingSurrender early!
             if (input.Perfidy == PerfidyState.FakingSurrender && input.CaptorAlive && !input.CaptorIncapacitated && captorDist <= 22f)
@@ -494,7 +594,6 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            bool captorGuarding = input.CaptorAlive && !input.CaptorIncapacitated && captorDist <= 18f;
             if (captorGuarding)
             {
                 return new PrisonerLiberationDecision
@@ -513,8 +612,23 @@ namespace DummyWarMod.Simulation
                 };
             }
 
-            BotArchetype arch = input.WitnessedPowExecution ? BotArchetype.Vengeful : input.Archetype;
+            // Captor neutralized when armed friendlies strongly dominate the area (2+ more allies than remaining close enemies; Coward still waits for 0 close enemies)
             bool captorNeutralized = !input.CaptorAlive || input.CaptorIncapacitated;
+            if (captorNeutralized && input.Archetype != BotArchetype.Coward
+                && input.NearbyArmedAlliesWithin24m >= input.CloseEnemiesWithin16m + 2
+                && input.UnguardedSeconds >= 0.85f)
+            {
+                return new PrisonerLiberationDecision
+                {
+                    ShouldLiberate = true,
+                    ScrambleForWeapon = input.HasLooseWeaponWithin10m,
+                    RestoredMorale = 62f,
+                    ShoutCombatCry = true,
+                    Reason = "captor_killed_allies_dominate"
+                };
+            }
+
+            BotArchetype arch = input.WitnessedPowExecution ? BotArchetype.Vengeful : input.Archetype;
             bool weaponReady = input.HasLooseWeaponWithin10m || input.HasConcealedWeapon;
 
             switch (arch)
@@ -754,15 +868,17 @@ namespace DummyWarMod.Simulation
         public static bool ShouldEnterSurrenderHesitation(in SurrenderInput input, in SurrenderDecision eval)
         {
             if (eval.ShouldSurrender) return false;
-            if (input.WitnessedPowExecution || input.DistrustPenalty >= 0.95f || input.CommissarDeterrenceActive)
+            if (input.CommissarDeterrenceActive)
+                return false;
+            if (input.InActiveFirefight && !input.DirectDemandShouted && !input.IsFlashedOrConcussed)
                 return false;
             if (input.Archetype == BotArchetype.Fanatic || input.Archetype == BotArchetype.Vengeful)
                 return false;
             if (input.NearbyVisibleEnemies <= 0 || float.IsNaN(input.NearestEnemyDist) || input.NearestEnemyDist > 18f)
                 return false;
 
-            float threshold = (!input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted) ? 1.38f : 1.0f;
-            float margin = input.DirectDemandShouted ? 0.42f : 0.24f;
+            float threshold = (!input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted) ? 1.72f : 1.0f;
+            float margin = input.DirectDemandShouted ? 0.42f : 0.20f;
             return eval.SurrenderScore >= (threshold - margin);
         }
 
