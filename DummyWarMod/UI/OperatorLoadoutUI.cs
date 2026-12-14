@@ -1120,22 +1120,22 @@ namespace DummyWarMod.UI
                 PlaceCalloutWithEdgeLeader(callouts[idx], topSlots[k], anchors[idx], isTopPill: true, halfH: halfH);
             }
 
-            // Sort Bottom items left-to-right by live projected anchor X (strictly clear of Stat Card & Popover!)
+            // Sort Bottom items left-to-right by live projected anchor X (strictly clear of Stat Card, Popover & bottom edge!)
             botItems.Sort((a, b) => anchors[a].x.CompareTo(anchors[b].x));
             Vector2[] botSlots = fullMod
                 ? new[]
                 {
-                    new Vector2(-245f + popShiftX * 0.45f, -184f),
-                    new Vector2(-78f + popShiftX * 0.55f, -194f),
-                    new Vector2(88f + popShiftX * 0.65f, -194f),
-                    new Vector2(255f + popShiftX * 0.85f, -184f)
+                    new Vector2(-245f + popShiftX * 0.45f, -166f),
+                    new Vector2(-78f + popShiftX * 0.55f, -176f),
+                    new Vector2(88f + popShiftX * 0.65f, -176f),
+                    new Vector2(255f + popShiftX * 0.85f, -166f)
                 }
                 : new[]
                 {
-                    new Vector2(-292f, -158f),
-                    new Vector2(-292f, -214f),
-                    new Vector2(-158f, -214f),
-                    new Vector2(-24f, -214f)
+                    new Vector2(-292f, -138f),
+                    new Vector2(-292f, -186f),
+                    new Vector2(-158f, -186f),
+                    new Vector2(-24f, -186f)
                 };
             for (int k = 0; k < botItems.Count && k < botSlots.Length; k++)
             {

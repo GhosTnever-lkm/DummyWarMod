@@ -131,7 +131,7 @@ namespace DummyWarMod.UI
                 studioCam.targetTexture = studioRt;
                 studioCam.cullingMask = 1 << StudioLayer;
                 studioCam.clearFlags = CameraClearFlags.SolidColor;
-                studioCam.backgroundColor = new Color(0.036f, 0.044f, 0.054f, 1f);
+                studioCam.backgroundColor = new Color(0.11f, 0.125f, 0.145f, 1f);
                 studioCam.fieldOfView = 32f;
                 studioCam.nearClipPlane = 0.03f;
                 studioCam.farClipPlane = 24f;
@@ -140,15 +140,15 @@ namespace DummyWarMod.UI
                 studioCam.allowMSAA = true;
                 studioCam.enabled = false;
 
-                // Isolated studio lighting hook: mutes non-studio scene lights & sets balanced Tarkov studio ambient
-                // strictly during StudioCamera render, so Day Mode and Night Mode look 100% identical with zero white blowout!
+                // Isolated studio lighting hook: mutes non-studio scene lights & sets balanced Armory workshop ambient
+                // strictly during StudioCamera render, so Day Mode and Night Mode look 100% identical with zero blowout or black crush!
                 camGo.AddComponent<StudioCameraLightingHook>();
 
-                // Balanced Tarkov 3-Point Studio Lighting (parented to studioCam for consistent 360-degree exposure)
-                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(26f, -28f, 0f), new Color(1.00f, 0.97f, 0.93f), 0.95f);
-                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(-14f, 38f, 0f), new Color(0.76f, 0.85f, 0.98f), 0.42f);
-                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(20f, 154f, 0f), new Color(1.00f, 0.89f, 0.72f), 0.68f);
-                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-48f, -10f, 0f), new Color(0.62f, 0.70f, 0.80f), 0.18f);
+                // Balanced Tarkov Armory 3-Point + Overhead Workshop Lighting (parented to studioCam for 360-degree clarity)
+                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(28f, -24f, 0f), new Color(1.00f, 0.97f, 0.93f), 1.65f);
+                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(12f, 44f, 0f), new Color(0.84f, 0.91f, 1.00f), 0.95f);
+                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(24f, 154f, 0f), new Color(1.00f, 0.94f, 0.84f), 1.25f);
+                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-42f, -6f, 0f), new Color(0.82f, 0.78f, 0.72f), 0.42f);
 
                 // Weapon Stage
                 weaponStageRoot = new GameObject("WeaponStage");
@@ -192,29 +192,83 @@ namespace DummyWarMod.UI
 
         private void BuildWeaponBackdrop(Transform parent)
         {
-            // Deep matte dark graphite workbench plinth + subtle distant background depth (never distracts from rifle!)
-            Material matBase = CreateStudioMat("StudioPlinth", new Color(0.042f, 0.048f, 0.056f, 1f), 0.14f, 0.24f, staticStudioMaterials);
-            Material matTrim = CreateStudioMat("StudioTrim", new Color(0.10f, 0.125f, 0.155f, 1f), 0.22f, 0.36f, staticStudioMaterials);
-            Material matMist = CreateStudioMat("StudioBgPillar", new Color(0.034f, 0.042f, 0.052f, 1f), 0.04f, 0.10f, staticStudioMaterials);
-            Material matMistSoft = CreateStudioMat("StudioBgGlow", new Color(0.044f, 0.054f, 0.066f, 1f), 0.04f, 0.10f, staticStudioMaterials);
+            // Full 3D Tarkov / Arena Breakout Tactical Armory Workshop Room around the weapon!
+            // Camera defaults to -X looking +X, so back pegboard wall sits at +X = 1.95m, workbench below at Y = -0.34m,
+            // and full concrete room encloses 360 degrees so orbiting NEVER shows empty black void.
+            Material matConcreteWall = CreateStudioMat("ArmoryWall", new Color(0.24f, 0.255f, 0.275f, 1f), 0.04f, 0.14f, staticStudioMaterials);
+            Material matConcreteFloor = CreateStudioMat("ArmoryFloor", new Color(0.18f, 0.19f, 0.205f, 1f), 0.05f, 0.18f, staticStudioMaterials);
+            Material matCeiling = CreateStudioMat("ArmoryCeiling", new Color(0.15f, 0.16f, 0.175f, 1f), 0.04f, 0.12f, staticStudioMaterials);
+            Material matPegboard = CreateStudioMat("ArmoryPegboard", new Color(0.30f, 0.32f, 0.35f, 1f), 0.12f, 0.24f, staticStudioMaterials);
+            Material matPegFrame = CreateStudioMat("ArmoryPegFrame", new Color(0.16f, 0.175f, 0.195f, 1f), 0.15f, 0.34f, staticStudioMaterials);
+            Material matWoodBench = CreateStudioMat("ArmoryWoodBench", new Color(0.32f, 0.23f, 0.155f, 1f), 0.04f, 0.26f, staticStudioMaterials);
+            Material matRubberMat = CreateStudioMat("ArmoryRubberMat", new Color(0.16f, 0.18f, 0.17f, 1f), 0.04f, 0.16f, staticStudioMaterials);
+            Material matMatTrim = CreateStudioMat("ArmoryMatTrim", new Color(0.46f, 0.40f, 0.28f, 1f), 0.06f, 0.22f, staticStudioMaterials);
+            Material matSteelLeg = CreateStudioMat("ArmorySteelLeg", new Color(0.14f, 0.15f, 0.165f, 1f), 0.16f, 0.38f, staticStudioMaterials);
+            Material matAmmoBox = CreateStudioMat("ArmoryAmmoBox", new Color(0.22f, 0.28f, 0.19f, 1f), 0.10f, 0.26f, staticStudioMaterials);
+            Material matCrate = CreateStudioMat("ArmoryCrate", new Color(0.28f, 0.24f, 0.18f, 1f), 0.05f, 0.18f, staticStudioMaterials);
 
-            CreatePrimitivePart(parent, PrimitiveType.Cylinder, "WorkbenchDisc",
-                new Vector3(0f, -0.36f, 0f), Vector3.zero, new Vector3(1.10f, 0.010f, 1.10f), matBase);
-            CreatePrimitivePart(parent, PrimitiveType.Cylinder, "WorkbenchRing",
-                new Vector3(0f, -0.350f, 0f), Vector3.zero, new Vector3(1.13f, 0.002f, 1.13f), matTrim);
+            Shader unlitSh = Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
+            Material matLampGlow = new Material(unlitSh) { name = "ArmoryLampGlow", color = new Color(0.96f, 0.92f, 0.84f, 1f), hideFlags = HideFlags.HideAndDontSave };
+            staticStudioMaterials.Add(matLampGlow);
 
-            // Distant soft atmospheric silhouettes around perimeter (dark & far so rifle silhouette stays razor-clean)
-            for (int i = 0; i < 8; i++)
+            // 1. Gunsmith Wooden Workbench & Tactical Cleaning Mat below the weapon
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "WorkbenchTop",
+                new Vector3(0.15f, -0.40f, 0f), Vector3.zero, new Vector3(1.55f, 0.07f, 3.0f), matWoodBench);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "GunsmithMat",
+                new Vector3(0.02f, -0.361f, 0f), Vector3.zero, new Vector3(0.66f, 0.008f, 1.38f), matRubberMat);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "GunsmithMatBorder",
+                new Vector3(0.02f, -0.363f, 0f), Vector3.zero, new Vector3(0.68f, 0.005f, 1.40f), matMatTrim);
+            // Workbench legs & lower shelf
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "BenchLeg_FL", new Vector3(-0.55f, -0.80f, -1.35f), Vector3.zero, new Vector3(0.07f, 0.78f, 0.07f), matSteelLeg);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "BenchLeg_FR", new Vector3(-0.55f, -0.80f, 1.35f), Vector3.zero, new Vector3(0.07f, 0.78f, 0.07f), matSteelLeg);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "BenchLeg_BL", new Vector3(0.85f, -0.80f, -1.35f), Vector3.zero, new Vector3(0.07f, 0.78f, 0.07f), matSteelLeg);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "BenchLeg_BR", new Vector3(0.85f, -0.80f, 1.35f), Vector3.zero, new Vector3(0.07f, 0.78f, 0.07f), matSteelLeg);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "BenchLowerShelf", new Vector3(0.15f, -0.92f, 0f), Vector3.zero, new Vector3(1.40f, 0.04f, 2.70f), matSteelLeg);
+
+            // Subtle workshop props on workbench far edges (clear of rifle!)
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "AmmoBox_L", new Vector3(0.45f, -0.27f, -1.05f), new Vector3(0f, 14f, 0f), new Vector3(0.28f, 0.19f, 0.16f), matAmmoBox);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "AmmoBox_R", new Vector3(0.50f, -0.29f, 1.08f), new Vector3(0f, -18f, 0f), new Vector3(0.32f, 0.15f, 0.22f), matAmmoBox);
+            CreatePrimitivePart(parent, PrimitiveType.Cylinder, "GunOilCan", new Vector3(0.32f, -0.30f, -0.80f), Vector3.zero, new Vector3(0.055f, 0.065f, 0.055f), matSteelLeg);
+
+            // 2. Back Pegboard Weapon Rack Wall (+X = 1.95m, softly lit behind the weapon!)
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ArmoryWall_Back",
+                new Vector3(2.15f, 0.45f, 0f), Vector3.zero, new Vector3(0.18f, 3.6f, 7.6f), matConcreteWall);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "PegboardPanel",
+                new Vector3(2.02f, 0.28f, 0f), Vector3.zero, new Vector3(0.04f, 1.45f, 3.10f), matPegboard);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "PegboardFrame_Top",
+                new Vector3(1.99f, 1.02f, 0f), Vector3.zero, new Vector3(0.06f, 0.05f, 3.16f), matPegFrame);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "PegboardFrame_Bot",
+                new Vector3(1.99f, -0.46f, 0f), Vector3.zero, new Vector3(0.06f, 0.05f, 3.16f), matPegFrame);
+            // Horizontal pegboard rail ribs for subtle industrial depth
+            for (int r = -2; r <= 2; r++)
             {
-                float ang = i * 45f * Deg2Rad;
-                float r = 6.2f + (i % 2) * 1.1f;
-                float w = 0.26f + (i % 2) * 0.16f;
-                CreatePrimitivePart(parent, PrimitiveType.Cylinder, "BgSilhouette_" + i,
-                    new Vector3(Mathf.Sin(ang) * r, 0.2f, Mathf.Cos(ang) * r),
-                    Vector3.zero,
-                    new Vector3(w, 3.6f, w),
-                    (i % 2 == 0) ? matMist : matMistSoft);
+                CreatePrimitivePart(parent, PrimitiveType.Cube, "PegRib_" + r,
+                    new Vector3(1.995f, 0.28f + r * 0.26f, 0f), Vector3.zero, new Vector3(0.015f, 0.014f, 2.98f), matPegFrame);
             }
+
+            // Overhead industrial workshop fluorescent light bar above workbench
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ShopLampHood",
+                new Vector3(0.25f, 1.48f, 0f), Vector3.zero, new Vector3(0.24f, 0.06f, 1.85f), matSteelLeg);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ShopLampTube",
+                new Vector3(0.25f, 1.445f, 0f), Vector3.zero, new Vector3(0.12f, 0.02f, 1.75f), matLampGlow);
+
+            // 3. Full 360-degree Concrete Armory Enclosure (front, left, right walls, floor, ceiling & corner crates)
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ArmoryWall_Front",
+                new Vector3(-3.65f, 0.45f, 0f), Vector3.zero, new Vector3(0.18f, 3.6f, 7.6f), matConcreteWall);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ArmoryWall_Left",
+                new Vector3(-0.75f, 0.45f, -3.75f), Vector3.zero, new Vector3(6.0f, 3.6f, 0.18f), matConcreteWall);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ArmoryWall_Right",
+                new Vector3(-0.75f, 0.45f, 3.75f), Vector3.zero, new Vector3(6.0f, 3.6f, 0.18f), matConcreteWall);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ArmoryFloor",
+                new Vector3(-0.75f, -1.22f, 0f), Vector3.zero, new Vector3(6.2f, 0.12f, 7.8f), matConcreteFloor);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "ArmoryCeiling",
+                new Vector3(-0.75f, 2.15f, 0f), Vector3.zero, new Vector3(6.2f, 0.12f, 7.8f), matCeiling);
+
+            // Structural steel columns + military supply crates in back corners
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "Col_BL", new Vector3(1.92f, 0.45f, -2.35f), Vector3.zero, new Vector3(0.22f, 3.5f, 0.22f), matSteelLeg);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "Col_BR", new Vector3(1.92f, 0.45f, 2.35f), Vector3.zero, new Vector3(0.22f, 3.5f, 0.22f), matSteelLeg);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "CornerCrate_L", new Vector3(1.45f, -0.78f, -2.85f), new Vector3(0f, 8f, 0f), new Vector3(0.75f, 0.78f, 1.05f), matCrate);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "CornerCrate_R", new Vector3(1.45f, -0.78f, 2.85f), new Vector3(0f, -10f, 0f), new Vector3(0.75f, 0.78f, 1.05f), matCrate);
         }
 
         private void BuildOperatorPedestal(Transform parent)
@@ -719,17 +773,23 @@ namespace DummyWarMod.UI
                 if (inst.HasProperty("_SpecGlossMap")) inst.SetTexture("_SpecGlossMap", null);
                 if (inst.HasProperty("_OcclusionStrength")) inst.SetFloat("_OcclusionStrength", 0.30f);
 
-                // Preserve authentic weapon colors (matte black, FDE, olive, wood); only lift truly crushed <0.12 blacks
-                float minTarget = 0.14f;
+                // Keep authentic weapon colors while guaranteeing 100% visibility in studio:
+                // 1) Lift crushed black gunmetal up to 0.25 so every rail, bolt & rivet is clearly readable.
+                // 2) Compress over-bright whites down to 0.68 so nothing ever blows out.
                 float maxCh = Mathf.Max(orig.r, Mathf.Max(orig.g, orig.b));
-                if (maxCh < minTarget)
+                if (maxCh < 0.25f)
                 {
-                    float lift = minTarget - maxCh;
+                    float lift = 0.25f - maxCh;
                     orig = new Color(
                         Mathf.Clamp01(orig.r + lift * 0.94f),
                         Mathf.Clamp01(orig.g + lift * 0.97f),
                         Mathf.Clamp01(orig.b + lift * 1.02f),
                         orig.a);
+                }
+                else if (maxCh > 0.68f && inst.mainTexture == null)
+                {
+                    float k = 0.68f / maxCh;
+                    orig = new Color(orig.r * k, orig.g * k, orig.b * k, orig.a);
                 }
 
                 if (finishIndex > 0)
@@ -745,14 +805,15 @@ namespace DummyWarMod.UI
                     inst.color = orig;
                 }
 
-                // Balanced metallic/gloss for realistic gunmetal highlights without specular blowout
-                if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.44f)
+                // CRITICAL: In Unity Built-in Standard without a Skybox ReflectionProbe, high _Metallic turns black!
+                // Cap _Metallic <= 0.16f and keep _Glossiness [0.44..0.62] for crisp Tarkov specular rail highlights!
+                if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.16f)
                 {
-                    inst.SetFloat("_Metallic", 0.44f);
+                    inst.SetFloat("_Metallic", 0.16f);
                 }
                 if (inst.HasProperty("_Glossiness"))
                 {
-                    inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.36f, 0.54f));
+                    inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.44f, 0.62f));
                 }
 
                 ownedMaterials.Add(inst);
@@ -797,22 +858,22 @@ namespace DummyWarMod.UI
                     };
                     Color c = src.color;
                     float maxCh = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
-                    if (maxCh < 0.13f)
+                    if (maxCh < 0.24f)
                     {
-                        float lift = 0.13f - maxCh;
+                        float lift = 0.24f - maxCh;
                         inst.color = new Color(
                             Mathf.Clamp01(c.r + lift * 0.94f),
                             Mathf.Clamp01(c.g + lift * 0.97f),
                             Mathf.Clamp01(c.b + lift * 1.02f),
                             c.a);
                     }
-                    if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.44f)
+                    if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.16f)
                     {
-                        inst.SetFloat("_Metallic", 0.44f);
+                        inst.SetFloat("_Metallic", 0.16f);
                     }
                     if (inst.HasProperty("_Glossiness"))
                     {
-                        inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.36f, 0.54f));
+                        inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.44f, 0.62f));
                     }
                     ownedMaterials.Add(inst);
                     cloned[m] = inst;
@@ -1307,8 +1368,8 @@ namespace DummyWarMod.UI
 
             RenderSettings.fog = false;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.20f, 0.23f, 0.27f, 1f);
-            RenderSettings.ambientIntensity = 0.52f;
+            RenderSettings.ambientLight = new Color(0.36f, 0.39f, 0.44f, 1f);
+            RenderSettings.ambientIntensity = 0.90f;
             applied = true;
         }
 
