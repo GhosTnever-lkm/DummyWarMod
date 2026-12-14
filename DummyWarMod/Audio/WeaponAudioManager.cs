@@ -229,7 +229,7 @@ namespace DummyWarMod.Audio
 
             Camera viewCam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
-                : Camera.main;
+                : ModCameraUtil.GetActiveCamera();
             if (viewCam != null && (viewCam.transform.position - worldPos).sqrMagnitude > BoneSnapMaxDistanceSq) return;
 
             float now = Time.unscaledTime;
@@ -368,7 +368,7 @@ namespace DummyWarMod.Audio
 
             Camera viewCam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
-                : Camera.main;
+                : ModCameraUtil.GetActiveCamera();
             if (viewCam != null && (viewCam.transform.position - worldPos).sqrMagnitude > maxDistSq) return false;
             return true;
         }

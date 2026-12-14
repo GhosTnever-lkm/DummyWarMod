@@ -163,7 +163,7 @@ namespace DummyWarMod.Audio
                 lp.lowpassResonanceQ = 1.0f;
 
                 Behaviour steam = null;
-                try { steam = SteamSound.Attach(src, reflections: false, volumetric: false); }
+                try { /* SteamAudio not ready during Plugin.Awake: attaching caused NRE spam */ steam = null; }
                 catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.SteamAttach", ex); }
 
                 pool.Add(new VoiceChannelSlot
@@ -315,7 +315,7 @@ namespace DummyWarMod.Audio
         {
             Camera activeCam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
-                : Camera.main;
+                : ModCameraUtil.GetActiveCamera();
 
             if (activeCam != cachedCam || cachedListener == null || !cachedListener.isActiveAndEnabled)
             {
@@ -651,7 +651,7 @@ namespace DummyWarMod.Audio
             }
             else
             {
-                float alpha = Mathf.Clamp01(Time.deltaTime * 16f);
+                float alpha = Mathf.Clamp01(ModCameraUtil.SafeClampDt(Time.deltaTime) * 16f);
                 slot.SmoothedGain = Mathf.Lerp(slot.SmoothedGain, targetVol, alpha);
                 slot.SmoothedCutoffHz = Mathf.Lerp(slot.SmoothedCutoffHz, targetCutoff, alpha);
             }

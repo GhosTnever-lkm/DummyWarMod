@@ -94,6 +94,7 @@ namespace DummyWarMod.Optimization
             cachedDirectionalLights.Clear();
             verifiedFlatCorpses.Clear();
             appliedCorpseLod.Clear();
+            FrameTransformCache.Clear();
             lastAppliedSolverPreset = -1;
             nextCrowdTrimAt = 0f;
             nextSceneSweep = Time.unscaledTime + 1.0f;
@@ -195,7 +196,7 @@ namespace DummyWarMod.Optimization
 
             Camera main = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
-                : Camera.main;
+                : ModCameraUtil.GetActiveCamera();
 
             if (main == null) return;
 
@@ -267,7 +268,8 @@ namespace DummyWarMod.Optimization
 
         private void Update()
         {
-            float dt = Time.unscaledDeltaTime;
+            FrameTransformCache.RefreshIfNeeded();
+            float dt = ModCameraUtil.SafeClampDt(Time.unscaledDeltaTime);
             if (dt > 0f && dt < 0.5f)
             {
                 smoothDt = Mathf.Lerp(smoothDt, dt, 1f - Mathf.Exp(-dt / 0.35f));
@@ -391,7 +393,7 @@ namespace DummyWarMod.Optimization
 
             Camera main = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
-                : Camera.main;
+                : ModCameraUtil.GetActiveCamera();
             Vector3 camPos = main != null ? main.transform.position : Vector3.zero;
             CombatBrain possessed = BattleDirector.Instance != null ? BattleDirector.Instance.Possessed : null;
 
@@ -733,8 +735,13 @@ namespace DummyWarMod.Optimization
                     if (hz == null || hz.Body == null) continue;
                     Rigidbody rb = hz.Body;
                     if (rb.isKinematic) continue;
-                    rb.solverIterations = lod.SolverIterations;
-                    rb.solverVelocityIterations = lod.SolverVelocityIterations;
+                    bool keepLivingStable = !t.Body.Dead && ModConfig.EnableRagdollPhysicsOverhaul != null && ModConfig.EnableRagdollPhysicsOverhaul.Value;
+                    rb.solverIterations = keepLivingStable
+                        ? Mathf.Max(lod.SolverIterations, RagdollPhysicsModel.MinLivingSolverIterations)
+                        : lod.SolverIterations;
+                    rb.solverVelocityIterations = keepLivingStable
+                        ? Mathf.Max(lod.SolverVelocityIterations, RagdollPhysicsModel.MinLivingSolverVelocityIterations)
+                        : lod.SolverVelocityIterations;
                     rb.interpolation = interp;
                     rb.sleepThreshold = lod.SleepThreshold;
                     if (lod.Tier >= PhysicsLodTier.FarSimplified)

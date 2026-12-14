@@ -24,22 +24,22 @@ namespace DummyWarMod.Simulation
         public static readonly SimVec3 Forward = new SimVec3(0f, 0f, 1f);
 
         public float SqrMagnitude => X * X + Y * Y + Z * Z;
-        public float Magnitude => (float)Math.Sqrt(SqrMagnitude);
+        public float Magnitude => SimMath.Sqrt(SqrMagnitude);
         public float FlatSqrMagnitude => X * X + Z * Z;
-        public float FlatMagnitude => (float)Math.Sqrt(X * X + Z * Z);
+        public float FlatMagnitude => SimMath.Sqrt(X * X + Z * Z);
 
         public SimVec3 Flat() => new SimVec3(X, 0f, Z);
 
         public SimVec3 Normalized()
         {
             float m = Magnitude;
-            return m > 1e-6f ? new SimVec3(X / m, Y / m, Z / m) : Zero;
+            return (m > 1e-6f && !float.IsInfinity(m)) ? new SimVec3(SimMath.Sanitize(X / m), SimMath.Sanitize(Y / m), SimMath.Sanitize(Z / m)) : Zero;
         }
 
         public SimVec3 FlatNormalized()
         {
             float m = FlatMagnitude;
-            return m > 1e-6f ? new SimVec3(X / m, 0f, Z / m) : Forward;
+            return (m > 1e-6f && !float.IsInfinity(m)) ? new SimVec3(SimMath.Sanitize(X / m), 0f, SimMath.Sanitize(Z / m)) : Forward;
         }
 
         public static float Dot(SimVec3 a, SimVec3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
@@ -57,16 +57,16 @@ namespace DummyWarMod.Simulation
             SimVec3 fa = a.FlatNormalized();
             SimVec3 fb = b.FlatNormalized();
             float dot = SimMath.Clamp(Dot(fa, fb), -1f, 1f);
-            return (float)(Math.Acos(dot) * (180.0 / Math.PI));
+            return SimMath.Sanitize((float)(Math.Acos(dot) * (180.0 / Math.PI)));
         }
 
         public static float AngleDeg(SimVec3 a, SimVec3 b)
         {
             float ma = a.Magnitude;
             float mb = b.Magnitude;
-            if (ma < 1e-6f || mb < 1e-6f) return 0f;
+            if (ma < 1e-6f || mb < 1e-6f || float.IsInfinity(ma) || float.IsInfinity(mb)) return 0f;
             float dot = SimMath.Clamp(Dot(a, b) / (ma * mb), -1f, 1f);
-            return (float)(Math.Acos(dot) * (180.0 / Math.PI));
+            return SimMath.Sanitize((float)(Math.Acos(dot) * (180.0 / Math.PI)));
         }
 
         public static SimVec3 Reflect(SimVec3 dir, SimVec3 normal)
@@ -82,7 +82,11 @@ namespace DummyWarMod.Simulation
         public static SimVec3 operator -(SimVec3 a) => new SimVec3(-a.X, -a.Y, -a.Z);
         public static SimVec3 operator *(SimVec3 a, float s) => new SimVec3(a.X * s, a.Y * s, a.Z * s);
         public static SimVec3 operator *(float s, SimVec3 a) => new SimVec3(a.X * s, a.Y * s, a.Z * s);
-        public static SimVec3 operator /(SimVec3 a, float s) => new SimVec3(a.X / s, a.Y / s, a.Z / s);
+        public static SimVec3 operator /(SimVec3 a, float s)
+        {
+            if (float.IsNaN(s) || float.IsInfinity(s) || Math.Abs(s) < 1e-8f) return Zero;
+            return new SimVec3(a.X / s, a.Y / s, a.Z / s);
+        }
     }
 
     public static class SimMath
@@ -90,22 +94,61 @@ namespace DummyWarMod.Simulation
         public const float Deg2Rad = 0.0174532925f;
         public const float Rad2Deg = 57.2957795f;
 
-        public static float Clamp(float v, float min, float max) => v < min ? min : (v > max ? max : v);
-        public static float Clamp01(float v) => v < 0f ? 0f : (v > 1f ? 1f : v);
+        public static float Clamp(float v, float min, float max)
+        {
+            if (float.IsNaN(v) || float.IsInfinity(v)) return min;
+            return v < min ? min : (v > max ? max : v);
+        }
+        public static float Clamp01(float v)
+        {
+            if (float.IsNaN(v) || float.IsInfinity(v)) return 0f;
+            return v < 0f ? 0f : (v > 1f ? 1f : v);
+        }
+        public static float Sanitize(float v, float fallback = 0f) => (float.IsNaN(v) || float.IsInfinity(v)) ? fallback : v;
+        public static float SanitizePositive(float v, float fallback = 0f) => (float.IsNaN(v) || float.IsInfinity(v) || v < 0f) ? fallback : v;
+        public static float SafeDiv(float num, float den, float fallback = 0f)
+        {
+            if (float.IsNaN(num) || float.IsInfinity(num) || float.IsNaN(den) || float.IsInfinity(den) || Math.Abs(den) < 1e-8f)
+                return fallback;
+            float res = num / den;
+            return (float.IsNaN(res) || float.IsInfinity(res)) ? fallback : res;
+        }
+        public static float SafeDt(float dt, float maxDt = 60f)
+        {
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return 0f;
+            return dt > maxDt ? maxDt : dt;
+        }
+        public static SimVec3 SanitizeVec(SimVec3 v)
+        {
+            return new SimVec3(Sanitize(v.X), Sanitize(v.Y), Sanitize(v.Z));
+        }
         public static float Min(float a, float b) => a < b ? a : b;
         public static float Max(float a, float b) => a > b ? a : b;
         public static int Min(int a, int b) => a < b ? a : b;
         public static int Max(int a, int b) => a > b ? a : b;
         public static int Clamp(int v, int min, int max) => v < min ? min : (v > max ? max : v);
-        public static float Lerp(float a, float b, float t) => a + (b - a) * Clamp01(t);
+        public static float Lerp(float a, float b, float t) => Sanitize(a) + (Sanitize(b) - Sanitize(a)) * Clamp01(t);
         public static float MoveTowards(float current, float target, float maxDelta)
         {
+            current = Sanitize(current);
+            target = Sanitize(target);
+            maxDelta = SanitizePositive(maxDelta);
             if (Math.Abs(target - current) <= maxDelta) return target;
             return current + Math.Sign(target - current) * maxDelta;
         }
-        public static float Exp(float x) => (float)Math.Exp(x);
-        public static float Pow(float a, float b) => (float)Math.Pow(a, b);
-        public static float Sqrt(float x) => (float)Math.Sqrt(x > 0f ? x : 0f);
+        public static float Exp(float x)
+        {
+            if (float.IsNaN(x) || float.IsInfinity(x)) return 1f;
+            float clamped = x < -40f ? -40f : (x > 40f ? 40f : x);
+            return (float)Math.Exp(clamped);
+        }
+        public static float Pow(float a, float b)
+        {
+            if (float.IsNaN(a) || float.IsInfinity(a) || float.IsNaN(b) || float.IsInfinity(b)) return 0f;
+            float res = (float)Math.Pow(a, b);
+            return (float.IsNaN(res) || float.IsInfinity(res)) ? 0f : res;
+        }
+        public static float Sqrt(float x) => (float.IsNaN(x) || float.IsInfinity(x) || x <= 0f) ? 0f : (float)Math.Sqrt(x);
     }
 
     /// <summary>

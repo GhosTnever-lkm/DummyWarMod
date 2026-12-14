@@ -150,6 +150,7 @@ namespace DummyWarMod.Simulation
 
         public WoundType InflictWound(WoundZoneKind zone, float energy, bool arterial, bool venous)
         {
+            energy = SimMath.Sanitize(energy);
             if (IsDead) return WoundType.None;
             float e = SanitizeEnergy(energy);
             Stabilized = false;
@@ -238,6 +239,7 @@ namespace DummyWarMod.Simulation
 
         public void SyncExternalBloodLoss(float externalBloodLostMl, bool dead)
         {
+            externalBloodLostMl = SimMath.Sanitize(externalBloodLostMl);
             float safeExt = SanitizePositive(externalBloodLostMl);
             if (safeExt > BloodLostMl) BloodLostMl = SimMath.Min(TotalBloodMl, safeExt);
             if (dead || BloodLostMl >= FatalBloodLossMl) IsDead = true;
@@ -350,6 +352,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public void ApplyAnalgesic(float potency = 0.70f)
         {
+            potency = SimMath.Sanitize(potency);
             if (IsDead) return;
             float p = SanitizeUnit(potency, 0.70f);
             Analgesia = SimMath.Max(Analgesia, p);
@@ -361,6 +364,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public void ApplyFluidResuscitation(float volumeMl = 750f)
         {
+            volumeMl = SimMath.Sanitize(volumeMl);
             if (IsDead) return;
             float restore = SanitizePositive(volumeMl);
             BloodLostMl = SimMath.Max(0f, BloodLostMl - restore);
@@ -373,6 +377,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public void ApplyConcussion(float intensity01)
         {
+            intensity01 = SimMath.Sanitize(intensity01);
             if (IsDead) return;
             float amt = SanitizeUnit(intensity01, 0f);
             if (amt <= 0f) return;
@@ -382,6 +387,7 @@ namespace DummyWarMod.Simulation
 
         public void ApplyMedicTreatment(float fluidRestoreMl = 700f)
         {
+            fluidRestoreMl = SimMath.Sanitize(fluidRestoreMl);
             if (IsDead) return;
             float restore = SanitizePositive(fluidRestoreMl);
             ApplyTourniquet();
@@ -406,6 +412,7 @@ namespace DummyWarMod.Simulation
 
         public MedicalSnapshot Step(float dt, bool exposedToEnemy, bool inCover)
         {
+            dt = SimMath.SafeDt(dt);
             float safeDt = SanitizePositive(dt);
             float pressure = SimMath.Clamp01(1f - BloodLostMl / 3500f);
             float arterialTotal = ArterialRate;

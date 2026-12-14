@@ -64,6 +64,7 @@ namespace DummyWarMod.Simulation
 
         public bool IsActive(float nowSec)
         {
+            nowSec = SimMath.Sanitize(nowSec);
             return Kind != PlayerSquadOrderKind.FreeRoam
                 && !float.IsNaN(nowSec)
                 && !float.IsNaN(IssuedAtSec)
@@ -74,6 +75,7 @@ namespace DummyWarMod.Simulation
 
         public float RemainingSeconds(float nowSec)
         {
+            nowSec = SimMath.Sanitize(nowSec);
             return IsActive(nowSec) ? (ExpiresAtSec - nowSec) : 0f;
         }
     }
@@ -132,6 +134,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static SimVec3 ComputeFlankWaypoint(SimVec3 unitPos, SimVec3 targetPos, FireteamRole role, float flankOffsetMeters = 24f)
         {
+            flankOffsetMeters = SimMath.Sanitize(flankOffsetMeters);
             SimVec3 toTarget = (targetPos - unitPos).Flat();
             float dist = toTarget.Magnitude;
             if (float.IsNaN(dist) || dist < 6f) return targetPos;
@@ -412,6 +415,8 @@ namespace DummyWarMod.Simulation
             float nowSec,
             out float distanceToIssuerM)
         {
+            if (float.IsNaN(nowSec) || float.IsInfinity(nowSec)) nowSec = 0f;
+            nowSec = SimMath.Sanitize(nowSec);
             distanceToIssuerM = float.MaxValue;
             if (!order.IsActive(nowSec)) return false;
             if (!candidate.Alive || candidate.IsPlayerControlled || candidate.IsCaptive || candidate.IsBusyMedic || candidate.IsPanicked)
@@ -438,6 +443,7 @@ namespace DummyWarMod.Simulation
             IList<SquadOrderCandidate> candidates,
             IList<SquadOrderAssignment> results)
         {
+            nowSec = SimMath.Sanitize(nowSec);
             if (results == null) return 0;
             results.Clear();
             if (candidates == null || candidates.Count == 0 || !order.IsActive(nowSec))

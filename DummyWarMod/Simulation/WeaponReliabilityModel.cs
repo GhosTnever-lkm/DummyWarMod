@@ -75,6 +75,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float ComputeCooledHeat(float prevHeat01, float elapsedSec, float coolRatePerSec = DefaultCoolRatePerSec)
         {
+            prevHeat01 = SimMath.Sanitize(prevHeat01); elapsedSec = SimMath.Sanitize(elapsedSec); coolRatePerSec = SimMath.Sanitize(coolRatePerSec);
             if (!(prevHeat01 > 0f) || float.IsInfinity(prevHeat01)) return 0f;
             float clamped = SimMath.Clamp01(prevHeat01);
             if (!(elapsedSec > 0f) || float.IsInfinity(elapsedSec)) return clamped;
@@ -87,6 +88,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float ComputeHeatDispersionMultiplier(float heat01, WeaponJamMode mode, bool isMachineGun)
         {
+            heat01 = SimMath.Sanitize(heat01);
             if (mode == WeaponJamMode.Off) return 1f;
             if (!(heat01 > 0.45f) || float.IsInfinity(heat01)) return 1f;
             float h = SimMath.Clamp01(heat01);
@@ -108,6 +110,7 @@ namespace DummyWarMod.Simulation
             bool isBoltOrShotgun,
             bool infiniteAmmo)
         {
+            heat01 = SimMath.Sanitize(heat01); dirtiness01 = SimMath.Sanitize(dirtiness01);
             if (mode == WeaponJamMode.Off || infiniteAmmo) return 0f;
 
             float heat = (heat01 > 0f && !float.IsInfinity(heat01)) ? SimMath.Clamp01(heat01) : 0f;
@@ -149,6 +152,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static void OnDroppedToGround(ref WeaponReliabilityState state, float dirtAdded = 0.25f)
         {
+            dirtAdded = SimMath.Sanitize(dirtAdded);
             float add = (dirtAdded > 0f && !float.IsInfinity(dirtAdded)) ? dirtAdded : 0f;
             float cur = (state.Dirtiness01 > 0f && !float.IsInfinity(state.Dirtiness01)) ? state.Dirtiness01 : 0f;
             state.Dirtiness01 = SimMath.Clamp(cur + add, 0f, 0.65f);
@@ -160,6 +164,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static void OnPickedUp(ref WeaponReliabilityState state, float nowSec, float graceSec = 8.0f)
         {
+            nowSec = SimMath.Sanitize(nowSec); graceSec = SimMath.Sanitize(graceSec);
             state.IsJammed = false;
             state.JammedAtSec = 0f;
             state.AiAutoClearAtSec = 0f;
@@ -175,6 +180,9 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static bool ClearJam(ref WeaponReliabilityState state, bool reduceDirt = true, float nowSec = 0f, float graceSec = PostClearGraceRareSec)
         {
+            if (float.IsNaN(nowSec) || float.IsInfinity(nowSec)) nowSec = 0f;
+            if (float.IsNaN(graceSec) || float.IsInfinity(graceSec)) graceSec = 0f;
+            nowSec = SimMath.Sanitize(nowSec); graceSec = SimMath.Sanitize(graceSec);
             bool wasJammed = state.IsJammed;
             state.IsJammed = false;
             state.JammedAtSec = 0f;

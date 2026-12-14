@@ -136,9 +136,31 @@ namespace DummyWarMod.Optimization
             StrippedShadowCount = 0;
         }
 
+        private static readonly System.Reflection.FieldInfo fiRoomDustSpecks = AccessTools.Field(typeof(RoomDust), "specks");
+        private static readonly System.Reflection.FieldInfo fiRoomDustHaze = AccessTools.Field(typeof(RoomDust), "haze");
+
+        /// <summary>
+        /// Guards core gameplay/engine GameObjects (ReconstructionDemo, Ballistics, Acoustics, BattleDirector,
+        /// ShotEffects, etc.) from ever being deactivated by scenery/smoke culling!
+        /// RoomDust is attached directly onto ReconstructionDemo.gameObject in vanilla, so disabling RoomDust.gameObject
+        /// would kill Ballistics.Update(), Acoustics.Update(), and ReconstructionDemo.Update()!
+        /// </summary>
+        private static bool IsCriticalCoreObject(GameObject go)
+        {
+            if (go == null) return true;
+            return go.GetComponent<ReconstructionDemo>() != null
+                || go.GetComponent<Ballistics>() != null
+                || go.GetComponent<Acoustics>() != null
+                || go.GetComponent<BattleDirector>() != null
+                || go.GetComponent<CasingSystem>() != null
+                || go.GetComponent<LoadGovernor>() != null
+                || go.GetComponent<ShotEffects>() != null
+                || go.GetComponent<RocketEffects>() != null;
+        }
+
         private void AddSmokeObject(GameObject go)
         {
-            if (go != null && seenSmokeObjIds.Add(go.GetInstanceID()))
+            if (go != null && !IsCriticalCoreObject(go) && seenSmokeObjIds.Add(go.GetInstanceID()))
             {
                 distantSmokeObjects.Add(go);
             }
@@ -154,7 +176,7 @@ namespace DummyWarMod.Optimization
 
         private void AddSceneryObject(GameObject go)
         {
-            if (go != null && seenSceneryObjIds.Add(go.GetInstanceID()))
+            if (go != null && !IsCriticalCoreObject(go) && seenSceneryObjIds.Add(go.GetInstanceID()))
             {
                 distantSceneryObjects.Add(go);
             }
@@ -290,13 +312,17 @@ namespace DummyWarMod.Optimization
             }
 
             // 3. RoomDust & standalone FlyingBird objects (include inactive so Pass 2 never loses them)
+            // CRITICAL: RoomDust is attached to ReconstructionDemo.gameObject alongside Ballistics, Acoustics,
+            // CasingSystem, and ShotEffects! NEVER disable dusts[i].gameObject or scan all children — only cull
+            // RoomDust's own specks & haze ParticleSystems!
             RoomDust[] dusts = FindObjectsByType<RoomDust>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < dusts.Length; i++)
             {
                 if (dusts[i] == null) continue;
-                AddSceneryObject(dusts[i].gameObject);
-                ParticleSystem[] pss = dusts[i].GetComponentsInChildren<ParticleSystem>(true);
-                for (int k = 0; k < pss.Length; k++) AddSmokeParticle(pss[k]);
+                ParticleSystem specks = fiRoomDustSpecks?.GetValue(dusts[i]) as ParticleSystem;
+                ParticleSystem haze = fiRoomDustHaze?.GetValue(dusts[i]) as ParticleSystem;
+                if (specks != null) AddSmokeParticle(specks);
+                if (haze != null) AddSmokeParticle(haze);
             }
 
             FlyingBird[] birds = FindObjectsByType<FlyingBird>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -493,7 +519,7 @@ namespace DummyWarMod.Optimization
             // Override Atmosphere.Start's forced 1600m farClipPlane (and restore vanilla clip when returning to Level 0 / Auto)!
             Camera main = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
-                : Camera.main;
+                : ModCameraUtil.GetActiveCamera();
             if (main != null)
             {
                 if (vanillaFarClip < 0f) vanillaFarClip = main.farClipPlane;
@@ -702,7 +728,10 @@ namespace DummyWarMod.Optimization
                     {
                         if (pss[i] != null) pss[i].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                     }
-                    __instance.gameObject.SetActive(false);
+                    if (!IsCriticalCoreObject(__instance.gameObject))
+                    {
+                        __instance.gameObject.SetActive(false);
+                    }
                 }
             }
         }

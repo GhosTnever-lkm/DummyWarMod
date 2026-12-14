@@ -197,6 +197,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static BoneFractureFlags TraceBones(AnatomicalRegion region, SimVec3 localA, SimVec3 localB, int sideIndex = 0, float impactEnergy = 1.0f)
         {
+            impactEnergy = SimMath.Sanitize(impactEnergy);
             BoneFractureFlags bones = BoneFractureFlags.None;
             if (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy < 0.35f) return bones;
 
@@ -430,6 +431,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public OrganHitOutcome ApplyOrganDamage(AnatomicalOrgan hit, float impactEnergy, BoneFractureFlags bones = BoneFractureFlags.None)
         {
+            impactEnergy = SimMath.Sanitize(impactEnergy);
             var res = new OrganHitOutcome
             {
                 HitOrgans = hit,

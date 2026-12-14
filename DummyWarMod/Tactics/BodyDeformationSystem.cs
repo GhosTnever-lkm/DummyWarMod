@@ -70,6 +70,7 @@ namespace DummyWarMod.Tactics
         private static readonly HashSet<int> perforatedGameObjectIds = new HashSet<int>();
         private readonly List<MeshFilter> filterScratch = new List<MeshFilter>(16);
         private readonly List<int> deadBucketIdsScratch = new List<int>(16);
+        private static float[] rustVertScratch = new float[8192 * 3];
 
         private static Material matTornFlesh;
         private static Material matExposedBone;
@@ -97,6 +98,7 @@ namespace DummyWarMod.Tactics
             ClearAllClones();
             BlastDismembermentPatches.ResetSceneState();
             DeathPhysicsPatches.ResetSceneState();
+            RagdollPhysicsOverhaul.ResetSceneState();
             BallisticPenetrationPipeline.ResetSceneState();
             if (Instance == this) Instance = null;
         }
@@ -106,6 +108,7 @@ namespace DummyWarMod.Tactics
             ClearAllClones();
             BlastDismembermentPatches.ResetSceneState();
             DeathPhysicsPatches.ResetSceneState();
+            RagdollPhysicsOverhaul.ResetSceneState();
             BallisticPenetrationPipeline.ResetSceneState();
         }
 
@@ -137,10 +140,10 @@ namespace DummyWarMod.Tactics
                 matExposedBone = new Material(std)
                 {
                     name = "Mod_BrokenRibBone",
-                    color = new Color(0.84f, 0.79f, 0.72f),
+                    color = new Color(0.76f, 0.72f, 0.70f),
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matExposedBone.HasProperty("_Glossiness")) matExposedBone.SetFloat("_Glossiness", 0.32f);
+                if (matExposedBone.HasProperty("_Glossiness")) matExposedBone.SetFloat("_Glossiness", 0.36f);
                 if (matExposedBone.HasProperty("_Metallic")) matExposedBone.SetFloat("_Metallic", 0.0f);
             }
 
@@ -663,7 +666,12 @@ namespace DummyWarMod.Tactics
             }
 
             // 4. THROUGH-AND-THROUGH PERFORATION ON UniformSkin SkinnedMeshRenderers + 3D Hollow Flesh & Rib Tunnel!
-            if (entrySpec.PunchThroughHole && target.Body != null)
+            // Restrict geometric UniformSkin hole-cutting to torso/pelvis (or extreme-caliber headshots) so thin limbs
+            // never get their camouflage sleeve/trouser polygons stripped off into bare solid-green capsules!
+            bool allowThroughPunch = region == AnatomicalRegion.Chest
+                || region == AnatomicalRegion.Pelvis
+                || (region == AnatomicalRegion.Head && impactEnergy >= 4.5f);
+            if (entrySpec.PunchThroughHole && allowThroughPunch && target.Body != null)
             {
                 PunchThroughSoldierBody(bucket, target, zone, worldPoint, dir, entrySpec.ThroughHoleRadiusMeters, region);
             }
@@ -855,13 +863,18 @@ namespace DummyWarMod.Tactics
             List<Vector3> norms = new List<Vector3>(m.normals);
             List<BoneWeight> weights = new List<BoneWeight>(bws);
             List<Vector4> uv0 = new List<Vector4>(); m.GetUVs(0, uv0);
+            List<Vector4> uv1 = new List<Vector4>(); m.GetUVs(1, uv1);
             List<Vector4> uv2 = new List<Vector4>(); m.GetUVs(2, uv2);
             List<Vector4> uv3 = new List<Vector4>(); m.GetUVs(3, uv3);
+            Color32[] origCols = m.colors32;
+            List<Color32> cols = (origCols != null && origCols.Length == verts.Count) ? new List<Color32>(origCols) : new List<Color32>(0);
 
             bool hasNorm = norms.Count == verts.Count;
             bool hasUv0 = uv0.Count == verts.Count;
+            bool hasUv1 = uv1.Count == verts.Count;
             bool hasUv2 = uv2.Count == verts.Count;
             bool hasUv3 = uv3.Count == verts.Count;
+            bool hasCols = cols.Count == verts.Count;
 
             Matrix4x4 meshToBone = bindposes[targetBoneIdx];
             Matrix4x4 boneToMesh = meshToBone.inverse;
@@ -903,8 +916,19 @@ namespace DummyWarMod.Tactics
                 if (hasNorm) norms.Add((norms[a] + norms[b]).normalized);
                 weights.Add(weights[a]); // Preserve crisp skinning weight
                 if (hasUv0) uv0.Add((uv0[a] + uv0[b]) * 0.5f);
+                if (hasUv1) uv1.Add((uv1[a] + uv1[b]) * 0.5f);
                 if (hasUv2) uv2.Add((uv2[a] + uv2[b]) * 0.5f);
                 if (hasUv3) uv3.Add(uv3[a]);
+                if (hasCols)
+                {
+                    Color32 ca = cols[a];
+                    Color32 cb = cols[b];
+                    cols.Add(new Color32(
+                        (byte)((ca.r + cb.r) >> 1),
+                        (byte)((ca.g + cb.g) >> 1),
+                        (byte)((ca.b + cb.b) >> 1),
+                        (byte)((ca.a + cb.a) >> 1)));
+                }
                 edgeCache[key] = idx;
                 return idx;
             }
@@ -1019,8 +1043,10 @@ namespace DummyWarMod.Tactics
             if (hasNorm) m.SetNormals(norms);
             m.boneWeights = weights.ToArray();
             if (hasUv0) m.SetUVs(0, uv0);
+            if (hasUv1) m.SetUVs(1, uv1);
             if (hasUv2) m.SetUVs(2, uv2);
             if (hasUv3) m.SetUVs(3, uv3);
+            if (hasCols) m.SetColors(cols);
             for (int sub = 0; sub < subCount; sub++)
             {
                 m.SetTriangles(newSubs[sub], sub, calculateBounds: false);
@@ -1171,7 +1197,7 @@ namespace DummyWarMod.Tactics
                     up = Mathf.Abs(fwd.y) < 0.9f ? Vector3.up : Vector3.right;
                 }
             }
-            return Quaternion.LookRotation(fwd, up);
+            return ModCameraUtil.SafeLookRotation(fwd, up);
         }
 
         private static GameObject BuildHollowGoreTunnel(Transform zoneTf, Vector3 frontWorld, Vector3 exitWorld, float radiusM, bool addRibShards, out Mesh createdTunnelMesh)
@@ -1267,6 +1293,27 @@ namespace DummyWarMod.Tactics
                         rmr.shadowCastingMode = ShadowCastingMode.Off;
                     }
                 }
+
+                // Deep dark-crimson internal organ parenchyma lobes lining the inner chest/abdomen bore wall
+                Mesh organSphere = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
+                if (organSphere != null && matCharredRim != null)
+                {
+                    float[] orgAngles = { 1.15f, -1.35f, 2.35f };
+                    for (int k = 0; k < orgAngles.Length; k++)
+                    {
+                        float ang = orgAngles[k];
+                        GameObject lobe = new GameObject("ModThroughHoleOrgan_" + k);
+                        lobe.transform.SetParent(root.transform, false);
+                        float oz = (k - 1) * 0.20f * len;
+                        lobe.transform.localPosition = new Vector3(Mathf.Cos(ang) * (radiusM * 0.90f), Mathf.Sin(ang) * (radiusM * 0.86f), oz);
+                        lobe.transform.localRotation = Quaternion.Euler(k * 28f, ang * 22f, k * 41f);
+                        lobe.transform.localScale = new Vector3(radiusM * 0.42f, radiusM * 0.30f, Mathf.Clamp(len * 0.34f, 0.015f, 0.055f));
+                        lobe.AddComponent<MeshFilter>().sharedMesh = organSphere;
+                        MeshRenderer omr = lobe.AddComponent<MeshRenderer>();
+                        omr.sharedMaterial = (k & 1) == 0 ? matCharredRim : matTornFlesh;
+                        omr.shadowCastingMode = ShadowCastingMode.Off;
+                    }
+                }
             }
 
             return root;
@@ -1324,41 +1371,84 @@ namespace DummyWarMod.Tactics
             Vector3[] workV = rec.WorkVerts;
             Vector3[] baseN = rec.BaseNormals;
 
-            for (int i = 0; i < workV.Length; i++)
+            // Fast native Rust AVX2 SIMD path for medium/large meshes (uniform scale approximation)
+            if (NativeRustBridge.IsAvailable && workV.Length >= 128 && Mathf.Abs(sx - sy) < 0.08f && Mathf.Abs(sy - sz) < 0.08f)
             {
-                Vector3 dv = workV[i] - localCenter;
-                float mx = dv.x * sx;
-                float my = dv.y * sy;
-                float mz = dv.z * sz;
-                float distSqr = mx * mx + my * my + mz * mz;
-                if (distSqr >= outerSqr) continue;
-
-                float dist = Mathf.Sqrt(distSqr);
-                float jitter = Mathf.PerlinNoise(mx * 35f + seed, my * 35f - mz * 25f + seed * 0.7f);
-                float dispMeters = DeformationModel.EvaluateRadialProfile(dist, in spec, jitter);
-                if (Mathf.Abs(dispMeters) < 0.0002f) continue;
-
-                Vector3 pushDir = localInward;
-                if (baseN != null && i < baseN.Length && baseN[i].sqrMagnitude > 0.01f)
+                int needed = workV.Length * 3;
+                if (rustVertScratch.Length < needed) rustVertScratch = new float[needed];
+                float avgScale = (sx + sy + sz) * (1f / 3f);
+                float invAvg = 1f / Mathf.Max(0.01f, avgScale);
+                for (int i = 0; i < workV.Length; i++)
                 {
-                    pushDir = (localInward * 0.65f - baseN[i] * 0.35f).normalized;
+                    int b = i * 3;
+                    rustVertScratch[b] = workV[i].x;
+                    rustVertScratch[b + 1] = workV[i].y;
+                    rustVertScratch[b + 2] = workV[i].z;
                 }
-
-                Vector3 deltaLocal = new Vector3(
-                    pushDir.x * dispMeters / sx,
-                    pushDir.y * dispMeters / sy,
-                    pushDir.z * dispMeters / sz);
-
-                Vector3 candidate = workV[i] + deltaLocal;
-                Vector3 totalDv = candidate - baseV[i];
-                float totalMetric = Mathf.Sqrt(totalDv.x * totalDv.x * sx * sx + totalDv.y * totalDv.y * sy * sy + totalDv.z * totalDv.z * sz * sz);
-                float maxCap = spec.CraterDepthMeters * 1.85f;
-                if (totalMetric > maxCap && totalMetric > 1e-5f)
+                moved = NativeRustBridge.DeformMeshVertices(
+                    rustVertScratch,
+                    workV.Length,
+                    localCenter.x, localCenter.y, localCenter.z,
+                    localInward.x, localInward.y, localInward.z,
+                    spec.CraterRadiusMeters * invAvg,
+                    spec.CraterDepthMeters * invAvg,
+                    spec.RimBulgeMeters * invAvg,
+                    1.38f);
+                if (moved > 0)
                 {
-                    candidate = baseV[i] + totalDv * (maxCap / totalMetric);
+                    float maxCapLocal = (spec.CraterDepthMeters * 1.85f) * invAvg;
+                    float maxCapSq = maxCapLocal * maxCapLocal;
+                    for (int i = 0; i < workV.Length; i++)
+                    {
+                        int b = i * 3;
+                        Vector3 cand = new Vector3(rustVertScratch[b], rustVertScratch[b + 1], rustVertScratch[b + 2]);
+                        Vector3 td = cand - baseV[i];
+                        if (td.sqrMagnitude > maxCapSq && td.sqrMagnitude > 1e-10f)
+                        {
+                            cand = baseV[i] + td.normalized * maxCapLocal;
+                        }
+                        workV[i] = cand;
+                    }
                 }
-                workV[i] = candidate;
-                moved++;
+            }
+            else
+            {
+                for (int i = 0; i < workV.Length; i++)
+                {
+                    Vector3 dv = workV[i] - localCenter;
+                    float mx = dv.x * sx;
+                    float my = dv.y * sy;
+                    float mz = dv.z * sz;
+                    float distSqr = mx * mx + my * my + mz * mz;
+                    if (distSqr >= outerSqr) continue;
+
+                    float dist = Mathf.Sqrt(distSqr);
+                    float jitter = Mathf.PerlinNoise(mx * 35f + seed, my * 35f - mz * 25f + seed * 0.7f);
+                    float dispMeters = DeformationModel.EvaluateRadialProfile(dist, in spec, jitter);
+                    if (Mathf.Abs(dispMeters) < 0.0002f) continue;
+
+                    Vector3 pushDir = localInward;
+                    if (baseN != null && i < baseN.Length && baseN[i].sqrMagnitude > 0.01f)
+                    {
+                        pushDir = (localInward * 0.65f - baseN[i] * 0.35f).normalized;
+                    }
+
+                    Vector3 deltaLocal = new Vector3(
+                        pushDir.x * dispMeters / sx,
+                        pushDir.y * dispMeters / sy,
+                        pushDir.z * dispMeters / sz);
+
+                    Vector3 candidate = workV[i] + deltaLocal;
+                    Vector3 totalDv = candidate - baseV[i];
+                    float totalMetric = Mathf.Sqrt(totalDv.x * totalDv.x * sx * sx + totalDv.y * totalDv.y * sy * sy + totalDv.z * totalDv.z * sz * sz);
+                    float maxCap = spec.CraterDepthMeters * 1.85f;
+                    if (totalMetric > maxCap && totalMetric > 1e-5f)
+                    {
+                        candidate = baseV[i] + totalDv * (maxCap / totalMetric);
+                    }
+                    workV[i] = candidate;
+                    moved++;
+                }
             }
 
             if (moved > 0)
@@ -1548,9 +1638,21 @@ namespace DummyWarMod.Tactics
             }
         }
 
+        private static bool IsDescendantOfAny(Transform t, HashSet<Transform> roots)
+        {
+            Transform cur = t;
+            while (cur != null)
+            {
+                if (roots.Contains(cur)) return true;
+                cur = cur.parent;
+            }
+            return false;
+        }
+
         /// <summary>
-        /// Clones UniformSkin.Skins[] meshes and strips every triangle bound to a severed limb (or its descendants)
-        /// via primary bone weight or any bridging weight > 0.2f so severed uniformed limbs NEVER stretch like rubber taffy!
+        /// Clones all SkinnedMeshRenderers on the soldier and strips every triangle bound to a severed limb (or its descendants)
+        /// via ANY weight > 0.01f, scrubs residual weights, and rebinds severed bone slots in smr.bones to a safe proximal anchor
+        /// so severed uniformed limbs NEVER stretch into multi-meter spikes!
         /// Locks UniformSkin LOD to near-mesh so SetCoarse(true) never restores un-clipped far geometry.
         /// </summary>
         public void DetachLimbFromUniformSkin(ArenaTarget target, HitZone severRoot, List<HitZone> detachedParts)
@@ -1559,7 +1661,6 @@ namespace DummyWarMod.Tactics
 
             RagdollBody rag = target.Body;
             UniformSkin us = target.GetComponent<UniformSkin>() ?? rag.GetComponent<UniformSkin>();
-            if (us == null || us.Skins == null || us.Skins.Length == 0) return;
 
             int tid = target.GetInstanceID();
             if (!buckets.TryGetValue(tid, out SoldierDeformBucket bucket))
@@ -1582,13 +1683,16 @@ namespace DummyWarMod.Tactics
             perforatedGameObjectIds.Add(rag.gameObject.GetInstanceID());
 
             // Force near-LOD before cloning so we always clip the high-detail skinned meshes
-            try
+            if (us != null)
             {
-                TacticalReflectionCache.UniformSetCoarse?.Invoke(us, false);
-            }
-            catch (Exception ex)
-            {
-                ModDiagnostics.LogCaught("BodyDeform.DetachSetCoarseNear", ex);
+                try
+                {
+                    TacticalReflectionCache.UniformSetCoarse?.Invoke(us, false);
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("BodyDeform.DetachSetCoarseNear", ex);
+                }
             }
 
             var detachedTransforms = new HashSet<Transform>();
@@ -1611,11 +1715,45 @@ namespace DummyWarMod.Tactics
                 }
             }
 
+            // Pick a guaranteed surviving proximal anchor transform for rebinding severed bone slots
+            Transform safeAnchor = null;
+            if (severRoot.Joint != null && severRoot.Joint.connectedBody != null
+                && !IsDescendantOfAny(severRoot.Joint.connectedBody.transform, detachedTransforms))
+            {
+                safeAnchor = severRoot.Joint.connectedBody.transform;
+            }
+            if (safeAnchor == null)
+            {
+                if (rag.Chest != null && !IsDescendantOfAny(rag.Chest.transform, detachedTransforms)) safeAnchor = rag.Chest.transform;
+                else if (rag.Pelvis != null && !IsDescendantOfAny(rag.Pelvis.transform, detachedTransforms)) safeAnchor = rag.Pelvis.transform;
+                else safeAnchor = rag.transform;
+            }
+
+            // Gather EVERY SkinnedMeshRenderer on UniformSkin, target, and RagdollBody (deduplicated)
+            var allSkins = new List<SkinnedMeshRenderer>(8);
+            var seenSkinIds = new HashSet<int>();
+            void CollectSkin(SkinnedMeshRenderer smr)
+            {
+                if (smr == null || smr.sharedMesh == null) return;
+                if (seenSkinIds.Add(smr.GetInstanceID())) allSkins.Add(smr);
+            }
+            if (us != null && us.Skins != null)
+            {
+                for (int s = 0; s < us.Skins.Length; s++) CollectSkin(us.Skins[s]);
+            }
+            SkinnedMeshRenderer[] childSkins = target.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int s = 0; s < childSkins.Length; s++) CollectSkin(childSkins[s]);
+            if (rag.gameObject != target.gameObject)
+            {
+                SkinnedMeshRenderer[] ragSkins = rag.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                for (int s = 0; s < ragSkins.Length; s++) CollectSkin(ragSkins[s]);
+            }
+
             HitZone[] canonicalZones = UniformSkin.Zones(rag);
 
-            for (int s = 0; s < us.Skins.Length; s++)
+            for (int s = 0; s < allSkins.Count; s++)
             {
-                SkinnedMeshRenderer smr = us.Skins[s];
+                SkinnedMeshRenderer smr = allSkins[s];
                 if (smr == null || smr.sharedMesh == null) continue;
 
                 Transform[] bones = smr.bones;
@@ -1624,16 +1762,22 @@ namespace DummyWarMod.Tactics
 
                 bool[] isSeveredBone = new bool[boneCount];
                 bool anyMatched = false;
+                int safeBoneIdx = -1;
 
                 if (bones != null && bones.Length > 0)
                 {
                     for (int bi = 0; bi < bones.Length; bi++)
                     {
                         Transform b = bones[bi];
-                        if (b != null && (detachedTransforms.Contains(b) || (b.parent != null && detachedTransforms.Contains(b.parent))))
+                        if (b != null && IsDescendantOfAny(b, detachedTransforms))
                         {
                             isSeveredBone[bi] = true;
                             anyMatched = true;
+                        }
+                        else if (safeBoneIdx < 0 && b != null)
+                        {
+                            if (b == safeAnchor || (rag.Chest != null && b == rag.Chest.transform) || (rag.Pelvis != null && b == rag.Pelvis.transform))
+                                safeBoneIdx = bi;
                         }
                     }
                 }
@@ -1649,7 +1793,32 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
+                if (safeBoneIdx < 0)
+                {
+                    for (int bi = 0; bi < boneCount; bi++)
+                    {
+                        if (!isSeveredBone[bi]) { safeBoneIdx = bi; break; }
+                    }
+                }
+                if (safeBoneIdx < 0) safeBoneIdx = 0;
+
                 if (!anyMatched) continue;
+
+                // CRITICAL ANTI-SPIKE LOCK: Rebind any severed bone slot in smr.bones (and rootBone)
+                // directly to safeAnchor so NO vertex can ever physically stretch toward a flying limb!
+                if (bones != null && bones.Length > 0)
+                {
+                    Transform[] reboundBones = (Transform[])bones.Clone();
+                    for (int bi = 0; bi < reboundBones.Length && bi < boneCount; bi++)
+                    {
+                        if (isSeveredBone[bi]) reboundBones[bi] = safeAnchor;
+                    }
+                    smr.bones = reboundBones;
+                }
+                if (safeAnchor != null)
+                {
+                    smr.rootBone = safeAnchor;
+                }
 
                 int rid = smr.GetInstanceID();
                 if (!bucket.SkinnedMeshes.TryGetValue(rid, out ClonedSkinnedRecord rec))
@@ -1678,11 +1847,13 @@ namespace DummyWarMod.Tactics
                 {
                     if (vi < 0 || vi >= bws.Length) return false;
                     BoneWeight bw = bws[vi];
-                    if (bw.weight0 > 0f && bw.boneIndex0 >= 0 && bw.boneIndex0 < boneCount && isSeveredBone[bw.boneIndex0]) return true;
-                    if (bw.weight1 > 0.2f && bw.boneIndex1 >= 0 && bw.boneIndex1 < boneCount && isSeveredBone[bw.boneIndex1]) return true;
-                    if (bw.weight2 > 0.2f && bw.boneIndex2 >= 0 && bw.boneIndex2 < boneCount && isSeveredBone[bw.boneIndex2]) return true;
-                    if (bw.weight3 > 0.2f && bw.boneIndex3 >= 0 && bw.boneIndex3 < boneCount && isSeveredBone[bw.boneIndex3]) return true;
-                    return false;
+                    float severedWeight = 0f;
+                    if (bw.weight0 > 0.01f && bw.boneIndex0 >= 0 && bw.boneIndex0 < boneCount && isSeveredBone[bw.boneIndex0]) severedWeight += bw.weight0;
+                    if (bw.weight1 > 0.01f && bw.boneIndex1 >= 0 && bw.boneIndex1 < boneCount && isSeveredBone[bw.boneIndex1]) severedWeight += bw.weight1;
+                    if (bw.weight2 > 0.01f && bw.boneIndex2 >= 0 && bw.boneIndex2 < boneCount && isSeveredBone[bw.boneIndex2]) severedWeight += bw.weight2;
+                    if (bw.weight3 > 0.01f && bw.boneIndex3 >= 0 && bw.boneIndex3 < boneCount && isSeveredBone[bw.boneIndex3]) severedWeight += bw.weight3;
+                    // Only treat vertex as severed when majority-weighted to detached limb, preventing hollowed-out gaps up the proximal stump
+                    return severedWeight >= 0.45f;
                 }
 
                 int subCount = m.subMeshCount;
@@ -1708,8 +1879,7 @@ namespace DummyWarMod.Tactics
                     totalKeptTris += kept.Count / 3;
                 }
 
-                // Scrub residual severed-bone weights (<= 0.2f) on all surviving seam vertices and re-normalize remaining weights
-                // so shoulder/hip/sleeve hems NEVER stretch into 1-2m spikes toward flying severed limbs!
+                // Scrub EVERY residual severed-bone weight on all vertices and re-normalize remaining weights
                 bool weightsDirty = false;
                 for (int vi = 0; vi < bws.Length; vi++)
                 {
@@ -1720,10 +1890,10 @@ namespace DummyWarMod.Tactics
                     bool hit3 = bw.weight3 > 0f && bw.boneIndex3 >= 0 && bw.boneIndex3 < boneCount && isSeveredBone[bw.boneIndex3];
                     if (!hit0 && !hit1 && !hit2 && !hit3) continue;
 
-                    if (hit0) bw.weight0 = 0f;
-                    if (hit1) bw.weight1 = 0f;
-                    if (hit2) bw.weight2 = 0f;
-                    if (hit3) bw.weight3 = 0f;
+                    if (hit0) { bw.weight0 = 0f; bw.boneIndex0 = safeBoneIdx; }
+                    if (hit1) { bw.weight1 = 0f; bw.boneIndex1 = safeBoneIdx; }
+                    if (hit2) { bw.weight2 = 0f; bw.boneIndex2 = safeBoneIdx; }
+                    if (hit3) { bw.weight3 = 0f; bw.boneIndex3 = safeBoneIdx; }
 
                     float sum = bw.weight0 + bw.weight1 + bw.weight2 + bw.weight3;
                     if (sum > 1e-4f)
@@ -1733,9 +1903,17 @@ namespace DummyWarMod.Tactics
                         bw.weight1 *= inv;
                         bw.weight2 *= inv;
                         bw.weight3 *= inv;
-                        bws[vi] = bw;
-                        weightsDirty = true;
                     }
+                    else
+                    {
+                        bw.boneIndex0 = safeBoneIdx;
+                        bw.weight0 = 1f;
+                        bw.weight1 = 0f;
+                        bw.weight2 = 0f;
+                        bw.weight3 = 0f;
+                    }
+                    bws[vi] = bw;
+                    weightsDirty = true;
                 }
 
                 if (removedTris <= 0 && !weightsDirty) continue;
@@ -1760,11 +1938,8 @@ namespace DummyWarMod.Tactics
                 else
                 {
                     m.RecalculateBounds();
-                    // If this Uniform group was parented under the severed limb (e.g. Left/Right UpperArm) yet still holds torso triangles,
-                    // reparent it to Chest so culling bounds stay anchored on the living/dead torso!
-                    if (smr.transform.parent != null && detachedTransforms.Contains(smr.transform.parent))
+                    if (smr.transform.parent != null && IsDescendantOfAny(smr.transform.parent, detachedTransforms))
                     {
-                        Transform safeAnchor = rag.Chest != null ? rag.Chest.transform : (rag.Pelvis != null ? rag.Pelvis.transform : rag.transform);
                         smr.transform.SetParent(safeAnchor, worldPositionStays: false);
                     }
                 }

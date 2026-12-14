@@ -282,10 +282,23 @@ namespace DummyWarMod.Tactics
 
             if (moved >= 0.65f)
             {
-                if (st.CurrentlyStuck && moved >= 1.2f)
+                if (st.CurrentlyStuck)
                 {
-                    st.CurrentlyStuck = false;
-                    TacticalTelemetry.RecoveredStuckCount++;
+                    // Do not reset LastProgressPos prematurely before confirming >= 1.1f exit from stuck point
+                    if (moved >= 1.1f)
+                    {
+                        st.CurrentlyStuck = false;
+                        TacticalTelemetry.RecoveredStuckCount++;
+                        st.LastProgressPos = pos;
+                        st.StuckTimer = 0f;
+                        st.StuckEscalation = 0;
+                    }
+                    else
+                    {
+                        // Bot is actively moving away from the stuck spot: pause escalation timer
+                        st.StuckTimer = 0f;
+                    }
+                    return;
                 }
                 st.LastProgressPos = pos;
                 st.StuckTimer = 0f;
@@ -369,17 +382,29 @@ namespace DummyWarMod.Tactics
             else
             {
                 // Level 3: Snap toward nearest valid NavMesh position via gentle physical impulse + opposite detour
+                Vector3 perp = Vector3.Cross(Vector3.up, dir);
+                if (perp.sqrMagnitude < 0.001f) perp = Vector3.right;
+                perp.Normalize();
+                float side = ((st.InstanceId & 1) == 0) ? -1f : 1f;
+
                 if (NavMesh.SamplePosition(pos, out NavMeshHit navHit, 6f, -1))
                 {
                     Vector3 pull = navHit.position - pos;
-                    if (pull.magnitude > 0.4f && pull.magnitude < 5.5f && body.Body != null && body.Body.Pelvis != null && body.Body.Pelvis.Body != null)
+                    Vector3 impulseDir = pull.magnitude > 0.4f && pull.magnitude < 5.5f
+                        ? pull.normalized
+                        : (perp * side - dir * 0.4f).normalized;
+                    if (body.Body != null && body.Body.Pelvis != null && body.Body.Pelvis.Body != null)
                     {
-                        Vector3 stepDir = pull.normalized;
-                        body.Body.Pelvis.Body.AddForce((stepDir * 3.5f + Vector3.up * 2.5f), ForceMode.VelocityChange);
+                        body.Body.Pelvis.Body.AddForce((impulseDir * 3.5f + Vector3.up * 2.5f), ForceMode.VelocityChange);
                     }
-                    st.ActiveDetourTarget = navHit.position + Vector3.Cross(Vector3.up, dir) * 3.5f;
-                    st.DetourUntil = Time.time + 2.6f;
+                    Vector3 detourProbe = navHit.position + perp * (side * 4.2f) - dir * 1.2f;
+                    if (NavMesh.SamplePosition(detourProbe, out NavMeshHit detHit, 4.5f, -1))
+                        st.ActiveDetourTarget = detHit.position;
+                    else
+                        st.ActiveDetourTarget = navHit.position + perp * (side * 3.5f);
+                    st.DetourUntil = Time.time + 2.8f;
                 }
+                ReleaseCover(b);
                 st.StuckEscalation = 0;
                 ClearDestination(b);
             }
@@ -445,6 +470,7 @@ namespace DummyWarMod.Tactics
             {
                 if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(ModConfig.SquadCommandKey.Value))
                 {
+                    if (Input.GetKeyDown(KeyCode.Escape)) DummyWarMod.UI.ModUI.ConsumeEscapeThisFrame();
                     CloseSquadMenu();
                     return;
                 }
@@ -497,7 +523,7 @@ namespace DummyWarMod.Tactics
             }
 
             // Compute aimed world point (fallback 16m ahead of camera)
-            Camera cam = dir.View != null ? dir.View : Camera.main;
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
             Vector3 targetPos = playerPos;
             if (kind != PlayerSquadOrderKind.FollowMe && cam != null)
             {

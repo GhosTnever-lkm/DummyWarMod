@@ -25,8 +25,8 @@ namespace DummyWarMod
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.dummywar.ultimatemod";
-        public const string PluginName = "DummyWar Ultimate Pack (Optimization + 31 Weapons + Bone/Organ Anatomy + Through-Holes + Real Audio + Tactical AI + TestLab)";
-        public const string PluginVersion = "2.5.0";
+        public const string PluginName = "DummyWar Ultimate Pack (Optimization + 39 Weapons + Bone/Organ Anatomy + Through-Holes + Real Audio + Tactical AI + TestLab)";
+        public const string PluginVersion = "2.5.1";
 
         public static ManualLogSource Log { get; private set; }
         private Harmony harmony;
@@ -53,6 +53,7 @@ namespace DummyWarMod
 
                 string modelsDir = Path.Combine(pluginDir, "Models");
                 ObjMeshLoader.ModelsDir = modelsDir;
+                ExternalWeaponMeshLoader.AssetsRootDir = Path.Combine(pluginDir, "Assets");
                 RunStartupStep("Plugin.InitModelsDir", () =>
                 {
                     Directory.CreateDirectory(modelsDir);
@@ -89,14 +90,22 @@ namespace DummyWarMod
                     runtimeHost.AddComponent<WeaponCameraController>();
                     runtimeHost.AddComponent<AutopilotManager>();
                     runtimeHost.AddComponent<ModUI>();
+                    runtimeHost.AddComponent<OperatorLoadoutUI>();
+                    runtimeHost.AddComponent<ContextualRadialMenu>();
+                    runtimeHost.AddComponent<SupersonicCrackSystem>();
                 }
                 runtimeHost.AddComponent<OptimizationManager>();
                 runtimeHost.AddComponent<MapOptimizer>();
                 runtimeHost.AddComponent<WeaponDropPickupSystem>();
+                runtimeHost.AddComponent<WeaponAmmoSystem>();
                 runtimeHost.AddComponent<FlashbangSystem>();
                 runtimeHost.AddComponent<BodyDeformationSystem>();
                 runtimeHost.AddComponent<LocalFlinchController>();
                 runtimeHost.AddComponent<WallBloodDecalPool>();
+                runtimeHost.AddComponent<DynamicBloodAndDamageSystem>();
+                runtimeHost.AddComponent<AnatomyStructuralSystem>();
+                runtimeHost.AddComponent<DeepAnatomyVisualSystem>();
+                runtimeHost.AddComponent<DeepPhysiologyRuntime>();
                 runtimeHost.AddComponent<SeveredStumpBleederSystem>();
                 AnatomyZoneCollider.EnsureLayerIsolation();
                 runtimeHost.AddComponent<VoiceSoundManager>();
@@ -105,12 +114,43 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<PlayerSandboxController>();
                 runtimeHost.AddComponent<TestRoomBuilder>();
                 runtimeHost.AddComponent<MissionDirector>();
+                runtimeHost.AddComponent<SquadCampaignSystem>();
+                runtimeHost.AddComponent<PhysicalDragAndCrawlSystem>();
+                runtimeHost.AddComponent<TacticalWeaponFeelSystem>();
+                runtimeHost.AddComponent<TacticalVehicleSystem>();
+                runtimeHost.AddComponent<TacticalMinefieldSystem>();
+                runtimeHost.AddComponent<SmokeConcealmentSystem>();
+                runtimeHost.AddComponent<TacticalEquipmentSystem>();
+                runtimeHost.AddComponent<AdvancedWeaponRealismSystem>();
+                runtimeHost.AddComponent<SquadTacticsExtSystem>();
+                runtimeHost.AddComponent<CombatImmersionSystem>();
+                runtimeHost.AddComponent<PerformanceGovernorSystem>();
+                runtimeHost.AddComponent<AirSupportSystem>();
+                runtimeHost.AddComponent<FragmentationRuntimeSystem>();
+                runtimeHost.AddComponent<FpvDroneSystem>();
+                runtimeHost.AddComponent<FireSpreadSystem>();
+                runtimeHost.AddComponent<AtgmSystem>();
+                runtimeHost.AddComponent<CombatStaminaSystem>();
+                runtimeHost.AddComponent<TacticalMinimapSystem>();
+                runtimeHost.AddComponent<AirdropSupplySystem>();
+                runtimeHost.AddComponent<TacticalPingSystem>();
+                runtimeHost.AddComponent<NightVisionSystem>();
+                runtimeHost.AddComponent<UnderbarrelLauncherSystem>();
+                runtimeHost.AddComponent<BallisticShieldSystem>();
+                runtimeHost.AddComponent<TacticalSupportSystem>();
+                runtimeHost.AddComponent<DynamicWeatherAndAcousticsSystem>();
+                runtimeHost.AddComponent<DummyWarMod.CameraTools.DirectorCameraSystem>();
+                var opSys = runtimeHost.AddComponent<OperatorLoadoutSystem>();
+                RunStartupStep("Plugin.InitOperatorLoadout", () => opSys.InitializeStore(Paths.ConfigPath));
                 runtimeHost.AddComponent<TestLabRunner>();
 
                 string reflSummary = ModDiagnostics.ReflectionHealthy
                     ? $"Reflection={ModDiagnostics.VerifiedBindingsCount}/{ModDiagnostics.VerifiedBindingsCount}"
                     : $"Reflection=DEGRADED(crit={ModDiagnostics.CriticalMissingCount},opt={ModDiagnostics.NonCriticalMissingCount})";
-                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} {reflSummary} Lighting={ModConfig.LightingMode.Value} JamMode={ModConfig.WeaponJamMode.Value} | Keys: {ModConfig.MenuKey.Value}=Menu, {ModConfig.WorkbenchKey.Value}=Arsenal/Mods/Cheats, {ModConfig.AutopilotKey.Value}=Autopilot, {ModConfig.PrisonerCommandKey.Value}=Prisoners, {ModConfig.SquadCommandKey.Value}=Squad, V=GunCam, {ModConfig.DropWeaponKey.Value}=DropGun, E=PickupGun, R=ClearJam, {ModConfig.FlashlightKey.Value}=Light, {ModConfig.LaserKey.Value}=Laser, {ModConfig.ThermalModeKey.Value}=Thermal");
+                string rustSummary = DummyWarMod.Simulation.NativeRustBridge.IsAvailable
+                    ? $"NativeRust=ON(v{DummyWarMod.Simulation.NativeRustBridge.NativeVersion})"
+                    : "NativeRust=FALLBACK(C#)";
+                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} {reflSummary} {rustSummary} Lighting={ModConfig.LightingMode.Value} JamMode={ModConfig.WeaponJamMode.Value} | Keys: {ModConfig.MenuKey.Value}=Menu, {ModConfig.WorkbenchKey.Value}=Arsenal/Mods/Cheats, {ModConfig.AutopilotKey.Value}=Autopilot, {ModConfig.PrisonerCommandKey.Value}=Prisoners, {ModConfig.SquadCommandKey.Value}=Squad, V=GunCam, {ModConfig.DropWeaponKey.Value}=DropGun, E=PickupGun, R=ClearJam, {ModConfig.FlashlightKey.Value}=Light, {ModConfig.LaserKey.Value}=Laser, {ModConfig.ThermalModeKey.Value}=Thermal");
             }
             catch (Exception ex)
             {

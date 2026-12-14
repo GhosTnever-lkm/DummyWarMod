@@ -59,6 +59,7 @@ namespace DummyWarMod.Simulation
 
         public static float GetMaxRangeMeters(AnatomicalRegion region, float blastPower, bool hasLineOfSight)
         {
+            blastPower = SimMath.Sanitize(blastPower);
             float baseRange = GetBaseRangeMeters(region);
             if (baseRange <= 0f) return 0f;
 
@@ -210,35 +211,35 @@ namespace DummyWarMod.Simulation
             {
                 case AnatomicalRegion.Hand:
                 case AnatomicalRegion.Foot:
-                    minSingleEnergy = 2.6f;   // 12ga/4ga close, .338, .50 BMG
-                    multiHitEnergy = 0.95f;
-                    minMultiHits = 2;
+                    minSingleEnergy = 3.8f;   // 4ga point-blank, .338, .50 BMG
+                    multiHitEnergy = 1.45f;
+                    minMultiHits = 5;
                     baseBleed = 20f;
                     baseShock = 24f;
                     massFactor = 1.15f;
                     break;
                 case AnatomicalRegion.Forearm:
-                case AnatomicalRegion.Shin: // "Half arm" / "Half leg" below elbow or knee!
-                    minSingleEnergy = 3.4f;   // KS-23M 4ga / .338 / .50 BMG / SVD heavy hit
-                    multiHitEnergy = 1.15f;
-                    minMultiHits = 3;
+                case AnatomicalRegion.Shin: // "Half arm" / "Half leg" below elbow or knee — never tears off from 2-3 rifle rounds!
+                    minSingleEnergy = 5.2f;   // .50 BMG / point-blank 4ga KS-23M
+                    multiHitEnergy = 1.65f;
+                    minMultiHits = 7;
                     baseBleed = 38f;
                     baseShock = 36f;
                     massFactor = 0.95f;
                     break;
                 case AnatomicalRegion.UpperArm:
                 case AnatomicalRegion.Thigh:
-                    minSingleEnergy = 5.6f;   // .50 BMG or heavy magnum
-                    multiHitEnergy = 1.60f;
-                    minMultiHits = 4;
+                    minSingleEnergy = 7.5f;   // .50 BMG / heavy anti-materiel only
+                    multiHitEnergy = 2.20f;
+                    minMultiHits = 9;
                     baseBleed = 58f;
                     baseShock = 52f;
                     massFactor = 0.78f;
                     break;
                 case AnatomicalRegion.Head:
-                    minSingleEnergy = 6.2f;   // .50 BMG / point-blank 4-gauge catastrophic head destruction
-                    multiHitEnergy = 2.40f;
-                    minMultiHits = 4;
+                    minSingleEnergy = 8.2f;   // .50 BMG / point-blank 4-gauge catastrophic head destruction
+                    multiHitEnergy = 2.90f;
+                    minMultiHits = 8;
                     baseBleed = 88f;
                     baseShock = 100f;
                     massFactor = 0.72f;
@@ -250,14 +251,14 @@ namespace DummyWarMod.Simulation
             float chance = 0f;
             if (impactEnergy >= minSingleEnergy)
             {
-                float excess = SimMath.Clamp01((impactEnergy - minSingleEnergy) / SimMath.Max(1.5f, minSingleEnergy * 0.75f));
-                chance = 0.48f + 0.46f * excess;
-                if (boneShattered) chance += 0.14f;
+                float excess = SimMath.Clamp01((impactEnergy - minSingleEnergy) / SimMath.Max(1.8f, minSingleEnergy * 0.75f));
+                chance = 0.42f + 0.46f * excess;
+                if (boneShattered) chance += 0.10f;
             }
             else if (hits >= minMultiHits && impactEnergy >= multiHitEnergy && boneShattered)
             {
-                float overHits = SimMath.Clamp01((hits - minMultiHits) * 0.25f);
-                chance = 0.32f + 0.40f * overHits;
+                float overHits = SimMath.Clamp01((hits - minMultiHits) * 0.20f);
+                chance = 0.24f + 0.36f * overHits;
             }
             else
             {
@@ -292,6 +293,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float EvaluateStumpArterialPulse(float timeSec, float remainingBlood01, bool tourniquetApplied, bool isDead)
         {
+            timeSec = SimMath.Sanitize(timeSec); remainingBlood01 = SimMath.Sanitize(remainingBlood01);
             if (isDead || tourniquetApplied) return 0f;
             if (float.IsNaN(timeSec) || float.IsInfinity(timeSec)) return 0f;
             if (float.IsNaN(remainingBlood01) || float.IsInfinity(remainingBlood01) || remainingBlood01 <= 0.12f) return 0f;

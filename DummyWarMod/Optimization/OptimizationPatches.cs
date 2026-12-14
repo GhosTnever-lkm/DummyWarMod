@@ -210,7 +210,7 @@ namespace DummyWarMod.Optimization
                 if (rate >= 0.999f) return true;
                 if (rate <= 0.001f) return false;
                 // Always render close impacts (< 36m from camera) so bullet hits remain immediately readable!
-                Camera cam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : Camera.main;
+                Camera cam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : ModCameraUtil.GetActiveCamera();
                 if (cam != null && (hit.point - cam.transform.position).sqrMagnitude <= 36f * 36f)
                 {
                     return true;
@@ -339,7 +339,7 @@ namespace DummyWarMod.Optimization
                 Material scopeMat = refScopeMat != null ? refScopeMat(__instance) : (fiScopeMat?.GetValue(__instance) as Material);
                 if (scopeMat != null && __instance.Live && __instance.Rifle != null && __instance.Rifle.Kit != null && __instance.Rifle.Def != null)
                 {
-                    Camera mainCam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : Camera.main;
+                    Camera mainCam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : ModCameraUtil.GetActiveCamera();
                     if (mainCam != null)
                     {
                         RifleKit kit = __instance.Rifle.Kit;
@@ -402,7 +402,7 @@ namespace DummyWarMod.Optimization
                 {
                     int mode = ModConfig.DistantAiThrottle.Value;
                     if (mode <= 0) return true;
-                    Camera main = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : Camera.main;
+                    Camera main = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : ModCameraUtil.GetActiveCamera();
                     if (main == null) return true;
                     float sqrDist = (__instance.transform.position - main.transform.position).sqrMagnitude;
                     float thresh = mode == 1 ? 65f * 65f : 42f * 42f;
@@ -433,7 +433,11 @@ namespace DummyWarMod.Optimization
                 {
                     case 1: __result.Body.solverIterations = 24; __result.Body.solverVelocityIterations = 6; break;
                     case 2: __result.Body.solverIterations = 16; __result.Body.solverVelocityIterations = 4; break;
-                    default: __result.Body.solverIterations = 10; __result.Body.solverVelocityIterations = 2; break;
+                    default:
+                        bool guardLiving = ModConfig.EnableRagdollPhysicsOverhaul != null && ModConfig.EnableRagdollPhysicsOverhaul.Value;
+                        __result.Body.solverIterations = guardLiving ? DummyWarMod.Simulation.RagdollPhysicsModel.MinLivingSolverIterations : 10;
+                        __result.Body.solverVelocityIterations = guardLiving ? DummyWarMod.Simulation.RagdollPhysicsModel.MinLivingSolverVelocityIterations : 2;
+                        break;
                 }
             }
         }
@@ -668,10 +672,19 @@ namespace DummyWarMod.Optimization
                 {
                     return false;
                 }
-                // Keep corpses within 16m of player camera tangible (Freeze only, not collider-less MakeStatic)
+                // Keep dead bodies tangible (with colliders intact) for CorpseTangibleDurationSec (default 180s = 3 minutes)!
+                // While waiting, Freeze() puts rigidbodies to kinematic sleep so CPU stays fast while corpses remain 100% solid.
+                float tangibleSec = ModConfig.CorpseTangibleDurationSec != null ? ModConfig.CorpseTangibleDurationSec.Value : 180f;
+                if (__instance.DeadFor < tangibleSec)
+                {
+                    if (!__instance.Frozen && __instance.DeadFor >= 4.5f)
+                        __instance.Freeze();
+                    return false;
+                }
+                // Even after 3 minutes, keep corpses right next to the player camera (<8m) tangible
                 Camera cam = BattleDirector.Instance != null && BattleDirector.Instance.View != null
-                    ? BattleDirector.Instance.View : Camera.main;
-                if (cam != null && Vector3.Distance(cam.transform.position, __instance.transform.position) < 16f)
+                    ? BattleDirector.Instance.View : ModCameraUtil.GetActiveCamera();
+                if (cam != null && Vector3.Distance(cam.transform.position, __instance.transform.position) < 8f)
                 {
                     if (!__instance.Frozen) __instance.Freeze();
                     return false;

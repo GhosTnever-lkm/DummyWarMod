@@ -99,7 +99,13 @@ namespace DummyWarMod.Weapons
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
-            if (Instance == this) Instance = null;
+            ResetFlashOverlay();
+            if (Instance == this)
+            {
+                if (cachedBodyMat != null) { Destroy(cachedBodyMat); cachedBodyMat = null; }
+                if (cachedFlashMat != null) { Destroy(cachedFlashMat); cachedFlashMat = null; }
+                Instance = null;
+            }
         }
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
@@ -117,7 +123,7 @@ namespace DummyWarMod.Weapons
             {
                 if (Time.unscaledTime >= PlayerFlashHoldUntil)
                 {
-                    CurrentPlayerFlashAlpha = Mathf.MoveTowards(CurrentPlayerFlashAlpha, 0f, Time.unscaledDeltaTime * 0.48f);
+                    CurrentPlayerFlashAlpha = Mathf.MoveTowards(CurrentPlayerFlashAlpha, 0f, ModCameraUtil.SafeClampDt(Time.unscaledDeltaTime) * 0.48f);
                     if (CurrentPlayerFlashAlpha <= 0.002f) CurrentPlayerFlashAlpha = 0f;
                 }
             }
@@ -161,7 +167,7 @@ namespace DummyWarMod.Weapons
                 ?? (GrenadeCatalog.All != null && GrenadeCatalog.All.Length > 0 ? GrenadeCatalog.All[0] : null);
             if (baseDef == null) return false;
 
-            Camera cam = dir.View != null ? dir.View : Camera.main;
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
             Vector3 eye = cam != null
                 ? cam.transform.position
                 : (TacticalCombatManager.SafePos(player) + Vector3.up * 1.48f);
@@ -179,7 +185,7 @@ namespace DummyWarMod.Weapons
             Vector3 vel = fwd * 14.5f + Vector3.up * 3.6f;
             try
             {
-                HandGrenade g = HandGrenade.Throw(player.Body, spawnPos, Quaternion.LookRotation(fwd), vel, baseDef, spin: true);
+                HandGrenade g = HandGrenade.Throw(player.Body, spawnPos, ModCameraUtil.SafeLookRotation(fwd), vel, baseDef, spin: true);
                 if (g == null) return false;
 
                 g.Fuse = 1.60f;
@@ -285,7 +291,7 @@ namespace DummyWarMod.Weapons
 
             int blindedAiCount = 0;
             BattleDirector bd = BattleDirector.Instance;
-            Camera playerCam = (bd != null && bd.View != null) ? bd.View : Camera.main;
+            Camera playerCam = (bd != null && bd.View != null) ? bd.View : ModCameraUtil.GetActiveCamera();
 
             for (int i = 0; i < detonateScratch.Count; i++)
             {
@@ -331,6 +337,7 @@ namespace DummyWarMod.Weapons
                     {
                         CurrentPlayerFlashAlpha = Mathf.Max(CurrentPlayerFlashAlpha, impact.PlayerFlashAlpha);
                         PlayerFlashHoldUntil = Mathf.Max(PlayerFlashHoldUntil, Time.unscaledTime + impact.BlindDurationSec * 0.34f);
+                        NightVisionSystem.Instance?.NotifyBrightFlash(impact.PlayerFlashAlpha);
                     }
                     continue;
                 }

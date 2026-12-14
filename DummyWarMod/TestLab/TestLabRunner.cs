@@ -198,6 +198,12 @@ namespace DummyWarMod.TestLab
 
         private IEnumerator ExecuteScenario(string scenario, bool interactive)
         {
+            if (scenario == "ui_qa_audit")
+            {
+                yield return RunVisualUiQaAudit();
+                yield break;
+            }
+
             ActiveScenario = scenario;
             string map = MapForScenario(scenario);
             float duration = scenario == "stability" ? Mathf.Max(45f, TestLabConfig.ScenarioDurationSec) : TestLabConfig.ScenarioDurationSec;
@@ -1351,7 +1357,7 @@ namespace DummyWarMod.TestLab
 
             if (!TestLabConfig.IsHeadless && TestLabConfig.CaptureScreenshots && blastVictim != null)
             {
-                Camera cam = dir.View != null ? dir.View : Camera.main;
+                Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
                 if (cam != null)
                 {
                     Vector3 vPos = TacticalCombatManager.SafePos(blastVictim);
@@ -1635,7 +1641,7 @@ namespace DummyWarMod.TestLab
                 {
                     Vector3 toVic = (TacticalCombatManager.SafePos(shieldVictim) - TacticalCombatManager.SafePos(closeAimer)).normalized;
                     if (toVic.sqrMagnitude > 0.01f)
-                        closeAimer.Body.Body.Chest.transform.rotation = Quaternion.LookRotation(toVic, Vector3.up);
+                        closeAimer.Body.Body.Chest.transform.rotation = ModCameraUtil.SafeLookRotation(toVic, Vector3.up);
                 }
                 // Wait until closeAimer finishes drawing his rifle (Armed == true), then let StepTacticalStates (0.25s cadence)
                 // detect the close armed threat, and finally step FixedUpdate so PoseArbiter evaluates with close=True!
@@ -1681,7 +1687,7 @@ namespace DummyWarMod.TestLab
                             yield return null;
                         }
 
-                        Camera camNow = dir.View != null ? dir.View : Camera.main;
+                        Camera camNow = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
                         if (camNow != null && shieldVictim.Body.Body.Pelvis != null)
                         {
                             Vector3 vPelvis = shieldVictim.Body.Body.Pelvis.Body.position;
@@ -1758,7 +1764,7 @@ namespace DummyWarMod.TestLab
             {
                 int prevRenderH = ModConfig.RenderTargetHeight.Value;
                 ModConfig.RenderTargetHeight.Value = 0; // Full native resolution for crisp close-up QA inspection!
-                Camera cam = dir.View != null ? dir.View : Camera.main;
+                Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
 
                 if (cam != null)
                 {
@@ -2512,7 +2518,7 @@ namespace DummyWarMod.TestLab
 
         private void TakeScenarioScreenshot(BattleDirector dir, Vector3 focus, string fileName, ScenarioReport report)
         {
-            Camera cam = (dir != null && dir.View != null) ? dir.View : Camera.main;
+            Camera cam = (dir != null && dir.View != null) ? dir.View : ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
             Vector3 oldPos = cam.transform.position;
             Quaternion oldRot = cam.transform.rotation;
@@ -2691,6 +2697,167 @@ namespace DummyWarMod.TestLab
                 }
             }
             return sb.ToString();
+        }
+
+        private IEnumerator RunVisualUiQaAudit()
+        {
+            ActiveScenario = "ui_qa_audit";
+            var report = new ScenarioReport
+            {
+                Scenario = "ui_qa_audit",
+                Passed = true
+            };
+
+            string qaDir = Path.GetFullPath(Path.Combine(TestLabConfig.OutputDir, "..", "..", "qa_screens"));
+            Directory.CreateDirectory(qaDir);
+            TestLabErrorListener.Reset();
+
+            IEnumerator CaptureShot(string fileName)
+            {
+                yield return null;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                string fullPath = Path.Combine(qaDir, fileName);
+                if (PngWriter.CaptureBackbufferToPng(fullPath, out float luma, out float nonBlack))
+                {
+                    report.Screenshots.Add(fullPath);
+                    Plugin.Log?.LogInfo($"[QA_VISUAL] Captured '{fileName}' ({Screen.width}x{Screen.height}, luma={luma:0.0}, nonBlack={nonBlack * 100f:0.1}%)");
+                }
+                else
+                {
+                    Plugin.Log?.LogWarning($"[QA_VISUAL] Failed to capture '{fileName}'");
+                }
+            }
+
+            // 1. Ensure Main Menu is loaded at 1280x720
+            Screen.SetResolution(1280, 720, FullScreenMode.Windowed);
+            for (int f = 0; f < 6; f++) yield return null;
+
+            GameMenu gm = FindFirstObjectByType<GameMenu>();
+            if (gm == null || SceneManager.GetActiveScene().name != "MainMenu")
+            {
+                SceneFlow.ToMenu();
+                float waitStart = Time.realtimeSinceStartup;
+                while ((SceneManager.GetActiveScene().name != "MainMenu" || LoadingScreen.Busy)
+                    && Time.realtimeSinceStartup - waitStart < 15f)
+                {
+                    yield return null;
+                }
+                for (int f = 0; f < 8; f++) yield return null;
+                gm = FindFirstObjectByType<GameMenu>();
+            }
+
+            yield return CaptureShot("01_main_menu.png");
+
+            // 2. Main Menu -> Expanded Missions panel
+            if (gm != null)
+            {
+                var miOpenMissions = HarmonyLib.AccessTools.Method(typeof(GameMenu), "OpenMissions");
+                if (miOpenMissions != null)
+                {
+                    miOpenMissions.Invoke(gm, null);
+                    for (int f = 0; f < 5; f++) yield return null;
+                    yield return CaptureShot("02_missions_panel.png");
+                    miOpenMissions.Invoke(gm, null); // close
+                    for (int f = 0; f < 3; f++) yield return null;
+                }
+            }
+
+            // 3. Operator Loadout Editor: all 4 tabs at 1280x720
+            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(0);
+            for (int f = 0; f < 5; f++) yield return null;
+            yield return CaptureShot("03_operator_tab1_fighter.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(1);
+            for (int f = 0; f < 5; f++) yield return null;
+            yield return CaptureShot("04_operator_tab2_weapons.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(2);
+            for (int f = 0; f < 5; f++) yield return null;
+            yield return CaptureShot("05_operator_tab3_gunsmith.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(3);
+            for (int f = 0; f < 5; f++) yield return null;
+            yield return CaptureShot("06_operator_tab4_gear.png");
+
+            // 4. Edge-case narrow resolution (1024x600) on Operator Editor
+            Screen.SetResolution(1024, 600, FullScreenMode.Windowed);
+            for (int f = 0; f < 8; f++) yield return null;
+            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(0);
+            for (int f = 0; f < 5; f++) yield return null;
+            yield return CaptureShot("10_narrow_res_operator.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.Close();
+            Screen.SetResolution(1280, 720, FullScreenMode.Windowed);
+            for (int f = 0; f < 6; f++) yield return null;
+
+            // 5. Load CombatZone battle, spawn custom operator ([F6] equivalent), capture live view + Pause + ModUI
+            SceneFlow.ToBattle("CombatZone");
+            float battleWait = Time.realtimeSinceStartup;
+            while ((BattleDirector.Instance == null || LoadingScreen.Busy)
+                && Time.realtimeSinceStartup - battleWait < 20f)
+            {
+                yield return null;
+            }
+            for (int f = 0; f < 8; f++) yield return null;
+
+            gm = FindFirstObjectByType<GameMenu>();
+            if (gm != null && GameMenu.Blocking) gm.Resume();
+            Time.timeScale = 1f;
+
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir != null)
+            {
+                if (SandboxEditor.Instance != null)
+                {
+                    var miExit = HarmonyLib.AccessTools.Method(typeof(SandboxEditor), "Play");
+                    if (miExit != null)
+                    {
+                        try { miExit.Invoke(SandboxEditor.Instance, null); }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.UiQaAudit.SandboxPlay", ex); }
+                    }
+                }
+                for (int f = 0; f < 4; f++) yield return null;
+
+                // Spawn & possess the player's customized operator!
+                CombatBrain op = OperatorLoadoutSystem.Instance?.SpawnAndPossessOperator();
+                for (int f = 0; f < 30; f++) yield return null;
+                yield return CaptureShot("07_battle_custom_operator.png");
+
+                // Open Pause Menu
+                if (gm != null)
+                {
+                    var miPause = HarmonyLib.AccessTools.Method(typeof(GameMenu), "Pause");
+                    if (miPause != null)
+                    {
+                        miPause.Invoke(gm, null);
+                        for (int f = 0; f < 5; f++) yield return null;
+                        yield return CaptureShot("08_pause_menu.png");
+                        gm.Resume();
+                        for (int f = 0; f < 3; f++) yield return null;
+                    }
+                }
+
+                // Open [O] ModUI window
+                DummyWarMod.UI.ModUI modUi = FindFirstObjectByType<DummyWarMod.UI.ModUI>();
+                if (modUi != null)
+                {
+                    var fiShow = HarmonyLib.AccessTools.Field(typeof(DummyWarMod.UI.ModUI), "showMenu");
+                    if (fiShow != null)
+                    {
+                        fiShow.SetValue(modUi, true);
+                        for (int f = 0; f < 5; f++) yield return null;
+                        yield return CaptureShot("09_mod_ui_o_menu.png");
+                        fiShow.SetValue(modUi, false);
+                    }
+                }
+            }
+
+            int errCount = TestLabErrorListener.ErrorCount;
+            int exCount = TestLabErrorListener.ExceptionCount;
+            report.Passed = errCount == 0 && exCount == 0 && report.Screenshots.Count >= 8;
+            completedReports.Add(report);
+            Plugin.Log?.LogInfo($"[QA_VISUAL] Completed ui_qa_audit: {report.Screenshots.Count} screenshots, Err={errCount}, Ex={exCount}");
         }
     }
 }

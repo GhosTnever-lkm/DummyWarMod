@@ -29,6 +29,7 @@ namespace DummyWarMod.Missions
         public static MissionDirector Instance { get; private set; }
 
         public static string PendingMissionId { get; private set; }
+        private static MissionDefinition customPendingDef;
         public MissionDefinition ActiveDef { get; private set; }
         public MissionRuntimeState State { get; private set; }
         public bool IsMissionActive => ActiveDef != null && State.Status != MissionStatus.NotStarted;
@@ -71,8 +72,27 @@ namespace DummyWarMod.Missions
         private Material matBeaconBlue;
         private Material matDemoCrate;
 
+        public static void LaunchEmptySandbox(MissionMapKind mapKind, int lighting = -1)
+        {
+            int useLight = lighting >= 0 ? Mathf.Clamp(lighting, 0, 2) : (ModConfig.LightingMode != null ? ModConfig.LightingMode.Value : 0);
+            MissionDefinition def = MissionCatalog.CreateEmptySandbox(mapKind, useLight);
+            customPendingDef = def;
+            PendingMissionId = def.Id;
+            BattleSetup.Mode = GameMode.Sandbox;
+
+            if (ModConfig.LightingMode != null)
+            {
+                ModConfig.LightingMode.Value = useLight;
+                ModConfig.NotifyOptimizationChanged();
+            }
+
+            PendingArenaKind arena = TestRoomBuilder.ToArenaKind(def.MapKind);
+            TestRoomBuilder.LaunchArena(arena, suppressDefaultSquads: true);
+        }
+
         public static void LaunchMission(string missionId)
         {
+            customPendingDef = null;
             MissionDefinition def = MissionCatalog.FindById(missionId);
             if (def == null)
             {
@@ -293,21 +313,23 @@ namespace DummyWarMod.Missions
 
         private void HandleArenaReady(PendingArenaKind arenaKind)
         {
-            if (string.IsNullOrEmpty(PendingMissionId))
+            if (string.IsNullOrEmpty(PendingMissionId) && customPendingDef == null)
             {
                 ResetMissionState();
                 return;
             }
 
-            MissionDefinition def = MissionCatalog.FindById(PendingMissionId);
+            MissionDefinition def = customPendingDef ?? MissionCatalog.FindById(PendingMissionId);
             PendingMissionId = null;
+            customPendingDef = null;
             if (def == null)
             {
                 ResetMissionState();
                 return;
             }
 
-            StartCoroutine(SetupMissionRoutine(def, startImmediately: TestLab.TestLabConfig.IsHeadless));
+            bool startNow = TestLab.TestLabConfig.IsHeadless || def.ObjectiveKind == MissionObjectiveKind.EmptySandbox;
+            StartCoroutine(SetupMissionRoutine(def, startImmediately: startNow));
         }
 
         private IEnumerator SetupMissionRoutine(MissionDefinition def, bool startImmediately)
@@ -340,7 +362,8 @@ namespace DummyWarMod.Missions
 
             if (startImmediately)
             {
-                BeginMissionCombat(possessLead: false);
+                bool possessNow = !TestLab.TestLabConfig.IsHeadless && def.ObjectiveKind == MissionObjectiveKind.EmptySandbox;
+                BeginMissionCombat(possessLead: possessNow);
             }
             else
             {
@@ -950,7 +973,7 @@ namespace DummyWarMod.Missions
             // Update demolition fuses & interactive [E] planting every frame when player is active
             if (ActiveDef.ObjectiveKind == MissionObjectiveKind.DemolitionRaid && State.Status == MissionStatus.Active)
             {
-                StepDemolitionTargets(Time.deltaTime);
+                StepDemolitionTargets(ModCameraUtil.SafeClampDt(Time.deltaTime));
             }
             else
             {

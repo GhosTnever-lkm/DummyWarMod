@@ -1190,7 +1190,7 @@ namespace DummyWarMod.Maps
             go.layer = 0;
             go.transform.SetParent(roomRoot.transform, false);
             go.transform.localPosition = topMid - up * (thickness * 0.5f);
-            go.transform.localRotation = Quaternion.LookRotation(fwd, up);
+            go.transform.localRotation = ModCameraUtil.SafeLookRotation(fwd, up);
             go.transform.localScale = new Vector3(width, thickness, slopeLen + 0.45f);
 
             Renderer r = go.GetComponent<Renderer>();
@@ -1364,7 +1364,7 @@ namespace DummyWarMod.Maps
             GameObject go = new GameObject("RoomCover");
             go.transform.SetParent(roomRoot.transform, false);
             go.transform.localPosition = localPos;
-            go.transform.rotation = Quaternion.LookRotation(facing, Vector3.up);
+            go.transform.rotation = ModCameraUtil.SafeLookRotation(facing, Vector3.up);
             CoverPoint cp = go.AddComponent<CoverPoint>();
             cp.Low = low;
             cp.Arc = 70f;

@@ -12,3 +12,5 @@ FIX_PROGRESS.md
 PLAYTEST_REPORT.md
 game.lock
 STOP
+DummyWarNative/target/
+DummyWarMod.Tests/dummywar_native.dll

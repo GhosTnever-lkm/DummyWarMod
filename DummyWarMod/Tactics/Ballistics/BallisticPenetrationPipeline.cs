@@ -575,6 +575,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             // Recompute exact backface-free exit point along deflected exit trajectory
             ComputeBackfaceFreeExitPoint(zone, hitPos, outDir, out Vector3 exitPoint, out _, out _);
 
+            // Record 3D X-Ray bullet penetration trace beam if X-Ray inspection mode is active
+            DeepAnatomyVisualSystem.Instance?.RecordXRayBulletTrace(target, hitPos, exitPoint, region);
+
             // Spawn airborne exit blood cone (Burst) + 1.5..3.0 m flight-delayed wall blood splatter & gravity drips
             WallBloodDecalPool.TrySpawnExitSplatter(
                 zone, exitPoint, outDir, stepRes.RemainingEnergy, in evalSpec.Bleed, st.StepHitVessel, zone.Owner);

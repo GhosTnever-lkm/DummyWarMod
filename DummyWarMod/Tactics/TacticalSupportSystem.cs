@@ -1,0 +1,291 @@
+using System.Collections.Generic;
+using CombatSandbox;
+using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
+using DummyWarMod.Optimization;
+using DummyWarMod.Simulation;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace DummyWarMod.Tactics
+{
+    /// <summary>
+    /// Runtime Radio Support system: Illumination Flares (parachute light for night/dusk),
+    /// Mortar Barrage (delayed whistling salvo), Tactical Smoke Screen, and Recon Scan.
+    /// Triggered via Hold Y radial menu or hotkeys.
+    /// </summary>
+    public sealed class TacticalSupportSystem : MonoBehaviour
+    {
+        public static TacticalSupportSystem Instance { get; private set; }
+
+        private struct PendingShell
+        {
+            public bool Active;
+            public RadioSupportKind Kind;
+            public Vector3 TargetPos;
+            public float ImpactAt;
+        }
+
+        private struct ActiveFlare
+        {
+            public GameObject Obj;
+            public Light LightComp;
+            public float ExpireAt;
+            public float BornAt;
+        }
+
+        private const int MaxPendingShells = 12;
+        private const int MaxActiveFlares = 3;
+
+        private readonly PendingShell[] shells = new PendingShell[MaxPendingShells];
+        private readonly List<ActiveFlare> flares = new List<ActiveFlare>(MaxActiveFlares + 1);
+        private readonly float[] nextReadyAt = new float[4];
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(this);
+                return;
+            }
+            Instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            ClearAll();
+            if (Instance == this) Instance = null;
+        }
+
+        private void OnSceneLoaded(Scene s, LoadSceneMode mode)
+        {
+            ClearAll();
+        }
+
+        public void ClearAll()
+        {
+            for (int i = 0; i < shells.Length; i++) shells[i].Active = false;
+            for (int i = 0; i < flares.Count; i++)
+            {
+                if (flares[i].Obj != null) Destroy(flares[i].Obj);
+            }
+            flares.Clear();
+            for (int i = 0; i < nextReadyAt.Length; i++) nextReadyAt[i] = 0f;
+        }
+
+        public bool RequestSupportAtAim(RadioSupportKind kind)
+        {
+            float now = Time.time;
+            int idx = (int)kind;
+            if (idx < 0 || idx >= nextReadyAt.Length) return false;
+
+            if (now < nextReadyAt[idx])
+            {
+                float rem = nextReadyAt[idx] - now;
+                BattleDirector.Instance?.Notice?.Invoke($"[Рация] Перезарядка поддержки: {rem:F0} с");
+                return false;
+            }
+
+            Camera cam = ModCameraUtil.GetActiveCamera();
+            if (cam == null) return false;
+
+            Vector3 targetPos = cam.transform.position + cam.transform.forward * 28f;
+            if (Physics.Raycast(cam.transform.position, cam.transform.forward, out RaycastHit hit, 140f, ~((1 << 2) | (1 << 8))))
+            {
+                targetPos = hit.point;
+            }
+
+            RadioSupportSpec spec = TacticalSupportModel.GetSpec(kind);
+            nextReadyAt[idx] = now + spec.CooldownSec;
+
+            if (kind == RadioSupportKind.ReconScan)
+            {
+                ExecuteReconScan(targetPos, spec.BlastRadiusMeters);
+                return true;
+            }
+
+            int seed = (int)(now * 100f) ^ targetPos.GetHashCode();
+            for (int s = 0; s < spec.SalvoCount; s++)
+            {
+                TacticalSupportModel.ComputeSalvoOffset(s, seed, spec.DispersionMeters, out float dx, out float dz);
+                QueueShell(kind, targetPos + new Vector3(dx, 0f, dz), now + spec.DelaySec + s * 0.65f);
+            }
+
+            string label = kind == RadioSupportKind.MortarStrike
+                ? "Миномётный залп запрошен! Прилёт через 4 сек — в укрытие!"
+                : kind == RadioSupportKind.IlluminationFlare
+                    ? "Запущена осветительная ракета!"
+                    : "Дымовая завеса запрошена — прилёт через 3 сек";
+            BattleDirector.Instance?.Notice?.Invoke("[Рация] " + label);
+            return true;
+        }
+
+        private void QueueShell(RadioSupportKind kind, Vector3 pos, float impactAt)
+        {
+            for (int i = 0; i < shells.Length; i++)
+            {
+                if (!shells[i].Active)
+                {
+                    shells[i] = new PendingShell { Active = true, Kind = kind, TargetPos = pos, ImpactAt = impactAt };
+                    return;
+                }
+            }
+        }
+
+        private void Update()
+        {
+            if (!TestLab.TestLabConfig.IsHeadless && !GameMenu.Blocking && !UI.ModUI.IsAnyWindowOpen && !SandboxEditor.Typing)
+            {
+                bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+                if (alt)
+                {
+                    if (Input.GetKeyDown(KeyCode.F)) RequestSupportAtAim(RadioSupportKind.IlluminationFlare);
+                    else if (Input.GetKeyDown(KeyCode.M)) RequestSupportAtAim(RadioSupportKind.MortarStrike);
+                    else if (Input.GetKeyDown(KeyCode.N)) RequestSupportAtAim(RadioSupportKind.SmokeBarrage);
+                    else if (Input.GetKeyDown(KeyCode.Q)) RequestSupportAtAim(RadioSupportKind.ReconScan);
+                }
+            }
+
+            float now = Time.time;
+            float dt = ModCameraUtil.SafeClampDt(Time.deltaTime);
+
+            for (int i = 0; i < shells.Length; i++)
+            {
+                if (!shells[i].Active || now < shells[i].ImpactAt) continue;
+                shells[i].Active = false;
+
+                switch (shells[i].Kind)
+                {
+                    case RadioSupportKind.MortarStrike:
+                        TriggerMortarDetonation(shells[i].TargetPos);
+                        break;
+                    case RadioSupportKind.IlluminationFlare:
+                        SpawnParachuteFlare(shells[i].TargetPos);
+                        break;
+                    case RadioSupportKind.SmokeBarrage:
+                        SpawnTacticalSmoke(shells[i].TargetPos);
+                        break;
+                }
+            }
+
+            for (int i = flares.Count - 1; i >= 0; i--)
+            {
+                ActiveFlare f = flares[i];
+                if (f.Obj == null || now >= f.ExpireAt)
+                {
+                    if (f.Obj != null) Destroy(f.Obj);
+                    flares.RemoveAt(i);
+                    continue;
+                }
+
+                // Gentle parachute descent + warm flickering illumination
+                f.Obj.transform.position += new Vector3(Mathf.Sin(now * 1.4f + i) * 0.35f * dt, -1.15f * dt, 0f);
+                if (f.LightComp != null)
+                {
+                    float life01 = Mathf.Clamp01((f.ExpireAt - now) / 4.0f);
+                    float flicker = 0.92f + 0.08f * Mathf.Sin(now * 23f + i * 3.1f);
+                    f.LightComp.intensity = 3.8f * life01 * flicker;
+                }
+            }
+        }
+
+        private static void TriggerMortarDetonation(Vector3 pos)
+        {
+            try
+            {
+                if (ReconstructionDemo.Instance != null)
+                {
+                    ReconstructionDemo.Instance.Detonate(pos + Vector3.up * 0.25f, null, 2.8f, 1.0f);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                ModDiagnostics.LogCaught("TacticalSupport.MortarDetonate", ex);
+            }
+        }
+
+        private void SpawnParachuteFlare(Vector3 targetPos)
+        {
+            while (flares.Count >= MaxActiveFlares)
+            {
+                if (flares[0].Obj != null) Destroy(flares[0].Obj);
+                flares.RemoveAt(0);
+            }
+
+            GameObject go = new GameObject("ModIlluminationFlare");
+            go.transform.position = targetPos + new Vector3(0f, 32f, 0f);
+
+            Light l = go.AddComponent<Light>();
+            l.type = LightType.Point;
+            l.color = new Color(1.0f, 0.86f, 0.58f);
+            l.range = 65f;
+            l.intensity = 3.8f;
+            l.shadows = LightShadows.None; // Intel UHD friendly!
+
+            flares.Add(new ActiveFlare
+            {
+                Obj = go,
+                LightComp = l,
+                BornAt = Time.time,
+                ExpireAt = Time.time + 26f
+            });
+        }
+
+        private static void SpawnTacticalSmoke(Vector3 pos)
+        {
+            try
+            {
+                // Lightweight smoke cloud marker (uses unity particle system with low count for Intel UHD)
+                GameObject go = new GameObject("ModTacticalSmokeCloud");
+                go.transform.position = pos + Vector3.up * 0.4f;
+                ParticleSystem ps = go.AddComponent<ParticleSystem>();
+                var main = ps.main;
+                main.duration = 16f;
+                main.loop = false;
+                main.startLifetime = 6.5f;
+                main.startSpeed = 1.2f;
+                main.startSize = 3.6f;
+                main.startColor = new Color(0.76f, 0.78f, 0.80f, 0.52f);
+                main.maxParticles = 42;
+                var emission = ps.emission;
+                emission.rateOverTime = 7f;
+                var shape = ps.shape;
+                shape.shapeType = ParticleSystemShapeType.Sphere;
+                shape.radius = 2.6f;
+                ps.Play(true);
+                Destroy(go, 23f);
+            }
+            catch (System.Exception ex)
+            {
+                ModDiagnostics.LogCaught("TacticalSupport.Smoke", ex);
+            }
+        }
+
+        private static void ExecuteReconScan(Vector3 center, float radius)
+        {
+            FrameTransformCache.RefreshIfNeeded();
+            int n = FrameTransformCache.Count;
+            BattleDirector dir = BattleDirector.Instance;
+            int playerTeam = dir != null && dir.Possessed != null
+                ? (int)dir.Possessed.Team
+                : 0;
+
+            int spotted = 0;
+            float rSq = radius * radius;
+            for (int i = 0; i < n; i++)
+            {
+                ref readonly var s = ref FrameTransformCache.GetAt(i);
+                if (!s.Alive || s.Team == playerTeam) continue;
+                Vector3 d = s.Position - center;
+                if (d.x * d.x + d.z * d.z <= rSq) spotted++;
+            }
+
+            BattleDirector.Instance?.Notice?.Invoke(
+                spotted > 0
+                    ? $"[Разведдрон] В секторе обнаружено врагов: {spotted} (радиус {radius:F0} м)"
+                    : $"[Разведдрон] Сектор чист (радиус {radius:F0} м)");
+        }
+    }
+}

@@ -90,6 +90,14 @@ namespace DummyWarMod.Tactics
                 bool useFast = TacticalReflectionCache.RoundRefsReady;
                 if (!useFast && (TacticalReflectionCache.fiRoundDone == null || TacticalReflectionCache.fiRoundEnd == null)) return;
 
+                // Supersonic N-wave bullet crack / subsonic whiz audio near player's camera
+                if (DummyWarMod.Audio.SupersonicCrackSystem.Instance != null)
+                {
+                    float segMass = useFast ? TacticalReflectionCache.RoundMassRef(r)
+                        : (TacticalReflectionCache.fiRoundMass != null ? (float)TacticalReflectionCache.fiRoundMass.GetValue(r) : 0.008f);
+                    DummyWarMod.Audio.SupersonicCrackSystem.Instance.ProcessBulletSegment(a, b, __state.PreVelocity.magnitude, segMass);
+                }
+
                 // Trigger physical anatomy penetration whenever vanilla struck a new HitZone (even if vanilla kept Done=false on high-speed pass-through!)
                 if (BallisticPenetrationPipeline.IsActive)
                 {
@@ -213,6 +221,10 @@ namespace DummyWarMod.Tactics
                     {
                         ShotEffects.Instance.Ricochet(hit.point, outDir, hit.normal);
                     }
+                    DummyWarMod.Audio.SupersonicCrackSystem.Instance?.PlayRicochet(
+                        hit.point,
+                        pen.ExitSpeed,
+                        mat == ObstacleMaterial.SheetMetal || mat == ObstacleMaterial.SteelArmor);
                 }
             }
         }

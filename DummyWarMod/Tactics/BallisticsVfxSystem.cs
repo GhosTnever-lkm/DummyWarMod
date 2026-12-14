@@ -202,7 +202,7 @@ namespace DummyWarMod.Tactics
                 // Strict camera distance & per-second budget for rock-solid FPS in 100v100
                 Camera cam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                     ? BattleDirector.Instance.View
-                    : Camera.main;
+                    : ModCameraUtil.GetActiveCamera();
                 float distSq = cam != null ? (hit.point - cam.transform.position).sqrMagnitude : 100f;
                 if (distSq > MaxImpactVfxDistSq) return;
 

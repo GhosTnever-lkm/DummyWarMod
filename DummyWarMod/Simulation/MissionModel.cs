@@ -20,7 +20,8 @@ namespace DummyWarMod.Simulation
         HvtElimination = 3,
         DemolitionRaid = 4,
         AmbushCasevac = 5,
-        ThreeZoneDomination = 6
+        ThreeZoneDomination = 6,
+        EmptySandbox = 7
     }
 
     public enum MissionStatus
@@ -289,6 +290,78 @@ namespace DummyWarMod.Simulation
                 HoldTargetSec = 28f,
                 CaptureRadiusM = 5.2f,
                 GiveDefenseBonus = true
+            },
+            new MissionDefinition
+            {
+                Id = "m11_armor_breakthrough",
+                Number = 11,
+                TitleRu = "11. Танковый прорыв",
+                MapNameRu = "Блокпост на шоссе (66×40 м, 10 комнат)",
+                BriefRu = "Прорвите укреплённый рубеж с поддержкой бронетехники и дымовых завес ([Alt+G]), подавите расчёты ПТ и захватите контрольный узел.",
+                ObjectiveShortRu = "Прорвать оборону и удержать рубеж (30 с)",
+                MapKind = MissionMapKind.HighwayCheckpoint,
+                ObjectiveKind = MissionObjectiveKind.AssaultAndHold,
+                RecommendedLighting = 0,
+                AllyCount = 10,
+                EnemyCount = 14,
+                TotalWaves = 2,
+                WaveEnemyAdd = 5,
+                HoldTargetSec = 30f,
+                CaptureRadiusM = 6.5f
+            },
+            new MissionDefinition
+            {
+                Id = "m12_minefield_clearance",
+                Number = 12,
+                TitleRu = "12. Минное поле / Сапёр",
+                MapNameRu = "Окопный редут (56×36 м)",
+                BriefRu = "Подходы к редуту прикрыты инженерными заграждениями и огнём. Разминируйте опасные участки ([G]), прикройтесь дымом и захватите высоту.",
+                ObjectiveShortRu = "Пройти заграждения и захватить редут (25 с)",
+                MapKind = MissionMapKind.TrenchRedoubt,
+                ObjectiveKind = MissionObjectiveKind.AssaultAndHold,
+                RecommendedLighting = 1,
+                AllyCount = 9,
+                EnemyCount = 11,
+                TotalWaves = 1,
+                HoldTargetSec = 25f,
+                CaptureRadiusM = 5.5f
+            },
+            new MissionDefinition
+            {
+                Id = "m13_night_ew_ambush",
+                Number = 13,
+                TitleRu = "13. Ночная засада РЭБ",
+                MapNameRu = "Склад / Промзона (62×44 м, 12 помещений)",
+                BriefRu = "Ночная операция под прикрытием РЭБ и прожекторов: подавите вражеский гарнизон, уничтожьте 2 узла связи/БК ([E]) и выйдите на точку эвакуации.",
+                ObjectiveShortRu = "Подорвать 2 узла ([E]) + ночная эвакуация",
+                MapKind = MissionMapKind.WarehouseDepot,
+                ObjectiveKind = MissionObjectiveKind.DemolitionRaid,
+                RecommendedLighting = 2,
+                AllyCount = 8,
+                EnemyCount = 12,
+                TotalWaves = 1,
+                DemolitionTargets = 2,
+                ExtractionRadiusM = 6.0f,
+                GiveNightGearToAllies = true
+            },
+            new MissionDefinition
+            {
+                Id = "m14_checkpoint_defense",
+                Number = 14,
+                TitleRu = "14. Оборона блокпоста",
+                MapNameRu = "Городской перекрёсток (66×46 м, 18 комнат)",
+                BriefRu = "Укрепите перекрёсток мешками с песком ([Alt+U]), минами и турелью, и удержите блокпост против 3 нарастающих волн противника.",
+                ObjectiveShortRu = "Выдержать 3 волны штурма блокпоста",
+                MapKind = MissionMapKind.UrbanCrossroads,
+                ObjectiveKind = MissionObjectiveKind.WaveDefense,
+                RecommendedLighting = 0,
+                AllyCount = 10,
+                EnemyCount = 9,
+                TotalWaves = 3,
+                WaveEnemyAdd = 3,
+                HoldTargetSec = 25f,
+                CaptureRadiusM = 6.0f,
+                GiveDefenseBonus = true
             }
         };
 
@@ -311,6 +384,38 @@ namespace DummyWarMod.Simulation
                     return All[(i + 1) % All.Length];
             }
             return All[0];
+        }
+
+        public static string MapNameRuFor(MissionMapKind kind)
+        {
+            switch (kind)
+            {
+                case MissionMapKind.AssaultHouse: return "2-эт. особняк (58×44 м)";
+                case MissionMapKind.HighwayCheckpoint: return "Блокпост на шоссе (66×40 м)";
+                case MissionMapKind.UrbanCrossroads: return "Городской перекрёсток (66×46 м)";
+                case MissionMapKind.WarehouseDepot: return "Склад / Промзона (62×44 м)";
+                case MissionMapKind.TrenchRedoubt: return "Окопный редут (56×36 м)";
+                default: return "Комплекс CQB (44×32 м)";
+            }
+        }
+
+        public static MissionDefinition CreateEmptySandbox(MissionMapKind mapKind, int lighting = 0)
+        {
+            return new MissionDefinition
+            {
+                Id = "m00_empty_sandbox_" + mapKind.ToString().ToLowerInvariant(),
+                Number = 0,
+                TitleRu = "00. Пустая песочница — " + MapNameRuFor(mapKind),
+                MapNameRu = MapNameRuFor(mapKind),
+                BriefRu = "Полностью пустая карта без ботов. Нажми [O] чтобы спавнить кукол, заморозить всех кроме себя, отключить ИИ ботов, менять оружие, погоду и время.",
+                ObjectiveShortRu = "Свободный полигон (0 ботов) • Меню [O]: заморозка, ИИ, спавн, арсенал",
+                MapKind = mapKind,
+                ObjectiveKind = MissionObjectiveKind.EmptySandbox,
+                RecommendedLighting = lighting < 0 ? 0 : (lighting > 2 ? 2 : lighting),
+                AllyCount = 1,
+                EnemyCount = 0,
+                TotalWaves = 1
+            };
         }
 
         public static string LightingLabelRu(int mode)
@@ -347,6 +452,15 @@ namespace DummyWarMod.Simulation
             float dt = (inp.Dt > 0f && !float.IsNaN(inp.Dt) && !float.IsInfinity(inp.Dt)) ? SimMath.Clamp(inp.Dt, 0f, 2f) : 0f;
             st.ElapsedSec += dt;
             st.EnemiesRemainingAtCheck = Math.Max(0, inp.AliveEnemies);
+
+            // Empty sandbox never auto-ends in victory/defeat
+            if (def.ObjectiveKind == MissionObjectiveKind.EmptySandbox)
+            {
+                int bots = Math.Max(0, inp.AliveEnemies) + Math.Max(0, inp.AliveAllies - 1);
+                st.StatusBannerRu = def.TitleRu;
+                st.ProgressLineRu = $"Песочница • Живых ботов: {bots} • [O] — заморозка, ИИ «куклы», спавн, арсенал";
+                return st;
+            }
 
             // Universal wipeout defeat check (after 3s grace for initial spawn settling)
             if (st.ElapsedSec >= 3.0f && inp.AliveAllies <= 0)
@@ -687,6 +801,8 @@ namespace DummyWarMod.Simulation
 
         public static string FormatTime(float sec)
         {
+            if (float.IsNaN(sec) || float.IsInfinity(sec)) sec = 0f;
+            sec = SimMath.Sanitize(sec);
             int s = Math.Max(0, (int)sec);
             return $"{s / 60:00}:{s % 60:00}";
         }

@@ -364,7 +364,7 @@ namespace DummyWarMod.Civilians
             }
             if (childReleased) return;
 
-            float dt = Time.deltaTime;
+            float dt = ModCameraUtil.SafeClampDt(Time.deltaTime);
             if (dt <= 0f || GameMenu.Blocking) return;
 
             StepBrain(dt);

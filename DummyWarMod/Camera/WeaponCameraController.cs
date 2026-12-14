@@ -289,10 +289,10 @@ namespace DummyWarMod.CameraFx
                 Vector3 lookDir = lookVec.sqrMagnitude > 1e-6f ? lookVec.normalized : (rTf.forward.sqrMagnitude > 1e-6f ? rTf.forward : Vector3.forward);
                 Vector3 upRef = Vector3.Slerp(rTf.up, Vector3.up, 0.55f);
                 if (upRef.sqrMagnitude < 0.01f) upRef = Vector3.up;
-                Quaternion desiredRot = Quaternion.LookRotation(lookDir, upRef.normalized);
+                Quaternion desiredRot = ModCameraUtil.SafeLookRotation(lookDir, upRef.normalized);
 
                 // Smooth out micro-frequency physics jitter while keeping crisp recoil kick
-                float dt = Mathf.Max(0.0001f, Time.unscaledDeltaTime);
+                float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.0001f, 0.05f);
                 if (!smoothPrimed || (desiredPos - smoothCamPos).sqrMagnitude > 2.5f)
                 {
                     smoothCamPos = desiredPos;

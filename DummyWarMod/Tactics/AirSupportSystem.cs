@@ -1,0 +1,567 @@
+using System;
+using System.Collections.Generic;
+using CombatSandbox;
+using CombatSandbox.Demo;
+using DummyWarMod.Audio;
+using DummyWarMod.Simulation;
+using DummyWarMod.TestLab;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace DummyWarMod.Tactics
+{
+    /// <summary>
+    /// Runtime system for Mi-24P Attack Gunship CAS with IR Flares (LTC)
+    /// and player shoulder-fired MANPADS "Igla-S" ([Alt+J] / [O]).
+    /// </summary>
+    public sealed class AirSupportSystem : MonoBehaviour
+    {
+        public static AirSupportSystem Instance { get; private set; }
+
+        private sealed class GunshipInstance
+        {
+            public GameObject Root;
+            public Transform MainRotor;
+            public Transform TailRotor;
+            public int Team; // 0=Alpha(Ally), 1=Bravo(Enemy)
+            public GunshipState State;
+            public float Hp;
+            public float OrbitAngle;
+            public float AngularSpeed;
+            public Vector3 OrbitCenter;
+            public float NextFireTime;
+            public int FlaresRemaining;
+            public float FlareCooldown;
+            public float CrashTimer;
+            public Vector3 CrashVel;
+        }
+
+        private sealed class FlareInstance
+        {
+            public GameObject Go;
+            public Vector3 Vel;
+            public float ExpireAt;
+        }
+
+        private sealed class ManpadsMissile
+        {
+            public GameObject Go;
+            public Vector3 Pos;
+            public Vector3 Vel;
+            public GunshipInstance Target;
+            public bool Decoyed;
+            public float ExpireAt;
+        }
+
+        private readonly List<GunshipInstance> gunships = new List<GunshipInstance>(4);
+        private readonly List<FlareInstance> flares = new List<FlareInstance>(24);
+        private readonly List<ManpadsMissile> missiles = new List<ManpadsMissile>(6);
+
+        public bool ManpadsEquipped { get; private set; }
+        public ManpadsLockState LockState { get; private set; }
+        public int ActiveGunshipCount => gunships.Count;
+
+        private Mesh meshCube;
+        private Mesh meshCyl;
+        private Mesh meshSphere;
+        private Material matCamoAlly;
+        private Material matCamoEnemy;
+        private Material matRotor;
+        private Material matFlare;
+        private Material matMissile;
+        private AudioSource seekerSource;
+        private AudioClip seekerBeepClip;
+        private float nextBeepTime;
+        private Texture2D hudPixel;
+        private GUIStyle manpadsStyle;
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this) { Destroy(this); return; }
+            Instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private void OnSceneLoaded(Scene s, LoadSceneMode m)
+        {
+            if (m == LoadSceneMode.Single) ClearAll();
+        }
+
+        private void Start()
+        {
+            if (!TestLabConfig.IsHeadless)
+            {
+                BuildSeekerBeep();
+            }
+        }
+
+        private void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            ClearAll();
+            if (meshCube != null) Destroy(meshCube);
+            if (meshCyl != null) Destroy(meshCyl);
+            if (meshSphere != null) Destroy(meshSphere);
+            if (matCamoAlly != null) Destroy(matCamoAlly);
+            if (matCamoEnemy != null) Destroy(matCamoEnemy);
+            if (matRotor != null) Destroy(matRotor);
+            if (matFlare != null) Destroy(matFlare);
+            if (matMissile != null) Destroy(matMissile);
+            if (seekerBeepClip != null) Destroy(seekerBeepClip);
+            if (hudPixel != null) Destroy(hudPixel);
+            if (Instance == this) Instance = null;
+        }
+
+        public void ClearAll()
+        {
+            for (int i = 0; i < gunships.Count; i++) if (gunships[i].Root != null) Destroy(gunships[i].Root);
+            for (int i = 0; i < flares.Count; i++) if (flares[i].Go != null) Destroy(flares[i].Go);
+            for (int i = 0; i < missiles.Count; i++) if (missiles[i].Go != null) Destroy(missiles[i].Go);
+            gunships.Clear();
+            flares.Clear();
+            missiles.Clear();
+            ManpadsEquipped = false;
+            LockState = default;
+        }
+
+        private void BuildSeekerBeep()
+        {
+            int sr = 22050;
+            int len = 1800;
+            float[] data = new float[len];
+            for (int i = 0; i < len; i++)
+            {
+                float t = i / (float)sr;
+                data[i] = Mathf.Sin(t * 2f * 3.14159265f * 1100f) * 0.35f;
+            }
+            seekerBeepClip = AudioClip.Create("DW_IglaSeeker", len, 1, sr, false);
+            seekerBeepClip.SetData(data, 0);
+            seekerSource = gameObject.AddComponent<AudioSource>();
+            seekerSource.spatialBlend = 0f;
+            seekerSource.playOnAwake = false;
+        }
+
+        private void EnsureAssets()
+        {
+            if (meshCube != null) return;
+            GameObject c = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            meshCube = Instantiate(c.GetComponent<MeshFilter>().sharedMesh);
+            meshCube.hideFlags = HideFlags.HideAndDontSave;
+            Destroy(c);
+
+            GameObject cy = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            meshCyl = Instantiate(cy.GetComponent<MeshFilter>().sharedMesh);
+            meshCyl.hideFlags = HideFlags.HideAndDontSave;
+            Destroy(cy);
+
+            GameObject sp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            meshSphere = Instantiate(sp.GetComponent<MeshFilter>().sharedMesh);
+            meshSphere.hideFlags = HideFlags.HideAndDontSave;
+            Destroy(sp);
+
+            Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
+            if (sh != null)
+            {
+                matCamoAlly = new Material(sh) { color = new Color(0.26f, 0.34f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
+                matCamoEnemy = new Material(sh) { color = new Color(0.36f, 0.26f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
+                matRotor = new Material(sh) { color = new Color(0.14f, 0.14f, 0.15f), hideFlags = HideFlags.HideAndDontSave };
+                matFlare = new Material(sh) { color = new Color(1.0f, 0.82f, 0.28f), hideFlags = HideFlags.HideAndDontSave };
+                matMissile = new Material(sh) { color = new Color(0.75f, 0.78f, 0.72f), hideFlags = HideFlags.HideAndDontSave };
+            }
+        }
+
+        public void ToggleManpads()
+        {
+            ManpadsEquipped = !ManpadsEquipped;
+            LockState = default;
+            CombatImmersionSystem.Instance?.PushRadioSitrep(ManpadsEquipped
+                ? "ПЗРК «Игла-С» готов: наведите на вертолёт (2 с захват, ЛКМ — пуск)"
+                : "ПЗРК «Игла-С» убран");
+        }
+
+        public bool SpawnGunship(int team)
+        {
+            EnsureAssets();
+            if (gunships.Count >= AirSupportModel.MaxGunships)
+            {
+                if (gunships[0].Root != null) Destroy(gunships[0].Root);
+                gunships.RemoveAt(0);
+            }
+
+            Vector3 center = ModCameraUtil.GetActiveCamera() != null ? ModCameraUtil.GetActiveCamera().transform.position : Vector3.zero;
+            center.y = 0f;
+            float startAngle = team == 0 ? 0f : 3.14159265f;
+            var pose = AirSupportModel.ComputeOrbitPose(center.x, center.z, startAngle, AirSupportModel.GunshipOrbitRadius, AirSupportModel.GunshipOrbitAlt, 0.24f);
+
+            GameObject root = new GameObject(team == 0 ? "DW_Mi24_Ally" : "DW_Mi24_Enemy");
+            root.transform.position = new Vector3(pose.X, pose.Y, pose.Z);
+            root.transform.rotation = Quaternion.Euler(0f, pose.YawDeg, pose.RollBankDeg);
+
+            Material hull = team == 0 ? matCamoAlly : matCamoEnemy;
+            AddPart(root.transform, meshCube, hull, Vector3.zero, new Vector3(1.9f, 1.8f, 7.6f)); // Fuselage
+            AddPart(root.transform, meshCube, hull, new Vector3(0f, 0.2f, -5.8f), new Vector3(0.55f, 0.65f, 5.4f)); // Tail boom
+            AddPart(root.transform, meshCube, hull, new Vector3(0f, -0.25f, 0.4f), new Vector3(6.2f, 0.25f, 1.3f)); // Stub wings
+
+            GameObject mRotor = new GameObject("MainRotor");
+            mRotor.transform.SetParent(root.transform, false);
+            mRotor.transform.localPosition = new Vector3(0f, 1.35f, 0.4f);
+            AddPart(mRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(11.5f, 0.08f, 0.35f));
+            AddPart(mRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.35f, 0.08f, 11.5f));
+
+            GameObject tRotor = new GameObject("TailRotor");
+            tRotor.transform.SetParent(root.transform, false);
+            tRotor.transform.localPosition = new Vector3(0.42f, 0.45f, -8.2f);
+            AddPart(tRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.08f, 2.2f, 0.22f));
+
+            gunships.Add(new GunshipInstance
+            {
+                Root = root,
+                MainRotor = mRotor.transform,
+                TailRotor = tRotor.transform,
+                Team = team,
+                State = GunshipState.Orbiting,
+                Hp = AirSupportModel.GunshipMaxHp,
+                OrbitAngle = startAngle,
+                AngularSpeed = team == 0 ? 0.24f : -0.24f,
+                OrbitCenter = center,
+                FlaresRemaining = 12
+            });
+
+            CombatImmersionSystem.Instance?.PushRadioSitrep(team == 0
+                ? "В воздухе союзный Ми-24П (поддержка 30мм)!"
+                : "ВНИМАНИЕ: в небе вражеский Ми-24П! Используйте ПЗРК [Alt+J]!");
+            return true;
+        }
+
+        private GameObject AddPart(Transform parent, Mesh mesh, Material mat, Vector3 localPos, Vector3 scale)
+        {
+            var go = new GameObject("Part");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            return go;
+        }
+
+        private void DeployFlareSalvo(GunshipInstance g)
+        {
+            if (g == null || g.Root == null || g.FlaresRemaining <= 0) return;
+            EnsureAssets();
+            int count = Mathf.Min(3, g.FlaresRemaining);
+            g.FlaresRemaining -= count;
+            g.FlareCooldown = 4.5f;
+
+            for (int i = 0; i < count; i++)
+            {
+                GameObject fg = new GameObject("DW_IRFlare");
+                fg.transform.position = g.Root.transform.position - g.Root.transform.forward * 2.5f + Vector3.down * 0.8f;
+                fg.transform.localScale = new Vector3(0.45f, 0.45f, 0.45f);
+                fg.AddComponent<MeshFilter>().sharedMesh = meshSphere;
+                fg.AddComponent<MeshRenderer>().sharedMaterial = matFlare;
+                Light fl = fg.AddComponent<Light>();
+                fl.type = LightType.Point;
+                fl.range = 16f;
+                fl.intensity = 3.2f;
+                fl.color = new Color(1.0f, 0.78f, 0.30f);
+
+                Vector3 side = g.Root.transform.right * ((i - 1) * 7.5f);
+                flares.Add(new FlareInstance
+                {
+                    Go = fg,
+                    Vel = side + Vector3.down * 6.5f - g.Root.transform.forward * 4f,
+                    ExpireAt = Time.time + 3.6f
+                });
+            }
+            CombatImmersionSystem.Instance?.PushRadioSitrep("Ми-24П отстрелил тепловые ловушки (ЛТЦ)!");
+        }
+
+        private void LaunchManpadsMissile(GunshipInstance target)
+        {
+            if (target == null || target.Root == null || ModCameraUtil.GetActiveCamera() == null) return;
+            EnsureAssets();
+            if (missiles.Count >= AirSupportModel.MaxMissiles)
+            {
+                if (missiles[0].Go != null) Destroy(missiles[0].Go);
+                missiles.RemoveAt(0);
+            }
+
+            Camera cam = ModCameraUtil.GetActiveCamera();
+            GameObject mg = new GameObject("DW_IglaMissile");
+            Vector3 startPos = cam.transform.position + cam.transform.forward * 1.6f;
+            mg.transform.position = startPos;
+            mg.transform.rotation = cam.transform.rotation;
+            AddPart(mg.transform, meshCyl, matMissile, Vector3.zero, new Vector3(0.14f, 0.85f, 0.14f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+            missiles.Add(new ManpadsMissile
+            {
+                Go = mg,
+                Pos = startPos,
+                Vel = cam.transform.forward * AirSupportModel.ManpadsMissileSpeed,
+                Target = target,
+                ExpireAt = Time.time + 7.0f
+            });
+
+            LockState = default;
+            CombatImmersionSystem.Instance?.PushRadioSitrep("ПУСК ПЗРК «Игла-С»! Ракета пошла на цель!");
+
+            if (AirSupportModel.ShouldGunshipPopFlares(target.Hp / AirSupportModel.GunshipMaxHp, true, target.FlareCooldown, target.FlaresRemaining))
+            {
+                DeployFlareSalvo(target);
+            }
+        }
+
+        private void Update()
+        {
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            float now = Time.time;
+
+            if (!TestLabConfig.IsHeadless && !GameMenu.Blocking && !UI.ModUI.IsAnyWindowOpen && !SandboxEditor.Typing)
+            {
+                bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+                if (alt && Input.GetKeyDown(KeyCode.H)) SpawnGunship(0);
+                else if (alt && Input.GetKeyDown(KeyCode.J)) ToggleManpads();
+
+                if (ManpadsEquipped)
+                {
+                    if (Input.GetKeyDown(KeyCode.Escape))
+                    {
+                        UI.ModUI.ConsumeEscapeThisFrame();
+                        ToggleManpads();
+                    }
+                    else
+                    {
+                        UpdateManpadsSeeker(dt, now);
+                    }
+                }
+            }
+
+            StepGunships(dt, now);
+            StepFlares(dt, now);
+            StepMissiles(dt, now);
+        }
+
+        private void UpdateManpadsSeeker(float dt, float now)
+        {
+            Camera cam = ModCameraUtil.GetActiveCamera();
+            if (cam == null) return;
+
+            GunshipInstance best = null;
+            float bestAngle = 14f;
+            float bestDist = AirSupportModel.ManpadsMaxRange;
+
+            for (int i = 0; i < gunships.Count; i++)
+            {
+                GunshipInstance g = gunships[i];
+                if (g.Root == null || g.State == GunshipState.Crashing) continue;
+                Vector3 toTarget = g.Root.transform.position - cam.transform.position;
+                float dist = toTarget.magnitude;
+                if (dist > AirSupportModel.ManpadsMaxRange || dist < 8f) continue;
+                float ang = Vector3.Angle(cam.transform.forward, toTarget / dist);
+                if (ang < bestAngle)
+                {
+                    bestAngle = ang;
+                    bestDist = dist;
+                    best = g;
+                }
+            }
+
+            LockState = AirSupportModel.StepManpadsLock(LockState.LockProgress01, best != null, bestDist, dt);
+
+            if (LockState.LockProgress01 > 0.08f && seekerSource != null && seekerBeepClip != null && now >= nextBeepTime)
+            {
+                nextBeepTime = now + (LockState.IsLocked ? 0.11f : 0.28f);
+                seekerSource.pitch = LockState.IsLocked ? 1.45f : (0.75f + LockState.LockProgress01 * 0.55f);
+                seekerSource.PlayOneShot(seekerBeepClip, 0.32f);
+            }
+
+            if (LockState.IsLocked && best != null && Input.GetMouseButtonDown(0))
+            {
+                LaunchManpadsMissile(best);
+            }
+        }
+
+        private void StepGunships(float dt, float now)
+        {
+            var brains = CombatBrain.All;
+            for (int i = gunships.Count - 1; i >= 0; i--)
+            {
+                GunshipInstance g = gunships[i];
+                if (g.Root == null) { gunships.RemoveAt(i); continue; }
+
+                if (g.MainRotor != null) g.MainRotor.localRotation = Quaternion.Euler(0f, (now * 720f) % 360f, 0f);
+                if (g.TailRotor != null) g.TailRotor.localRotation = Quaternion.Euler((now * 1080f) % 360f, 0f, 0f);
+                if (g.FlareCooldown > 0f) g.FlareCooldown = Mathf.Max(0f, g.FlareCooldown - dt);
+
+                if (g.State == GunshipState.Crashing)
+                {
+                    g.CrashTimer += dt;
+                    g.CrashVel += Vector3.down * 14f * dt;
+                    g.Root.transform.position += g.CrashVel * dt;
+                    g.Root.transform.rotation *= Quaternion.Euler(45f * dt, 220f * dt, 30f * dt);
+                    if (g.Root.transform.position.y <= 1.2f || g.CrashTimer > 4.5f)
+                    {
+                        Vector3 crashPos = g.Root.transform.position;
+                        Destroy(g.Root);
+                        gunships.RemoveAt(i);
+                        ReconstructionDemo.Instance?.Detonate(crashPos, null, 11f, 9.5f);
+                        CombatImmersionSystem.Instance?.PushRadioSitrep("Ми-24П сбит и рухнул на землю!");
+                    }
+                    continue;
+                }
+
+                g.OrbitAngle += g.AngularSpeed * dt;
+                var pose = AirSupportModel.ComputeOrbitPose(
+                    g.OrbitCenter.x, g.OrbitCenter.z, g.OrbitAngle,
+                    AirSupportModel.GunshipOrbitRadius, AirSupportModel.GunshipOrbitAlt, g.AngularSpeed);
+                g.Root.transform.position = new Vector3(pose.X, pose.Y, pose.Z);
+                g.Root.transform.rotation = Quaternion.Euler(0f, pose.YawDeg, pose.RollBankDeg);
+
+                // 30mm autocannon fire on ground enemies (respects 3D smoke!)
+                if (now >= g.NextFireTime && !PlayerSandboxController.DisableBotAI && !PlayerSandboxController.FreezeAllExceptPlayer)
+                {
+                    g.NextFireTime = now + 2.4f;
+                    Vector3 gunPos = g.Root.transform.position + Vector3.down * 1.2f;
+                    for (int b = 0; b < brains.Count; b++)
+                    {
+                        CombatBrain br = brains[b];
+                        if (br == null || !br.Alive || br.Team == g.Team || br.Body == null || br.Body.Body == null || br.Body.Body.Pelvis == null || br.Body.Body.Pelvis.Body == null) continue;
+                        Vector3 tp = br.Body.Body.Pelvis.Body.position;
+                        if (Vector3.Distance(gunPos, tp) > 95f) continue;
+                        if (SmokeConcealmentSystem.Instance != null && SmokeConcealmentSystem.Instance.IsSightBlockedBySmoke(gunPos, tp, false))
+                            continue;
+
+                        ReconstructionDemo.Instance?.Detonate(tp + Vector3.up * 0.3f, null, 3.8f, 3.6f);
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void StepFlares(float dt, float now)
+        {
+            for (int i = flares.Count - 1; i >= 0; i--)
+            {
+                FlareInstance f = flares[i];
+                if (f.Go == null || now >= f.ExpireAt)
+                {
+                    if (f.Go != null) Destroy(f.Go);
+                    flares.RemoveAt(i);
+                    continue;
+                }
+                f.Vel += Vector3.down * 4.5f * dt;
+                f.Go.transform.position += f.Vel * dt;
+            }
+        }
+
+        private void StepMissiles(float dt, float now)
+        {
+            for (int i = missiles.Count - 1; i >= 0; i--)
+            {
+                ManpadsMissile m = missiles[i];
+                if (m.Go == null || now >= m.ExpireAt)
+                {
+                    if (m.Go != null) Destroy(m.Go);
+                    missiles.RemoveAt(i);
+                    continue;
+                }
+
+                if (!m.Decoyed && m.Target != null && m.Target.Root != null && m.Target.State != GunshipState.Crashing)
+                {
+                    Vector3 toT = m.Target.Root.transform.position - m.Pos;
+                    float dist = toT.magnitude;
+
+                    // Count nearby flares for IR decoy test
+                    int nearFlares = 0;
+                    for (int f = 0; f < flares.Count; f++)
+                    {
+                        if (flares[f].Go != null && (flares[f].Go.transform.position - m.Target.Root.transform.position).sqrMagnitude < 400f)
+                            nearFlares++;
+                    }
+                    if (nearFlares > 0 && dist < 35f && UnityEngine.Random.value < AirSupportModel.ComputeFlareDecoyChance(nearFlares, dist) * dt * 4f)
+                    {
+                        m.Decoyed = true;
+                        m.Vel = (m.Vel.normalized + UnityEngine.Random.insideUnitSphere * 0.55f).normalized * AirSupportModel.ManpadsMissileSpeed;
+                        CombatImmersionSystem.Instance?.PushRadioSitrep("Ракета ПЗРК ушла на тепловые ловушки!");
+                    }
+                    else
+                    {
+                        Vector3 desiredDir = toT / Mathf.Max(0.1f, dist);
+                        m.Vel = Vector3.Lerp(m.Vel.normalized, desiredDir, Mathf.Clamp01(dt * 8f)).normalized * AirSupportModel.ManpadsMissileSpeed;
+                    }
+
+                    if (dist <= 4.8f)
+                    {
+                        m.Target.Hp -= 420f;
+                        if (m.Target.Hp <= 0f)
+                        {
+                            m.Target.State = GunshipState.Crashing;
+                            m.Target.CrashVel = Vector3.down * 4f + m.Target.Root.transform.forward * 8f;
+                        }
+                        else
+                        {
+                            CombatImmersionSystem.Instance?.PushRadioSitrep($"Попадание в Ми-24П! Осталось HP: {m.Target.Hp:0}");
+                        }
+                        ReconstructionDemo.Instance?.Detonate(m.Pos, null, 6f, 5.5f);
+                        Destroy(m.Go);
+                        missiles.RemoveAt(i);
+                        continue;
+                    }
+                }
+
+                m.Pos += m.Vel * dt;
+                m.Go.transform.position = m.Pos;
+                if (m.Vel.sqrMagnitude > 1f) m.Go.transform.rotation = ModCameraUtil.SafeLookRotation(m.Vel);
+            }
+        }
+
+        private int cachedManpadsPct = -1;
+        private string cachedManpadsStatus = string.Empty;
+
+        private void OnGUI()
+        {
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            if (TestLabConfig.IsHeadless || !ManpadsEquipped) return;
+            if (hudPixel == null)
+            {
+                hudPixel = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
+                hudPixel.SetPixel(0, 0, Color.white);
+                hudPixel.Apply();
+            }
+            if (manpadsStyle == null)
+            {
+                manpadsStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+            }
+
+            float w = Screen.width;
+            float h = Screen.height;
+            Color c = LockState.IsLocked ? new Color(1f, 0.25f, 0.2f, 0.9f) : new Color(0.35f, 1f, 0.45f, 0.8f);
+            manpadsStyle.normal.textColor = c;
+
+            GUI.color = c;
+            float sz = 44f;
+            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f - sz, sz * 2f, 2f), hudPixel);
+            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f + sz, sz * 2f, 2f), hudPixel);
+            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f - sz, 2f, sz * 2f), hudPixel);
+            GUI.DrawTexture(new Rect(w * 0.5f + sz, h * 0.5f - sz, 2f, sz * 2f), hudPixel);
+            GUI.color = Color.white;
+
+            string status;
+            if (LockState.IsLocked)
+            {
+                status = "[ПЗРК ИГЛА-С] ЗАХВАТ ЦЕЛИ (100%) — ЛКМ ПУСК!";
+            }
+            else
+            {
+                int pct = (int)(LockState.LockProgress01 * 100f);
+                if (pct != cachedManpadsPct)
+                {
+                    cachedManpadsPct = pct;
+                    cachedManpadsStatus = $"[ПЗРК ИГЛА-С] Поиск ИК-цели... {pct}% ([Alt+J] — убрать)";
+                }
+                status = cachedManpadsStatus;
+            }
+            GUI.Label(new Rect(0, h * 0.5f + sz + 10f, w, 24f), status, manpadsStyle);
+        }
+    }
+}

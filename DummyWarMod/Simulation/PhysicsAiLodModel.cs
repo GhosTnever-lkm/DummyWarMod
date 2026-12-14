@@ -127,6 +127,9 @@ namespace DummyWarMod.Simulation
             int aiThrottleLevel,
             in ActiveObjectBudget budget)
         {
+            if (float.IsNaN(distanceToCamera) || float.IsInfinity(distanceToCamera)) distanceToCamera = 0f;
+            if (float.IsNaN(deadSeconds) || float.IsInfinity(deadSeconds)) deadSeconds = 0f;
+            distanceToCamera = SimMath.Sanitize(distanceToCamera); deadSeconds = SimMath.Sanitize(deadSeconds);
             return EvaluateSoldier(
                 distanceToCamera, rankByDistance, totalAliveSoldiers, isPlayer, isDead,
                 deadSeconds, corpseSettledOnGround: true, inActiveCombat, solverPreset, aiThrottleLevel, in budget);
@@ -145,6 +148,9 @@ namespace DummyWarMod.Simulation
             int aiThrottleLevel,
             in ActiveObjectBudget budget)
         {
+            if (float.IsNaN(distanceToCamera) || float.IsInfinity(distanceToCamera)) distanceToCamera = 0f;
+            if (float.IsNaN(deadSeconds) || float.IsInfinity(deadSeconds)) deadSeconds = 0f;
+            distanceToCamera = SimMath.Sanitize(distanceToCamera); deadSeconds = SimMath.Sanitize(deadSeconds);
             if (isDead)
             {
                 // NEVER freeze or disable colliders on a corpse that hasn't finished falling and lying flat on the ground!
@@ -163,8 +169,8 @@ namespace DummyWarMod.Simulation
                     };
                 }
 
-                // Keep nearby settled corpses tangible (FrozenCorpse keeps colliders, StaticCorpse disables colliders only at >=16m)
-                if (deadSeconds >= Math.Max(8.0f, budget.CorpseStaticAfterSec) && distanceToCamera >= 16f)
+                // Keep settled corpses tangible for 180 seconds (3 minutes) before allowing collider-less StaticCorpse!
+                if (deadSeconds >= Math.Max(180.0f, budget.CorpseStaticAfterSec) && distanceToCamera >= 8f)
                 {
                     return new LodAssignment
                     {

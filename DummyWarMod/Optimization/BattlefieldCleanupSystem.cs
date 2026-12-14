@@ -204,6 +204,12 @@ namespace DummyWarMod.Optimization
                     }
                     WallBloodDecalPool.ClearAllDecalsStatic();
                     LocalFlinchController.Instance?.ClearAll();
+                    DynamicBloodAndDamageSystem.Instance?.ClearAll();
+                    AnatomyStructuralSystem.Instance?.ClearAll();
+                    DeepAnatomyVisualSystem.Instance?.ClearAll();
+                    DeepPhysiologyRuntime.Instance?.ClearAll();
+                    PhysicalDragAndCrawlSystem.Instance?.ClearAll();
+                    TacticalSupportSystem.Instance?.ClearAll();
                 }
 
                 // 8. Dead bodies & dead civilians (optional)
@@ -295,6 +301,23 @@ namespace DummyWarMod.Optimization
                 CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: true, showNotice: false);
                 BlastDismembermentPatches.ResetSceneState();
                 TacticalCombatManager.Instance?.ResetAll();
+                TacticalVehicleSystem.Instance?.ClearAll();
+                TacticalMinefieldSystem.Instance?.ClearAll();
+                SmokeConcealmentSystem.Instance?.ClearAll();
+                TacticalEquipmentSystem.Instance?.ClearAll();
+                SquadTacticsExtSystem.Instance?.ClearAll();
+                Audio.CombatImmersionSystem.Instance?.ClearAll();
+                AirSupportSystem.Instance?.ClearAll();
+                FpvDroneSystem.Instance?.ClearAll();
+                FireSpreadSystem.Instance?.ClearAll();
+                AtgmSystem.Instance?.ClearAll();
+                CombatStaminaSystem.Instance?.ClearAll();
+                UI.TacticalMinimapSystem.Instance?.ClearAll();
+                AirdropSupplySystem.Instance?.ClearAll();
+                TacticalPingSystem.Instance?.ClearAll();
+                NightVisionSystem.Instance?.ClearAll();
+                UnderbarrelLauncherSystem.Instance?.ClearAll();
+                BallisticShieldSystem.Instance?.ClearAll();
             }
         }
 
@@ -306,6 +329,23 @@ namespace DummyWarMod.Optimization
                 CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: true, showNotice: false);
                 BlastDismembermentPatches.ResetSceneState();
                 TacticalCombatManager.Instance?.ResetAll();
+                TacticalVehicleSystem.Instance?.ClearAll();
+                TacticalMinefieldSystem.Instance?.ClearAll();
+                SmokeConcealmentSystem.Instance?.ClearAll();
+                TacticalEquipmentSystem.Instance?.ClearAll();
+                SquadTacticsExtSystem.Instance?.ClearAll();
+                Audio.CombatImmersionSystem.Instance?.ClearAll();
+                AirSupportSystem.Instance?.ClearAll();
+                FpvDroneSystem.Instance?.ClearAll();
+                FireSpreadSystem.Instance?.ClearAll();
+                AtgmSystem.Instance?.ClearAll();
+                CombatStaminaSystem.Instance?.ClearAll();
+                UI.TacticalMinimapSystem.Instance?.ClearAll();
+                AirdropSupplySystem.Instance?.ClearAll();
+                TacticalPingSystem.Instance?.ClearAll();
+                NightVisionSystem.Instance?.ClearAll();
+                UnderbarrelLauncherSystem.Instance?.ClearAll();
+                BallisticShieldSystem.Instance?.ClearAll();
             }
         }
 

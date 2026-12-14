@@ -451,6 +451,40 @@ namespace DummyWarMod.Weapons
                 return root;
             }
 
+            // Use real 3D pack `.dwmesh` housings for open-window reflex sights (preserving functional glowing reticle!)
+            string extOpticKey = null;
+            float extOpticScale = 1.0f;
+            Vector3 extOpticOffset = Vector3.zero;
+            switch (spec.Type)
+            {
+                case OpticType.EOTech_Holo:
+                    extOpticKey = "att_eotech";
+                    extOpticOffset = new Vector3(0f, 0.002f, 0.002f);
+                    break;
+                case OpticType.MicroT2_RedDot:
+                    extOpticKey = "att_reddot";
+                    extOpticOffset = new Vector3(0f, 0.002f, 0f);
+                    break;
+                case OpticType.OKP7_Green:
+                    extOpticKey = "att_sight_reflex";
+                    extOpticOffset = new Vector3(0f, 0.002f, 0f);
+                    break;
+                case OpticType.Trijicon_RMR:
+                    extOpticKey = "att_sight_holo";
+                    extOpticScale = 0.80f;
+                    extOpticOffset = new Vector3(0f, 0.001f, 0f);
+                    break;
+            }
+            if (extOpticKey != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(root.transform, extOpticKey, extOpticOffset, extOpticScale))
+            {
+                if (spec.IsReflex)
+                {
+                    var rb = new PartBuilder(root.transform);
+                    rb.ReticleQuad("Reticle", new Vector3(0f, spec.SightRiseY, 0.004f), spec.LensRadius * 1.50f, GetReflexTex(spec.Type), spec.ReticleColor);
+                }
+                return root;
+            }
+
             var b = new PartBuilder(root.transform);
             float cy = spec.SightRiseY;
 
@@ -475,6 +509,7 @@ namespace DummyWarMod.Weapons
                     b.TubeY("TopTurret", new Vector3(0f, cy + 0.023f, 0.004f), 0.011f, 0.007f, matGunmetal);
                     b.TubeX("WindTurret", new Vector3(0.022f, cy + 0.002f, 0.004f), 0.011f, 0.006f, matGunmetal);
                     b.TubeX("RotarySwitch", new Vector3(0.021f, cy + 0.011f, -0.008f), 0.013f, 0.008f, matAnodizedBlack);
+                    b.Box("EmitterLed", new Vector3(0f, cy - 0.014f, -0.008f), new Vector3(0.004f, 0.003f, 0.006f), matGlowRed, sharp: true);
                     b.GlassDisc("LensGlass", new Vector3(0f, cy, 0.018f), 0.0344f, matGlassBlue);
                     b.ReticleQuad("RedDot", new Vector3(0f, cy, 0.006f), 0.028f, texRedDot, spec.ReticleColor);
                     break;
@@ -492,6 +527,8 @@ namespace DummyWarMod.Weapons
                     b.Box("InnerLeft", new Vector3(-0.018f, cy, -0.004f), new Vector3(0.0024f, 0.031f, 0.040f), matAnodizedBlack);
                     b.Box("InnerRight", new Vector3(0.018f, cy, -0.004f), new Vector3(0.0024f, 0.031f, 0.040f), matAnodizedBlack);
                     b.Box("InnerTop", new Vector3(0f, cy + 0.017f, -0.004f), new Vector3(0.037f, 0.0026f, 0.040f), matAnodizedBlack);
+                    b.Box("HoloEmitter", new Vector3(0f, cy - 0.014f, -0.010f), new Vector3(0.008f, 0.0035f, 0.010f), matSteel);
+                    b.Box("HoloLaserDot", new Vector3(0f, cy - 0.012f, -0.007f), new Vector3(0.003f, 0.002f, 0.003f), matGlowRed, sharp: true);
                     b.GlassQuad("LensGlass", new Vector3(0f, cy, 0.012f), 0.033f, 0.030f, matGlassBlue);
                     b.ReticleQuad("HoloReticle", new Vector3(0f, cy, 0.003f), 0.030f, texEotech, spec.ReticleColor);
                     break;
@@ -808,8 +845,35 @@ namespace DummyWarMod.Weapons
                 return root;
             }
 
-            var b = new PartBuilder(root.transform);
             float scale = isPistol ? 0.78f : 1.0f;
+            string extMuzzleKey = null;
+            float extAddedLen = 0.055f;
+            switch (type)
+            {
+                case MuzzleType.Suppressor_SOCOM:
+                    extMuzzleKey = "att_silencer_tac";
+                    extAddedLen = 0.175f * scale;
+                    break;
+                case MuzzleType.Suppressor_Heavy:
+                    extMuzzleKey = "att_silencer_fat";
+                    extAddedLen = 0.225f * scale;
+                    break;
+                case MuzzleType.Compensator_DTK:
+                    extMuzzleKey = "att_comp1";
+                    extAddedLen = 0.068f * scale;
+                    break;
+                case MuzzleType.FlashHider:
+                    extMuzzleKey = "att_flashhider";
+                    extAddedLen = 0.058f * scale;
+                    break;
+            }
+            if (extMuzzleKey != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(root.transform, extMuzzleKey, Vector3.zero, scale))
+            {
+                addedLength = extAddedLen;
+                return root;
+            }
+
+            var b = new PartBuilder(root.transform);
 
             switch (type)
             {
@@ -820,7 +884,8 @@ namespace DummyWarMod.Weapons
                     b.TubeZ("Can", new Vector3(0f, 0f, addedLength * 0.55f), 0.035f * scale, addedLength * 0.84f, matFdeTan);
                     b.TubeZ("WeldRing1", new Vector3(0f, 0f, addedLength * 0.35f), 0.036f * scale, 0.008f * scale, matAnodizedBlack);
                     b.TubeZ("WeldRing2", new Vector3(0f, 0f, addedLength * 0.72f), 0.036f * scale, 0.008f * scale, matAnodizedBlack);
-                    b.TubeZ("EndCap", new Vector3(0f, 0f, addedLength), 0.032f * scale, 0.010f * scale, matGunmetal);
+                    BuildHollowCircularRing(b, "EndCapHollow", new Vector3(0f, 0f, addedLength - 0.004f * scale), 0.006f * scale, 0.010f * scale, 0.012f * scale, matGunmetal);
+                    BuildHollowCircularRing(b, "InnerBaffle", new Vector3(0f, 0f, addedLength - 0.016f * scale), 0.0055f * scale, 0.008f * scale, 0.006f * scale, matSteel);
                     break;
 
                 case MuzzleType.Suppressor_Heavy:
@@ -831,7 +896,8 @@ namespace DummyWarMod.Weapons
                     {
                         b.TubeZ("Band" + i, new Vector3(0f, 0f, (0.048f + i * 0.044f) * scale), 0.0435f * scale, 0.010f * scale, matAnodizedBlack);
                     }
-                    b.TubeZ("Tip", new Vector3(0f, 0f, addedLength), 0.036f * scale, 0.012f * scale, matSteel);
+                    BuildHollowCircularRing(b, "TipHollow", new Vector3(0f, 0f, addedLength - 0.004f * scale), 0.0065f * scale, 0.0115f * scale, 0.014f * scale, matSteel);
+                    BuildHollowCircularRing(b, "TipBaffle", new Vector3(0f, 0f, addedLength - 0.018f * scale), 0.0060f * scale, 0.009f * scale, 0.006f * scale, matGunmetal);
                     break;
 
                 case MuzzleType.Compensator_DTK:

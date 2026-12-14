@@ -104,6 +104,8 @@ namespace DummyWarMod.Simulation
             bool isUnitOrWeaponOrVehicle,
             bool isCustomTestRoom)
         {
+            if (float.IsNaN(boundsExtentMax) || float.IsInfinity(boundsExtentMax)) boundsExtentMax = 0f;
+            boundsExtentMax = SimMath.Sanitize(boundsExtentMax);
             if (isUnitOrWeaponOrVehicle || isCustomTestRoom)
                 return MapOptCategory.KeepTactical;
 
@@ -170,6 +172,8 @@ namespace DummyWarMod.Simulation
 
         public static float RecommendedFarClip(int mapOptLevel, float userFarClip)
         {
+            if (float.IsNaN(userFarClip) || float.IsInfinity(userFarClip)) userFarClip = 0f;
+            userFarClip = SimMath.Sanitize(userFarClip);
             if (userFarClip >= 150f) return userFarClip;
             if (mapOptLevel >= 2) return 380f;
             if (mapOptLevel == 1) return 650f;

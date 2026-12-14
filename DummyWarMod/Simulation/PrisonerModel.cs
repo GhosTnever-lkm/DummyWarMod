@@ -508,6 +508,7 @@ namespace DummyWarMod.Simulation
 
         public static bool CountsAsPowExecution(bool isCaptive, PerfidyState perfidy, float secondsSinceSurrender, bool wasInActiveFirefight)
         {
+            secondsSinceSurrender = SimMath.Sanitize(secondsSinceSurrender);
             if (!isCaptive || perfidy == PerfidyState.AmbushTriggered) return false;
             if (float.IsNaN(secondsSinceSurrender) || float.IsInfinity(secondsSinceSurrender)) return false;
             // Realistic combat-reaction inertia: shots fired while a target just threw hands up mid-fight are NOT executions!
@@ -517,6 +518,9 @@ namespace DummyWarMod.Simulation
 
         public static bool ShouldRejoinFriendlies(bool captorAlive, float captorDist, int nearbyEnemiesWithin30m, int nearbyArmedAlliesWithin15m, float unguardedSeconds)
         {
+            if (float.IsNaN(captorDist) || float.IsInfinity(captorDist)) captorDist = 0f;
+            if (float.IsNaN(unguardedSeconds) || float.IsInfinity(unguardedSeconds)) unguardedSeconds = 0f;
+            captorDist = SimMath.Sanitize(captorDist); unguardedSeconds = SimMath.Sanitize(unguardedSeconds);
             if (captorAlive && captorDist < 22f) return false;
             if (nearbyEnemiesWithin30m > 0) return false;
             return nearbyArmedAlliesWithin15m > 0 && unguardedSeconds >= 8f;

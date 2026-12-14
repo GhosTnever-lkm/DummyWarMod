@@ -589,6 +589,7 @@ namespace DummyWarMod.Simulation
 
         public void UpdateChannelEndTime(int channelIndex, int speakerId, float actualEndsAt)
         {
+            actualEndsAt = SimMath.Sanitize(actualEndsAt);
             if (channelIndex < 0 || channelIndex >= MaxChannels) return;
             if (channels[channelIndex].SpeakerId == speakerId && !float.IsNaN(actualEndsAt) && !float.IsInfinity(actualEndsAt))
             {

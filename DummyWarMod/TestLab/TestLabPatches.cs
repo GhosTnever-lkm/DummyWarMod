@@ -78,20 +78,47 @@ namespace DummyWarMod.TestLab
     /// </summary>
     public static class TestLabPatches
     {
-        // 1. Skip BootSequence immediately when AI_TEST_LAB auto-run is enabled
+        // 1. Skip BootSequence ("РАННИЙ ПРОТОТИП" splash screen) immediately on startup
         [HarmonyPatch(typeof(BootSequence), "Start")]
         private static class Patch_BootSequence_Start
         {
-            private static bool Prefix(ref System.Collections.IEnumerator __result)
+            private static bool Prefix(BootSequence __instance, ref System.Collections.IEnumerator __result)
             {
-                if (!TestLabConfig.AutoRunEnabled) return true;
-                __result = EmptyRoutine();
+                if (TestLabConfig.AutoRunEnabled)
+                {
+                    __result = EmptyRoutine();
+                    return false;
+                }
+
+                // Normal gameplay: bypass the "Early Prototype / Press any key" screen straight to MainMenu!
+                __result = InstantToMainMenu(__instance);
                 return false;
             }
 
             private static System.Collections.IEnumerator EmptyRoutine()
             {
                 yield break;
+            }
+
+            private static System.Collections.IEnumerator InstantToMainMenu(BootSequence boot)
+            {
+                if (boot != null)
+                {
+                    Canvas[] canvases = boot.GetComponentsInChildren<Canvas>(true);
+                    for (int i = 0; i < canvases.Length; i++)
+                    {
+                        if (canvases[i] != null) canvases[i].enabled = false;
+                    }
+                }
+                yield return null;
+                try
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadSceneAsync("MainMenu");
+                }
+                catch (Exception ex)
+                {
+                    DummyWarMod.Diagnostics.ModDiagnostics.LogCaught("BootSequence.InstantToMainMenu", ex);
+                }
             }
         }
 

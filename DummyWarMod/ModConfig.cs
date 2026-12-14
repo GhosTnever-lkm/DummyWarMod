@@ -38,6 +38,9 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnableBodyDeformation;
         public static ConfigEntry<bool> EnableBlastDismemberment;
         public static ConfigEntry<bool> EnableEnhancedDeathPhysics;
+        public static ConfigEntry<bool> EnableRagdollPhysicsOverhaul;
+        public static ConfigEntry<bool> EnableDynamicBloodAndDamage;
+        public static ConfigEntry<bool> EnableStructuralAnatomyOverhaul;
         public static ConfigEntry<bool> EnableFriendlyDeserterResponse;
         public static ConfigEntry<bool> EnableEnhancedTracers;
         public static ConfigEntry<int> TracerFrequencyBoost; // 1 = Vanilla, 2 = Enhanced (~50% + player), 3 = High (~75%)
@@ -49,6 +52,8 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnableGunCamera;
         public static ConfigEntry<int> GunCameraMount; // 0 = Top Rail, 1 = Side Barrel, 2 = Under Barrel
         public static ConfigEntry<bool> EnableWeaponDropPickup;
+        public static ConfigEntry<bool> EnableContextualRadialMenu;
+        public static ConfigEntry<float> RadialSlowMoScale;
         public static ConfigEntry<int> MapOptimizationLevel; // 0 = Off, 1 = Balanced (No Far Smoke), 2 = Aggressive (Max FPS)
         public static ConfigEntry<int> LightingMode;         // 0 = Day, 1 = Dusk/Twilight, 2 = Night
 
@@ -98,6 +103,7 @@ namespace DummyWarMod
         public static ConfigEntry<int> PhysicsTickHz;          // 50 (Vanilla), 40, 33
         public static ConfigEntry<int> DistantAiThrottle;      // 0 = Vanilla, 1 = Balanced, 2 = Aggressive
         public static ConfigEntry<bool> FastCorpseCleanup;     // Aggressively freezes/statics corpses faster
+        public static ConfigEntry<float> CorpseTangibleDurationSec; // Seconds corpses remain tangible (with colliders) before becoming intangible static (default 180s = 3 min)
         public static ConfigEntry<bool> ShowPerfHud;           // Compact live FPS/ms/Res HUD
 
         // --- Autopilot Bot ---
@@ -185,6 +191,9 @@ namespace DummyWarMod
             EnableBodyDeformation = cfg.Bind("Tactics", "EnableBodyDeformation", true, "Localized realistic 3D bullet wound deformation, entry/exit markers, through-holes and armor dents");
             EnableBlastDismemberment = cfg.Bind("Tactics", "EnableBlastDismemberment", true, "Realistic close-range explosion dismemberment with severed limbs, 3D stumps, bone ends and arterial spray");
             EnableEnhancedDeathPhysics = cfg.Bind("Tactics", "EnableEnhancedDeathPhysics", true, "Hit-zone kinetic impulse and anatomical death profiles (CNS instant collapse, fencing spasm, thoracic crumple)");
+            EnableRagdollPhysicsOverhaul = cfg.Bind("Tactics", "EnableRagdollPhysicsOverhaul", true, "Balanced ragdoll mass/CoM, compliant joint limit springs, living anti-sway stabilization & progressive corpse settling");
+            EnableDynamicBloodAndDamage = cfg.Bind("BloodAndVFX", "EnableDynamicBloodAndDamage", true, "Dynamic wound depth classification, expanding clothing blood soak, moving drip trails, non-scripted physical hit torque & progressive deterioration");
+            EnableStructuralAnatomyOverhaul = cfg.Bind("Tactics", "EnableStructuralAnatomyOverhaul", true, "Independent bone/joint vs soft-tissue integrity: rifle hits shatter joints into flail limbs while heavy calibers/cumulative trauma sever cleanly");
             EnableFriendlyDeserterResponse = cfg.Bind("Tactics", "EnableFriendlyDeserterResponse", true, "Allies react to surrendering comrades (commanders shout stop; fanatics/vengeful can shoot deserters with squad morale consequences)");
             EnableEnhancedTracers = cfg.Bind("BloodAndVFX", "EnableEnhancedTracers", true, "More frequent and clearly visible bullet tracers in CQB and daylight");
             TracerFrequencyBoost = cfg.Bind("BloodAndVFX", "TracerFrequencyBoost", 2, new ConfigDescription("Tracer frequency: 1 = Vanilla, 2 = Enhanced (every 2nd round + player), 3 = High", new AcceptableValueRange<int>(1, 3)));
@@ -195,6 +204,13 @@ namespace DummyWarMod
             EnableGunCamera = cfg.Bind("Features", "EnableGunCamera", true, "Add Weapon-Mounted Gun Cam mode to the V camera cycle");
             GunCameraMount = cfg.Bind("Features", "GunCameraMount", 0, new ConfigDescription("Gun Cam mount position: 0 = Receiver Rail, 1 = Side Barrel, 2 = Under Barrel", new AcceptableValueRange<int>(0, 2)));
             EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (E)");
+            EnableContextualRadialMenu = cfg.Bind("Features", "EnableContextualRadialMenu", true, "Contextual Radial Interaction Menu (Hold Y) for prisoners, enemies, allies, vehicles, weapons & tactics with smart slow-motion");
+            RadialSlowMoScale = cfg.Bind("Features", "RadialSlowMoScale", 0.10f, new ConfigDescription("Tactical slow-motion time scale while holding Y radial menu (0.05 = ultra slow-mo, 0.10 = deep slow-mo, 1.0 = off)", new AcceptableValueRange<float>(0.05f, 1.0f)));
+            // Smoothly upgrade legacy 0.25f default to deeper 0.10f slow-mo so players have plenty of time to choose on Hold Y
+            if (Mathf.Abs(RadialSlowMoScale.Value - 0.25f) < 0.005f)
+            {
+                RadialSlowMoScale.Value = 0.10f;
+            }
             MapOptimizationLevel = cfg.Bind("Rendering", "MapOptimizationLevel", 1, new ConfigDescription("Map Optimization: 0 = Off, 1 = Balanced (remove distant smoke/ash/birds/room dust + tiny shadows), 2 = Aggressive (also cull distant city/panorama clutter/grass)", new AcceptableValueRange<int>(0, 2)));
             LightingMode = cfg.Bind("Rendering", "LightingMode", 0, new ConfigDescription("Battlefield lighting preset: 0 = Day, 1 = Dusk/Twilight, 2 = Night", new AcceptableValueRange<int>(0, 2)));
 
@@ -237,6 +253,7 @@ namespace DummyWarMod
             PhysicsTickHz = cfg.Bind("CPU", "PhysicsTickHz", 50, new ConfigDescription("Physics tick rate Hz (50 = Vanilla, 40 = Lighter, 33 = Potato CPU)", new AcceptableValueRange<int>(30, 60)));
             DistantAiThrottle = cfg.Bind("CPU", "DistantAiThrottle", 1, new ConfigDescription("0 = Vanilla, 1 = Balanced distant AI throttle, 2 = Aggressive distant AI throttle", new AcceptableValueRange<int>(0, 2)));
             FastCorpseCleanup = cfg.Bind("CPU", "FastCorpseCleanup", false, "Freeze & convert dead bodies to static faster");
+            CorpseTangibleDurationSec = cfg.Bind("CPU", "CorpseTangibleDurationSec", 180f, new ConfigDescription("How long dead bodies remain tangible (with colliders) before becoming intangible (seconds; default 180 = 3 min)", new AcceptableValueRange<float>(10f, 900f)));
             ShowPerfHud = cfg.Bind("CPU", "ShowPerfHud", true, "Show compact FPS / FrameTime / 3D vs UI resolution HUD");
 
             BotSkillPreset = cfg.Bind("Autopilot", "SkillPreset", 1, new ConfigDescription("0 = Tactical, 1 = Pro (Recommended), 2 = Ace", new AcceptableValueRange<int>(0, 2)));

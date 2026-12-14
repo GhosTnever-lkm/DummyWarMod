@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Civilians;
 using DummyWarMod.Simulation;
 using DummyWarMod.Weapons;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -23,12 +25,17 @@ namespace DummyWarMod.Tactics
 
         public static bool GodModeEnabled;
         public static bool InfiniteAmmoEnabled;
+        public static bool FreezeAllExceptPlayer;
+        public static bool DisableBotAI;
         public static string SelectedGrenadeId = "f1";
         public static string SelectedPresetId = "cqb";
         public const int MaxSquadEquipCount = 6;
         public const int MaxActiveAiFlashlights = 2;
 
-        private static readonly System.Collections.Generic.List<CombatBrain> squadEquipScratch = new System.Collections.Generic.List<CombatBrain>(32);
+        private static readonly List<CombatBrain> squadEquipScratch = new List<CombatBrain>(32);
+        private static readonly List<Rigidbody> freezeRbScratch = new List<Rigidbody>(32);
+        private static readonly HashSet<Rigidbody> frozenBodies = new HashSet<Rigidbody>();
+        private static float nextFreezeSweepAt;
 
         private void Awake()
         {
@@ -38,11 +45,126 @@ namespace DummyWarMod.Tactics
 
         private void OnDestroy()
         {
+            UnfreezeAllTracked();
             if (Instance == this) Instance = null;
+        }
+
+        public static void SetFreezeAllExceptPlayer(bool enable)
+        {
+            FreezeAllExceptPlayer = enable;
+            if (!enable)
+            {
+                UnfreezeAllTracked();
+                BattleDirector.Instance?.Notice?.Invoke("Заморозка снята — все персонажи снова активны");
+            }
+            else
+            {
+                ApplyFreezeSweep();
+                BattleDirector.Instance?.Notice?.Invoke("ВСЕ персонажи кроме вас ЗАМОРОЖЕНЫ! (Игрок свободно двигается и стреляет)");
+            }
+        }
+
+        public static void SetDisableBotAI(bool enable)
+        {
+            DisableBotAI = enable;
+            if (enable)
+            {
+                var all = CombatBrain.All;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    CombatBrain b = all[i];
+                    if (b == null || b.PlayerControlled || b.Body == null) continue;
+                    CombatOrders o = b.Body.Orders;
+                    o.Move = false;
+                    o.Active = false;
+                    o.Reach = false;
+                    b.Body.Orders = o;
+                }
+                BattleDirector.Instance?.Notice?.Invoke("ИИ ботов ВЫКЛЮЧЕН — боты работают как живые физические куклы!");
+            }
+            else
+            {
+                BattleDirector.Instance?.Notice?.Invoke("ИИ ботов ВКЛЮЧЕН — боты вернулись в бой");
+            }
+        }
+
+        private static void ApplyFreezeSweep()
+        {
+            CombatBrain player = GetPlayer();
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || b == player || b.PlayerControlled) continue;
+                if (b.Body != null)
+                {
+                    CombatOrders o = b.Body.Orders;
+                    o.Move = false;
+                    o.Active = false;
+                    o.Reach = false;
+                    b.Body.Orders = o;
+                }
+                freezeRbScratch.Clear();
+                b.GetComponentsInChildren(false, freezeRbScratch);
+                for (int r = 0; r < freezeRbScratch.Count; r++)
+                {
+                    Rigidbody rb = freezeRbScratch[r];
+                    if (rb == null) continue;
+                    if (!rb.isKinematic)
+                    {
+                        rb.velocity = Vector3.zero;
+                        rb.angularVelocity = Vector3.zero;
+                        rb.isKinematic = true;
+                        frozenBodies.Add(rb);
+                    }
+                }
+            }
+
+            var civs = CivilianManager.All;
+            if (civs != null)
+            {
+                for (int i = 0; i < civs.Count; i++)
+                {
+                    CivilianAgent c = civs[i];
+                    if (c == null) continue;
+                    freezeRbScratch.Clear();
+                    c.GetComponentsInChildren(false, freezeRbScratch);
+                    for (int r = 0; r < freezeRbScratch.Count; r++)
+                    {
+                        Rigidbody rb = freezeRbScratch[r];
+                        if (rb == null) continue;
+                        if (!rb.isKinematic)
+                        {
+                            rb.velocity = Vector3.zero;
+                            rb.angularVelocity = Vector3.zero;
+                            rb.isKinematic = true;
+                            frozenBodies.Add(rb);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void UnfreezeAllTracked()
+        {
+            if (frozenBodies.Count == 0) return;
+            foreach (Rigidbody rb in frozenBodies)
+            {
+                if (rb == null) continue;
+                rb.isKinematic = false;
+                rb.WakeUp();
+            }
+            frozenBodies.Clear();
         }
 
         private void Update()
         {
+            if (FreezeAllExceptPlayer && Time.unscaledTime >= nextFreezeSweepAt)
+            {
+                nextFreezeSweepAt = Time.unscaledTime + 0.25f;
+                ApplyFreezeSweep();
+            }
+
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null)
                 return;
@@ -201,6 +323,7 @@ namespace DummyWarMod.Tactics
                     st.Morale.Reset(100f);
                 }
                 TacticalCombatManager.SetVanillaSuppression(player, 0f);
+                DeepPhysiologyRuntime.Instance?.HealTarget(body);
                 FlashbangSystem.ResetFlashOverlay();
                 BattleDirector.Instance?.Notice?.Invoke("Полное лечение выполнено (100% кровь, раны и боль сняты)!");
                 return true;
@@ -451,7 +574,7 @@ namespace DummyWarMod.Tactics
         {
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null) return false;
-            Camera cam = dir.View != null ? dir.View : Camera.main;
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
             Vector3 refPos = cam != null ? cam.transform.position : Vector3.zero;
 
             CombatBrain best = null;
@@ -585,7 +708,7 @@ namespace DummyWarMod.Tactics
         public static Vector3 FindSpawnPointInFront(float distance)
         {
             BattleDirector dir = BattleDirector.Instance;
-            Camera cam = (dir != null && dir.View != null) ? dir.View : Camera.main;
+            Camera cam = (dir != null && dir.View != null) ? dir.View : ModCameraUtil.GetActiveCamera();
             Vector3 origin = cam != null ? cam.transform.position : Vector3.zero;
             Vector3 fwd = cam != null ? cam.transform.forward : Vector3.forward;
             fwd.y = 0f;
@@ -600,12 +723,119 @@ namespace DummyWarMod.Tactics
             return probe;
         }
 
+        public static CombatBrain SpawnTestDummyInFront(bool armored)
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null) return null;
+
+            CombatBrain player = GetPlayer();
+            int enemyTeam = player != null ? (1 - player.Team) : 1;
+            Vector3 spot = FindSpawnPointInFront(armored ? 5.0f : 4.2f);
+            CombatBrain.Role role = armored ? CombatBrain.Role.Gunner : CombatBrain.Role.Rifleman;
+            CombatBrain spawned = dir.Spawn(enemyTeam, spot, role);
+            if (spawned == null) return null;
+
+            if (!armored)
+            {
+                // Unarmed test dummy: drop weapon so it stands cleanly as a physics/anatomy mannequin
+                if (spawned.Body != null && spawned.Body.Rifle != null)
+                {
+                    WeaponDropPickupSystem.DropWeaponToWorld(spawned, spawned.Body.Rifle, Vector3.right * 0.5f, autoSwitchNext: false);
+                }
+                if (spawned.Sidearm != null)
+                {
+                    WeaponDropPickupSystem.DropWeaponToWorld(spawned, spawned.Sidearm, Vector3.left * 0.5f, autoSwitchNext: false);
+                }
+            }
+            if (FreezeAllExceptPlayer) ApplyFreezeSweep();
+            dir.Notice?.Invoke(armored
+                ? $"Заспавнена БРОНИРОВАННАЯ кукла {spawned.name} (5м)"
+                : $"Заспавнена БЕЗОРУЖНАЯ кукла-мишень {spawned.name} (4м)");
+            return spawned;
+        }
+
+        public static int KillAllBotsExceptPlayer()
+        {
+            CombatBrain player = GetPlayer();
+            int count = 0;
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || b == player || b.PlayerControlled || !b.Alive || b.Body == null) continue;
+                try
+                {
+                    b.Body.Health = 0f;
+                    if (TacticalReflectionCache.TargetTraumaRef != null) TacticalReflectionCache.TargetTraumaRef(b.Body) = 100f;
+                    if (TacticalReflectionCache.TargetHeartFailsAtRef != null) TacticalReflectionCache.TargetHeartFailsAtRef(b.Body) = Time.time;
+                    TacticalReflectionCache.TargetUpdateHealth?.Invoke(b.Body);
+                    count++;
+                }
+                catch (Exception ex) { DummyWarMod.Diagnostics.ModDiagnostics.LogCaught("PlayerSandboxController.KillAllEnemies", ex); }
+            }
+            BattleDirector.Instance?.Notice?.Invoke($"Уничтожено ботов: {count}");
+            return count;
+        }
+
+        public static int HealAllBots()
+        {
+            int count = 0;
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || b.Body == null) continue;
+                try
+                {
+                    if (b.Body.Body != null && b.Body.Body.Dead) b.Body.Body.Revive();
+                    b.Body.Vitals?.Reset();
+                    b.Body.Response?.Reset();
+                    b.Body.Health = 100f;
+                    b.Body.Inject(1f);
+                    b.Body.Rally();
+                    count++;
+                }
+                catch (Exception ex) { DummyWarMod.Diagnostics.ModDiagnostics.LogCaught("PlayerSandboxController.HealAllBots", ex); }
+            }
+            BattleDirector.Instance?.Notice?.Invoke($"Оживлено и вылечено бойцов: {count}");
+            return count;
+        }
+
+        public static void SetSandboxTimeScale(float scale)
+        {
+            float clamped = Mathf.Clamp(scale, 0.05f, 1.5f);
+            Time.timeScale = clamped;
+            Time.fixedDeltaTime = (1f / Mathf.Clamp(ModConfig.PhysicsTickHz.Value, 30, 60)) * clamped;
+            BattleDirector.Instance?.Notice?.Invoke($"Скорость времени: {clamped:0.00}×");
+        }
+
         public static CombatBrain GetPlayer()
         {
             BattleDirector dir = BattleDirector.Instance;
             if (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed && dir.Possessed != null)
                 return dir.Possessed;
             return null;
+        }
+
+        [HarmonyPatch(typeof(CombatBrain), "Tick")]
+        private static class Patch_CombatBrain_Tick_SandboxControls
+        {
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(CombatBrain __instance)
+            {
+                if (__instance == null || __instance.PlayerControlled) return true;
+                if (!FreezeAllExceptPlayer && !DisableBotAI) return true;
+
+                if (__instance.Body != null)
+                {
+                    CombatOrders o = __instance.Body.Orders;
+                    o.Move = false;
+                    o.Active = false;
+                    o.Reach = false;
+                    __instance.Body.Orders = o;
+                }
+                return false;
+            }
         }
     }
 }

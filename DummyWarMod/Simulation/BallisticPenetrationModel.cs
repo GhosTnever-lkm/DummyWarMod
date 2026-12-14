@@ -297,6 +297,8 @@ namespace DummyWarMod.Simulation
             out SimVec3 exitNormalLocal,
             out float chordLength)
         {
+            if (float.IsNaN(radius) || float.IsInfinity(radius)) radius = 0f;
+            radius = SimMath.Sanitize(radius);
             exitLocal = entryLocal;
             exitNormalLocal = dirLocal.Normalized();
             chordLength = 0f;
@@ -458,6 +460,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float EvaluateFootprintAlpha(int stepIndex, int maxSteps, float baseAlpha = 0.80f)
         {
+            baseAlpha = SimMath.Sanitize(baseAlpha);
             if (stepIndex < 0 || maxSteps <= 0 || stepIndex >= maxSteps) return 0f;
             if (float.IsNaN(baseAlpha) || float.IsInfinity(baseAlpha) || baseAlpha <= 0f) return 0f;
 

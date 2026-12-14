@@ -674,12 +674,12 @@ namespace DummyWarMod.Tactics
         private void HandlePlayerPrisonerInput()
         {
             if (!ModConfig.EnablePrisonerOverhaul.Value) return;
-            if (SandboxEditor.Typing) return;
+            if (GameMenu.Blocking || SandboxEditor.Typing) return;
 
             // Handle quick 1-6 selection while the compact Y POW command HUD is open!
             if (IsPowMenuOpen)
             {
-                if (Input.GetKeyDown(KeyCode.Escape)) { ClosePowMenu(); return; }
+                if (Input.GetKeyDown(KeyCode.Escape)) { DummyWarMod.UI.ModUI.ConsumeEscapeThisFrame(); ClosePowMenu(); return; }
                 if (Input.GetKeyDown(KeyCode.Alpha1)) { ExecutePowAction(ActivePowMenuTarget, 1); return; }
                 if (Input.GetKeyDown(KeyCode.Alpha2)) { ExecutePowAction(ActivePowMenuTarget, 2); return; }
                 if (Input.GetKeyDown(KeyCode.Alpha3)) { ExecutePowAction(ActivePowMenuTarget, 3); return; }
@@ -688,14 +688,17 @@ namespace DummyWarMod.Tactics
                 if (Input.GetKeyDown(KeyCode.Alpha6)) { ExecutePowAction(ActivePowMenuTarget, 6); return; }
             }
 
-            if (!Input.GetKeyDown(ModConfig.PrisonerCommandKey.Value)) return;
+                if (ModConfig.EnableContextualRadialMenu != null && ModConfig.EnableContextualRadialMenu.Value)
+                    return;
+
+                if (!Input.GetKeyDown(ModConfig.PrisonerCommandKey.Value)) return;
 
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
                 return;
 
             CombatBrain player = dir.Possessed;
-            Camera cam = dir.View != null ? dir.View : Camera.main;
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
             Vector3 camPos = cam.transform.position;
@@ -742,6 +745,25 @@ namespace DummyWarMod.Tactics
                 }
                 return;
             }
+
+            TryDemandSurrenderFromPlayer(bestTarget);
+        }
+
+        public void TryDemandSurrenderFromPlayer(CombatBrain bestTarget)
+        {
+            if (bestTarget == null || !bestTarget.Alive) return;
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
+                return;
+
+            CombatBrain player = dir.Possessed;
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
+            if (cam == null) return;
+            Vector3 camPos = cam.transform.position;
+            Vector3 camFwd = cam.transform.forward;
+            Vector3 playerPos = SafePos(player);
+            SoldierTacticalState st = GetState(bestTarget);
+            if (st == null) return;
 
             // Demand surrender from active enemy — shout carries to ALL visible enemies in a 38-deg cone up to 16m (group CQB compliance!)
             Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, VoiceCategory.PowDemandSurrender);

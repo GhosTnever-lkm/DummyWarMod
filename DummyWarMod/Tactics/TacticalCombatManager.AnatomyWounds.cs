@@ -153,6 +153,26 @@ namespace DummyWarMod.Tactics
                 || (organs & (AnatomicalOrgan.FemurOrKnee | AnatomicalOrgan.ArmShoulderBone)) != 0;
             BodyDeformationSystem.Instance?.DeformAtImpact(target, zone, worldPoint, dir, energy, isBluntArmorDent: helmetStopped, boneFractured: boneBroken);
 
+            // 2b. Deep 3D anatomical trauma cavities (skull/brain, curved ribs/organs, open compound bone shards) + clinical physiology
+            if (!helmetStopped && ModConfig.EnableDeepAnatomy.Value)
+            {
+                Vector3 visNormal = outwardNormal.sqrMagnitude > 0.01f ? outwardNormal.normalized : -dir;
+                if (zone.Region == BodyRegion.Head && energy >= 1.85f)
+                {
+                    DeepAnatomyVisualSystem.Instance?.ApplySkullCranialTrauma(zone, worldPoint, visNormal, energy);
+                }
+                else if ((zone.Region == BodyRegion.Chest || zone.Region == BodyRegion.Pelvis) && energy >= 2.2f)
+                {
+                    DeepAnatomyVisualSystem.Instance?.ApplyTorsoCavityTrauma(zone, worldPoint, visNormal, zone.Region == BodyRegion.Chest, energy);
+                }
+                else if (boneBroken && zone.Region != BodyRegion.Head && zone.Region != BodyRegion.Chest && zone.Region != BodyRegion.Pelvis)
+                {
+                    DeepAnatomyVisualSystem.Instance?.ApplyOpenFractureProtrusion(zone, worldPoint, visNormal);
+                }
+
+                DeepPhysiologyRuntime.Instance?.RegisterBulletTrauma(target, zone, organs, bones, energy, isRightSide: side == 1);
+            }
+
             if (outcome.BoneShatteredNow)
             {
                 TacticalTelemetry.BoneFracturesRecorded++;

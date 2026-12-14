@@ -167,6 +167,7 @@ namespace DummyWarMod.Simulation
             bool heardCloserThreat,
             bool hasClearLineOfSightToReportedSpot)
         {
+            dt = SimMath.SafeDt(dt); nowSec = SimMath.Sanitize(nowSec);
             if (!CurrentReport.Active) return default;
             if (float.IsNaN(nowSec)) return CurrentReport;
 

@@ -34,6 +34,9 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static bool IsNeckHit(bool isHeadZone, float headLocalY, bool isChestZone, float chestLocalY)
         {
+            if (float.IsNaN(headLocalY) || float.IsInfinity(headLocalY)) headLocalY = 0f;
+            if (float.IsNaN(chestLocalY) || float.IsInfinity(chestLocalY)) chestLocalY = 0f;
+            headLocalY = SimMath.Sanitize(headLocalY); chestLocalY = SimMath.Sanitize(chestLocalY);
             if (isHeadZone && headLocalY <= -0.042f)
                 return true;
             if (isChestZone && chestLocalY >= 0.130f)
@@ -71,6 +74,7 @@ namespace DummyWarMod.Simulation
 
         public NeckWoundSnapshot Step(float dt, float heartPhase, float bloodPressure01, float consciousness01, bool isDead)
         {
+            dt = SimMath.SafeDt(dt); heartPhase = SimMath.Sanitize(heartPhase); bloodPressure01 = SimMath.Sanitize(bloodPressure01); consciousness01 = SimMath.Sanitize(consciousness01);
             if (!Active || Bandaged)
             {
                 return default;

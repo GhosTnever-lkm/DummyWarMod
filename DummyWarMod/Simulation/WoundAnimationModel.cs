@@ -121,6 +121,10 @@ namespace DummyWarMod.Simulation
             bool helmetStopped,
             float energy)
         {
+            if (float.IsNaN(headLocalY) || float.IsInfinity(headLocalY)) headLocalY = 0f;
+            if (float.IsNaN(chestLocalY) || float.IsInfinity(chestLocalY)) chestLocalY = 0f;
+            if (float.IsNaN(energy) || float.IsInfinity(energy)) energy = 0f;
+            headLocalY = SimMath.Sanitize(headLocalY); chestLocalY = SimMath.Sanitize(chestLocalY); energy = SimMath.Sanitize(energy);
             if (helmetStopped)
                 return WoundAnimKind.HelmetConcussion;
 
@@ -147,6 +151,7 @@ namespace DummyWarMod.Simulation
 
         public void Trigger(WoundAnimKind kind, float energy, int limbSide = -1, int variant = 0)
         {
+            energy = SimMath.Sanitize(energy);
             if (kind == WoundAnimKind.None) return;
             // Higher priority wounds (like Spine, Neck, Heart or Femoral artery) override milder ones
             if (Active && PriorityOf(kind) < PriorityOf(ActiveKind))
@@ -196,6 +201,7 @@ namespace DummyWarMod.Simulation
 
         public void TriggerBlastConcussion(float intensity01)
         {
+            intensity01 = SimMath.Sanitize(intensity01);
             if (intensity01 < 0.25f) return;
             if (Active && PriorityOf(WoundAnimKind.HelmetConcussion) < PriorityOf(ActiveKind))
                 return;
@@ -231,6 +237,7 @@ namespace DummyWarMod.Simulation
 
         public WoundAnimSnapshot Step(float dt, float heartPhase, float bloodPressure01, float consciousness01, bool isDead)
         {
+            dt = SimMath.SafeDt(dt); heartPhase = SimMath.Sanitize(heartPhase); bloodPressure01 = SimMath.Sanitize(bloodPressure01); consciousness01 = SimMath.Sanitize(consciousness01);
             if (!Active) return default;
             if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) dt = 0f;
             if (dt > 0f)

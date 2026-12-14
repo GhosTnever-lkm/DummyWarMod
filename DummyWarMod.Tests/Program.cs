@@ -116,9 +116,46 @@ namespace DummyWarMod.Tests
             Run("Dismemberment: ballistic heavy-caliber/multi-hit half-limb sever & systolic arterial stump pulse (tourniquet cutoff)", TestBallisticDismembermentAndStumpPulse);
             Run("AshfrontJuice: weighted knee-buckle crumple kinematics, expanding death pools & fading bloody footprints", TestAshfrontKneeBucklePoolsAndFootprints);
             Run("SurrenderOverhaul: hesitation standoff, flashbang/domino collapse, crossfire ducking & prone perfidy block", TestSurrenderOverhaulHesitationDominoAndCrossfire);
+            Run("RagdollPhysics: balanced mass/CoM ratio, compliant limits, anti-sway hit yield & progressive corpse settling", TestRagdollPhysicsOverhaul);
+            Run("RadialInteraction: context sectors (6 kinds), clockwise deadzone selection, quick-tap & safe slow-mo", TestContextualRadialInteraction);
+            Run("DynamicBloodDamage: wound depth tiers, systolic bleed decay, clothing soak, non-scripted torque & deterioration", TestDynamicBloodAndDamageOverhaul);
+            Run("StructuralAnatomy: bone vs soft-tissue integrity, flail joint release & impact-dependent dismemberment", TestStructuralAnatomyAndDismemberment);
+            Run("WeaponBallistics: centralized caliber DB, kinetic energy, mechanism recoil & FMJ/AP/HP/Subsonic/Tracer", TestWeaponBallisticsDatabaseAndAmmoVariants);
+            Run("NativeRustBridge: SIMD mesh deformation, transonic ballistic step & multi-threaded 64-soldier threat batch", TestNativeRustBridgePerformanceAndAccuracy);
+            Run("DragCrawl & WeaponFeel: body drag spring, wounded crawl smear, bipod/ledge mount, mag check & door breach", TestDragCrawlAndWeaponFeelModels);
+            Run("SupportWeatherCampaign: radio salvo/flares, indoor acoustics, rain wash & persistent squad roster", TestTacticalSupportWeatherAndSquadCampaign);
+            Run("DeepPhysiology: ATLS 4-stage shock, pneumothorax/ChestSeal, spinal tiers, field meds & Rust batch", TestDeepPhysiologyClinicalAndRustBatch);
+            Run("Vehicles: 5 military vehicles, directional armor, engine fire, ammo cook-off & ram power", TestMilitaryVehicleModel);
+            Run("VehicleAI: target lead, turret slew, frontal angling, wounded reverse & friendly-fire safety", TestVehicleAiCrewTactics);
+            Run("BulletAcoustics: supersonic N-wave crack vs subsonic whiz, stereo pan, flinch & ricochet", TestBulletAcousticsSupersonicAndRicochet);
+            Run("Minefield: PMN-2, MON-50 directional cone & TM-62M anti-tank (ignores infantry)", TestMinefieldTriggerAndAntiTankRules);
+            Run("SmokeConcealment: 3D optical chord occlusion, lifecycle density, point-blank & thermal", TestSmokeOpticalConcealmentModel);
+            Run("Pillar A (1-10): Binocs/Rangefinder, JTAC, Sandbag, Wire, EW Jammer, Radar & Sentry", TestTacticalEquipmentAndEwSystems);
+            Run("Pillar B (11-20): Wind Drift, Zeroing 100-400m, Mirage, Suppressor, Ammo & TapRackBang", TestAdvancedBallisticsWindZeroingAndAmmo);
+            Run("Pillar C (21-30): Compass, Formations, Veterancy, Mine-Spot, Doctrine & Counter-Battery", TestSquadTacticsFormationsVeterancyAndDoctrine);
+            Run("Pillar D (31-40): Tinnitus, ATLS Vignette, Threat Angle, Tucha Smoke, Repair & Recoil", TestCombatImmersionTinnitusVignetteAndVehicles);
+            Run("Pillar E (41-50): Adaptive FPS Governor, 8GB RAM Guard & Corpse Sleep Thresholds", TestPerformanceGovernorAndRamGuard);
+            Run("Rust v270 Kernels: SIMD Wind Ballistics, Batch 3D Smoke Occlusion & Batch Mine Triggers", TestRustV270BatchWindSmokeAndMineKernels);
+            Run("AirSupport & MANPADS: Mi-24P orbit, Igla-S 2s IR lock-on & flare decoy probability", TestAirSupportGunshipAndManpadsModel);
+            Run("Fragmentation & Rust v280: cover shrapnel shield, indoor barotrauma & pneumothorax", TestFragmentationAndRustV280Kernel);
+            Run("FpvDrone: 4S LiPo drain, RSSI range static, EW jamming & contact shaped-charge fuse", TestFpvKamikazeDroneModel);
+            Run("FireSpread: Molotov/Thermite bloom/fade, distance burn DPS & 2.8x rain extinguishing", TestFireSpreadAndRainExtinguishModel);
+            Run("ATGM Cornet-M/Javelin: 1.6s lock-on, Top-Attack loft/dive, 1.85x roof damage & backblast", TestAtgmTopAttackLockAndBackblastModel);
+            Run("CombatStamina: weapon weight drain, Hold Breath -78% sway, exhaustion & adrenaline recovery", TestCombatStaminaHoldBreathAndEncumbranceModel);
+            Run("TacticalMinimap ATAK: heading-up projection, rim clamp & fog-of-war enemy detection", TestTacticalMinimapProjectionAndFogOfWarModel);
+            Run("AirdropSupply: parachute wind drift, canopy sway, touchdown & full ammo/ATGM/med resupply", TestAirdropParachuteDescentAndResupplyModel);
+            Run("TacticalPing 3D: context priority (Armor>Enemy>Medic>Move), fade alpha & expiration", TestTacticalPingContextAndFadeModel);
+            Run("HelmetNVG Gen-3: P43/WP45 mode cycle, battery drain, auto-gate flash bloom & recovery", TestNightVisionBatteryAndAutoGateModel);
+            Run("Underbarrel GP-25: 40mm parabolic arc, 12m safety arming fuse & VOG/Smoke/Incendiary cycle", TestUnderbarrelLauncherArcAndArmingModel);
+            Run("BallisticShield Vant-VM: BR-5 kinetic durability, viewport crack tiers & 14Hz strobe pulse", TestBallisticShieldDurabilityAndStrobeModel);
+            Run("QA Wave 1 Hardening: zero empty catches, Escape consumption, sceneLoaded cleanup & cross-hooks", TestQaWave1HardeningInvariants);
+            Run("QA Wave 2 Hardening: Alt+G/Alt+B collision fix, GameMenu guards, HUD non-overlap & NaN safety", TestQaWave2HardeningInvariants);
+            Run("QA Wave 3 Mega-Hardening (217 fixes): ModCameraUtil, SafeLookRotation, Awake guards & SimMath NaN/Inf", TestQaWave3MegaHardening200Plus);
+            Run("QA Wave 4 Gameplay & Perf Hardening (163 fixes): AntiStuck, Nav hysteresis, HUD Repaint/GC, FFI & SimVec3", TestQaWave4GameplayAndPerfHardening);
             Run("Headless 5-min Sim (10v10 / 50v50 / 100v100): deterministic fixed seed & <1s runtime", TestDeterministicHeadlessBattles);
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
+            Run("v2.5.1 Overhaul: Operator Editor persistence/stats, 180s corpse tangibility, realistic dismemberment & 3D .dwmesh packs", TestUserRequestedOverhaul);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
@@ -545,12 +582,14 @@ namespace DummyWarMod.Tests
 
             var near = PhysicsAiLodModel.EvaluateSoldier(10f, 2, 200, false, false, 0f, true, 2, 1, in b100);
             var overCap = PhysicsAiLodModel.EvaluateSoldier(95f, 80, 200, false, false, 0f, false, 2, 2, in b100);
-            var deadOld = PhysicsAiLodModel.EvaluateSoldier(20f, 5, 200, false, true, 15f, false, 2, 2, in b100);
+            var deadFresh = PhysicsAiLodModel.EvaluateSoldier(20f, 5, 200, false, true, 15f, false, 2, 2, in b100);
+            var deadOld = PhysicsAiLodModel.EvaluateSoldier(20f, 5, 200, false, true, 185f, false, 2, 2, in b100);
 
             Assert(near.Tier == PhysicsLodTier.NearFull && near.AiTickDivisor == 1, "Near combat soldier must stay NearFull");
             Assert(overCap.Tier == PhysicsLodTier.UltraFarMinimal && overCap.AiTickDivisor >= 8 && overCap.SimplifiedVision,
                 $"Far over-budget soldier must downgrade (tier={overCap.Tier}, div={overCap.AiTickDivisor})");
-            Assert(deadOld.Tier == PhysicsLodTier.StaticCorpse, "Old corpse must become StaticCorpse");
+            Assert(deadFresh.Tier == PhysicsLodTier.FrozenCorpse, "Corpse at 15s (<180s) must remain tangible FrozenCorpse");
+            Assert(deadOld.Tier == PhysicsLodTier.StaticCorpse, "Old corpse (>=180s) must become StaticCorpse");
         }
 
         private static void TestCorpseNeverFreezesUprightOrMidFall()
@@ -571,9 +610,11 @@ namespace DummyWarMod.Tests
             var nearSettled = PhysicsAiLodModel.EvaluateSoldier(8f, 2, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
             Assert(nearSettled.Tier == PhysicsLodTier.FrozenCorpse, $"Close settled corpse should stay tangible FrozenCorpse, got {nearSettled.Tier}");
 
-            // Far settled corpse (28m, 20s dead) -> safely becomes StaticCorpse
-            var farSettled = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
-            Assert(farSettled.Tier == PhysicsLodTier.StaticCorpse, $"Far settled corpse should become StaticCorpse, got {farSettled.Tier}");
+            // Far settled corpse at 20s (<180s) stays tangible FrozenCorpse; after 185s (>=180s) becomes StaticCorpse
+            var farSettled20s = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(farSettled20s.Tier == PhysicsLodTier.FrozenCorpse, $"Corpse at 20s must stay tangible FrozenCorpse, got {farSettled20s.Tier}");
+            var farSettled185s = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 185f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(farSettled185s.Tier == PhysicsLodTier.StaticCorpse, $"Far settled corpse after 180s should become StaticCorpse, got {farSettled185s.Tier}");
         }
 
         private static void TestBotPersonalityAndSituationalDecisions()
@@ -3588,7 +3629,7 @@ namespace DummyWarMod.Tests
         private static void TestMissionCatalogAndAllTenMissions()
         {
             // 1. Catalog integrity: 10 unique missions covering all 6 maps & all 7 objective types
-            Assert(MissionCatalog.All.Length == 10, $"Expected 10 tactical missions, got {MissionCatalog.All.Length}");
+            Assert(MissionCatalog.All.Length == 14, $"Expected 14 tactical missions, got {MissionCatalog.All.Length}");
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var maps = new HashSet<MissionMapKind>();
             var kinds = new HashSet<MissionObjectiveKind>();
@@ -3605,7 +3646,7 @@ namespace DummyWarMod.Tests
             }
             Assert(maps.Count == 6, $"All 6 maps must be represented in MissionCatalog (got {maps.Count})");
             Assert(kinds.Count == 7, $"All 7 objective types must be represented in MissionCatalog (got {kinds.Count})");
-            Assert(MissionCatalog.GetNext("m10_last_stand").Id == "m01_house_assault", "GetNext must wrap m10 -> m01");
+            Assert(MissionCatalog.GetNext("m14_checkpoint_defense").Id == "m01_house_assault", "GetNext must wrap m14 -> m01");
             Assert(MissionCatalog.LightingLabelRu(0) == "День" && MissionCatalog.LightingLabelRu(1) == "Сумерки" && MissionCatalog.LightingLabelRu(2) == "Ночь",
                 "LightingLabelRu labels mismatch");
 
@@ -4071,8 +4112,10 @@ namespace DummyWarMod.Tests
                 AnatomicalRegion.Shin, impactEnergy: 1.45f, cumulativeHitsOnLimb: 3, boneShattered: false, alreadyDead: false, rng01: 0.01f);
             var rifleHit3Bone = DismembermentModel.EvaluateBallisticDismemberment(
                 AnatomicalRegion.Shin, impactEnergy: 1.45f, cumulativeHitsOnLimb: 3, boneShattered: true, alreadyDead: false, rng01: 0.05f);
-            Assert(!rifleHit1.ShouldSever && !rifleHit2.ShouldSever && !rifleHit3NoBone.ShouldSever && rifleHit3Bone.ShouldSever,
-                "Concentrated 5.45/7.62 hits on Shin must require >=3 hits with shattered bone before tearing half-leg off");
+            var rifleHit7Bone = DismembermentModel.EvaluateBallisticDismemberment(
+                AnatomicalRegion.Shin, impactEnergy: 1.80f, cumulativeHitsOnLimb: 7, boneShattered: true, alreadyDead: false, rng01: 0.05f);
+            Assert(!rifleHit1.ShouldSever && !rifleHit2.ShouldSever && !rifleHit3NoBone.ShouldSever && !rifleHit3Bone.ShouldSever && rifleHit7Bone.ShouldSever,
+                "Concentrated 5.45/7.62 hits on Shin must NOT sever on 3 hits, and must require >=7 hits with shattered bone before tearing half-leg off");
 
             // 3. Chest & Pelvis are strictly protected + NaN safety
             var chestAttempt = DismembermentModel.EvaluateBallisticDismemberment(
@@ -4220,6 +4263,1136 @@ namespace DummyWarMod.Tests
             });
             Assert(sectorWon.ShouldLiberate && sectorWon.Reason == "allies_won_sector_liberation",
                 $"Captive surrounded by victorious allies must drop hands immediately (got {sectorWon.ShouldLiberate}/{sectorWon.Reason})");
+        }
+
+        private static void TestRagdollPhysicsOverhaul()
+        {
+            var chest = RagdollPhysicsModel.GetSegmentSpec(RagdollSegmentKind.Chest);
+            var pelvis = RagdollPhysicsModel.GetSegmentSpec(RagdollSegmentKind.Pelvis);
+            var hand = RagdollPhysicsModel.GetSegmentSpec(RagdollSegmentKind.Hand);
+            var foot = RagdollPhysicsModel.GetSegmentSpec(RagdollSegmentKind.Foot);
+
+            float totalMass = RagdollPhysicsModel.ComputeTotalBalancedMassKg();
+            Assert(totalMass >= 74f && totalMass <= 84f, $"Balanced total body mass must stay realistic (74..84kg), got {totalMass:0.0}kg");
+            Assert(chest.MassKg / pelvis.MassKg <= 1.35f, $"Chest/Pelvis ratio must lower CoM (<=1.35), got {chest.MassKg / pelvis.MassKg:0.00}");
+            Assert(chest.MassKg / hand.MassKg <= 12.0f, $"Max PhysX mass ratio Chest/Hand must be <=12:1 to prevent jitter, got {chest.MassKg / hand.MassKg:0.0}");
+            Assert(foot.MassKg >= 2.0f, $"Foot mass must be >=2.0kg for stable ground anchor, got {foot.MassKg:0.0}");
+            Assert(chest.LimitSpring > 100f && chest.LimitDamper > 15f && chest.ProjectionAngle <= 6f,
+                "Joints must have compliant limit spring/damper and tight angular projection");
+
+            // Living anti-sway active when standing still & grounded
+            var idleSway = RagdollPhysicsModel.EvaluateLivingAntiSway(
+                isDead: false, isGrounded: true, canStand: true, isProne: false,
+                supportStrength: 0.95f, requestedHorizSpeed: 0f, secondsSinceImpact: 5f, staggerMagnitude: 0f, balanceError: 0.08f);
+            Assert(idleSway.Active && idleSway.ChestAngularDampFactor > 0.08f, "Idle standing ragdoll must receive anti-sway stabilization");
+
+            // Must yield IMMEDIATELY upon bullet hit so impact feels snappy!
+            var hitSway = RagdollPhysicsModel.EvaluateLivingAntiSway(
+                isDead: false, isGrounded: true, canStand: true, isProne: false,
+                supportStrength: 0.95f, requestedHorizSpeed: 0f, secondsSinceImpact: 0.15f, staggerMagnitude: 0f, balanceError: 0.08f);
+            Assert(!hitSway.Active, "Anti-sway MUST immediately yield for 0.65s after a hit");
+
+            // Must yield when airborne/staggered/dead
+            var airSway = RagdollPhysicsModel.EvaluateLivingAntiSway(
+                isDead: false, isGrounded: false, canStand: true, isProne: false,
+                supportStrength: 0.2f, requestedHorizSpeed: 2f, secondsSinceImpact: 5f, staggerMagnitude: 0f, balanceError: 0.1f);
+            Assert(!airSway.Active, "Anti-sway must NOT activate when airborne");
+
+            // Corpse settling: fast drop at t=0.5s, calm settling at t=4.5s, wakes cleanly if disturbed
+            var falling = RagdollPhysicsModel.EvaluateCorpseSettling(0.5f, 2.5f, 3.0f, 15f, recentlyDisturbed: false);
+            var settled = RagdollPhysicsModel.EvaluateCorpseSettling(4.5f, 0.05f, 0.08f, 15f, recentlyDisturbed: false);
+            var kicked = RagdollPhysicsModel.EvaluateCorpseSettling(4.5f, 0.05f, 0.08f, 15f, recentlyDisturbed: true);
+
+            Assert(!falling.AllowSleep && falling.AngularDrag < settled.AngularDrag,
+                "Falling corpse must stay lively during initial drop and settle progressively later");
+            Assert(settled.AllowSleep && settled.PassiveJointDamper > falling.PassiveJointDamper * 2f,
+                "Calm corpse after 4.5s should have smooth passive ligament damping and allow natural sleep");
+            Assert(!kicked.AllowSleep && kicked.AngularDrag < settled.AngularDrag,
+                "Disturbed/shot corpse must instantly release settling damping");
+        }
+
+        private static void TestContextualRadialInteraction()
+        {
+            // 1. All 6 contexts return non-empty tailored sector sets (4..6 sectors)
+            RadialContextKind[] kinds = {
+                RadialContextKind.Prisoner, RadialContextKind.ArmedEnemy, RadialContextKind.Ally,
+                RadialContextKind.Vehicle, RadialContextKind.GroundWeapon, RadialContextKind.Environment
+            };
+            foreach (var k in kinds)
+            {
+                var st = new RadialContextState
+                {
+                    Kind = k, TargetWounded = true, PlayerInVehicle = false, VehicleFlipped = true,
+                    PlayerArmed = true, CanScavengeAmmo = true, HasFlashbang = true, PlayerWounded = true
+                };
+                var sectors = RadialInteractionModel.BuildSectors(in st);
+                Assert(sectors.Count >= 4 && sectors.Count <= 6, $"Context {k} expected 4..6 sectors, got {sectors.Count}");
+                Assert(!string.IsNullOrEmpty(RadialInteractionModel.ContextBadgeRu(k)), $"Context {k} missing Russian badge");
+            }
+
+            // 2. Deadzone & clockwise angle selection for 4 and 6 sectors
+            Assert(RadialInteractionModel.SelectSectorIndex(0f, 0f, 6) == -1, "Origin must stay in deadzone");
+            Assert(RadialInteractionModel.SelectSectorIndex(10f, 10f, 6) == -1, "Inside 30px deadzone must return -1");
+            Assert(RadialInteractionModel.SelectSectorIndex(0f, 80f, 4) == 0, "12 o'clock must select sector 0");
+            Assert(RadialInteractionModel.SelectSectorIndex(80f, 0f, 4) == 1, "3 o'clock must select sector 1 (4-way)");
+            Assert(RadialInteractionModel.SelectSectorIndex(0f, -80f, 4) == 2, "6 o'clock must select sector 2 (4-way)");
+            Assert(RadialInteractionModel.SelectSectorIndex(-80f, 0f, 4) == 3, "9 o'clock must select sector 3 (4-way)");
+            Assert(RadialInteractionModel.SelectSectorIndex(0f, -80f, 6) == 3, "6 o'clock must select sector 3 (6-way)");
+
+            // 3. Quick-tap reflex vs hold+drag
+            Assert(RadialInteractionModel.ShouldTreatAsQuickTap(0.11f, 4f), "Short tap with minimal mouse move must trigger quick-tap");
+            Assert(!RadialInteractionModel.ShouldTreatAsQuickTap(0.35f, 4f), "Long hold must not trigger quick-tap");
+            Assert(!RadialInteractionModel.ShouldTreatAsQuickTap(0.11f, 60f), "Fast flick with cursor move must use selected sector");
+            Assert(RadialInteractionModel.GetQuickTapAction(RadialContextKind.ArmedEnemy) == RadialActionId.EnemyDemandSurrender,
+                "Quick-tap on armed enemy must demand surrender");
+
+            // 4. Slow-mo never unpauses paused game and clamps bounds
+            Assert(Math.Abs(RadialInteractionModel.ComputeSlowMoScale(0.25f, 1.0f, false) - 0.25f) < 0.001f, "Slow-mo should apply 0.25x during active play");
+            Assert(Math.Abs(RadialInteractionModel.ComputeSlowMoScale(0.25f, 0.0f, true) - 0.0f) < 0.001f, "Slow-mo must NEVER unpause a paused game");
+            Assert(RadialInteractionModel.ComputeSlowMoScale(0.01f, 1.0f, false) >= RadialInteractionModel.MinSlowMoScale, "Slow-mo must clamp >= MinSlowMoScale");
+        }
+
+        private static void TestDynamicBloodAndDamageOverhaul()
+        {
+            // 1. Wound depth classification: superficial vs penetrating vs severe vs catastrophic
+            var graze = DynamicBloodDamageModel.ClassifyWoundDepth(0.55f, 0.22f, false, false, false, false, false);
+            var pen = DynamicBloodDamageModel.ClassifyWoundDepth(0.85f, 0.85f, false, false, false, false, false);
+            var sev = DynamicBloodDamageModel.ClassifyWoundDepth(1.35f, 0.90f, true, true, false, false, false);
+            var cat = DynamicBloodDamageModel.ClassifyWoundDepth(3.60f, 0.95f, true, true, true, true, false);
+            Assert(graze == WoundDepthClass.Superficial, $"Glancing shot must classify as Superficial, got {graze}");
+            Assert(pen == WoundDepthClass.Penetrating, $"Direct non-exiting hit must classify as Penetrating, got {pen}");
+            Assert(sev == WoundDepthClass.SeverePerforating, $"Arterial exit must classify as SeverePerforating, got {sev}");
+            Assert(cat == WoundDepthClass.Catastrophic, $"Heavy caliber bone-shattering hit must classify as Catastrophic, got {cat}");
+
+            // 2. Dynamic bleeding pressure drops with blood loss & freezes on bandage
+            var freshArt = DynamicBloodDamageModel.EvaluateDynamicBleed(WoundDepthClass.SeverePerforating, true, 0.05f, 0.3f, 0.25f, false, false);
+            var lowPresArt = DynamicBloodDamageModel.EvaluateDynamicBleed(WoundDepthClass.SeverePerforating, true, 0.75f, 0.8f, 0.25f, false, false);
+            var bandaged = DynamicBloodDamageModel.EvaluateDynamicBleed(WoundDepthClass.SeverePerforating, true, 0.20f, 0.3f, 0.25f, false, true);
+            Assert(freshArt.BloodPressure01 > lowPresArt.BloodPressure01, "Blood pressure must decrease with blood loss");
+            Assert(bandaged.InstantRate < freshArt.InstantRate * 0.1f, "Bandaging must sharply suppress bleed rate");
+
+            // 3. Clothing soak grows over time and stops when bandaged
+            float d0 = DynamicBloodDamageModel.ComputeClothingSoakDiameterM(WoundDepthClass.SeverePerforating, 0f, 0.8f, false);
+            float d15 = DynamicBloodDamageModel.ComputeClothingSoakDiameterM(WoundDepthClass.SeverePerforating, 15f, 0.8f, false);
+            float dBand = DynamicBloodDamageModel.ComputeClothingSoakDiameterM(WoundDepthClass.SeverePerforating, 15f, 0.8f, true);
+            Assert(d15 > d0 * 2.0f, $"Clothing blood soak should expand organically over 15s ({d0:0.000} -> {d15:0.000})");
+            Assert(Math.Abs(dBand - d0) < 0.001f, "Bandaged wound must stop clothing soak growth");
+
+            // 4. Moving drip trail active when bleeding & moving
+            float dripFast = DynamicBloodDamageModel.ComputeDripTrailIntervalSec(0.85f, 2.8f, 0.25f);
+            float dripMinor = DynamicBloodDamageModel.ComputeDripTrailIntervalSec(0.08f, 2.8f, 0.10f);
+            Assert(dripFast > 0.2f && dripFast < 1.5f, $"Active bleeder moving must drip onto floor, got {dripFast:0.00}s");
+            Assert(dripMinor <= 0f, "Minor superficial bleed should not leave heavy drip trail");
+
+            // 5. Non-scripted physical variation across seeds & hit sides
+            var rxLeft = DynamicBloodDamageModel.ComputeNonScriptedReaction(WoundDepthClass.SeverePerforating, 1.4f, 0.8f, -0.8f, 0.76f, 2.5f, -0.5f, 0.1f, 0.1f, 0, 101);
+            var rxRight = DynamicBloodDamageModel.ComputeNonScriptedReaction(WoundDepthClass.SeverePerforating, 1.4f, 0.8f, 0.8f, 0.76f, 2.5f, -0.5f, 0.1f, 0.1f, 0, 202);
+            Assert(rxLeft.TorqueSpinYaw < 0f && rxRight.TorqueSpinYaw > 0f, "Left vs right hit must spin torso in opposite physical directions");
+            Assert(Math.Abs(rxLeft.SprayConeAngleDeg - rxRight.SprayConeAngleDeg) > 0.01f, "Different seeds must produce non-identical spray geometry");
+
+            // 6. Progressive deterioration stages
+            var detAdr = DynamicBloodDamageModel.EvaluateDeterioration(0.25f, 0.30f, 1, 1.0f);
+            var detWeak = DynamicBloodDamageModel.EvaluateDeterioration(0.35f, 0.30f, 1, 6.0f);
+            var detCrit = DynamicBloodDamageModel.EvaluateDeterioration(0.82f, 0.75f, 3, 12.0f);
+            Assert(detAdr.Stage == DeteriorationStage.AdrenalineSurge, $"Expected AdrenalineSurge early, got {detAdr.Stage}");
+            Assert(detWeak.Stage == DeteriorationStage.Weakening && detWeak.MoveSpeedScale < 1f, $"Expected Weakening later, got {detWeak.Stage}");
+            Assert(detCrit.Stage == DeteriorationStage.CriticalCollapse && detCrit.ShouldBuckleKnees, "Severe blood loss must reach CriticalCollapse");
+        }
+
+        private static void TestStructuralAnatomyAndDismemberment()
+        {
+            // 1. Single rifle hit on forearm fractures/destroys joint -> flail limb, NOT instant sever
+            var arm = LimbSegmentIntegrity.CreateIntact();
+            var st1 = AnatomicalStructureModel.ApplyStructuralImpact(ref arm, AnatomicalRegion.Forearm, ImpactDamageKind.BallisticRifle, 1.35f, hitJoint: true, isPointBlank: false);
+            Assert(st1 == LimbStructuralState.JointDestroyedFlail || st1 == LimbStructuralState.Fractured,
+                $"Single rifle hit on forearm joint should fracture/flail, not instant sever (got {st1})");
+            var fxFlail = AnatomicalStructureModel.EvaluateRemainingBodyEffect(AnatomicalRegion.Forearm, LimbStructuralState.JointDestroyedFlail);
+            Assert(fxFlail.DropHeldWeapon && fxFlail.ReleaseJointMotor, "Destroyed arm joint must drop weapon & release joint motor");
+
+            // 2. Cumulative follow-up rifle hits shred remaining soft tissue -> eventual sever
+            LimbStructuralState stCum = st1;
+            for (int i = 0; i < 4 && stCum != LimbStructuralState.Severed; i++)
+                stCum = AnatomicalStructureModel.ApplyStructuralImpact(ref arm, AnatomicalRegion.Forearm, ImpactDamageKind.BallisticRifle, 1.35f, hitJoint: true, isPointBlank: false);
+            Assert(stCum == LimbStructuralState.Severed, "Cumulative hits on damaged forearm must eventually sever");
+
+            // 3. Heavy .50 BMG on shin severs immediately
+            var shin = LimbSegmentIntegrity.CreateIntact();
+            var stHeavy = AnatomicalStructureModel.ApplyStructuralImpact(ref shin, AnatomicalRegion.Shin, ImpactDamageKind.BallisticHeavy, 4.2f, hitJoint: false, isPointBlank: false);
+            Assert(stHeavy == LimbStructuralState.Severed, $"Heavy .50 BMG on shin should sever immediately, got {stHeavy}");
+
+            // 4. Torso/Pelvis never sever via limb model
+            var chest = LimbSegmentIntegrity.CreateIntact();
+            var stChest = AnatomicalStructureModel.ApplyStructuralImpact(ref chest, AnatomicalRegion.Chest, ImpactDamageKind.BallisticHeavy, 5.0f, hitJoint: false, isPointBlank: true);
+            Assert(stChest == LimbStructuralState.Intact, "Chest must never sever via limb dismemberment");
+        }
+
+        private static void TestWeaponBallisticsDatabaseAndAmmoVariants()
+        {
+            // 1. Resolve diverse calibers & verify energy hierarchy (.50 BMG > .338 > 7.62x54R > 5.45 > 9x19)
+            var c50 = WeaponBallisticsDatabase.ResolveCaliber(".50 BMG");
+            var c338 = WeaponBallisticsDatabase.ResolveCaliber(".338 Lapua");
+            var c762r = WeaponBallisticsDatabase.ResolveCaliber("7.62×54R");
+            var c545 = WeaponBallisticsDatabase.ResolveCaliber("5.45×39 мм");
+            var c9 = WeaponBallisticsDatabase.ResolveCaliber("9×19 Parabellum");
+
+            float e50 = WeaponBallisticsDatabase.ComputeMuzzleEnergyJoules(c50.BulletMassKg, c50.MuzzleVelocityMs);
+            float e338 = WeaponBallisticsDatabase.ComputeMuzzleEnergyJoules(c338.BulletMassKg, c338.MuzzleVelocityMs);
+            float e762r = WeaponBallisticsDatabase.ComputeMuzzleEnergyJoules(c762r.BulletMassKg, c762r.MuzzleVelocityMs);
+            float e545 = WeaponBallisticsDatabase.ComputeMuzzleEnergyJoules(c545.BulletMassKg, c545.MuzzleVelocityMs);
+            float e9 = WeaponBallisticsDatabase.ComputeMuzzleEnergyJoules(c9.BulletMassKg, c9.MuzzleVelocityMs);
+
+            Assert(e50 > e338 && e338 > e762r && e762r > e545 && e545 > e9,
+                $"Energy hierarchy violated: .50={e50:0}, .338={e338:0}, 7.62R={e762r:0}, 5.45={e545:0}, 9mm={e9:0}");
+
+            // 2. Ammo variants alter penetration, tissue trauma, velocity, loudness & drop coherently
+            var fmj = WeaponBallisticsDatabase.ApplyAmmoVariant(in c545, AmmoVariantKind.FMJ);
+            var ap = WeaponBallisticsDatabase.ApplyAmmoVariant(in c545, AmmoVariantKind.AP);
+            var hp = WeaponBallisticsDatabase.ApplyAmmoVariant(in c545, AmmoVariantKind.HP);
+            var sub = WeaponBallisticsDatabase.ApplyAmmoVariant(in c545, AmmoVariantKind.Subsonic);
+            var tr = WeaponBallisticsDatabase.ApplyAmmoVariant(in c545, AmmoVariantKind.Tracer);
+
+            Assert(ap.ArmorPenetration > fmj.ArmorPenetration && fmj.ArmorPenetration > hp.ArmorPenetration,
+                "AP must penetrate better than FMJ, and FMJ better than HP");
+            Assert(hp.TissueTrauma > fmj.TissueTrauma && fmj.TissueTrauma > ap.TissueTrauma,
+                "HP must cause more tissue trauma than FMJ and AP");
+            Assert(sub.MuzzleVelocityMs <= 315f && sub.LoudnessMultiplier < 0.7f && sub.DropAt200mMeters > fmj.DropAt200mMeters * 3f,
+                "Subsonic must stay <=315 m/s, be much quieter, and have steeper 200m drop");
+            Assert(tr.TracerEvery == 1, "Tracer variant must trace every round");
+
+            // 3. Mechanism-aware recoil scales inversely with weapon mass
+            float recHeavy = WeaponBallisticsDatabase.ComputeRecoilFactor(c762r.BulletMassKg, c762r.MuzzleVelocityMs, 8.5f, WeaponMechanismKind.GasPiston);
+            float recLight = WeaponBallisticsDatabase.ComputeRecoilFactor(c762r.BulletMassKg, c762r.MuzzleVelocityMs, 3.8f, WeaponMechanismKind.BoltAction);
+            Assert(recLight > recHeavy * 1.5f, "Lighter bolt-action rifle must kick harder than heavy gas-piston MG");
+        }
+
+        private static void TestNativeRustBridgePerformanceAndAccuracy()
+        {
+            // 1. Radial mesh deformation pushes center vertices inward & lifts rim
+            float[] verts = new float[]
+            {
+                0f, 0f, 0f,      // center (hit)
+                0.01f, 0f, 0f,   // inside crater
+                0.045f, 0f, 0f,  // inside rim (r=0.04, outer=0.055)
+                1.0f, 0f, 0f     // far untouched
+            };
+            int moved = NativeRustBridge.DeformMeshVertices(verts, 4, 0f, 0f, 0f, 0f, 0f, -1f, 0.04f, 0.015f, 0.004f, 1.38f);
+            Assert(moved == 3, $"Expected 3 moved vertices, got {moved}");
+            Assert(verts[2] < -0.014f, $"Center vertex should be pushed inward, got z={verts[2]}");
+            Assert(verts[8] > 0.001f, $"Rim vertex should lift outward, got z={verts[8]}");
+            Assert(Math.Abs(verts[11]) < 1e-6f, "Far vertex must remain untouched");
+
+            // 2. Transonic ballistic step reduces speed and applies gravity drop
+            float[] pos = new float[] { 0f, 10f, 0f };
+            float[] vel = new float[] { 0f, 0f, 360f };
+            float[] dk = new float[] { 0.0012f };
+            NativeRustBridge.BatchBallisticStep(pos, vel, dk, 1, 0.1f, 9.81f);
+            Assert(vel[2] < 360f && vel[1] < -0.9f && pos[2] > 30f, "Ballistic step must apply drag & gravity");
+
+            // 3. Multi-threaded 64-soldier nearest threat & ally count
+            const int N = 64;
+            float[] pxz = new float[N * 2];
+            int[] teams = new int[N];
+            byte[] alive = new byte[N];
+            int[] outIdx = new int[N];
+            float[] outDsq = new float[N];
+            int[] outAllies = new int[N];
+            for (int i = 0; i < N; i++)
+            {
+                teams[i] = i % 2;
+                alive[i] = 1;
+                pxz[i * 2] = i * 2.0f;
+                pxz[i * 2 + 1] = 0f;
+            }
+            NativeRustBridge.BatchNearestThreats(pxz, teams, alive, N, 10f * 10f, outIdx, outDsq, outAllies);
+            Assert(outIdx[0] == 1 && Math.Abs(outDsq[0] - 4f) < 0.01f, "Nearest enemy of soldier 0 must be soldier 1 at distSq=4");
+            Assert(outAllies[0] >= 2, "Soldier 0 should count nearby teammates within 10m");
+        }
+
+        private static void TestDragCrawlAndWeaponFeelModels()
+        {
+            var pull = DragAndCrawlModel.EvaluateDragPull(1.9f, 0f, 78f, true, true);
+            Assert(!pull.ShouldRelease && pull.ForceNewtons > 400f && pull.PlayerSpeedMultiplier < 0.75f,
+                "Valid body drag should exert spring force and slow carrier");
+            var release = DragAndCrawlModel.EvaluateDragPull(4.0f, 0f, 78f, true, true);
+            Assert(release.ShouldRelease, "Drag tether > 3.25m must auto-release");
+
+            var crawl = DragAndCrawlModel.EvaluateWoundedCrawl(true, true, true, 0.25f, 0.35f, 1.0f);
+            Assert(crawl.Active && crawl.ForwardPullForce > 50f, "Wounded leg-fractured soldier should crawl");
+
+            var bipod = TacticalWeaponFeelModel.EvaluateWeaponMount(true, 0.6f, true, 0.1f);
+            var ledge = TacticalWeaponFeelModel.EvaluateWeaponMount(true, 0.6f, false, 0.1f);
+            Assert(bipod.Kind == WeaponMountKind.BipodSupport && bipod.RecoilMultiplier < ledge.RecoilMultiplier && ledge.RecoilMultiplier < 0.5f,
+                "Bipod & ledge mounts must significantly dampen recoil");
+            Assert(TacticalWeaponFeelModel.IsEmergencyDoubleTapReload(0.25f) && !TacticalWeaponFeelModel.IsEmergencyDoubleTapReload(0.8f),
+                "Double-tap R window check");
+            Assert(TacticalWeaponFeelModel.DescribeMagFullnessRu(30, 30).Contains("полон"), "Full mag label check");
+            var breach = TacticalWeaponFeelModel.EvaluateDoorBreach(2800f, true, false);
+            Assert(breach.ShouldBreach && breach.ShouldShatter, "Close shotgun blast must shatter door");
+        }
+
+        private static void TestTacticalSupportWeatherAndSquadCampaign()
+        {
+            var mortar = TacticalSupportModel.GetSpec(RadioSupportKind.MortarStrike);
+            Assert(mortar.SalvoCount >= 3 && mortar.DelaySec >= 3.5f, "Mortar strike must have multi-shell salvo & warning delay");
+            Assert(TacticalSupportModel.ShouldAiPopTacticalSmoke(true, false, 0.5f, 0f), "AI should pop smoke under fire during CASEVAC");
+
+            var indoor = AtmosphereWeatherModel.EvaluateAcoustics(true, 3);
+            var outdoor = AtmosphereWeatherModel.EvaluateAcoustics(false, 0);
+            Assert(indoor.Environment == AcousticEnvironment.IndoorCQB && indoor.ResonanceGain > outdoor.ResonanceGain,
+                "Indoor CQB acoustics must boost resonance vs outdoor");
+            var rain = AtmosphereWeatherModel.GetWeatherProfile(WeatherMode.Rain);
+            Assert(rain.BloodWashRateMultiplier > 2.0f && rain.RainIntensity01 > 0.5f, "Rain must wash blood faster");
+
+            var roster = SquadCampaignModel.CreateDefaultRoster();
+            Assert(roster.Members.Count == 6, "Default campaign squad has 6 members");
+            SquadCampaignModel.RecordMissionOutcome(roster, true, 5, 15);
+            Assert(roster.CompletedMissions == 1 && roster.TotalLosses == 1, "Mission outcome must record win & 1 KIA");
+            int rec = SquadCampaignModel.RecruitReplacements(roster, 42);
+            Assert(rec == 1 && roster.Members[5].Alive, "Replacement recruitment must refill KIA slot");
+        }
+
+        private static void TestDeepPhysiologyClinicalAndRustBatch()
+        {
+            // 1. Limb tourniquet anatomy validation & hemostasis
+            var st = HemodynamicsState.CreateHealthy();
+            DeepPhysiologyModel.RegisterTrauma(ref st, AnatomicalRegion.Thigh, true, 48f, false, true, false, SpinalInjuryLevel.None, 0.55f);
+            Assert(!DeepPhysiologyModel.ApplyFieldTreatment(ref st, FieldTreatmentKind.Tourniquet, AnatomicalRegion.Chest, true),
+                "Tourniquet must be rejected on Chest/Torso");
+            Assert(!DeepPhysiologyModel.ApplyFieldTreatment(ref st, FieldTreatmentKind.Tourniquet, AnatomicalRegion.Head, true),
+                "Tourniquet must be rejected on Head");
+            Assert(DeepPhysiologyModel.ApplyFieldTreatment(ref st, FieldTreatmentKind.Tourniquet, AnatomicalRegion.Thigh, true),
+                "Tourniquet must succeed on Thigh");
+            Assert(st.LimbBleedMlPerSec < 2.5f, "Tourniquet must stop >95% of femoral limb bleed");
+
+            // 2. ATLS 4-stage hemorrhagic shock progression & IV Saline infusion recovery
+            var shockSt = HemodynamicsState.CreateHealthy();
+            DeepPhysiologyModel.RegisterTrauma(ref shockSt, AnatomicalRegion.Chest, true, 65f, false, false, false, SpinalInjuryLevel.None, 0.4f);
+            PhysiologyOutput shockOut = default;
+            for (int i = 0; i < 45; i++) shockOut = DeepPhysiologyModel.Step(ref shockSt, 1.0f);
+            Assert(shockSt.Shock >= ShockStage.Stage2_Decompensated && shockSt.SystolicBp < 105f && shockSt.HeartRateBpm > 105f,
+                "Severe torso bleed must drive ATLS shock, hypotension & compensatory tachycardia");
+            Assert(DeepPhysiologyModel.ApplyFieldTreatment(ref shockSt, FieldTreatmentKind.HemostaticPacking, AnatomicalRegion.Chest, true),
+                "Hemostatic packing must succeed on torso");
+            Assert(DeepPhysiologyModel.ApplyFieldTreatment(ref shockSt, FieldTreatmentKind.SalineInfusion, AnatomicalRegion.Chest, true),
+                "Saline infusion must succeed");
+            float volBeforeIv = shockSt.BloodVolumeMl;
+            for (int i = 0; i < 10; i++) DeepPhysiologyModel.Step(ref shockSt, 1.0f);
+            Assert(shockSt.BloodVolumeMl > volBeforeIv, "Hemostatic packing + IV saline must recover blood volume");
+
+            // 3. Open/tension pneumothorax SpO2 drop + Chest Seal recovery
+            var lungSt = HemodynamicsState.CreateHealthy();
+            DeepPhysiologyModel.RegisterTrauma(ref lungSt, AnatomicalRegion.Chest, false, 6f, true, false, false, SpinalInjuryLevel.None, 0.35f);
+            for (int i = 0; i < 8; i++) DeepPhysiologyModel.Step(ref lungSt, 1.0f);
+            float o2BeforeSeal = lungSt.SpO2Percent;
+            Assert(o2BeforeSeal < 82f, "Unsealed pneumothorax must drop SpO2 significantly");
+            Assert(DeepPhysiologyModel.ApplyFieldTreatment(ref lungSt, FieldTreatmentKind.ChestSeal, AnatomicalRegion.Chest, false),
+                "ChestSeal must apply to pneumothorax");
+            for (int i = 0; i < 6; i++) DeepPhysiologyModel.Step(ref lungSt, 1.0f);
+            Assert(lungSt.SpO2Percent > o2BeforeSeal + 8f, "ChestSeal must restore SpO2");
+
+            // 4. Spinal cord injury tiers & hand tendon weapon drop
+            var spineLow = HemodynamicsState.CreateHealthy();
+            DeepPhysiologyModel.RegisterTrauma(ref spineLow, AnatomicalRegion.Pelvis, true, 5f, false, false, false, SpinalInjuryLevel.ThoracicLumbar_T1_L5, 0.4f);
+            var outLow = DeepPhysiologyModel.Step(ref spineLow, 0.2f);
+            Assert(outLow.LegsParalyzed && !outLow.ArmsParalyzed && !outLow.IsFatal, "T1-L5 injury must paralyze legs without instant death");
+
+            var spineHigh = HemodynamicsState.CreateHealthy();
+            DeepPhysiologyModel.RegisterTrauma(ref spineHigh, AnatomicalRegion.Head, true, 5f, false, false, false, SpinalInjuryLevel.CervicalHigh_C1_C4, 0.5f);
+            var outHigh = DeepPhysiologyModel.Step(ref spineHigh, 0.2f);
+            Assert(outHigh.LegsParalyzed && outHigh.ArmsParalyzed && outHigh.IsFatal, "C1-C4 injury must cause immediate fatal arrest");
+
+            var handSt = HemodynamicsState.CreateHealthy();
+            DeepPhysiologyModel.RegisterTrauma(ref handSt, AnatomicalRegion.Hand, true, 8f, false, false, true, SpinalInjuryLevel.None, 0.45f);
+            var outHand = DeepPhysiologyModel.Step(ref handSt, 0.2f);
+            Assert(outHand.MustDropWeapon, "Severed right-hand tendon must force weapon drop");
+
+            // 5. NativeRustBridge.BatchStepPhysiology batch execution (32 soldiers)
+            const int n = 32;
+            float[] blood = new float[n];
+            float[] bleed = new float[n];
+            float[] pneumo = new float[n];
+            byte[] sealedArr = new byte[n];
+            byte[] infArr = new byte[n];
+            float[] pain = new float[n];
+            float[] sys = new float[n];
+            float[] hr = new float[n];
+            float[] spo2 = new float[n];
+            byte[] shock = new byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                blood[i] = 5000f;
+                bleed[i] = i % 2 == 0 ? 55f : 0f;
+                pneumo[i] = i % 4 == 0 ? 0.7f : 0f;
+                sealedArr[i] = 0;
+                infArr[i] = (byte)(i == 1 ? 1 : 0);
+                pain[i] = 0.35f;
+                sys[i] = 120f;
+                hr[i] = 72f;
+                spo2[i] = 99f;
+            }
+            for (int step = 0; step < 30; step++)
+            {
+                NativeRustBridge.BatchStepPhysiology(blood, bleed, pneumo, sealedArr, infArr, pain, sys, hr, spo2, shock, n, 0.5f);
+            }
+            Assert(blood[0] < 4450f && shock[0] >= 1 && spo2[0] < 70f,
+                $"BatchStepPhysiology must advance bleed, shock stage & pneumothorax SpO2 drop accurately (got blood={blood[0]:0.0}, shock={shock[0]}, spo2={spo2[0]:0.0})");
+            Assert(blood[1] >= 4999f && shock[1] == 0 && spo2[1] >= 98f,
+                "BatchStepPhysiology must keep healthy/infused soldiers stable");
+        }
+
+        private static void TestMilitaryVehicleModel()
+        {
+            // VehicleModel: all 5 specs valid, directional armor & cook-off
+            Assert(VehicleModel.AllTypes.Length == 5, "Expected 5 military vehicle types");
+            var tank = VehicleModel.GetSpec(VehicleTypeId.Tank_T72B3);
+            Assert(tank.FrontArmorMm > tank.SideArmorMm && tank.SideArmorMm > tank.RearArmorMm,
+                "Tank armor must be strongest at Front, weaker at Side and Rear");
+
+            // Light autocannon (55mm pen) bounces off T-72B3 Front, penetrates Rear
+            var frontHit = VehicleModel.EvaluateHit(tank, ArmorFace.Front, 55f, 120f, tank.MaxHp);
+            Assert(!frontHit.Penetrated && frontHit.DamageApplied == 0f, "55mm pen must not penetrate T-72B3 frontal armor");
+
+            var rearHit = VehicleModel.EvaluateHit(tank, ArmorFace.Rear, 100f, 220f, tank.MaxHp);
+            Assert(rearHit.Penetrated && rearHit.DamageApplied > 200f && rearHit.NewHp < tank.MaxHp,
+                "100mm pen must penetrate T-72B3 rear armor");
+
+            // Engine fire <= 35% HP & ammo-rack cook-off at 0 HP
+            var fireHit = VehicleModel.EvaluateHit(tank, ArmorFace.Rear, 140f, 200f, tank.MaxHp * 0.36f);
+            Assert(fireHit.EngineFireActive && !fireHit.AmmoCookOffNow, "HP <= 35% must ignite engine fire");
+            var killHit = VehicleModel.EvaluateHit(tank, ArmorFace.Rear, 250f, 600f, fireHit.NewHp);
+            Assert(killHit.AmmoCookOffNow && killHit.NewHp <= 0.01f, "Lethal hit to 0 HP must trigger ammo-rack cook-off");
+
+            // Ramming power scales with speed and vanishes when stationary
+            Assert(VehicleModel.ComputeRamPower(tank, 0.5f) == 0f, "Stationary tank must have 0 ram power");
+            Assert(VehicleModel.ComputeRamPower(tank, 10f) > 150f, "Moving tank must have high ram destruction power");
+        }
+
+        private static void TestVehicleAiCrewTactics()
+        {
+            var tank = VehicleModel.GetSpec(VehicleTypeId.Tank_T72B3);
+
+            // 1. Target lead predicts moving target ahead
+            var lead = VehicleAiModel.ComputeLeadAimPoint(
+                new SimVec3(0f, 0f, 0f),
+                new SimVec3(0f, 1f, 60f),
+                new SimVec3(10f, 0f, 0f),
+                tank.CannonMuzzleSpeed);
+            Assert(lead.X > 1.0f && lead.Y > 1.0f, $"Lead aim must lead moving target X & drop Y (got {lead.X:0.00}, {lead.Y:0.00})");
+
+            // 2. Healthy tank with clear LOS & aimed turret fires at enemy vehicle
+            var inp = new VehicleAiInput
+            {
+                Spec = tank,
+                CurrentHp = tank.MaxHp,
+                HullYawDeg = 0f,
+                TurretLocalYawDeg = 2f,
+                GunPitchDeg = 0f,
+                VehiclePos = new SimVec3(0f, 0f, 0f),
+                TargetKind = VehicleAiTargetKind.EnemyVehicle,
+                TargetPos = new SimVec3(1f, 2f, 42f),
+                TargetVel = new SimVec3(0f, 0f, 0f),
+                HasLineOfSight = true,
+                NearestFriendlyToTargetDist = 25f,
+                DeltaTime = 0.1f
+            };
+            var cmd = VehicleAiModel.Step(in inp);
+            Assert(cmd.ShouldFire && !cmd.IsRetreating, "Aimed healthy tank with clear LOS must fire");
+
+            // 3. Friendly soldier too close to splash target -> MUST HOLD FIRE!
+            inp.NearestFriendlyToTargetDist = 4.0f;
+            var ffCmd = VehicleAiModel.Step(in inp);
+            Assert(!ffCmd.ShouldFire, "Tank must hold HE fire when friendly is inside splash radius");
+
+            // 4. Critically damaged tank (<=35% HP) reverses while keeping front armor facing enemy
+            inp.NearestFriendlyToTargetDist = 30f;
+            inp.CurrentHp = tank.MaxHp * 0.28f;
+            var retCmd = VehicleAiModel.Step(in inp);
+            Assert(retCmd.IsRetreating && retCmd.DesiredThrottle < -0.4f, "Wounded tank must reverse retreat");
+        }
+
+        private static void TestBulletAcousticsSupersonicAndRicochet()
+        {
+            // 1. Supersonic rifle round (850 m/s) passing 1.2m to the right of listener -> SupersonicCrack + right pan + camera flinch
+            var crack = BulletAcousticModel.EvaluateFlyby(
+                new SimVec3(1.2f, 1.6f, -10f),
+                new SimVec3(1.2f, 1.6f, 10f),
+                new SimVec3(0f, 1.6f, 0f),
+                new SimVec3(1f, 0f, 0f),
+                850f,
+                0.010f);
+            Assert(crack.Kind == BulletPassKind.SupersonicCrack && crack.StereoPan > 0.8f && crack.Volume01 > 0.5f && crack.CameraFlinchDeg > 0.02f,
+                $"Expected right-side supersonic crack with flinch (got {crack.Kind}, pan={crack.StereoPan:0.00}, flinch={crack.CameraFlinchDeg:0.000})");
+
+            // 2. Subsonic round (290 m/s) passing 1.5m to the left -> SubsonicWhiz, left pan, zero flinch
+            var whiz = BulletAcousticModel.EvaluateFlyby(
+                new SimVec3(-1.5f, 1.6f, -8f),
+                new SimVec3(-1.5f, 1.6f, 8f),
+                new SimVec3(0f, 1.6f, 0f),
+                new SimVec3(1f, 0f, 0f),
+                290f,
+                0.009f);
+            Assert(whiz.Kind == BulletPassKind.SubsonicWhiz && whiz.StereoPan < -0.8f && whiz.CameraFlinchDeg == 0f,
+                $"Expected left-side subsonic whiz with 0 flinch (got {whiz.Kind}, pan={whiz.StereoPan:0.00})");
+
+            // 3. Distant bullet (12m away) -> None (no false cracks)
+            var far = BulletAcousticModel.EvaluateFlyby(
+                new SimVec3(12f, 1.6f, -10f),
+                new SimVec3(12f, 1.6f, 10f),
+                new SimVec3(0f, 1.6f, 0f),
+                new SimVec3(1f, 0f, 0f),
+                850f,
+                0.010f);
+            Assert(far.Kind == BulletPassKind.None, "Bullet 12m away must not trigger near-ear crack");
+
+            // 4. Ricochet attenuation: metal louder than stone, silent beyond 32m
+            float metalVol = BulletAcousticModel.EvaluateRicochetVolume(6f, 320f, isMetal: true);
+            float stoneVol = BulletAcousticModel.EvaluateRicochetVolume(6f, 320f, isMetal: false);
+            float farVol = BulletAcousticModel.EvaluateRicochetVolume(40f, 320f, isMetal: true);
+            Assert(metalVol > stoneVol && stoneVol > 0.2f && farVol == 0f,
+                $"Ricochet volume scaling invalid (metal={metalVol:0.00}, stone={stoneVol:0.00}, far={farVol:0.00})");
+        }
+
+        private static void TestMinefieldTriggerAndAntiTankRules()
+        {
+            // 1. TM-62M Anti-Tank mine: ignores infantry, detonates under hostile vehicle
+            var tm = MinefieldModel.GetSpec(MineKind.TM62M_AntiTank);
+            var infStep = MinefieldModel.EvaluateTrigger(tm, 5.0f, new SimVec3(0, 0, 0), new SimVec3(0, 0, 1), new SimVec3(0.4f, 0, 0.2f), isVehicle: false, isHostileOrNeutral: true);
+            Assert(!infStep.Detonated, "TM-62M anti-tank mine must NOT detonate under infantry weight");
+            var tankRoll = MinefieldModel.EvaluateTrigger(tm, 5.0f, new SimVec3(0, 0, 0), new SimVec3(0, 0, 1), new SimVec3(1.5f, 0, 0.5f), isVehicle: true, isHostileOrNeutral: true);
+            Assert(tankRoll.Detonated && tankRoll.ArmorPenetrationMm >= 400f, "TM-62M must detonate under hostile vehicle with high AT penetration");
+
+            // 2. MON-50 Directional mine: triggers in forward cone, NOT behind mine, and respects arm delay
+            var mon = MinefieldModel.GetSpec(MineKind.MON50_Directional);
+            var early = MinefieldModel.EvaluateTrigger(mon, 0.5f, new SimVec3(0, 0, 0), new SimVec3(0, 0, 1), new SimVec3(0, 0, 2.5f), isVehicle: false, isHostileOrNeutral: true);
+            Assert(!early.Detonated, "Mine must not detonate before ArmDelaySec completes");
+            var behind = MinefieldModel.EvaluateTrigger(mon, 4.0f, new SimVec3(0, 0, 0), new SimVec3(0, 0, 1), new SimVec3(0, 0, -2.0f), isVehicle: false, isHostileOrNeutral: true);
+            Assert(!behind.Detonated, "MON-50 directional mine must not trigger from behind");
+            var front = MinefieldModel.EvaluateTrigger(mon, 4.0f, new SimVec3(0, 0, 0), new SimVec3(0, 0, 1), new SimVec3(0.5f, 0, 3.0f), isVehicle: false, isHostileOrNeutral: true);
+            Assert(front.Detonated, "MON-50 must trigger when hostile enters forward cone");
+
+            // 3. PMN-2 triggers on hostile infantry within 0.95m, ignores friendly
+            var pmn = MinefieldModel.GetSpec(MineKind.PMN2_AntiPersonnel);
+            Assert(!MinefieldModel.EvaluateTrigger(pmn, 3.0f, new SimVec3(0, 0, 0), new SimVec3(0, 0, 1), new SimVec3(0.4f, 0, 0), false, isHostileOrNeutral: false).Detonated,
+                "PMN-2 must ignore friendly team");
+            Assert(MinefieldModel.EvaluateTrigger(pmn, 3.0f, new SimVec3(0, 0, 0), new SimVec3(0, 0, 1), new SimVec3(0.4f, 0, 0), false, isHostileOrNeutral: true).Detonated,
+                "PMN-2 must detonate on hostile within 0.95m");
+        }
+
+        private static void TestSmokeOpticalConcealmentModel()
+        {
+            var clouds = new[]
+            {
+                new SmokeCloudVolume { Center = new SimVec3(0f, 1.5f, 10f), RadiusM = 5.5f, Density01 = 0.95f }
+            };
+
+            // Sight straight through smoke cloud at 20m -> BLOCKED for normal vision
+            Assert(SmokeConcealmentModel.IsLineOfSightBlocked(new SimVec3(0f, 1.5f, 0f), new SimVec3(0f, 1.5f, 20f), clouds, 1, viewerHasThermal: false),
+                "Dense smoke cloud directly between viewer and target must block normal LOS");
+
+            // Sight well clear of cloud -> NOT blocked
+            Assert(!SmokeConcealmentModel.IsLineOfSightBlocked(new SimVec3(12f, 1.5f, 0f), new SimVec3(12f, 1.5f, 20f), clouds, 1, viewerHasThermal: false),
+                "Sight passing outside smoke cloud must remain clear");
+
+            // Point-blank (<3.2m) inside smoke -> visible silhouette
+            Assert(!SmokeConcealmentModel.IsLineOfSightBlocked(new SimVec3(0f, 1.5f, 9f), new SimVec3(0f, 1.5f, 11.2f), clouds, 1, viewerHasThermal: false),
+                "Point-blank target <3.2m inside smoke should remain visible");
+
+            // Lifecycle bloom & fade
+            float dStart = SmokeConcealmentModel.ComputeLifecycleDensity(0.4f, 20f);
+            float dPeak = SmokeConcealmentModel.ComputeLifecycleDensity(8.0f, 20f);
+            float dEnd = SmokeConcealmentModel.ComputeLifecycleDensity(19.0f, 20f);
+            Assert(dStart < dPeak && dPeak == 1.0f && dEnd < 0.4f,
+                $"Smoke lifecycle curve invalid (start={dStart:0.00}, peak={dPeak:0.00}, end={dEnd:0.00})");
+        }
+
+        private static void TestTacticalEquipmentAndEwSystems()
+        {
+            var rf = TacticalEquipmentModel.ComputeRangefinderSolution(300f, 0f, 820f, 100f);
+            Assert(rf.DistanceMeters == 300f && rf.DropMeters > 0.4f && rf.ElevationMrad > 1.2f && rf.ElevationMoa > 4f,
+                "Rangefinder must compute positive ballistic drop & MRAD/MOA beyond zero distance");
+            Assert(TacticalEquipmentModel.IsDroneJammed(0f, 0f, 20f, 15f), "Drone within 35m EW dome must be jammed");
+            Assert(!TacticalEquipmentModel.IsDroneJammed(0f, 0f, 40f, 10f), "Drone outside 35m EW dome must not be jammed");
+            Assert(TacticalEquipmentModel.IsMovingTargetDetectedByRadar(0f, 0f, 30f, 20f, 3.0f), "Moving enemy within 65m must trigger SBR-3 radar");
+            Assert(!TacticalEquipmentModel.IsMovingTargetDetectedByRadar(0f, 0f, 30f, 20f, 0.1f), "Stationary target must not trigger motion radar");
+            Assert(TacticalEquipmentModel.IsInBarbedWire(0f, 0f, 1.0f, 0.5f), "Unit inside wire bounds must be slowed");
+            var sentryFire = TacticalEquipmentModel.EvaluateSentryTurret(10f, 14f, 25f, 60, false, 0.1f);
+            Assert(sentryFire.HasTarget && sentryFire.ShouldFire, "Aligned sentry with ammo & clear LOS must fire");
+            var sentrySmoke = TacticalEquipmentModel.EvaluateSentryTurret(10f, 14f, 25f, 60, true, 0.1f);
+            Assert(!sentrySmoke.ShouldFire, "Sentry must respect 3D smoke concealment");
+        }
+
+        private static void TestAdvancedBallisticsWindZeroingAndAmmo()
+        {
+            var windRain = AdvancedBallisticsModel.StepWind(10f, 2);
+            var windClear = AdvancedBallisticsModel.StepWind(10f, 0);
+            Assert(windRain.SpeedMps > windClear.SpeedMps, "Rain weather must produce stronger wind than clear");
+            float drift = AdvancedBallisticsModel.ComputeCrosswindDriftMeters(300f, 820f, 8f);
+            Assert(drift > 0.1f, "Crosswind at 300m must produce measurable lateral bullet drift");
+            Assert(AdvancedBallisticsModel.CycleZeroingMeters(100f, 1) == 200f, "Zeroing step up 100 -> 200");
+            Assert(AdvancedBallisticsModel.CycleZeroingMeters(200f, -1) == 100f, "Zeroing step down 200 -> 100");
+            Assert(AdvancedBallisticsModel.ComputeBarrelMirageIntensity(0.85f) > 0.5f, "Hot barrel must trigger mirage");
+            var sup = AdvancedBallisticsModel.StepSuppressorHeat(0.75f, true, 0.05f);
+            Assert(sup.GasBlowbackActive && sup.NoiseLeakMultiplier > 1.2f, "Overheated suppressor must leak noise & gas");
+            var ap = AdvancedBallisticsModel.GetAmmoProfile(LiveAmmoKind.AP);
+            var sub = AdvancedBallisticsModel.GetAmmoProfile(LiveAmmoKind.Subsonic);
+            Assert(ap.PenetrationScale > 1.3f && !sub.IsSupersonicCapable, "AP must boost pen and Subsonic must be subsonic");
+            bool jammed = true; float cd = 0f;
+            Assert(AdvancedBallisticsModel.TryTapRackBangClear(ref jammed, ref cd) && !jammed && cd > 0f, "Tap-Rack-Bang must clear jam");
+        }
+
+        private static void TestSquadTacticsFormationsVeterancyAndDoctrine()
+        {
+            Assert(SquadTacticsExtModel.FormatCompassHeading(0f).StartsWith("N"), "0 deg must format as N");
+            Assert(SquadTacticsExtModel.FormatCompassHeading(90f).StartsWith("E"), "90 deg must format as E");
+            SquadTacticsExtModel.ComputeFormationOffset(SquadFormationKind.Wedge, 0, 3f, out float rx, out float fz);
+            Assert(rx > 0f && fz < 0f, "Wedge slot 0 must be right-rear");
+            var elite = SquadTacticsExtModel.GetVeterancyBonuses(6);
+            Assert(elite.Rank == VeterancyRank.Elite && elite.AccuracyMult > 1.2f, "6 kills must promote soldier to Elite");
+            Assert(SquadTacticsExtModel.CanBotSpotMine(6, 4.5f, false), "Elite bot must spot mine at 4.5m in daylight");
+            Assert(!SquadTacticsExtModel.CanBotSpotMine(0, 4.5f, false), "Recruit must not spot mine at 4.5m");
+            var sniperDoc = SquadTacticsExtModel.GetWeaponRangeDoctrine("SVD");
+            var cqbDoc = SquadTacticsExtModel.GetWeaponRangeDoctrine("Saiga-12K");
+            Assert(sniperDoc.MinPreferredDist > cqbDoc.MaxPreferredDist, "Sniper doctrine must keep greater distance than shotgun");
+            Assert(SquadTacticsExtModel.ShouldDropProneForCounterBattery(15f), "Artillery impact within 25m must trigger prone scatter");
+        }
+
+        private static void TestCombatImmersionTinnitusVignetteAndVehicles()
+        {
+            var tin = CombatImmersionModel.TriggerBlastTinnitus(0f, 5f, 8f);
+            Assert(tin.Intensity01 > 0.4f && tin.VolumeDucking01 > 0.2f, "Close blast must induce tinnitus & ducking");
+            var dec = CombatImmersionModel.DecayTinnitus(tin.Intensity01, 2f);
+            Assert(dec.Intensity01 < tin.Intensity01, "Tinnitus must decay over time");
+            var vig = CombatImmersionModel.ComputeShockVignette(3, 145f, 1.0f);
+            Assert(vig.DarkEdgeAlpha > 0.4f && vig.RedPulseAlpha > 0.1f, "ATLS Stage 3 shock must drive dark+red vignette");
+            var rec = CombatImmersionModel.ComputeVehicleGunRecoil(125f, 0f);
+            Assert(rec.PitchKickDeg < -2.0f, "125mm tank cannon must pitch hull backward");
+            Assert(CombatImmersionModel.ApplyVehicleFieldRepair(500f, 1000f) == 750f, "Field repair must restore +25% max HP");
+            int salvos = 2;
+            Assert(CombatImmersionModel.CanFireVehicleSmokeSalvo(ref salvos) && salvos == 1, "Tucha launcher must decrement salvos");
+        }
+
+        private static void TestPerformanceGovernorAndRamGuard()
+        {
+            var low = PerformanceGovernorModel.Evaluate(35f, 1500f, GovernorTier.Balanced, 0f);
+            Assert(low.Tier == GovernorTier.Performance && low.ScanRateMultiplier < 1f && low.ShadowDistanceMeters < 55f,
+                "Low FPS <45 must shift governor to Performance tier");
+            var ram = PerformanceGovernorModel.Evaluate(62f, 2250f, GovernorTier.Balanced, 0f);
+            Assert(ram.TriggerRamCleanup, "RAM >= 2100MB must trigger RAM guard cleanup");
+            float ema = PerformanceGovernorModel.StepEmaFps(60f, 40f);
+            Assert(ema < 60f && ema > 55f, "EMA FPS smoothing must step smoothly");
+        }
+
+        private static void TestRustV270BatchWindSmokeAndMineKernels()
+        {
+            // 1. Batch Wind Ballistics
+            float[] pos = { 0f, 2f, 0f };
+            float[] vel = { 0f, 0f, 800f };
+            float[] drag = { 0.0005f };
+            NativeRustBridge.BatchWindBallistics(pos, vel, drag, 1, 0.1f, 9.81f, 10f, 0f);
+            Assert(pos[2] > 70f && vel[0] > 0f && vel[1] < 0f, "Wind ballistics kernel must advance Z, apply gravity & +X crosswind drift");
+
+            // 2. Batch 3D Smoke Occlusion
+            float[] rays = { 0f, 1.5f, 0f, 0f, 1.5f, 20f, 15f, 1.5f, 0f, 15f, 1.5f, 20f };
+            float[] clouds = { 0f, 1.5f, 10f, 5.5f, 0.95f };
+            byte[] blocked = new byte[2];
+            NativeRustBridge.BatchSmokeOcclusion(rays, 2, clouds, 1, 0.55f, blocked);
+            Assert(blocked[0] == 1 && blocked[1] == 0, "Batch smoke occlusion must block ray 0 through cloud and leave ray 1 clear");
+
+            // 3. Batch Mine Triggers (AT mine ignores infantry, triggers on vehicle)
+            float[] mines = { 0f, 0f, 0f, 2.5f, 1f }; // AT-only mine
+            float[] targets = { 0.5f, 0f, 0.5f, 0f, 1.0f, 0f, 1.0f, 1f }; // target 0=infantry, target 1=vehicle
+            int[] trig = new int[1];
+            NativeRustBridge.BatchMineTriggers(mines, 1, targets, 2, trig);
+            Assert(trig[0] == 1, $"AT mine must ignore infantry (idx 0) and trigger on vehicle (idx 1), got {trig[0]}");
+        }
+
+        private static void TestAirSupportGunshipAndManpadsModel()
+        {
+            var pose = AirSupportModel.ComputeOrbitPose(0f, 0f, 0f, 38f, 29f, 0.24f);
+            Assert(Math.Abs(pose.X - 38f) < 0.01f && pose.Y == 29f && pose.RollBankDeg < 0f,
+                "Mi-24P orbit must maintain radius, altitude & inward bank angle");
+
+            ManpadsLockState lk = default;
+            for (int i = 0; i < 20; i++) lk = AirSupportModel.StepManpadsLock(lk.LockProgress01, true, 90f, 0.12f);
+            Assert(lk.IsLocked && lk.SeekerToneHz > 1500f, "Igla-S seeker must achieve 100% IR lock after ~2.0s");
+
+            float decoy3 = AirSupportModel.ComputeFlareDecoyChance(3, 30f);
+            float decoy0 = AirSupportModel.ComputeFlareDecoyChance(0, 30f);
+            Assert(decoy0 == 0f && decoy3 > 0.5f && decoy3 <= 0.72f, "Active flares must provide realistic IR decoy chance");
+            Assert(AirSupportModel.ShouldGunshipPopFlares(0.9f, true, 0f, 6), "Gunship must pop flares on incoming missile");
+        }
+
+        private static void TestFragmentationAndRustV280Kernel()
+        {
+            // Target 0: open at 3m (cover=0); Target 1: behind wall at 3m (cover=1.0)
+            float[] targets = { 3f, 0f, 0f, 0f, 3f, 0f, 0f, 1.0f };
+            float[] frag = new float[2];
+            float[] overp = new float[2];
+            float indoorMult = FragmentationModel.GetIndoorBarotraumaMultiplier(2);
+            NativeRustBridge.BatchFragmentationEval(0f, 0f, 0f, 10f, 8f, indoorMult, targets, 2, frag, overp);
+
+            Assert(frag[0] > 30f && frag[1] < frag[0] * 0.15f, "Solid cover must block >85% of primary fragmentation");
+            Assert(overp[0] > 0.55f && overp[1] > 0.25f, "Indoor overpressure must remain dangerous & wrap partially around cover");
+
+            var openTrauma = FragmentationModel.ComputeTargetTrauma(frag[0], overp[0], false);
+            var armoredTrauma = FragmentationModel.ComputeTargetTrauma(frag[0], overp[0], true);
+            Assert(openTrauma.BleedMlPerSec > 0f && openTrauma.CausesKnockdown && armoredTrauma.FragDamage < openTrauma.FragDamage,
+                "Fragmentation trauma must cause bleeding/knockdown and respect body armor");
+        }
+
+        private static void TestFpvKamikazeDroneModel()
+        {
+            var fresh = FpvDroneModel.EvaluateLinkAndBattery(1f, 30f, false);
+            Assert(fresh.BatteryVolts > 16.4f && fresh.RssiPercent > 99f && !fresh.LinkLost, "Close FPV drone must have full RSSI & high LiPo voltage");
+
+            var ew = FpvDroneModel.EvaluateLinkAndBattery(5f, 40f, true);
+            Assert(ew.StaticNoise01 >= 0.8f && ew.RssiPercent < 25f, "EW jammer dome must degrade FPV analog video RSSI");
+
+            var far = FpvDroneModel.EvaluateLinkAndBattery(5f, 175f, false);
+            Assert(far.LinkLost, "Exceeding 165m max range must trigger link loss");
+            Assert(FpvDroneModel.ShouldDetonateOnImpact(25f, 0.8f), "High-speed contact must trigger shaped-charge warhead");
+        }
+
+        private static void TestFireSpreadAndRainExtinguishModel()
+        {
+            var dry = FireSpreadModel.StepFireZone(2f, 10f, isRaining: false, dt: 1f);
+            var rain = FireSpreadModel.StepFireZone(2f, 10f, isRaining: true, dt: 1f);
+            Assert(rain.RemainingSec < dry.RemainingSec - 1.5f && rain.Intensity01 < dry.Intensity01,
+                "Rain must extinguish fire 2.8x faster and dampen intensity");
+
+            float dmgCenter = FireSpreadModel.ComputeBurnDamageAtDistance(0.2f, 3.2f, dry.DpsAtCenter, 0.5f);
+            float dmgOut = FireSpreadModel.ComputeBurnDamageAtDistance(4.0f, 3.2f, dry.DpsAtCenter, 0.5f);
+            Assert(dmgCenter > 5f && dmgOut == 0f, "Fire must burn inside radius and deal 0 damage outside");
+        }
+
+        private static void TestAtgmTopAttackLockAndBackblastModel()
+        {
+            var partial = AtgmModel.StepLockOn(0f, true, 95f, AtgmAttackMode.TopAttack, 0.8f);
+            Assert(partial.LockProgress01 > 0.45f && !partial.IsLocked, "ATGM lock must progress smoothly over 1.6s");
+            var locked = AtgmModel.StepLockOn(partial.LockProgress01, true, 95f, AtgmAttackMode.TopAttack, 0.9f);
+            Assert(locked.IsLocked && locked.TargetRangeM == 95f, "ATGM must lock after 1.6s within 12..280m");
+
+            var tooClose = AtgmModel.StepLockOn(0.5f, true, 6f, AtgmAttackMode.Direct, 0.5f);
+            Assert(!tooClose.IsLocked && tooClose.LockProgress01 < 0.5f, "ATGM must reject targets closer than 12m arming distance");
+
+            SimVec3 loftPoint = AtgmModel.ComputeGuidancePoint(new SimVec3(0f, 2f, 0f), new SimVec3(0f, 0f, 80f), AtgmAttackMode.TopAttack, false, out bool climbed);
+            Assert(!climbed && loftPoint.Y >= 18f, "Top-Attack ATGM must loft upward to +18.5m apex");
+
+            SimVec3 divePoint = AtgmModel.ComputeGuidancePoint(new SimVec3(0f, 18f, 65f), new SimVec3(0f, 0f, 80f), AtgmAttackMode.TopAttack, false, out bool climbedNow);
+            Assert(climbedNow && divePoint.Y <= 2.0f, "Top-Attack ATGM must transition to terminal dive near target");
+
+            float topDmg = AtgmModel.ComputeArmorDamagePower(AtgmModel.BaseWarheadPower, AtgmAttackMode.TopAttack, true);
+            float directDmg = AtgmModel.ComputeArmorDamagePower(AtgmModel.BaseWarheadPower, AtgmAttackMode.Direct, false);
+            Assert(topDmg > directDmg * 1.5f, "Top-Attack roof hit must deal significantly higher armor damage than direct hit");
+
+            float behind = AtgmModel.EvaluateBackblastHazard(new SimVec3(0f, 1f, 0f), new SimVec3(0f, 0f, 1f), new SimVec3(0f, 1f, -3.0f));
+            float inFront = AtgmModel.EvaluateBackblastHazard(new SimVec3(0f, 1f, 0f), new SimVec3(0f, 0f, 1f), new SimVec3(0f, 1f, 3.0f));
+            Assert(behind > 0.45f && inFront == 0f, "ATGM backblast must hit rear cone only");
+        }
+
+        private static void TestCombatStaminaHoldBreathAndEncumbranceModel()
+        {
+            Assert(CombatStaminaModel.EstimateWeaponWeightKg("Barrett M82 .50 BMG") > 12f, "Heavy anti-materiel rifle must have high encumbrance weight");
+            Assert(CombatStaminaModel.EstimateWeaponWeightKg("Glock 19") < 2f, "Sidearm must be lightweight");
+
+            var s = CombatStaminaState.CreateFresh();
+            var holding = CombatStaminaModel.Step(s, 0f, false, true, true, 3.7f, 0f, 0.1f);
+            Assert(holding.IsHoldingBreath && holding.SwayMultiplier <= 0.25f, "Holding breath while aiming must reduce sway by ~78%");
+
+            // Sprint until exhausted with heavy weapon
+            for (int i = 0; i < 120; i++)
+                s = CombatStaminaModel.Step(s, 5.2f, true, false, false, 13.5f, 0.2f, 0.1f);
+            Assert(s.IsExhausted && s.SwayMultiplier > 1.5f && s.HeavyBreathing01 > 0.4f,
+                "Prolonged sprinting with heavy rifle must trigger exhaustion, heavy breathing, and high aim sway");
+
+            // Cannot hold breath while exhausted
+            var tryHoldExhausted = CombatStaminaModel.Step(s, 0f, false, true, true, 13.5f, 0.2f, 0.1f);
+            Assert(!tryHoldExhausted.IsHoldingBreath, "Exhausted player cannot steady breath until stamina recovers");
+        }
+
+        private static void TestTacticalMinimapProjectionAndFogOfWarModel()
+        {
+            Assert(TacticalMinimapModel.CycleMode(MinimapDisplayMode.Off) == MinimapDisplayMode.Compact, "Off cycles to Compact");
+            Assert(TacticalMinimapModel.CycleMode(MinimapDisplayMode.Compact) == MinimapDisplayMode.Expanded, "Compact cycles to Expanded");
+            Assert(TacticalMinimapModel.CycleMode(MinimapDisplayMode.Expanded) == MinimapDisplayMode.Off, "Expanded cycles to Off");
+
+            // Target 30m directly ahead when player faces East (+X, yaw=90 deg) -> should project straight up (+Y) in heading-up mode
+            var aheadEast = TacticalMinimapModel.ProjectWorldToMinimap(0f, 0f, 90f, 30f, 0f, 60f, headingUp: true);
+            Assert(Math.Abs(aheadEast.NormX) < 0.02f && Math.Abs(aheadEast.NormY - 0.5f) < 0.02f && !aheadEast.ClampedToEdge,
+                "Target 30m ahead facing East must map to (0, +0.5) on heading-up ATAK radar");
+
+            var farTarget = TacticalMinimapModel.ProjectWorldToMinimap(0f, 0f, 0f, 200f, 0f, 60f, headingUp: false);
+            Assert(farTarget.ClampedToEdge && Math.Abs(farTarget.NormX - 1f) < 0.01f, "Out-of-range blip must clamp cleanly to radar rim");
+
+            Assert(!TacticalMinimapModel.ShouldShowEnemyBlip(45f, false, false), "Distant occluded enemy must stay hidden in fog of war");
+            Assert(TacticalMinimapModel.ShouldShowEnemyBlip(14f, false, false), "Close enemy (<18m) must appear via acoustic sense");
+            Assert(TacticalMinimapModel.ShouldShowEnemyBlip(80f, false, true), "Recon/radar must reveal distant enemy");
+        }
+
+        private static void TestAirdropParachuteDescentAndResupplyModel()
+        {
+            var mid = AirdropSupplyModel.StepParachuteDescent(new SimVec3(0f, 30f, 0f), 0f, windX: 6f, windZ: 0f, elapsedSec: 1.0f, dt: 0.1f);
+            Assert(mid.Phase == AirdropPhase.Descending && !mid.JustLanded && mid.Position.Y < 30f && mid.Position.X > 0.1f,
+                "Parachute crate must descend smoothly and drift with wind");
+
+            var land = AirdropSupplyModel.StepParachuteDescent(new SimVec3(2f, 0.7f, 0f), 0f, windX: 2f, windZ: 0f, elapsedSec: 8.5f, dt: 0.1f);
+            Assert(land.Phase == AirdropPhase.Landed && land.JustLanded && land.SwayRollDeg == 0f,
+                "Crate reaching groundY+0.55m must trigger touchdown and zero sway");
+
+            var supply = AirdropSupplyModel.ComputeResupply(currentSpareMags: 2, targetSpareMags: 6, currentAtgm: 1, maxAtgm: 3, needsMedical: true);
+            Assert(supply.MagazinesAdded == 4 && supply.AtgmMissilesAdded == 2 && supply.HealedPlayer,
+                "Airdrop resupply must refill missing magazines, ATGM missiles, and heal player");
+        }
+
+        private static void TestTacticalPingContextAndFadeModel()
+        {
+            Assert(TacticalPingModel.ClassifyPingTarget(true, true, true) == TacticalPingKind.ArmorThreat, "Armor must take priority in ping classification");
+            Assert(TacticalPingModel.ClassifyPingTarget(false, true, true) == TacticalPingKind.EnemyContact, "Enemy must take priority over medic/move");
+            Assert(TacticalPingModel.ClassifyPingTarget(false, false, true) == TacticalPingKind.MedicNeeded, "Wounded friendly must classify as MedicNeeded");
+            Assert(TacticalPingModel.ClassifyPingTarget(false, false, false) == TacticalPingKind.MoveRally, "Open ground must classify as MoveRally");
+
+            var mid = TacticalPingModel.StepPing(10f, 1f);
+            Assert(!mid.Expired && mid.Alpha01 == 1f, "Mid-life ping must have full alpha");
+            var fading = TacticalPingModel.StepPing(2.0f, 0.5f);
+            Assert(!fading.Expired && fading.Alpha01 > 0.4f && fading.Alpha01 < 0.6f, "Ping in final 3s must fade smoothly");
+            var done = TacticalPingModel.StepPing(0.2f, 0.5f);
+            Assert(done.Expired && done.Alpha01 == 0f, "Expired ping must clear cleanly");
+        }
+
+        private static void TestNightVisionBatteryAndAutoGateModel()
+        {
+            Assert(NightVisionModel.CycleMode(NvgTubeMode.Off) == NvgTubeMode.GreenP43, "Off cycles to Green P43");
+            Assert(NightVisionModel.CycleMode(NvgTubeMode.GreenP43) == NvgTubeMode.WhitePhosphor, "Green P43 cycles to White Phosphor");
+            Assert(NightVisionModel.CycleMode(NvgTubeMode.WhitePhosphor) == NvgTubeMode.Off, "White Phosphor cycles to Off");
+
+            var s = NvgRuntimeState.CreateFresh();
+            s.Mode = NvgTubeMode.WhitePhosphor;
+            var normal = NightVisionModel.Step(s, 0f, 0.1f);
+            Assert(normal.EffectiveGain > 1.05f && normal.Battery01 < 1f, "Active WP45 NVG must boost gain and drain battery slowly");
+
+            var flashed = NightVisionModel.Step(normal, 0.95f, 0.1f);
+            Assert(flashed.AutoGateBloom01 >= 0.9f && flashed.EffectiveGain < normal.EffectiveGain * 0.55f,
+                "Bright flash must trigger NVG auto-gating bloom protection");
+
+            var recovered = flashed;
+            for (int i = 0; i < 20; i++) recovered = NightVisionModel.Step(recovered, 0f, 0.1f);
+            Assert(recovered.AutoGateBloom01 < 0.05f && recovered.EffectiveGain > 1.0f,
+                "NVG auto-gate bloom must recover cleanly after flash");
+        }
+
+        private static void TestUnderbarrelLauncherArcAndArmingModel()
+        {
+            Assert(UnderbarrelLauncherModel.CycleAmmo(UglAmmoKind.Vog25Frag) == UglAmmoKind.Gdm40Smoke, "VOG-25 cycles to GDM-40 Smoke");
+            Assert(UnderbarrelLauncherModel.CycleAmmo(UglAmmoKind.Gdm40Smoke) == UglAmmoKind.Vg40Incendiary, "Smoke cycles to Incendiary");
+            Assert(UnderbarrelLauncherModel.CycleAmmo(UglAmmoKind.Vg40Incendiary) == UglAmmoKind.Vog25Frag, "Incendiary cycles back to VOG-25");
+
+            var pos = new SimVec3(0f, 1.5f, 0f);
+            var vel = new SimVec3(0f, 10f, 75f);
+            var closeStep = UnderbarrelLauncherModel.StepProjectile(pos, vel, 0f, 0f, 0f, 0.1f);
+            Assert(!closeStep.IsArmed && closeStep.TraveledMeters < 12f && closeStep.Velocity.Y < vel.Y,
+                "40mm round must NOT arm before 12m safety distance and must experience gravity drop");
+
+            var armedStep = UnderbarrelLauncherModel.StepProjectile(closeStep.Position, closeStep.Velocity, closeStep.TraveledMeters, 2f, 0f, 0.1f);
+            Assert(armedStep.IsArmed && armedStep.TraveledMeters >= 12f, "40mm round must arm cleanly after passing 12m");
+        }
+
+        private static void TestBallisticShieldDurabilityAndStrobeModel()
+        {
+            var s = BallisticShieldState.CreateFresh();
+            s.Deployed = true;
+            s.StrobeActive = true;
+
+            // Rifle hits degrade shield gradually and crack viewport
+            for (int i = 0; i < 6; i++) s = BallisticShieldModel.ApplyImpact(s, 2.1f, isExplosive: false);
+            Assert(s.Deployed && s.BlockedHits == 6 && s.Durability01 < 0.7f && s.CrackTier >= ShieldViewportCrackTier.LightCracks,
+                "BR-5 shield must stop multiple rifle hits while progressing viewport crack tiers");
+
+            // Heavy explosive impacts shatter shield and auto-stow
+            for (int i = 0; i < 3; i++) s = BallisticShieldModel.ApplyImpact(s, 5.0f, isExplosive: true);
+            Assert(!s.Deployed && s.Durability01 <= 0.01f && s.CrackTier == ShieldViewportCrackTier.Shattered,
+                "Repeated explosive hits must shatter shield and force stow");
+
+            Assert(BallisticShieldModel.EvaluateStrobePulseOn(0.01f, true), "14Hz strobe must pulse ON in active half-cycle");
+            Assert(!BallisticShieldModel.EvaluateStrobePulseOn(0.05f, true), "14Hz strobe must pulse OFF in dark half-cycle");
+            Assert(!BallisticShieldModel.EvaluateStrobePulseOn(0.01f, false), "Disabled strobe must always be OFF");
+        }
+
+        private static void TestQaWave1HardeningInvariants()
+        {
+            string modDir = FindModSourceDirectory();
+            string[] allCs = Directory.GetFiles(modDir, "*.cs", SearchOption.AllDirectories);
+            var emptyCatchRx = new Regex(@"\bcatch\s*\{\s*\}", RegexOptions.Compiled);
+            for (int i = 0; i < allCs.Length; i++)
+            {
+                string src = File.ReadAllText(allCs[i]);
+                Assert(!emptyCatchRx.IsMatch(src), $"Empty silent catch {{ }} forbidden in {Path.GetFileName(allCs[i])}");
+            }
+
+            string[] sceneCleanedSystems =
+            {
+                Path.Combine("Tactics", "AtgmSystem.cs"),
+                Path.Combine("Tactics", "FpvDroneSystem.cs"),
+                Path.Combine("Weapons", "UnderbarrelLauncherSystem.cs"),
+                Path.Combine("Tactics", "NightVisionSystem.cs"),
+                Path.Combine("Tactics", "CombatStaminaSystem.cs"),
+                Path.Combine("UI", "TacticalMinimapSystem.cs"),
+                Path.Combine("Tactics", "BallisticShieldSystem.cs"),
+                Path.Combine("Tactics", "TacticalPingSystem.cs"),
+                Path.Combine("Tactics", "AirdropSupplySystem.cs"),
+                Path.Combine("Tactics", "AirSupportSystem.cs"),
+                Path.Combine("Tactics", "FireSpreadSystem.cs"),
+                Path.Combine("Tactics", "TacticalEquipmentSystem.cs")
+            };
+            for (int i = 0; i < sceneCleanedSystems.Length; i++)
+            {
+                string src = File.ReadAllText(Path.Combine(modDir, sceneCleanedSystems[i]));
+                Assert(src.Contains("SceneManager.sceneLoaded += OnSceneLoaded")
+                    && src.Contains("SceneManager.sceneLoaded -= OnSceneLoaded"),
+                    $"{sceneCleanedSystems[i]} must subscribe/unsubscribe SceneManager.sceneLoaded");
+            }
+
+            string minimapSrc = File.ReadAllText(Path.Combine(modDir, "UI", "TacticalMinimapSystem.cs"));
+            Assert(minimapSrc.Contains("BlipKind.Ping") && minimapSrc.Contains("GetActivePingPositions"),
+                "ATAK minimap must render active 3D squad pings");
+
+            string flashSrc = File.ReadAllText(Path.Combine(modDir, "Weapons", "FlashbangSystem.cs"));
+            Assert(flashSrc.Contains("NightVisionSystem.Instance?.NotifyBrightFlash"),
+                "Flashbangs must trigger NVG auto-gating bloom");
+
+            string immersionSrc = File.ReadAllText(Path.Combine(modDir, "Audio", "CombatImmersionSystem.cs"));
+            Assert(immersionSrc.Contains("NotifyBrightFlash")
+                && immersionSrc.Contains("NotifyCombatAdrenaline")
+                && immersionSrc.Contains("RegisterShieldImpact"),
+                "Explosions must cross-notify NVG, CombatStamina, and BallisticShield");
+        }
+
+        private static void TestQaWave2HardeningInvariants()
+        {
+            string modDir = FindModSourceDirectory();
+
+            // 1. Hotkey collision regressions: Smoke moved to Alt+P (no Alt+G clash with Flashbang), no duplicate Alt+B in TacticalSupportSystem
+            string smokeSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "SmokeConcealmentSystem.cs"));
+            Assert(smokeSrc.Contains("(alt && Input.GetKeyDown(KeyCode.P))") && !smokeSrc.Contains("(alt && Input.GetKeyDown(KeyCode.G))"),
+                "SmokeConcealmentSystem must use Alt+P instead of colliding with Flashbang Alt+G");
+
+            string supportSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalSupportSystem.cs"));
+            Assert(supportSrc.Contains("!GameMenu.Blocking") && !supportSrc.Contains("TryBreachDoorAhead"),
+                "TacticalSupportSystem must guard against GameMenu.Blocking and must NOT duplicate Alt+B door breach");
+
+            // 2. SceneLoaded cleanup in CombatImmersion, SquadTacticsExt, AdvancedWeaponRealism
+            string[] extraSceneSystems =
+            {
+                Path.Combine("Audio", "CombatImmersionSystem.cs"),
+                Path.Combine("Tactics", "SquadTacticsExtSystem.cs"),
+                Path.Combine("Weapons", "AdvancedWeaponRealismSystem.cs")
+            };
+            for (int i = 0; i < extraSceneSystems.Length; i++)
+            {
+                string src = File.ReadAllText(Path.Combine(modDir, extraSceneSystems[i]));
+                Assert(src.Contains("SceneManager.sceneLoaded += OnSceneLoaded")
+                    && src.Contains("SceneManager.sceneLoaded -= OnSceneLoaded"),
+                    $"{extraSceneSystems[i]} must subscribe/unsubscribe SceneManager.sceneLoaded");
+            }
+
+            // 3. Numerical NaN/Infinity guards in Wave 6-9 pure models
+            var nanProj = TacticalMinimapModel.ProjectWorldToMinimap(float.NaN, 0f, 0f, 10f, 10f, 60f, true);
+            Assert(!float.IsNaN(nanProj.NormX) && !float.IsNaN(nanProj.NormY), "TacticalMinimapModel must reject NaN coordinates");
+
+            var infShield = BallisticShieldModel.ApplyImpact(BallisticShieldState.CreateFresh(), float.PositiveInfinity, false);
+            Assert(!float.IsNaN(infShield.Durability01) && infShield.Durability01 >= 0f && infShield.Durability01 <= 1f,
+                "BallisticShieldModel must clamp Infinity impact cleanly");
+            Assert(!BallisticShieldModel.EvaluateStrobePulseOn(float.PositiveInfinity, true),
+                "BallisticShieldModel strobe must return false on Infinity time");
+
+            Assert(AtgmModel.ComputeArmorDamagePower(float.NaN, AtgmAttackMode.TopAttack, true) == 0f,
+                "AtgmModel must return 0 damage on NaN power");
+        }
+
+        private static void TestQaWave3MegaHardening200Plus()
+        {
+            // 1. SimMath NaN/Infinity/div0/dt safety invariants
+            Assert(SimMath.Sanitize(float.NaN, 1.5f) == 1.5f, "SimMath.Sanitize must replace NaN");
+            Assert(SimMath.Sanitize(float.PositiveInfinity, -2f) == -2f, "SimMath.Sanitize must replace +Inf");
+            Assert(SimMath.SanitizePositive(-5f, 0f) == 0f, "SimMath.SanitizePositive must clamp negative");
+            Assert(SimMath.SafeDiv(10f, 0f, 3f) == 3f, "SimMath.SafeDiv must guard divide-by-zero");
+            Assert(SimMath.SafeDiv(float.NaN, 2f, 0f) == 0f, "SimMath.SafeDiv must guard NaN numerator");
+            Assert(SimMath.SafeDt(float.NaN) == 0f && SimMath.SafeDt(-1f) == 0f && SimMath.SafeDt(5f, 0.05f) == 0.05f,
+                "SimMath.SafeDt must sanitize NaN/negative/spike dt");
+            Assert(SimMath.Clamp(float.NaN, 2f, 5f) == 2f, "SimMath.Clamp must return min on NaN");
+            Assert(SimMath.Clamp01(float.PositiveInfinity) == 0f, "SimMath.Clamp01 must return 0 on Inf");
+            Assert(!float.IsNaN(SimMath.Exp(float.PositiveInfinity)) && !float.IsInfinity(SimMath.Exp(1000f)),
+                "SimMath.Exp must never overflow to Infinity");
+            Assert(SimMath.Sqrt(-10f) == 0f && SimMath.Sqrt(float.NaN) == 0f, "SimMath.Sqrt must return 0 on negative/NaN");
+
+            // 2. Hardened Simulation models reject NaN/Infinity cleanly
+            var shockV = CombatImmersionModel.ComputeShockVignette(3, float.NaN, float.PositiveInfinity);
+            Assert(!float.IsNaN(shockV.DarkEdgeAlpha) && !float.IsNaN(shockV.RedPulseAlpha),
+                "CombatImmersionModel.ComputeShockVignette must not return NaN");
+            var tinV = CombatImmersionModel.DecayTinnitus(float.NaN, float.PositiveInfinity);
+            Assert(!float.IsNaN(tinV.Intensity01) && !float.IsNaN(tinV.VolumeDucking01),
+                "CombatImmersionModel.DecayTinnitus must not return NaN");
+            Assert(!float.IsNaN(FireSpreadModel.ComputeBurnDamageAtDistance(float.NaN, float.PositiveInfinity, float.NaN, float.PositiveInfinity)),
+                "FireSpreadModel.ComputeBurnDamageAtDistance must not return NaN");
+            Assert(!float.IsNaN(PerformanceGovernorModel.StepEmaFps(float.NaN, float.PositiveInfinity)),
+                "PerformanceGovernorModel.StepEmaFps must not return NaN");
+            Assert(!float.IsNaN(WeaponBallisticsDatabase.ComputeDropMetersAtRange(float.NaN, float.PositiveInfinity, float.NaN)),
+                "WeaponBallisticsDatabase.ComputeDropMetersAtRange must not return NaN");
+            Assert(!float.IsNaN(SmokeConcealmentModel.ComputeLifecycleDensity(float.NaN, float.PositiveInfinity)),
+                "SmokeConcealmentModel.ComputeLifecycleDensity must not return NaN");
+
+            // 3. Static codebase hardening invariants (zero regressions)
+            string modDir = FindModSourceDirectory();
+            string[] csFiles = Directory.GetFiles(modDir, "*.cs", SearchOption.AllDirectories);
+            int rawCamMain = 0;
+            int rawLookRot = 0;
+            int rawAwakeNoGuard = 0;
+            int rawTexNoHide = 0;
+
+            foreach (string file in csFiles)
+            {
+                if (Path.GetFileName(file).Equals("ModCameraUtil.cs", StringComparison.OrdinalIgnoreCase)) continue;
+                string txt = File.ReadAllText(file);
+                string[] lines = txt.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+                foreach (string rawLine in lines)
+                {
+                    string trim = rawLine.TrimStart();
+                    if (trim.StartsWith("//")) continue;
+                    if (trim.Contains("Camera.main")) rawCamMain++;
+                    if (trim.Contains("Quaternion.LookRotation(")) rawLookRot++;
+                    if (trim.Contains("new Texture2D(1, 1);")) rawTexNoHide++;
+                }
+                if (System.Text.RegularExpressions.Regex.IsMatch(txt, @"void Awake\(\)\s*\{\s*Instance\s*=\s*this;"))
+                    rawAwakeNoGuard++;
+            }
+
+            Assert(rawCamMain == 0, $"Expected 0 raw Camera.main calls outside ModCameraUtil, found {rawCamMain}");
+            Assert(rawLookRot == 0, $"Expected 0 raw Quaternion.LookRotation calls outside ModCameraUtil, found {rawLookRot}");
+            Assert(rawAwakeNoGuard == 0, $"Expected 0 singletons missing duplicate Awake guard, found {rawAwakeNoGuard}");
+            Assert(rawTexNoHide == 0, $"Expected 0 Texture2D(1,1) missing HideAndDontSave, found {rawTexNoHide}");
+
+            string immersionSrc = File.ReadAllText(Path.Combine(modDir, "Audio", "CombatImmersionSystem.cs"));
+            Assert(immersionSrc.Contains("GameMenu.Blocking") && immersionSrc.Contains("ModUI.IsAnyWindowOpen"),
+                "CombatImmersionSystem.OnGUI must respect GameMenu.Blocking and ModUI.IsAnyWindowOpen");
+
+            string dynBloodSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "DynamicBloodAndDamageSystem.cs"));
+            Assert(dynBloodSrc.Contains("renderQueue = 3010") && dynBloodSrc.Contains("HideFlags.HideAndDontSave"),
+                "DynamicBloodAndDamageSystem.sharedSoakMat must have HideFlags.HideAndDontSave");
+        }
+
+        private static void TestQaWave4GameplayAndPerfHardening()
+        {
+            // 1. SimVec3 div0 / NaN / Infinity safety
+            SimVec3 nanVec = new SimVec3(float.NaN, 1f, float.PositiveInfinity);
+            Assert(nanVec.Magnitude == 0f && nanVec.FlatMagnitude == 0f, "SimVec3 Magnitude must return 0 on NaN/Inf");
+            SimVec3 normNan = nanVec.Normalized();
+            Assert(!float.IsNaN(normNan.X) && !float.IsNaN(normNan.Y) && !float.IsNaN(normNan.Z),
+                "SimVec3.Normalized must never return NaN");
+            SimVec3 divZero = new SimVec3(5f, 3f, 2f) / 0f;
+            Assert(divZero.X == 0f && divZero.Y == 0f && divZero.Z == 0f, "SimVec3 / 0 must return Zero");
+            SimVec3 divNan = new SimVec3(5f, 3f, 2f) / float.NaN;
+            Assert(divNan.X == 0f && divNan.Y == 0f && divNan.Z == 0f, "SimVec3 / NaN must return Zero");
+            Assert(!float.IsNaN(SimVec3.AngleDeg(nanVec, SimVec3.Forward)), "SimVec3.AngleDeg must be finite on NaN");
+            Assert(!float.IsNaN(SimVec3.FlatAngleDeg(nanVec, SimVec3.Forward)), "SimVec3.FlatAngleDeg must be finite on NaN");
+
+            // 2. NativeRustBridge FFI bounds / null / NaN guards (zero crash / zero throw)
+            Assert(NativeRustBridge.DeformMeshVertices(new float[2], 1, 0, 0, 0, 0, 1, 0, 1f, 0.2f, 0.05f, 1.4f) == 0,
+                "DeformMeshVertices must reject undersized buffer");
+            Assert(NativeRustBridge.DeformMeshVertices(new float[3], 1, float.NaN, 0, 0, 0, 1, 0, 1f, 0.2f, 0.05f, 1.4f) == 0,
+                "DeformMeshVertices must reject NaN hit");
+            Assert(!NativeRustBridge.RecalculateNormals(new float[3], 1, new int[3], 3, new float[2]),
+                "RecalculateNormals must reject undersized normalsOutXyz");
+            NativeRustBridge.BatchBallisticStep(new float[3], new float[2], new float[1], 1, 0.016f);
+            NativeRustBridge.BatchBallisticStep(new float[3], new float[3], new float[1], 1, float.NaN);
+            NativeRustBridge.BatchNearestThreats(new float[2], new int[1], new byte[1], 1, float.NaN, null, null, null);
+            NativeRustBridge.BatchStepPhysiology(new float[1], new float[1], null, new byte[1], new byte[1], new float[1],
+                new float[1], new float[1], new float[1], new byte[1], 1, 0.05f);
+            NativeRustBridge.BatchWindBallistics(new float[3], new float[3], new float[1], 1, 0.016f, 9.81f, float.NaN, 0f);
+            NativeRustBridge.BatchSmokeOcclusion(new float[6], 1, new float[2], 1, 0.5f, new byte[1]);
+            NativeRustBridge.BatchMineTriggers(new float[5], 1, new float[2], 1, new int[1]);
+            NativeRustBridge.BatchFragmentationEval(float.NaN, 0, 0, 5f, 10f, 1f, new float[4], 1, new float[1], new float[1]);
+
+            // 3. Source-level invariants for Wave 4 gameplay + HUD perf fixes
+            string modDir = FindModSourceDirectory();
+            string[] hudRepaintFiles =
+            {
+                Path.Combine("Audio", "CombatImmersionSystem.cs"),
+                Path.Combine("Optimization", "PerformanceGovernorSystem.cs"),
+                Path.Combine("Tactics", "AirSupportSystem.cs"),
+                Path.Combine("Tactics", "AtgmSystem.cs"),
+                Path.Combine("Tactics", "BallisticShieldSystem.cs"),
+                Path.Combine("Tactics", "CombatStaminaSystem.cs"),
+                Path.Combine("Tactics", "FpvDroneSystem.cs"),
+                Path.Combine("Tactics", "NightVisionSystem.cs"),
+                Path.Combine("Tactics", "SquadTacticsExtSystem.cs"),
+                Path.Combine("Tactics", "TacticalEquipmentSystem.cs"),
+                Path.Combine("Tactics", "TacticalPingSystem.cs"),
+                Path.Combine("UI", "TacticalMinimapSystem.cs"),
+                Path.Combine("Weapons", "AdvancedWeaponRealismSystem.cs"),
+                Path.Combine("Weapons", "UnderbarrelLauncherSystem.cs")
+            };
+            foreach (string rel in hudRepaintFiles)
+            {
+                string src = File.ReadAllText(Path.Combine(modDir, rel));
+                Assert(src.Contains("EventType.Repaint"), $"{rel} OnGUI must guard with EventType.Repaint");
+            }
+
+            string squadCoord = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalCombatManager.SquadCoord.cs"));
+            Assert(squadCoord.Contains("if (st.CurrentlyStuck)") && squadCoord.Contains("if (moved >= 1.1f)") && squadCoord.Contains("ReleaseCover(b)"),
+                "TacticalCombatManager.SquadCoord.UpdateAntiStuck must preserve LastProgressPos while CurrentlyStuck and release cover on Level 3");
+
+            string navPatch = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalPatches.Navigation.cs"));
+            Assert(navPatch.Contains("lastPathAt + 0.28f") && navPatch.Contains("lastPathAt + 0.35f"),
+                "TacticalPatches.Navigation must apply anti-ping-pong hysteresis on goalDeltaSq replans and OrdersIssued");
+
+            string flashSrc = File.ReadAllText(Path.Combine(modDir, "Weapons", "FlashbangSystem.cs"));
+            Assert(flashSrc.Contains("ResetFlashOverlay();") && flashSrc.Contains("Destroy(cachedBodyMat)"),
+                "FlashbangSystem.OnDestroy must reset overlay and destroy cached materials");
+        }
+
+        private static void TestUserRequestedOverhaul()
+        {
+            // 1. OperatorLoadoutModel: 5 presets, round-trip serialization, sanitization & stat deltas
+            var store = new OperatorPresetStoreData();
+            store.EnsureSlots();
+            Assert(store.Slots.Length == OperatorLoadoutModel.PresetSlotCount, "Must have 5 operator preset slots");
+            store.ActiveSlot = 2;
+            store.Slots[2].Callsign = "ВЕКТОР-99";
+            store.Slots[2].PrimaryWeaponId = "asval";
+            store.Slots[2].Muzzle = 2; // Heavy Suppressor
+            store.Slots[2].Grip = 1;   // Vertical Grip
+            store.Slots[2].ArmorTier = 3; // Juggernaut
+            store.Slots[2].GrenadeCount = 99; // Should sanitize to 6
+
+            string serialized = OperatorLoadoutModel.SerializeStore(store);
+            var restored = OperatorLoadoutModel.DeserializeStore(serialized);
+            Assert(restored.ActiveSlot == 2, "ActiveSlot must round-trip cleanly");
+            Assert(restored.ActiveProfile.Callsign == "ВЕКТОР-99", "Callsign must round-trip cleanly");
+            Assert(restored.ActiveProfile.PrimaryWeaponId == "asval", "PrimaryWeaponId must round-trip cleanly");
+            Assert(restored.ActiveProfile.GrenadeCount == 6, "GrenadeCount must clamp to <= 6 on Sanitize");
+
+            OperatorStatSummary stats = OperatorLoadoutModel.EvaluateStats(restored.ActiveProfile);
+            Assert(stats.StealthDelta > 40f, "Heavy Suppressor must strongly boost Stealth delta");
+            Assert(stats.RecoilDelta > 20f, "Heavy Suppressor + Vertical Grip must boost RecoilControl delta");
+            Assert(stats.EffectiveMaxHp >= 200f && stats.MoveSpeedMult < 0.90f, "Juggernaut tier must grant >=200 HP with speed tradeoff");
+
+            // 2. Verify converted 3D .dwmesh packs exist and have valid DWM1 headers
+            string modDir = FindModSourceDirectory();
+            string repoRoot = Path.GetFullPath(Path.Combine(modDir, "..", ".."));
+            string weaponsDir = Path.Combine(repoRoot, "DummyWar Alpha 0.0.5 Hotfix1", "BepInEx", "plugins", "DummyWarMod", "Assets", "Weapons");
+            string attDir = Path.Combine(repoRoot, "DummyWar Alpha 0.0.5 Hotfix1", "BepInEx", "plugins", "DummyWarMod", "Assets", "Attachments");
+            Assert(Directory.Exists(weaponsDir) && Directory.Exists(attDir), "Assets/Weapons and Assets/Attachments directories must exist");
+
+            string[] wFiles = Directory.GetFiles(weaponsDir, "weapon_*.dwmesh");
+            string[] aFiles = Directory.GetFiles(attDir, "att_*.dwmesh");
+            Assert(wFiles.Length >= 24, $"Expected >=24 converted weapon .dwmesh files, got {wFiles.Length}");
+            Assert(aFiles.Length >= 13, $"Expected >=13 converted attachment .dwmesh files, got {aFiles.Length}");
+
+            foreach (string f in wFiles)
+            {
+                byte[] hdr = File.ReadAllBytes(f);
+                Assert(hdr.Length > 64 && hdr[0] == (byte)'D' && hdr[1] == (byte)'W' && hdr[2] == (byte)'M' && hdr[3] == (byte)'1',
+                    $"Invalid DWM1 header in {Path.GetFileName(f)}");
+            }
         }
     }
 }

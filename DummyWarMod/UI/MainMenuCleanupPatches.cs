@@ -24,8 +24,13 @@ namespace DummyWarMod.UI
     internal static class MainMenuCleanupPatches
     {
         private static readonly FieldInfo MenuCanvasField = AccessTools.Field(typeof(GameMenu), "menuCanvas");
+        private static readonly FieldInfo PauseCanvasField = AccessTools.Field(typeof(GameMenu), "pauseCanvas");
         private static readonly FieldInfo MissionsPanelField = AccessTools.Field(typeof(GameMenu), "missionsPanel");
         private static readonly FieldInfo SceneFlowMapsField = AccessTools.Field(typeof(SceneFlow), "Maps");
+        private static readonly MethodInfo GameMenuLeaveMethod = AccessTools.Method(typeof(GameMenu), "Leave");
+
+        internal static string LastVanillaMissionSource;
+        internal static string LastActiveModMissionId;
 
         [HarmonyPatch(typeof(SupportPrompt), nameof(SupportPrompt.OnMenu))]
         private static class Patch_SupportPrompt_OnMenu
@@ -51,6 +56,71 @@ namespace DummyWarMod.UI
             private static bool Prefix() => false;
         }
 
+        [HarmonyPatch(typeof(GameMenu), "Restart")]
+        private static class Patch_GameMenu_Restart
+        {
+            private static bool Prefix(GameMenu __instance)
+            {
+                if (__instance == null || LoadingScreen.Busy) return true;
+                try
+                {
+                    // 1. If a DummyWarMod tactical mission is active (or was just played), restart THAT exact mission instead of dumping to empty city sandbox!
+                    MissionDirector md = MissionDirector.Instance;
+                    if (md != null && md.ActiveDef != null)
+                    {
+                        string activeId = md.ActiveDef.Id;
+                        LastActiveModMissionId = activeId;
+                        GameMenuLeaveMethod?.Invoke(__instance, null);
+                        md.ResetCurrentMissionToSetup();
+                        Plugin.Log?.LogInfo($"[Restart] Restarted active tactical mission '{activeId}' cleanly.");
+                        return false;
+                    }
+
+                    // 2. If a vanilla/custom Sandbox mission was launched from the menu, reload THAT mission cleanly!
+                    if (!string.IsNullOrEmpty(LastVanillaMissionSource))
+                    {
+                        string src = LastVanillaMissionSource;
+                        GameMenuLeaveMethod?.Invoke(__instance, null);
+                        SandboxEditor.PlayFromMenu(src);
+                        Plugin.Log?.LogInfo($"[Restart] Restarted vanilla/custom mission '{src}' cleanly.");
+                        return false;
+                    }
+
+                    // 3. If a mod mission was last launched on this map, relaunch it!
+                    if (!string.IsNullOrEmpty(LastActiveModMissionId))
+                    {
+                        string id = LastActiveModMissionId;
+                        GameMenuLeaveMethod?.Invoke(__instance, null);
+                        MissionDirector.LaunchMission(id);
+                        Plugin.Log?.LogInfo($"[Restart] Relaunched last tactical mission '{id}'.");
+                        return false;
+                    }
+
+                    // 4. Otherwise in free sandbox, if SandboxEditor has a snapshot/current battle, reload current scene
+                    //    (and ensure MissionDirector doesn't leave stale state)
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("MainMenuCleanup.Restart", ex);
+                    return true;
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(SandboxEditor), nameof(SandboxEditor.PlayFromMenu))]
+        private static class Patch_SandboxEditor_PlayFromMenu
+        {
+            private static void Prefix(string source)
+            {
+                if (!string.IsNullOrEmpty(source))
+                {
+                    LastVanillaMissionSource = source;
+                    LastActiveModMissionId = null;
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(GameMenu), "BuildMenu")]
         private static class Patch_GameMenu_BuildMenu
         {
@@ -67,23 +137,73 @@ namespace DummyWarMod.UI
                     if (notice != null)
                     {
                         notice.gameObject.SetActive(false);
-                        return;
+                    }
+                    else
+                    {
+                        // Fallback in case Notice is nested under a child container
+                        Transform[] all = root.GetComponentsInChildren<Transform>(true);
+                        for (int i = 0; i < all.Length; i++)
+                        {
+                            Transform t = all[i];
+                            if (t != null && string.Equals(t.name, "Notice", StringComparison.Ordinal))
+                            {
+                                t.gameObject.SetActive(false);
+                            }
+                        }
                     }
 
-                    // Fallback in case Notice is nested under a child container
-                    Transform[] all = root.GetComponentsInChildren<Transform>(true);
-                    for (int i = 0; i < all.Length; i++)
+                    // Add sleek native "МОЙ БОЕЦ" button right below Quit in Main Menu
+                    RectTransform rootRt = root as RectTransform;
+                    if (rootRt != null && root.Find("DW_OperatorBtn") == null)
                     {
-                        Transform t = all[i];
-                        if (t != null && string.Equals(t.name, "Notice", StringComparison.Ordinal))
+                        var opBtn = UIKit.MakeButton(rootRt, "Мой боец", "team", UIKit.Good, () =>
                         {
-                            t.gameObject.SetActive(false);
-                        }
+                            OperatorLoadoutUI.Open();
+                        }, 26, big: true);
+                        opBtn.Button.gameObject.name = "DW_OperatorBtn";
+                        UIKit.Place((RectTransform)opBtn.Button.transform, new Vector2(0f, 0.5f), new Vector2(120f, -290f), new Vector2(380f, 66f));
+                        Image bg = opBtn.Button.GetComponent<Image>();
+                        if (bg != null) bg.color = new Color(0.14f, 0.46f, 0.28f, 0.40f);
+                        UIKit.ApplyFont(rootRt);
                     }
                 }
                 catch (Exception ex)
                 {
                     ModDiagnostics.LogCaught("MainMenuCleanup.HideNotice", ex);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(GameMenu), "BuildPause")]
+        private static class Patch_GameMenu_BuildPause
+        {
+            private static void Postfix(GameMenu __instance)
+            {
+                if (__instance == null) return;
+                try
+                {
+                    Canvas canvas = PauseCanvasField != null ? PauseCanvasField.GetValue(__instance) as Canvas : null;
+                    Transform root = canvas != null ? canvas.transform : null;
+                    if (root == null) return;
+
+                    Transform actions = root.Find("Actions");
+                    RectTransform actionsRt = actions as RectTransform;
+                    if (actionsRt != null && actionsRt.Find("DW_PauseOperatorBtn") == null)
+                    {
+                        var opBtn = UIKit.MakeButton(actionsRt, "Мой боец / Арсенал [F10]", "team", UIKit.Good, () =>
+                        {
+                            OperatorLoadoutUI.Open();
+                        }, 16);
+                        opBtn.Button.gameObject.name = "DW_PauseOperatorBtn";
+                        UIKit.Place((RectTransform)opBtn.Button.transform, new Vector2(0.5f, 0f), new Vector2(0f, -54f), new Vector2(390f, 44f));
+                        Image bg = opBtn.Button.GetComponent<Image>();
+                        if (bg != null) bg.color = new Color(0.14f, 0.46f, 0.28f, 0.52f);
+                        UIKit.ApplyFont(actionsRt);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("MainMenuCleanup.BuildPause", ex);
                 }
             }
         }
@@ -214,6 +334,8 @@ namespace DummyWarMod.UI
                     () =>
                     {
                         ClosePanel();
+                        LastVanillaMissionSource = null;
+                        LastActiveModMissionId = missionId;
                         MissionDirector.LaunchMission(missionId);
                     });
             }

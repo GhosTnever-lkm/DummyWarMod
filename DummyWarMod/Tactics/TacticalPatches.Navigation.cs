@@ -139,10 +139,10 @@ namespace DummyWarMod.Tactics
                 int corner = TacticalReflectionCache.BrainCornerRef(__instance);
                 Vector3[] corners = TacticalReflectionCache.BrainCornersRef(__instance);
 
-                // Track order completion cleanly for telemetry
+                // Track order completion cleanly for telemetry (anti-ping-pong 0.35s hysteresis)
                 if (st != null)
                 {
-                    if (!st.HasTrackedOrder || (goal - st.TrackedOrderGoal).sqrMagnitude > 25f)
+                    if (!st.HasTrackedOrder || ((goal - st.TrackedOrderGoal).sqrMagnitude > 25f && Time.time >= lastPathAt + 0.35f))
                     {
                         st.TrackedOrderGoal = goal;
                         st.HasTrackedOrder = true;
@@ -159,7 +159,9 @@ namespace DummyWarMod.Tactics
                 float flatDist = Flat(goal - here).magnitude;
                 float refreshMax = flatDist < 15f ? 1.1f : (flatDist < 50f ? 2.2f : 4.0f);
                 float refreshMin = flatDist < 15f ? 0.35f : (flatDist < 50f ? 1.1f : 2.6f);
-                bool needReplan = !hasDest || goalDeltaSq > 25f || Time.time >= nextPath
+                bool needReplan = !hasDest
+                    || (goalDeltaSq > 25f && Time.time >= lastPathAt + 0.28f)
+                    || Time.time >= nextPath
                     || (goalDeltaSq > 0.25f && Time.time >= lastPathAt + refreshMin);
 
                 ref int pFrame = ref TacticalReflectionCache.BrainPathStepFrameStaticRef();
@@ -507,6 +509,17 @@ namespace DummyWarMod.Tactics
                             __result = false;
                             return false;
                         }
+                    }
+                }
+
+                // Tactical smoke concealment: bots cannot see or snipe through dense smoke clouds
+                if (!__instance.PlayerControlled && SmokeConcealmentSystem.Instance != null && SmokeConcealmentSystem.Instance.ActiveSmokeCount > 0)
+                {
+                    Vector3 targetPos = TacticalCombatManager.SafePos(other) + Vector3.up * 0.9f;
+                    if (SmokeConcealmentSystem.Instance.IsSightBlockedBySmoke(eye, targetPos, viewerHasThermal: false))
+                    {
+                        __result = false;
+                        return false;
                     }
                 }
 

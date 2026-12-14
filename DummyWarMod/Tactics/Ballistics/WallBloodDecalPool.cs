@@ -200,6 +200,27 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             Instance?.ClearAllDecals();
         }
 
+        public void SpawnDirectSurfaceSplatter(Vector3 point, Vector3 normal, Vector3 dir, bool arterial, bool heavy)
+        {
+            if (TestLabConfig.IsHeadless || Application.isBatchMode) return;
+            WallSplatterSpec spec = new WallSplatterSpec
+            {
+                ShouldCastWall = true,
+                MaxRayDistanceM = 2.3f,
+                FlightDelaySec = 0f,
+                GravityDropM = 0f,
+                BaseSizeM = heavy ? 0.28f : 0.14f,
+                TangentStretch = heavy ? 1.35f : 1.10f,
+                Intensity01 = arterial ? 0.88f : 0.72f,
+                ArterialBrightRed = arterial,
+                DripCount = heavy && Mathf.Abs(normal.y) < 0.35f ? 1 : 0,
+                DripMaxLengthM = heavy ? 0.38f : 0.18f,
+                DripDurationSec = 4.5f
+            };
+            bool isFloor = normal.y > 0.65f;
+            CommitWallSplatter(null, point, normal, dir, in spec, arterial, isFloor);
+        }
+
         public void ClearAllDecals()
         {
             for (int i = 0; i < MaxPending; i++) pendingQueue[i] = default;
@@ -679,7 +700,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
                     float zOffset = 0.0040f + (i & 7) * 0.00035f;
                     s.Tf.position = floorHit.point + n * zOffset;
-                    s.Tf.rotation = Quaternion.LookRotation(-n, tang);
+                    s.Tf.rotation = ModCameraUtil.SafeLookRotation(-n, tang);
                     s.Tf.localScale = new Vector3(s.StartDiam, s.StartDiam * 1.12f, 1f);
                     s.BornAt = now;
                     s.Placed = true;
@@ -738,7 +759,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             }
             if (activeWet == 0 && !anyWalkerActive) return;
 
-            Camera cam = Camera.main;
+            Camera cam = ModCameraUtil.GetActiveCamera();
             Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
             bool hasCam = cam != null;
 
@@ -872,7 +893,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
             float zOffset = 0.0052f + (idx & 7) * 0.0003f;
             fp.Tf.position = point + normal * zOffset;
-            fp.Tf.rotation = Quaternion.LookRotation(-normal, tang);
+            fp.Tf.rotation = ModCameraUtil.SafeLookRotation(-normal, tang);
             fp.Tf.localScale = new Vector3(isLeftFoot ? 0.135f : -0.135f, 0.285f, 1f);
             fp.Active = true;
             fp.Fresh = true;
@@ -1045,7 +1066,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
                 float zOffset = 0.0055f + (idx & 7) * 0.0004f;
                 d.Tf.position = startPt + wallNormal * zOffset;
-                d.Tf.rotation = Quaternion.LookRotation(-wallNormal, -downOnWall);
+                d.Tf.rotation = ModCameraUtil.SafeLookRotation(-wallNormal, -downOnWall);
 
                 float width = Mathf.Clamp(0.018f + spec.Intensity01 * 0.020f + (spec.ArterialBrightRed ? 0.008f : 0f), 0.016f, 0.052f);
                 d.Width = width;
@@ -1173,7 +1194,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
             float zOffset = 0.0045f + (idx & 7) * 0.00045f;
             tf.position = point + normal * zOffset;
-            tf.rotation = Quaternion.LookRotation(-normal, tangent);
+            tf.rotation = ModCameraUtil.SafeLookRotation(-normal, tangent);
 
             float width = spec.BaseSizeM;
             float height = spec.BaseSizeM * spec.TangentStretch;

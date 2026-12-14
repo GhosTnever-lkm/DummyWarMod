@@ -69,12 +69,16 @@ namespace DummyWarMod.Tactics
         private static Texture2D texSplinterBone;
 
         private static Material matStumpFlesh;
+        private static Material matDeepMuscle;
         private static Material matStumpCore;
         private static Material matSubcutFat;
         private static Material matTornCloth;
         private static Material matStumpBone;
         private static Material matBoneMarrow;
         private static Material matTendon;
+        private static Material matCartilage;
+        private static Material matDarkLumen;
+        private static Material matSpinalCord;
         private static Material matArteryTip;
         private static Material matVeinTip;
 
@@ -86,6 +90,9 @@ namespace DummyWarMod.Tactics
         private static Mesh meshBoneMarrow;
         private static Mesh meshFleshTag;
         private static Mesh meshVesselNozzle;
+        private static Mesh meshMuscleBundle;
+        private static Mesh meshTracheaRinged;
+        private static Mesh meshVertebra;
 
         public static void ResetSceneState()
         {
@@ -114,7 +121,7 @@ namespace DummyWarMod.Tactics
                     up = Mathf.Abs(fwd.y) < 0.9f ? Vector3.up : Vector3.right;
                 }
             }
-            return Quaternion.LookRotation(fwd, up);
+            return ModCameraUtil.SafeLookRotation(fwd, up);
         }
 
         // =========================================================================
@@ -150,43 +157,43 @@ namespace DummyWarMod.Tactics
                     float septa = Mathf.Abs(Mathf.Sin(ang * 5.0f + n1 * 2.4f));
                     float fascicleLine = septa < 0.14f ? (1f - septa / 0.14f) : 0f;
 
-                    // Base wet striated crimson muscle tone
-                    float cr = 0.34f + 0.18f * n1 - 0.08f * n2;
-                    float cg = 0.025f + 0.025f * n1;
-                    float cb = 0.030f + 0.022f * n1;
+                    // Deep wet striated crimson muscle tone (zero cartoonish yellow)
+                    float cr = 0.28f + 0.17f * n1 - 0.08f * n2;
+                    float cg = 0.016f + 0.018f * n1;
+                    float cb = 0.022f + 0.018f * n1;
 
-                    // Pale pinkish-white fibrous fascia lines dividing muscle bundles
+                    // Thin blood-stained pinkish-red connective fascia septa dividing muscle bundles
                     if (fascicleLine > 0.01f && r > 0.18f && r < 0.86f)
                     {
-                        float f = fascicleLine * 0.42f * (0.6f + 0.4f * n2);
-                        cr = Mathf.Lerp(cr, 0.72f, f);
-                        cg = Mathf.Lerp(cg, 0.42f, f);
-                        cb = Mathf.Lerp(cb, 0.38f, f);
+                        float f = fascicleLine * 0.36f * (0.6f + 0.4f * n2);
+                        cr = Mathf.Lerp(cr, 0.56f, f);
+                        cg = Mathf.Lerp(cg, 0.18f, f);
+                        cb = Mathf.Lerp(cb, 0.20f, f);
                     }
 
-                    // Thin subcutaneous yellowish-pink adipose layer near outer dermal rim (r in 0.78..0.95)
-                    if (r > 0.76f)
+                    // Blood-soaked dermal/subcutaneous border (deep dark crimson-rose, NO yellow fat tint)
+                    if (r > 0.78f)
                     {
-                        float rimT = Mathf.Clamp01((r - 0.76f) / 0.18f) * (0.65f + 0.35f * n2);
-                        cr = Mathf.Lerp(cr, 0.76f, rimT * 0.65f);
-                        cg = Mathf.Lerp(cg, 0.50f, rimT * 0.55f);
-                        cb = Mathf.Lerp(cb, 0.32f, rimT * 0.45f);
+                        float rimT = Mathf.Clamp01((r - 0.78f) / 0.17f) * (0.65f + 0.35f * n2);
+                        cr = Mathf.Lerp(cr, 0.38f, rimT * 0.65f);
+                        cg = Mathf.Lerp(cg, 0.08f, rimT * 0.55f);
+                        cb = Mathf.Lerp(cb, 0.09f, rimT * 0.55f);
                     }
 
                     // Dark clotted blood pooling toward central core & outer soaked border
                     if (r < 0.28f)
                     {
                         float coreT = Mathf.Clamp01(1f - r / 0.28f);
-                        cr = Mathf.Lerp(cr, 0.14f, coreT * 0.75f);
-                        cg = Mathf.Lerp(cg, 0.008f, coreT * 0.85f);
-                        cb = Mathf.Lerp(cb, 0.010f, coreT * 0.85f);
+                        cr = Mathf.Lerp(cr, 0.09f, coreT * 0.82f);
+                        cg = Mathf.Lerp(cg, 0.005f, coreT * 0.90f);
+                        cb = Mathf.Lerp(cb, 0.008f, coreT * 0.90f);
                     }
-                    else if (r > 0.94f)
+                    else if (r > 0.93f)
                     {
-                        float edgeT = Mathf.Clamp01((r - 0.94f) / 0.12f);
-                        cr = Mathf.Lerp(cr, 0.16f, edgeT * 0.7f);
-                        cg = Mathf.Lerp(cg, 0.02f, edgeT * 0.8f);
-                        cb = Mathf.Lerp(cb, 0.02f, edgeT * 0.8f);
+                        float edgeT = Mathf.Clamp01((r - 0.93f) / 0.12f);
+                        cr = Mathf.Lerp(cr, 0.12f, edgeT * 0.78f);
+                        cg = Mathf.Lerp(cg, 0.012f, edgeT * 0.85f);
+                        cb = Mathf.Lerp(cb, 0.015f, edgeT * 0.85f);
                     }
 
                     px[y * size + x] = new Color32(
@@ -270,10 +277,10 @@ namespace DummyWarMod.Tactics
                     float grain = Mathf.PerlinNoise(u * 14.0f + 4.0f, v * 3.5f + 1.5f);
                     float crack = Mathf.PerlinNoise(u * 22.0f + 9.2f, v * 6.0f + 12.1f);
 
-                    // Ivory-ochre cortical bone
-                    float cr = 0.89f - 0.08f * grain;
-                    float cg = 0.84f - 0.09f * grain;
-                    float cb = 0.74f - 0.10f * grain;
+                    // Cool natural cortical bone (muted grey-ivory, zero yellow ochre)
+                    float cr = 0.78f - 0.09f * grain;
+                    float cg = 0.74f - 0.09f * grain;
+                    float cb = 0.72f - 0.09f * grain;
 
                     // Fine longitudinal fracture cracks stained with blood
                     if (crack > 0.74f)
@@ -308,11 +315,13 @@ namespace DummyWarMod.Tactics
 
         private static void EnsureStumpAssets()
         {
-            if (matStumpFlesh != null && matStumpCore != null && matSubcutFat != null
+            if (matStumpFlesh != null && matDeepMuscle != null && matStumpCore != null && matSubcutFat != null
                 && matTornCloth != null && matStumpBone != null && matBoneMarrow != null
-                && matTendon != null && matArteryTip != null && matVeinTip != null
+                && matTendon != null && matCartilage != null && matDarkLumen != null && matSpinalCord != null
+                && matArteryTip != null && matVeinTip != null
                 && meshStumpCap != null && meshSubcutRing != null && meshTornClothCuff != null
-                && meshBrokenBone != null && meshBoneMarrow != null && meshFleshTag != null && meshVesselNozzle != null)
+                && meshBrokenBone != null && meshBoneMarrow != null && meshFleshTag != null && meshVesselNozzle != null
+                && meshMuscleBundle != null && meshTracheaRinged != null && meshVertebra != null)
                 return;
 
             Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse");
@@ -331,8 +340,21 @@ namespace DummyWarMod.Tactics
                     mainTexture = texStumpMuscle,
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matStumpFlesh.HasProperty("_Glossiness")) matStumpFlesh.SetFloat("_Glossiness", 0.80f);
+                if (matStumpFlesh.HasProperty("_Glossiness")) matStumpFlesh.SetFloat("_Glossiness", 0.84f);
                 if (matStumpFlesh.HasProperty("_Metallic")) matStumpFlesh.SetFloat("_Metallic", 0.03f);
+            }
+
+            if (matDeepMuscle == null)
+            {
+                matDeepMuscle = new Material(std)
+                {
+                    name = "Mod_SeveredDeepMuscle",
+                    color = new Color(0.68f, 0.55f, 0.58f),
+                    mainTexture = texStumpMuscle,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matDeepMuscle.HasProperty("_Glossiness")) matDeepMuscle.SetFloat("_Glossiness", 0.86f);
+                if (matDeepMuscle.HasProperty("_Metallic")) matDeepMuscle.SetFloat("_Metallic", 0.04f);
             }
 
             if (matStumpCore == null)
@@ -340,21 +362,22 @@ namespace DummyWarMod.Tactics
                 matStumpCore = new Material(std)
                 {
                     name = "Mod_SeveredStumpCavity",
-                    color = new Color(0.11f, 0.008f, 0.011f),
+                    color = new Color(0.08f, 0.006f, 0.009f),
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matStumpCore.HasProperty("_Glossiness")) matStumpCore.SetFloat("_Glossiness", 0.72f);
+                if (matStumpCore.HasProperty("_Glossiness")) matStumpCore.SetFloat("_Glossiness", 0.78f);
             }
 
             if (matSubcutFat == null)
             {
+                // Blood-soaked torn dermal/subcutaneous collar (deep crimson-rose, ZERO yellow)
                 matSubcutFat = new Material(std)
                 {
-                    name = "Mod_SeveredSubcutFat",
-                    color = new Color(0.76f, 0.56f, 0.38f),
+                    name = "Mod_SeveredDermalRim",
+                    color = new Color(0.38f, 0.075f, 0.085f),
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matSubcutFat.HasProperty("_Glossiness")) matSubcutFat.SetFloat("_Glossiness", 0.58f);
+                if (matSubcutFat.HasProperty("_Glossiness")) matSubcutFat.SetFloat("_Glossiness", 0.68f);
                 if (matSubcutFat.HasProperty("_Metallic")) matSubcutFat.SetFloat("_Metallic", 0.0f);
             }
 
@@ -380,7 +403,7 @@ namespace DummyWarMod.Tactics
                     mainTexture = texSplinterBone,
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matStumpBone.HasProperty("_Glossiness")) matStumpBone.SetFloat("_Glossiness", 0.36f);
+                if (matStumpBone.HasProperty("_Glossiness")) matStumpBone.SetFloat("_Glossiness", 0.40f);
                 if (matStumpBone.HasProperty("_Metallic")) matStumpBone.SetFloat("_Metallic", 0.0f);
             }
 
@@ -389,21 +412,56 @@ namespace DummyWarMod.Tactics
                 matBoneMarrow = new Material(std)
                 {
                     name = "Mod_SeveredBoneMarrow",
-                    color = new Color(0.22f, 0.018f, 0.024f),
+                    color = new Color(0.18f, 0.012f, 0.018f),
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matBoneMarrow.HasProperty("_Glossiness")) matBoneMarrow.SetFloat("_Glossiness", 0.68f);
+                if (matBoneMarrow.HasProperty("_Glossiness")) matBoneMarrow.SetFloat("_Glossiness", 0.74f);
             }
 
             if (matTendon == null)
             {
+                // Wet blood-tinted fibrous tendon (muted rose-white, zero yellow)
                 matTendon = new Material(std)
                 {
                     name = "Mod_SeveredTendon",
-                    color = new Color(0.72f, 0.58f, 0.52f),
+                    color = new Color(0.60f, 0.34f, 0.36f),
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matTendon.HasProperty("_Glossiness")) matTendon.SetFloat("_Glossiness", 0.52f);
+                if (matTendon.HasProperty("_Glossiness")) matTendon.SetFloat("_Glossiness", 0.62f);
+            }
+
+            if (matCartilage == null)
+            {
+                // Tracheal cartilage rings (cool grey-pink stained with blood)
+                matCartilage = new Material(std)
+                {
+                    name = "Mod_SeveredTracheaCartilage",
+                    color = new Color(0.58f, 0.40f, 0.42f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matCartilage.HasProperty("_Glossiness")) matCartilage.SetFloat("_Glossiness", 0.66f);
+            }
+
+            if (matDarkLumen == null)
+            {
+                matDarkLumen = new Material(std)
+                {
+                    name = "Mod_SeveredAirwayLumen",
+                    color = new Color(0.035f, 0.004f, 0.006f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matDarkLumen.HasProperty("_Glossiness")) matDarkLumen.SetFloat("_Glossiness", 0.45f);
+            }
+
+            if (matSpinalCord == null)
+            {
+                matSpinalCord = new Material(std)
+                {
+                    name = "Mod_SeveredSpinalCord",
+                    color = new Color(0.74f, 0.62f, 0.64f),
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                if (matSpinalCord.HasProperty("_Glossiness")) matSpinalCord.SetFloat("_Glossiness", 0.72f);
             }
 
             if (matArteryTip == null)
@@ -411,10 +469,10 @@ namespace DummyWarMod.Tactics
                 matArteryTip = new Material(std)
                 {
                     name = "Mod_SeveredArteryTip",
-                    color = new Color(0.68f, 0.025f, 0.032f),
+                    color = new Color(0.64f, 0.020f, 0.026f),
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matArteryTip.HasProperty("_Glossiness")) matArteryTip.SetFloat("_Glossiness", 0.88f);
+                if (matArteryTip.HasProperty("_Glossiness")) matArteryTip.SetFloat("_Glossiness", 0.90f);
             }
 
             if (matVeinTip == null)
@@ -422,10 +480,10 @@ namespace DummyWarMod.Tactics
                 matVeinTip = new Material(std)
                 {
                     name = "Mod_SeveredVeinTip",
-                    color = new Color(0.18f, 0.015f, 0.055f),
+                    color = new Color(0.15f, 0.012f, 0.048f),
                     hideFlags = HideFlags.HideAndDontSave
                 };
-                if (matVeinTip.HasProperty("_Glossiness")) matVeinTip.SetFloat("_Glossiness", 0.78f);
+                if (matVeinTip.HasProperty("_Glossiness")) matVeinTip.SetFloat("_Glossiness", 0.82f);
             }
 
             if (meshStumpCap == null) meshStumpCap = BuildUnitStumpCapMesh();
@@ -435,6 +493,9 @@ namespace DummyWarMod.Tactics
             if (meshBoneMarrow == null) meshBoneMarrow = BuildUnitMarrowCoreMesh();
             if (meshFleshTag == null) meshFleshTag = BuildUnitFleshTagMesh();
             if (meshVesselNozzle == null) meshVesselNozzle = BuildUnitVesselNozzleMesh();
+            if (meshMuscleBundle == null) meshMuscleBundle = BuildUnitMuscleBundleMesh();
+            if (meshTracheaRinged == null) meshTracheaRinged = BuildUnitTracheaMesh();
+            if (meshVertebra == null) meshVertebra = BuildUnitVertebraMesh();
         }
 
         // =========================================================================
@@ -826,6 +887,179 @@ namespace DummyWarMod.Tactics
             return m;
         }
 
+        /// <summary>
+        /// Organic protruding torn muscle belly bundle (unit XY radius ~1.0, Z = -0.18..+1.0)
+        /// so amputations have real 3D meat volume and uneven anatomical muscle depth instead of a flat cap.
+        /// </summary>
+        private static Mesh BuildUnitMuscleBundleMesh()
+        {
+            const int segs = 10;
+            var verts = new List<Vector3>(segs * 3 + 1);
+            var uvs = new List<Vector2>(segs * 3 + 1);
+            var tris = new List<int>(segs * 15);
+
+            // Base ring tucked inside stump (0..segs-1)
+            for (int i = 0; i < segs; i++)
+            {
+                float u = i / (float)segs;
+                float ang = u * 6.2831853f;
+                float cx = Mathf.Cos(ang);
+                float sy = Mathf.Sin(ang);
+                verts.Add(new Vector3(cx * 0.94f, sy * 0.88f, -0.18f));
+                uvs.Add(new Vector2(0.5f + cx * 0.44f, 0.5f + sy * 0.44f));
+            }
+            // Mid bulged muscle belly ring (segs..2*segs-1)
+            for (int i = 0; i < segs; i++)
+            {
+                float u = i / (float)segs;
+                float ang = u * 6.2831853f;
+                float cx = Mathf.Cos(ang);
+                float sy = Mathf.Sin(ang);
+                float n = Mathf.PerlinNoise(cx * 3.1f + 6.2f, sy * 3.1f + 3.8f);
+                float rad = 0.96f + 0.16f * n;
+                verts.Add(new Vector3(cx * rad, sy * rad * 0.92f, 0.42f + 0.14f * n));
+                uvs.Add(new Vector2(0.5f + cx * 0.36f, 0.5f + sy * 0.36f));
+            }
+            // Jagged torn tip ring (2*segs..3*segs-1)
+            for (int i = 0; i < segs; i++)
+            {
+                float u = i / (float)segs;
+                float ang = u * 6.2831853f;
+                float cx = Mathf.Cos(ang);
+                float sy = Mathf.Sin(ang);
+                float n = Mathf.PerlinNoise(cx * 4.7f + 1.4f, sy * 4.7f + 8.9f);
+                float rad = 0.54f + 0.24f * n;
+                float zTip = 0.78f + 0.28f * n + ((i & 1) == 0 ? 0.08f : -0.06f);
+                verts.Add(new Vector3(cx * rad, sy * rad * 0.90f, zTip));
+                uvs.Add(new Vector2(0.5f + cx * 0.22f, 0.5f + sy * 0.22f));
+            }
+            int centerIdx = verts.Count;
+            verts.Add(new Vector3(0.04f, -0.02f, 0.92f));
+            uvs.Add(new Vector2(0.5f, 0.5f));
+
+            for (int i = 0; i < segs; i++)
+            {
+                int next = (i + 1) % segs;
+                int b0 = i, b1 = next;
+                int m0 = segs + i, m1 = segs + next;
+                int t0 = segs * 2 + i, t1 = segs * 2 + next;
+
+                tris.Add(b0); tris.Add(b1); tris.Add(m0);
+                tris.Add(b1); tris.Add(m1); tris.Add(m0);
+                tris.Add(m0); tris.Add(m1); tris.Add(t0);
+                tris.Add(m1); tris.Add(t1); tris.Add(t0);
+                tris.Add(centerIdx); tris.Add(t0); tris.Add(t1);
+            }
+
+            Mesh m = new Mesh { name = "ModMuscleBundleMesh", hideFlags = HideFlags.HideAndDontSave };
+            m.SetVertices(verts);
+            m.SetUVs(0, uvs);
+            m.SetTriangles(tris, 0);
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        /// <summary>
+        /// Corrugated ringed hyaline-cartilage trachea airway tube (open hollow bore along +Z).
+        /// </summary>
+        private static Mesh BuildUnitTracheaMesh()
+        {
+            const int segs = 12;
+            const int rings = 7;
+            var verts = new List<Vector3>(segs * rings);
+            var tris = new List<int>(segs * (rings - 1) * 12);
+
+            for (int r = 0; r < rings; r++)
+            {
+                float t = r / (float)(rings - 1);
+                float z = t * 1.0f;
+                // Alternating cartilage ring ridges & annular ligaments
+                float rad = (r & 1) == 0 ? 1.06f : 0.84f;
+                for (int i = 0; i < segs; i++)
+                {
+                    float ang = (i / (float)segs) * 6.2831853f;
+                    verts.Add(new Vector3(Mathf.Cos(ang) * rad, Mathf.Sin(ang) * rad * 0.92f, z));
+                }
+            }
+
+            for (int r = 0; r < rings - 1; r++)
+            {
+                int row0 = r * segs;
+                int row1 = (r + 1) * segs;
+                for (int i = 0; i < segs; i++)
+                {
+                    int next = (i + 1) % segs;
+                    int a0 = row0 + i, a1 = row0 + next;
+                    int b0 = row1 + i, b1 = row1 + next;
+                    // Outer + inner bore visibility
+                    tris.Add(a0); tris.Add(a1); tris.Add(b0);
+                    tris.Add(a1); tris.Add(b1); tris.Add(b0);
+                    tris.Add(a0); tris.Add(b0); tris.Add(a1);
+                    tris.Add(a1); tris.Add(b0); tris.Add(b1);
+                }
+            }
+
+            Mesh m = new Mesh { name = "ModTracheaRingedMesh", hideFlags = HideFlags.HideAndDontSave };
+            m.SetVertices(verts);
+            m.SetTriangles(tris, 0);
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        /// <summary>
+        /// Anatomical cervical vertebra cross-section (vertebral body + transverse &amp; spinous processes) along +Z.
+        /// </summary>
+        private static Mesh BuildUnitVertebraMesh()
+        {
+            const int segs = 12;
+            var verts = new List<Vector3>(segs * 2 + 1);
+            var uvs = new List<Vector2>(segs * 2 + 1);
+            var tris = new List<int>(segs * 9);
+
+            for (int ring = 0; ring < 2; ring++)
+            {
+                float z = ring == 0 ? -0.15f : 0.95f;
+                for (int i = 0; i < segs; i++)
+                {
+                    float u = i / (float)segs;
+                    float ang = u * 6.2831853f;
+                    float cx = Mathf.Cos(ang);
+                    float sy = Mathf.Sin(ang);
+                    // Vertebral body anteriorly (+Y), transverse processes laterally (+/-X), spinous process posteriorly (-Y)
+                    float rad = 0.82f;
+                    if (sy < -0.75f) rad = 1.48f; // spinous process spike
+                    else if (Mathf.Abs(cx) > 0.80f && sy < 0.25f) rad = 1.24f; // transverse processes
+                    else if (sy > 0.35f) rad = 0.96f; // vertebral body
+                    float zJag = ring == 1 ? (z + 0.14f * ((i & 1) == 0 ? 1f : -0.5f)) : z;
+                    verts.Add(new Vector3(cx * rad, sy * rad, zJag));
+                    uvs.Add(new Vector2(u, ring));
+                }
+            }
+            int tipC = verts.Count;
+            verts.Add(new Vector3(0f, 0.10f, 0.88f));
+            uvs.Add(new Vector2(0.5f, 0.95f));
+
+            for (int i = 0; i < segs; i++)
+            {
+                int next = (i + 1) % segs;
+                int b0 = i, b1 = next;
+                int t0 = segs + i, t1 = segs + next;
+                tris.Add(b0); tris.Add(b1); tris.Add(t0);
+                tris.Add(b1); tris.Add(t1); tris.Add(t0);
+                tris.Add(tipC); tris.Add(t0); tris.Add(t1);
+            }
+
+            Mesh m = new Mesh { name = "ModCervicalVertebraMesh", hideFlags = HideFlags.HideAndDontSave };
+            m.SetVertices(verts);
+            m.SetUVs(0, uvs);
+            m.SetTriangles(tris, 0);
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
         private static void AddStumpSubPart(Transform parent, string name, Vector3 localPos, Quaternion localRot, Vector3 localScale, Mesh mesh, Material mat)
         {
             GameObject go = new GameObject(name);
@@ -892,16 +1126,17 @@ namespace DummyWarMod.Tactics
                     dualBone = true;
                     break;
                 case BodyRegion.Head:
-                    stumpRadius = 0.064f;
-                    boneRadius = 0.015f;
-                    boneLen = 0.026f;
-                    hasClothCuff = isProximalSide; // Uniform collar on neck, clean skin rim on severed head
+                    stumpRadius = isProximalSide ? 0.074f : 0.080f;
+                    boneRadius = 0.017f;
+                    boneLen = 0.030f;
+                    hasClothCuff = isProximalSide; // Uniform collar on neck, deep blood-soaked skin rim on severed head
+                    fleshTagCount = 5;
                     break;
                 default: // Hand / Foot
-                    stumpRadius = 0.037f;
-                    boneRadius = 0.0082f;
-                    boneLen = 0.020f;
-                    fleshTagCount = 2;
+                    stumpRadius = 0.040f;
+                    boneRadius = 0.0085f;
+                    boneLen = 0.022f;
+                    fleshTagCount = 3;
                     break;
             }
 
@@ -918,42 +1153,130 @@ namespace DummyWarMod.Tactics
 
             float rollSeed = ((hostZone.GetInstanceID() * 37) & 255) * 1.41f + (isProximalSide ? 18f : 193f);
 
-            // Layer 1: Ragged blood-soaked torn uniform cloth cuff wrapping the limb rim
+            // Layer 1: Wide torn cloth cuff overlapping deep into the sleeve/trouser hem so zero hollow backface gap is visible!
             if (hasClothCuff && meshTornClothCuff != null && matTornCloth != null)
             {
-                AddStumpSubPart(root.transform, "Stump_TornCloth",
-                    new Vector3(0f, 0f, -stumpRadius * 0.04f),
+                AddStumpSubPart(root.transform, "Stump_ClothCuff",
+                    new Vector3(0f, 0f, -stumpRadius * 0.22f),
                     Quaternion.Euler(0f, 0f, rollSeed),
-                    new Vector3(stumpRadius * 1.04f, stumpRadius * 1.04f, stumpRadius * 1.08f),
+                    new Vector3(stumpRadius * 1.32f, stumpRadius * 1.32f, stumpRadius * 1.55f),
                     meshTornClothCuff, matTornCloth);
             }
 
-            // Layer 2: Subcutaneous adipose / dermal ring framing the muscle cross-section
+            // Layer 2: Blood-soaked dermal / subcutaneous collar framing the muscle cross-section (ZERO yellow)
             if (meshSubcutRing != null && matSubcutFat != null)
             {
-                AddStumpSubPart(root.transform, "Stump_SubcutRim",
-                    Vector3.zero,
+                AddStumpSubPart(root.transform, "Stump_DermalRim",
+                    new Vector3(0f, 0f, -stumpRadius * 0.04f),
                     Quaternion.Euler(0f, 0f, rollSeed * 0.7f),
-                    new Vector3(stumpRadius * 0.99f, stumpRadius * 0.99f, stumpRadius * 0.92f),
+                    new Vector3(stumpRadius * 1.18f, stumpRadius * 1.18f, stumpRadius * 1.08f),
                     meshSubcutRing, matSubcutFat);
             }
 
-            // Layer 3: Wet striated muscle cross-section cap (64x64 procedural muscle texture)
+            // Layer 3: Wet striated muscle cross-section cap (sealed wide to prevent any see-through interior)
             AddStumpSubPart(root.transform, "Stump_MuscleCap",
-                Vector3.zero,
+                new Vector3(0f, 0f, -stumpRadius * 0.02f),
                 Quaternion.Euler(0f, 0f, rollSeed * 1.3f),
-                new Vector3(stumpRadius, stumpRadius, stumpRadius * 0.95f),
+                new Vector3(stumpRadius * 1.16f, stumpRadius * 1.16f, stumpRadius * 1.05f),
                 meshStumpCap, matStumpFlesh);
 
-            // Layer 4: Dark deep fascial/muscle core cavity
+            // Layer 4: Dark deep fascial/blood cavity
             AddStumpSubPart(root.transform, "Stump_DeepCore",
                 new Vector3(0f, 0f, stumpRadius * 0.14f),
                 Quaternion.identity,
-                new Vector3(stumpRadius * 0.50f, stumpRadius * 0.50f, stumpRadius * 0.42f),
+                new Vector3(stumpRadius * 0.54f, stumpRadius * 0.54f, stumpRadius * 0.44f),
                 meshStumpCap, matStumpCore);
 
-            // Layer 5: Protruding splintered cortical bone(s) + dark red medullary marrow core!
-            if (dualBone)
+            // Layer 4.5: Distinct 3D protruding anatomical muscle bellies (breaks up flat silhouette!)
+            if (meshMuscleBundle != null)
+            {
+                int bundleCount = severedRegion == BodyRegion.Head ? 4 : 4;
+                for (int b = 0; b < bundleCount; b++)
+                {
+                    float ang = (b / (float)bundleCount) * 6.2831853f + (severedRegion == BodyRegion.Head ? 0.78f : (rollSeed * 0.02f));
+                    float radOff = stumpRadius * (severedRegion == BodyRegion.Head ? 0.52f : 0.46f);
+                    float bRad = stumpRadius * (0.34f + 0.08f * (b & 1));
+                    float bLen = stumpRadius * (0.36f + 0.16f * ((b + 1) % 3) * 0.5f);
+                    AddStumpSubPart(root.transform, "Stump_MuscleBundle_" + b,
+                        new Vector3(Mathf.Cos(ang) * radOff, Mathf.Sin(ang) * radOff, stumpRadius * 0.04f),
+                        Quaternion.Euler((b - 1.5f) * 6f, (b & 1) == 0 ? 7f : -7f, ang * 57.29578f),
+                        new Vector3(bRad, bRad * 0.84f, bLen),
+                        meshMuscleBundle, (b & 1) == 0 ? matStumpFlesh : (matDeepMuscle ?? matStumpFlesh));
+                }
+            }
+
+            // Layer 5: Region-specific deep internal anatomy!
+            if (severedRegion == BodyRegion.Head)
+            {
+                // FULL NECK ANATOMY: Cervical vertebra + spinal cord + corrugated ringed trachea + esophagus + bilateral carotid/jugular!
+                if (meshVertebra != null)
+                {
+                    Vector3 vertPos = new Vector3(0f, -stumpRadius * 0.24f, stumpRadius * 0.08f);
+                    Vector3 vertScale = new Vector3(boneRadius * 1.15f, boneRadius * 1.15f, boneLen * 1.05f);
+                    AddStumpSubPart(root.transform, "Stump_CervicalVertebra", vertPos, Quaternion.Euler(4f, 0f, 0f), vertScale, meshVertebra, matStumpBone);
+                    if (meshBoneMarrow != null && matDarkLumen != null)
+                    {
+                        AddStumpSubPart(root.transform, "Stump_SpinalCanal",
+                            vertPos + new Vector3(0f, -boneRadius * 0.22f, boneLen * 0.06f),
+                            Quaternion.identity,
+                            new Vector3(boneRadius * 0.58f, boneRadius * 0.52f, boneLen * 0.96f),
+                            meshBoneMarrow, matDarkLumen);
+                    }
+                    if (meshBoneMarrow != null && matSpinalCord != null)
+                    {
+                        AddStumpSubPart(root.transform, "Stump_SpinalCord",
+                            vertPos + new Vector3(0f, -boneRadius * 0.22f, boneLen * 0.14f),
+                            Quaternion.identity,
+                            new Vector3(boneRadius * 0.34f, boneRadius * 0.30f, boneLen * 0.92f),
+                            meshBoneMarrow, matSpinalCord);
+                    }
+                }
+
+                // Corrugated hyaline-cartilage trachea airway (anteriorly, +Y) with dark open lumen
+                if (meshTracheaRinged != null && matCartilage != null)
+                {
+                    float trRad = stumpRadius * 0.21f;
+                    float trLen = boneLen * 0.92f;
+                    Vector3 trPos = new Vector3(0f, stumpRadius * 0.28f, stumpRadius * 0.06f);
+                    AddStumpSubPart(root.transform, "Stump_Trachea", trPos, Quaternion.Euler(-6f, 0f, 0f),
+                        new Vector3(trRad, trRad * 0.92f, trLen), meshTracheaRinged, matCartilage);
+                    if (meshStumpCap != null && matDarkLumen != null)
+                    {
+                        AddStumpSubPart(root.transform, "Stump_TracheaLumen",
+                            trPos + new Vector3(0f, 0f, trLen * 0.80f), Quaternion.identity,
+                            new Vector3(trRad * 0.68f, trRad * 0.64f, trLen * 0.16f), meshStumpCap, matDarkLumen);
+                    }
+                }
+
+                // Flattened dark muscular esophagus between trachea and cervical vertebra
+                if (meshVesselNozzle != null && matStumpCore != null)
+                {
+                    AddStumpSubPart(root.transform, "Stump_Esophagus",
+                        new Vector3(0f, stumpRadius * 0.03f, stumpRadius * 0.10f),
+                        Quaternion.identity,
+                        new Vector3(stumpRadius * 0.16f, stumpRadius * 0.08f, boneLen * 0.72f),
+                        meshVesselNozzle, matStumpCore);
+                }
+
+                // Bilateral Carotid arteries + Internal Jugular veins flanking the trachea
+                if (meshVesselNozzle != null && matArteryTip != null && matVeinTip != null)
+                {
+                    float vRad = stumpRadius * 0.095f;
+                    float vLen = stumpRadius * 0.32f;
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        AddStumpSubPart(root.transform, side < 0 ? "Stump_Carotid_L" : "Stump_Carotid_R",
+                            new Vector3(side * stumpRadius * 0.34f, stumpRadius * 0.14f, stumpRadius * 0.12f),
+                            Quaternion.Euler(6f, side * -9f, 0f),
+                            new Vector3(vRad, vRad, vLen), meshVesselNozzle, matArteryTip);
+                        AddStumpSubPart(root.transform, side < 0 ? "Stump_Jugular_L" : "Stump_Jugular_R",
+                            new Vector3(side * stumpRadius * 0.46f, stumpRadius * 0.04f, stumpRadius * 0.10f),
+                            Quaternion.Euler(-5f, side * 11f, 30f),
+                            new Vector3(vRad * 1.18f, vRad * 1.18f, vLen * 0.88f), meshVesselNozzle, matVeinTip);
+                    }
+                }
+            }
+            else if (dualBone)
             {
                 for (int k = 0; k < 2; k++)
                 {
@@ -983,19 +1306,25 @@ namespace DummyWarMod.Tactics
                 {
                     AddStumpSubPart(root.transform, "Stump_Marrow", bPos, bRot, bScale, meshBoneMarrow, matBoneMarrow);
                 }
+                // Angled sharp cortical fracture splinter beside main shaft
+                AddStumpSubPart(root.transform, "Stump_BoneSplinter",
+                    new Vector3(boneRadius * 0.72f, -boneRadius * 0.45f, stumpRadius * 0.12f),
+                    Quaternion.Euler(14f, -18f, rollSeed * 0.4f),
+                    new Vector3(boneRadius * 0.42f, boneRadius * 0.26f, boneLen * 0.78f),
+                    meshBrokenBone, matStumpBone);
             }
 
-            // Layer 6: Dangling torn muscle flaps & pale snapped tendons hanging beyond the cut lip
+            // Layer 6: Dangling torn muscle flaps & fibrous snapped tendons hanging beyond the cut lip
             if (meshFleshTag != null)
             {
                 for (int t = 0; t < fleshTagCount; t++)
                 {
                     float ang = (t / (float)fleshTagCount) * 6.2831853f + rollSeed * 0.04f;
-                    float rad = stumpRadius * (0.68f + 0.14f * (t & 1));
+                    float rad = stumpRadius * (0.68f + 0.15f * (t & 1));
                     Vector3 tPos = new Vector3(Mathf.Cos(ang) * rad, Mathf.Sin(ang) * rad, stumpRadius * 0.12f);
                     bool isTendonStrip = (t == fleshTagCount - 1) && matTendon != null;
-                    float tagW = stumpRadius * (isTendonStrip ? 0.18f : 0.34f);
-                    float tagL = stumpRadius * (isTendonStrip ? 0.62f : (0.50f + 0.18f * (t % 2)));
+                    float tagW = stumpRadius * (isTendonStrip ? 0.18f : 0.36f);
+                    float tagL = stumpRadius * (isTendonStrip ? 0.68f : (0.54f + 0.22f * (t % 2)));
                     Quaternion tRot = Quaternion.Euler(
                         (t - 1) * 14f,
                         (t == 0 ? 18f : -16f),
@@ -1005,15 +1334,15 @@ namespace DummyWarMod.Tactics
                         tPos, tRot,
                         new Vector3(tagW, tagW * 0.65f, tagL),
                         meshFleshTag,
-                        isTendonStrip ? matTendon : matStumpFlesh);
+                        isTendonStrip ? matTendon : ((t & 1) == 0 ? matStumpFlesh : (matDeepMuscle ?? matStumpFlesh)));
                 }
             }
 
-            // Layer 7: Open severed major artery (bright red) + adjacent deep vein (dark maroon-violet)
-            if (meshVesselNozzle != null && matArteryTip != null && matVeinTip != null)
+            // Layer 7: Open severed major artery (bright red) + adjacent deep vein (dark maroon-violet) for limbs
+            if (severedRegion != BodyRegion.Head && meshVesselNozzle != null && matArteryTip != null && matVeinTip != null)
             {
                 float vRad = Mathf.Clamp(stumpRadius * 0.095f, 0.0035f, 0.0075f);
-                float vLen = Mathf.Clamp(stumpRadius * 0.24f, 0.008f, 0.018f);
+                float vLen = Mathf.Clamp(stumpRadius * 0.28f, 0.009f, 0.020f);
                 AddStumpSubPart(root.transform, "Stump_Artery",
                     new Vector3(stumpRadius * 0.24f, -stumpRadius * 0.22f, stumpRadius * 0.14f),
                     Quaternion.Euler(8f, -10f, 0f),
@@ -1029,7 +1358,23 @@ namespace DummyWarMod.Tactics
             activeStumps.Add(root);
         }
 
-        private static void RestoreLimbSurfaceRenderer(HitZone hz)
+        private static Material ResolveUniformMaterial(ArenaTarget target)
+        {
+            if (target == null) return null;
+            UniformSkin us = target.GetComponent<UniformSkin>() ?? (target.Body != null ? target.Body.GetComponent<UniformSkin>() : null);
+            if (us != null && us.Skins != null)
+            {
+                for (int i = 0; i < us.Skins.Length; i++)
+                {
+                    SkinnedMeshRenderer smr = us.Skins[i];
+                    if (smr != null && smr.sharedMaterial != null)
+                        return smr.sharedMaterial;
+                }
+            }
+            return null;
+        }
+
+        private static void RestoreLimbSurfaceRenderer(HitZone hz, Material uniformMat)
         {
             if (hz == null) return;
             Transform surf = hz.transform.Find("Surface");
@@ -1038,6 +1383,14 @@ namespace DummyWarMod.Tactics
                 MeshRenderer mr = surf.GetComponent<MeshRenderer>();
                 if (mr != null)
                 {
+                    // Preserve soldier's actual uniform camouflage material on clothed severed limbs
+                    // so detached thighs/shins/arms never turn into bare solid-color capsules!
+                    bool isClothedLimb = hz.Region == BodyRegion.Thigh || hz.Region == BodyRegion.Shin
+                        || hz.Region == BodyRegion.UpperArm || hz.Region == BodyRegion.Forearm;
+                    if (isClothedLimb && uniformMat != null)
+                    {
+                        mr.sharedMaterial = uniformMat;
+                    }
                     mr.forceRenderingOff = false;
                     mr.enabled = true;
                 }
@@ -1473,11 +1826,12 @@ namespace DummyWarMod.Tactics
                 // 3. Strip severed limb triangles from UniformSkin.Skins[] so severed uniformed limbs NEVER stretch like rubber taffy!
                 BodyDeformationSystem.Instance?.DetachLimbFromUniformSkin(__instance, part, loseLimbDescScratch);
 
-                // 4. Re-enable underlying Surface MeshRenderer on severed HitZone + descendants so flying limbs render cleanly!
-                RestoreLimbSurfaceRenderer(part);
+                // 4. Re-enable underlying Surface MeshRenderer on severed HitZone + descendants with soldier's real uniform camo!
+                Material uniformMat = ResolveUniformMaterial(__instance);
+                RestoreLimbSurfaceRenderer(part, uniformMat);
                 for (int i = 0; i < loseLimbDescScratch.Count; i++)
                 {
-                    RestoreLimbSurfaceRenderer(loseLimbDescScratch[i]);
+                    RestoreLimbSurfaceRenderer(loseLimbDescScratch[i], uniformMat);
                 }
 
                 // 5. Spawn 7-layer textured anatomical stumps on BOTH cut faces + initial spray + wall splatter + live arterial pulser!

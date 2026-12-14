@@ -115,6 +115,7 @@ namespace DummyWarMod.Simulation
 
         public void RecordPowExecutionWitnessed(bool directSight, float currentTime)
         {
+            currentTime = SimMath.Sanitize(currentTime);
             WitnessedPowExecution = true;
             WitnessedExecutionCount++;
             LastExecutionWitnessedAt = currentTime;
@@ -142,6 +143,7 @@ namespace DummyWarMod.Simulation
 
         public void Step(float dt)
         {
+            dt = SimMath.SafeDt(dt);
             if (dt <= 0f) return;
             float floor = WitnessedPowExecution ? 0.45f : 0f;
             if (VengeanceRage > floor)
@@ -460,6 +462,10 @@ namespace DummyWarMod.Simulation
             float openBleedingRate,
             in BotTraits traits)
         {
+            if (float.IsNaN(suppression) || float.IsInfinity(suppression)) suppression = 0f;
+            if (float.IsNaN(enemyDist) || float.IsInfinity(enemyDist)) enemyDist = 0f;
+            if (float.IsNaN(openBleedingRate) || float.IsInfinity(openBleedingRate)) openBleedingRate = 0f;
+            suppression = SimMath.Sanitize(suppression); enemyDist = SimMath.Sanitize(enemyDist); openBleedingRate = SimMath.Sanitize(openBleedingRate);
             // Never bandage when an enemy is right in front of you in close combat (< 22m)
             if (enemyVisible && enemyDist < 22f)
                 return false;

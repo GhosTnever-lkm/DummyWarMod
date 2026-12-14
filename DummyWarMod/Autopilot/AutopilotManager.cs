@@ -784,7 +784,7 @@ namespace DummyWarMod.Autopilot
             float angleError = 90f;
             if (toTarget.sqrMagnitude > 0.04f)
             {
-                Quaternion targetRot = Quaternion.LookRotation(toTarget.normalized, Vector3.up);
+                Quaternion targetRot = ModCameraUtil.SafeLookRotation(toTarget.normalized, Vector3.up);
                 Vector3 eul = targetRot.eulerAngles;
                 float targetYaw = eul.y;
                 float targetPitch = (eul.x > 180f) ? (eul.x - 360f) : eul.x;
@@ -1020,7 +1020,7 @@ namespace DummyWarMod.Autopilot
                 Vector3 aimVec = computedAimPoint - (pocket + Vector3.up * (isRifle ? (rifle.BoreHeight - 0.02f) : rifle.BoreHeight));
                 if (aimVec.sqrMagnitude > 0.4f)
                 {
-                    Quaternion rRot = Quaternion.LookRotation(aimVec.normalized, Vector3.up);
+                    Quaternion rRot = ModCameraUtil.SafeLookRotation(aimVec.normalized, Vector3.up);
                     rifle.Drive(isRifle ? rifle.GripForButt(pocket, rRot) : pocket, rRot);
                 }
             }
@@ -1606,6 +1606,29 @@ namespace DummyWarMod.Autopilot
                     }
                     return false;
                 }
+                if (UI.ContextualRadialMenu.IsOpen)
+                {
+                    // Lock camera look and suppress shooting/aiming while radial menu is open,
+                    // while keeping cursor locked (no camera snap on release!) and allowing WASD movement.
+                    if (__instance.Possessed != null)
+                    {
+                        var cur = __instance.Possessed.Input;
+                        var neutral = BuildNeutralInput(cur.AimPoint, __instance.FirstPerson, cur);
+                        Camera cam = __instance.View != null ? __instance.View : ModCameraUtil.GetActiveCamera();
+                        Vector3 fwd = cam != null ? cam.transform.forward : __instance.Possessed.transform.forward;
+                        fwd.y = 0f;
+                        if (fwd.sqrMagnitude > 1e-4f) fwd.Normalize(); else fwd = Vector3.forward;
+                        Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
+                        float h = (Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f);
+                        float v = (Input.GetKey(KeyCode.W) ? 1f : 0f) - (Input.GetKey(KeyCode.S) ? 1f : 0f);
+                        Vector3 move = right * h + fwd * v;
+                        if (move.sqrMagnitude > 1f) move.Normalize();
+                        neutral.Move = move;
+                        neutral.Crouch = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C);
+                        __instance.Possessed.Input = neutral;
+                    }
+                    return false;
+                }
                 if (IsActive && Instance != null)
                 {
                     Instance.TickControl(__instance);
@@ -1630,8 +1653,8 @@ namespace DummyWarMod.Autopilot
         {
             private static bool Prefix()
             {
-                // Prevent player from opening order wheel while Autopilot or Mod UI owns controls
-                return !IsActive && !UI.ModUI.IsAnyWindowOpen;
+                // Prevent player from opening order wheel while Autopilot, Radial Menu or Mod UI owns controls
+                return !IsActive && !UI.ModUI.IsAnyWindowOpen && !UI.ContextualRadialMenu.IsOpen;
             }
         }
     }

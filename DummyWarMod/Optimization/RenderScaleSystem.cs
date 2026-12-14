@@ -341,7 +341,7 @@ namespace DummyWarMod.Optimization
             {
                 return hookedCam;
             }
-            Camera main = Camera.main;
+            Camera main = ModCameraUtil.GetActiveCamera();
             if (main != null && main.isActiveAndEnabled && main != driverCam && main != restorerCam)
             {
                 return main;

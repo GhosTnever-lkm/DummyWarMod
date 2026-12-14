@@ -36,6 +36,11 @@ namespace DummyWarMod.Weapons
         private static Material matFdeTan;
         private static Material matOliveDrab;
         private static Material matPolymer;
+        private static Material matMatteBore;
+        private static Material matTritiumGreen;
+        private static Material matBrass;
+        private static Material matCopperJacket;
+        private static Material matMachinedSteel;
 
         private sealed class MeshComposer
         {
@@ -277,6 +282,13 @@ namespace DummyWarMod.Weapons
             matFdeTan = MakeMat(std, new Color(0.51f, 0.43f, 0.31f), 0.14f, 0.30f, texPolymer);
             matOliveDrab = MakeMat(std, new Color(0.22f, 0.27f, 0.185f), 0.12f, 0.28f, texPolymer);
             matPolymer = MakeMat(std, new Color(0.115f, 0.120f, 0.128f), 0.10f, 0.26f, texPolymer);
+            matMatteBore = MakeMat(std, new Color(0.015f, 0.016f, 0.018f), 0.12f, 0.06f, null);
+            matTritiumGreen = MakeMat(std, new Color(0.26f, 0.98f, 0.44f), 0.0f, 0.85f, null);
+            matTritiumGreen.EnableKeyword("_EMISSION");
+            matBrass = MakeMat(std, new Color(0.82f, 0.66f, 0.24f), 0.92f, 0.78f, texBrushedMetal);
+            matCopperJacket = MakeMat(std, new Color(0.76f, 0.40f, 0.20f), 0.88f, 0.72f, texBrushedMetal);
+            matMachinedSteel = MakeMat(std, new Color(0.52f, 0.55f, 0.59f), 0.90f, 0.72f, texBrushedMetal);
+            matTritiumGreen.SetColor("_EmissionColor", new Color(0.22f, 0.95f, 0.42f) * 1.35f);
         }
 
         private static Material MakeMat(Shader s, Color c, float metallic, float gloss, Texture2D tex)
@@ -945,6 +957,361 @@ namespace DummyWarMod.Weapons
                     }
                     break;
 
+                case "ak12":
+                    {
+                        recvMat = matBlackMetal;
+                        furnMat = matPolymer;
+                        magMat = matPolymer;
+
+                        // AK-12 (2023): modern railed dust cover, free-float ventilated handguard, ergonomic telescoping stock
+                        recv.Box(new Vector3(0f, 0.042f, 0.075f), new Vector3(0.035f, 0.058f, 0.245f));
+                        recv.PicatinnyRail(new Vector3(0f, 0.076f, 0.175f), 0.40f, 0.022f, 0.006f);
+                        recv.TubeZ(new Vector3(0f, 0.052f, 0.405f), 0.017f, 0.42f); // free-float barrel
+                        recv.TubeZ(new Vector3(0f, 0.068f, 0.31f), 0.014f, 0.22f); // gas tube
+                        recv.Box(new Vector3(0f, 0.058f, 0.425f), new Vector3(0.024f, 0.040f, 0.030f)); // gas block + front sight base
+                        recv.TubeZ(new Vector3(0f, 0.052f, 0.625f), 0.024f, 0.062f); // bayonet/compensator brake
+                        recv.Box(new Vector3(0f, 0.092f, 0.425f), new Vector3(0.008f, 0.020f, 0.012f)); // front sight post
+                        recv.Box(new Vector3(0f, 0.088f, -0.025f), new Vector3(0.018f, 0.014f, 0.018f)); // rear diopter
+                        recv.TriggerGroup(0.036f, -0.008f, akSelector: true, recvHalfW: 0.0175f);
+
+                        // Modern polymer ventilated handguard + ergonomic pistol grip + telescoping stock
+                        furn.Box(new Vector3(0f, 0.048f, 0.305f), new Vector3(0.044f, 0.052f, 0.220f));
+                        furn.PicatinnyRail(new Vector3(0f, 0.019f, 0.305f), 0.18f, 0.020f, 0.005f);
+                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(-20f, 0f, 0f));
+                        furn.TubeZ(new Vector3(0f, 0.040f, -0.145f), 0.026f, 0.21f); // buffer/folding tube
+                        furn.Box(new Vector3(0f, 0.024f, -0.225f), new Vector3(0.034f, 0.112f, 0.085f)); // L-stock cheek & buttpad
+
+                        magPos = new Vector3(0f, -0.012f, 0.142f);
+                        mag.CurvedMag(Vector3.zero, 5, 0.036f, 6.2f, new Vector3(0.026f, 0.042f, 0.062f));
+
+                        boltPos = new Vector3(0.020f, 0.054f, 0.105f);
+                        bolt.Box(Vector3.zero, new Vector3(0.007f, 0.016f, 0.072f));
+                        bolt.TubeX(new Vector3(0.012f, 0f, 0.022f), 0.009f, 0.024f); // AK charging handle
+
+                        kit.Muzzle = new Vector3(0f, 0.052f, 0.660f);
+                        kit.Support = new Vector3(0f, 0.018f, 0.31f);
+                        kit.EjectionPort = new Vector3(0.019f, 0.054f, 0.112f);
+                        kit.RearSight = new Vector3(0f, 0.095f, -0.025f);
+                        kit.FrontSight = new Vector3(0f, 0.096f, 0.425f);
+                        kit.BoltTravel = 0.088f;
+                    }
+                    break;
+
+                case "hk416":
+                    {
+                        recvMat = matDarkSteel;
+                        furnMat = matFdeTan;
+                        magMat = matPolymer;
+
+                        // HK416A5: taller piston upper receiver, quad-rail handguard, angled magwell, HK slimline stock
+                        recv.Box(new Vector3(0f, 0.046f, 0.065f), new Vector3(0.036f, 0.064f, 0.225f));
+                        recv.PicatinnyRail(new Vector3(0f, 0.082f, 0.175f), 0.43f, 0.022f, 0.006f);
+                        recv.Box(new Vector3(0f, 0.014f, 0.125f), new Vector3(0.034f, 0.042f, 0.070f)); // flared magwell
+                        recv.TubeZ(new Vector3(0f, 0.056f, 0.39f), 0.017f, 0.38f); // cold-hammer forged barrel
+                        recv.Box(new Vector3(0f, 0.066f, 0.39f), new Vector3(0.022f, 0.028f, 0.028f)); // piston gas block
+                        recv.TubeZ(new Vector3(0f, 0.056f, 0.590f), 0.022f, 0.048f); // birdcage flash hider
+                        recv.Box(new Vector3(0f, 0.096f, 0.385f), new Vector3(0.008f, 0.018f, 0.012f)); // flip-up front
+                        recv.Box(new Vector3(0f, 0.094f, -0.025f), new Vector3(0.016f, 0.016f, 0.016f)); // flip-up rear
+                        recv.TriggerGroup(0.036f, -0.008f, akSelector: false, recvHalfW: 0.018f);
+
+                        furn.Box(new Vector3(0f, 0.052f, 0.295f), new Vector3(0.046f, 0.056f, 0.225f)); // FDE quad-rail
+                        furn.PicatinnyRail(new Vector3(0f, 0.021f, 0.295f), 0.20f, 0.020f, 0.005f);
+                        furn.Box(new Vector3(0f, -0.034f, -0.010f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(-22f, 0f, 0f));
+                        furn.TubeZ(new Vector3(0f, 0.048f, -0.145f), 0.028f, 0.21f);
+                        furn.Box(new Vector3(0f, 0.030f, -0.220f), new Vector3(0.038f, 0.112f, 0.098f)); // HK stock
+
+                        magPos = new Vector3(0f, -0.018f, 0.125f);
+                        mag.CurvedMag(Vector3.zero, 4, 0.038f, 3.8f, new Vector3(0.025f, 0.044f, 0.062f));
+
+                        boltPos = new Vector3(0.019f, 0.058f, 0.095f);
+                        bolt.Box(Vector3.zero, new Vector3(0.006f, 0.016f, 0.068f));
+
+                        kit.Muzzle = new Vector3(0f, 0.056f, 0.618f);
+                        kit.Support = new Vector3(0f, 0.020f, 0.295f);
+                        kit.EjectionPort = new Vector3(0.019f, 0.058f, 0.098f);
+                        kit.RearSight = new Vector3(0f, 0.100f, -0.025f);
+                        kit.FrontSight = new Vector3(0f, 0.100f, 0.385f);
+                        kit.BoltTravel = 0.082f;
+                    }
+                    break;
+
+                case "m4a1":
+                    {
+                        recvMat = matBlackMetal;
+                        furnMat = matFdeTan;
+                        magMat = matGunmetal;
+
+                        // M4A1 SOPMOD Block II: RIS II bronze/tan rail, SOPMOD crane stock, classic AR upper/lower
+                        recv.Box(new Vector3(0f, 0.042f, 0.062f), new Vector3(0.035f, 0.058f, 0.220f));
+                        recv.PicatinnyRail(new Vector3(0f, 0.075f, 0.185f), 0.45f, 0.022f, 0.006f);
+                        recv.Box(new Vector3(0f, 0.012f, 0.122f), new Vector3(0.033f, 0.040f, 0.066f));
+                        recv.TubeZ(new Vector3(0f, 0.052f, 0.395f), 0.016f, 0.40f);
+                        recv.TubeZ(new Vector3(0f, 0.052f, 0.605f), 0.022f, 0.050f); // SureFire 3-prong flash hider
+                        recv.Box(new Vector3(0f, 0.090f, 0.415f), new Vector3(0.008f, 0.018f, 0.012f));
+                        recv.Box(new Vector3(0f, 0.088f, -0.025f), new Vector3(0.016f, 0.015f, 0.016f));
+                        recv.TriggerGroup(0.036f, -0.008f, akSelector: false, recvHalfW: 0.0175f);
+
+                        furn.Box(new Vector3(0f, 0.048f, 0.310f), new Vector3(0.044f, 0.050f, 0.255f)); // RIS II rail
+                        furn.PicatinnyRail(new Vector3(0f, 0.020f, 0.310f), 0.22f, 0.020f, 0.005f);
+                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.029f, 0.096f, 0.038f), new Vector3(-24f, 0f, 0f));
+                        furn.TubeZ(new Vector3(0f, 0.044f, -0.145f), 0.028f, 0.21f);
+                        furn.Box(new Vector3(0f, 0.034f, -0.210f), new Vector3(0.048f, 0.105f, 0.110f)); // SOPMOD Crane battery-tube stock
+
+                        magPos = new Vector3(0f, -0.020f, 0.122f);
+                        mag.CurvedMag(Vector3.zero, 4, 0.038f, 3.6f, new Vector3(0.024f, 0.044f, 0.060f));
+
+                        boltPos = new Vector3(0.018f, 0.054f, 0.092f);
+                        bolt.Box(Vector3.zero, new Vector3(0.006f, 0.015f, 0.066f));
+
+                        kit.Muzzle = new Vector3(0f, 0.052f, 0.635f);
+                        kit.Support = new Vector3(0f, 0.018f, 0.305f);
+                        kit.EjectionPort = new Vector3(0.018f, 0.054f, 0.096f);
+                        kit.RearSight = new Vector3(0f, 0.095f, -0.025f);
+                        kit.FrontSight = new Vector3(0f, 0.095f, 0.415f);
+                        kit.BoltTravel = 0.080f;
+                    }
+                    break;
+
+                case "mp7":
+                    {
+                        recvMat = matPolymer;
+                        furnMat = matDarkSteel;
+                        magMat = matDarkSteel;
+
+                        // HK MP7A2: ultra-compact monolithic PDW, magazine in grip, folding front grip, collapsible wire stock
+                        recv.Box(new Vector3(0f, 0.044f, 0.095f), new Vector3(0.036f, 0.062f, 0.305f));
+                        recv.PicatinnyRail(new Vector3(0f, 0.079f, 0.095f), 0.28f, 0.021f, 0.005f);
+                        recv.TubeZ(new Vector3(0f, 0.048f, 0.275f), 0.015f, 0.095f); // barrel + flash hider
+                        recv.Box(new Vector3(0f, 0.090f, 0.220f), new Vector3(0.008f, 0.014f, 0.012f));
+                        recv.Box(new Vector3(0f, 0.089f, -0.025f), new Vector3(0.014f, 0.013f, 0.014f));
+                        recv.TriggerGroup(0.038f, -0.008f, akSelector: false, recvHalfW: 0.018f);
+
+                        // Grip + folded/deployed front grip + twin sliding stock rails
+                        furn.Box(new Vector3(0f, -0.032f, -0.004f), new Vector3(0.031f, 0.096f, 0.044f), new Vector3(-12f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.020f, 0.195f), new Vector3(0.024f, 0.082f, 0.026f), new Vector3(8f, 0f, 0f)); // front vertical grip
+                        furn.Box(new Vector3(-0.019f, 0.042f, -0.125f), new Vector3(0.005f, 0.010f, 0.19f));
+                        furn.Box(new Vector3(0.019f, 0.042f, -0.125f), new Vector3(0.005f, 0.010f, 0.19f));
+                        furn.Box(new Vector3(0f, 0.032f, -0.218f), new Vector3(0.042f, 0.088f, 0.016f)); // collapsible buttplate
+
+                        magPos = new Vector3(0f, -0.068f, -0.010f);
+                        mag.Box(Vector3.zero, new Vector3(0.022f, 0.135f, 0.034f), new Vector3(-12f, 0f, 0f));
+
+                        boltPos = new Vector3(0.019f, 0.052f, 0.090f);
+                        bolt.Box(Vector3.zero, new Vector3(0.005f, 0.014f, 0.048f));
+
+                        kit.Muzzle = new Vector3(0f, 0.048f, 0.325f);
+                        kit.Support = new Vector3(0f, -0.020f, 0.195f);
+                        kit.EjectionPort = new Vector3(0.019f, 0.052f, 0.090f);
+                        kit.RearSight = new Vector3(0f, 0.094f, -0.025f);
+                        kit.FrontSight = new Vector3(0f, 0.094f, 0.220f);
+                        kit.BoltTravel = 0.052f;
+                    }
+                    break;
+
+                case "p90":
+                    {
+                        recvMat = matPolymer;
+                        furnMat = matDarkSteel;
+                        magMat = matGunmetal;
+
+                        // FN P90: iconic bullpup thumbhole ergonomic shell + top horizontal 50-rd magazine!
+                        recv.Box(new Vector3(0f, 0.038f, 0.025f), new Vector3(0.046f, 0.072f, 0.425f)); // bullpup body
+                        recv.Box(new Vector3(0f, -0.026f, -0.115f), new Vector3(0.044f, 0.078f, 0.145f)); // rear buttstock
+                        recv.Box(new Vector3(0f, -0.024f, 0.005f), new Vector3(0.034f, 0.088f, 0.046f), new Vector3(-24f, 0f, 0f)); // thumbhole grip
+                        recv.Box(new Vector3(0f, -0.022f, 0.155f), new Vector3(0.036f, 0.084f, 0.052f), new Vector3(16f, 0f, 0f)); // front thumbhole bridge
+                        recv.Box(new Vector3(0f, -0.056f, 0.068f), new Vector3(0.032f, 0.018f, 0.175f)); // lower bridge
+                        recv.Box(new Vector3(0f, 0.088f, 0.155f), new Vector3(0.034f, 0.032f, 0.115f)); // high sight tower
+                        recv.PicatinnyRail(new Vector3(0f, 0.108f, 0.155f), 0.11f, 0.020f, 0.005f);
+                        recv.TriggerGroup(0.058f, -0.012f, akSelector: false, recvHalfW: 0.022f);
+
+                        furn.TubeZ(new Vector3(0f, 0.042f, 0.265f), 0.018f, 0.085f); // recessed barrel + compensator
+                        furn.Box(new Vector3(0f, 0.116f, 0.200f), new Vector3(0.008f, 0.012f, 0.010f));
+                        furn.Box(new Vector3(0f, 0.116f, 0.105f), new Vector3(0.014f, 0.012f, 0.012f));
+
+                        // Top-mounted horizontal translucent-style 50-rd magazine!
+                        magPos = new Vector3(0f, 0.084f, -0.045f);
+                        mag.Box(Vector3.zero, new Vector3(0.038f, 0.024f, 0.245f));
+
+                        boltPos = new Vector3(0.024f, 0.044f, 0.125f);
+                        bolt.Box(Vector3.zero, new Vector3(0.006f, 0.012f, 0.034f));
+
+                        kit.Muzzle = new Vector3(0f, 0.042f, 0.312f);
+                        kit.Support = new Vector3(0f, -0.016f, 0.155f);
+                        kit.EjectionPort = new Vector3(0f, -0.012f, -0.095f); // downward ejection
+                        kit.RearSight = new Vector3(0f, 0.120f, 0.105f);
+                        kit.FrontSight = new Vector3(0f, 0.120f, 0.200f);
+                        kit.BoltTravel = 0.048f;
+                    }
+                    break;
+
+                case "saiga12":
+                    {
+                        recvMat = matBlackMetal;
+                        furnMat = matPolymer;
+                        magMat = matPolymer;
+
+                        // Saiga-12K Tactical: wide 12-gauge AK receiver, heavy fluted barrel, quad-rail forend, huge box mag
+                        recv.Box(new Vector3(0f, 0.044f, 0.080f), new Vector3(0.042f, 0.062f, 0.260f));
+                        recv.PicatinnyRail(new Vector3(0f, 0.078f, 0.165f), 0.36f, 0.022f, 0.006f);
+                        recv.TubeZ(new Vector3(0f, 0.052f, 0.395f), 0.024f, 0.38f); // heavy 12ga barrel
+                        recv.TubeZ(new Vector3(0f, 0.072f, 0.300f), 0.022f, 0.21f); // oversized gas tube
+                        recv.TubeZ(new Vector3(0f, 0.052f, 0.605f), 0.032f, 0.072f); // aggressive GK-03 shotgun brake
+                        recv.Box(new Vector3(0f, 0.090f, 0.420f), new Vector3(0.010f, 0.018f, 0.014f));
+                        recv.Box(new Vector3(0f, 0.088f, -0.015f), new Vector3(0.018f, 0.014f, 0.016f));
+                        recv.TriggerGroup(0.036f, -0.008f, akSelector: true, recvHalfW: 0.021f);
+
+                        furn.Box(new Vector3(0f, 0.048f, 0.300f), new Vector3(0.052f, 0.058f, 0.215f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.032f, 0.098f, 0.040f), new Vector3(-20f, 0f, 0f));
+                        furn.Box(new Vector3(0f, 0.032f, -0.155f), new Vector3(0.036f, 0.095f, 0.205f)); // folding polymer stock
+
+                        magPos = new Vector3(0f, -0.022f, 0.145f);
+                        mag.Box(new Vector3(0f, -0.075f, 0.010f), new Vector3(0.034f, 0.195f, 0.084f), new Vector3(-7f, 0f, 0f));
+
+                        boltPos = new Vector3(0.023f, 0.056f, 0.115f);
+                        bolt.Box(Vector3.zero, new Vector3(0.008f, 0.018f, 0.078f));
+                        bolt.TubeX(new Vector3(0.012f, 0f, 0.024f), 0.010f, 0.026f);
+
+                        kit.Muzzle = new Vector3(0f, 0.052f, 0.645f);
+                        kit.Support = new Vector3(0f, 0.016f, 0.300f);
+                        kit.EjectionPort = new Vector3(0.022f, 0.056f, 0.118f);
+                        kit.RearSight = new Vector3(0f, 0.095f, -0.015f);
+                        kit.FrontSight = new Vector3(0f, 0.096f, 0.420f);
+                        kit.BoltTravel = 0.095f;
+                    }
+                    break;
+
+                case "pkp":
+                    {
+                        recvMat = matDarkSteel;
+                        furnMat = matPolymer;
+                        magMat = matOliveDrab;
+
+                        // PKP Pecheneg: heavy belt-fed GPMG, forced-air cooling jacket with ribs, carry handle, top feed cover, bipod
+                        recv.Box(new Vector3(0f, 0.052f, 0.085f), new Vector3(0.058f, 0.074f, 0.310f));
+                        recv.Box(new Vector3(0f, 0.094f, 0.085f), new Vector3(0.052f, 0.018f, 0.255f)); // top feed tray cover
+                        recv.PicatinnyRail(new Vector3(0f, 0.106f, 0.065f), 0.18f, 0.022f, 0.005f);
+                        recv.TubeZ(new Vector3(0f, 0.062f, 0.505f), 0.036f, 0.54f); // forced-air cooling jacket
+                        for (int r = 0; r < 8; r++)
+                        {
+                            recv.TubeZ(new Vector3(0f, 0.062f, 0.28f + r * 0.056f), 0.041f, 0.012f); // cooling fins!
+                        }
+                        recv.TubeZ(new Vector3(0f, 0.032f, 0.450f), 0.022f, 0.42f); // under-barrel gas cylinder
+                        recv.TubeZ(new Vector3(0f, 0.062f, 0.805f), 0.026f, 0.078f); // long flash hider
+                        // Fixed carry handle bridge above cooling jacket
+                        recv.Box(new Vector3(0f, 0.118f, 0.355f), new Vector3(0.020f, 0.014f, 0.175f));
+                        recv.Box(new Vector3(0f, 0.096f, 0.275f), new Vector3(0.018f, 0.042f, 0.016f));
+                        recv.Box(new Vector3(0f, 0.096f, 0.435f), new Vector3(0.018f, 0.042f, 0.016f));
+                        // Folded front bipod legs near muzzle
+                        recv.TubeZ(new Vector3(-0.028f, 0.020f, 0.61f), 0.011f, 0.22f);
+                        recv.TubeZ(new Vector3(0.028f, 0.020f, 0.61f), 0.011f, 0.22f);
+                        recv.Box(new Vector3(0f, 0.108f, 0.740f), new Vector3(0.010f, 0.026f, 0.016f));
+                        recv.Box(new Vector3(0f, 0.106f, -0.020f), new Vector3(0.022f, 0.016f, 0.020f));
+                        recv.TriggerGroup(0.036f, -0.008f, akSelector: true, recvHalfW: 0.029f);
+
+                        furn.Box(new Vector3(0f, -0.034f, -0.015f), new Vector3(0.034f, 0.102f, 0.042f), new Vector3(-18f, 0f, 0f));
+                        furn.Box(new Vector3(0f, 0.038f, -0.185f), new Vector3(0.042f, 0.112f, 0.235f)); // skeletonized polymer stock
+
+                        // 100-round olive steel ammo box under receiver
+                        magPos = new Vector3(0.018f, -0.042f, 0.145f);
+                        mag.Box(Vector3.zero, new Vector3(0.092f, 0.132f, 0.128f));
+
+                        boltPos = new Vector3(0.031f, 0.064f, 0.115f);
+                        bolt.Box(Vector3.zero, new Vector3(0.008f, 0.018f, 0.088f));
+                        bolt.TubeX(new Vector3(0.014f, 0f, 0.025f), 0.012f, 0.028f);
+
+                        kit.Muzzle = new Vector3(0f, 0.062f, 0.848f);
+                        kit.Support = new Vector3(0f, 0.016f, 0.360f);
+                        kit.EjectionPort = new Vector3(-0.030f, 0.064f, 0.115f);
+                        kit.RearSight = new Vector3(0f, 0.116f, -0.020f);
+                        kit.FrontSight = new Vector3(0f, 0.118f, 0.740f);
+                        kit.BoltTravel = 0.110f;
+                    }
+                    break;
+
+                case "dvl10":
+                    {
+                        recvMat = matBlackMetal;
+                        furnMat = matOliveDrab;
+                        magMat = matPolymer;
+
+                        // DVL-10 "Saboteur": integral suppressed carbon-shroud Lobaev sniper + folding skeleton chassis + 6x scope
+                        recv.Box(new Vector3(0f, 0.044f, 0.085f), new Vector3(0.038f, 0.056f, 0.265f));
+                        recv.PicatinnyRail(new Vector3(0f, 0.076f, 0.195f), 0.42f, 0.022f, 0.006f);
+                        recv.TubeZ(new Vector3(0f, 0.054f, 0.525f), 0.042f, 0.62f); // thick integral suppressor shroud!
+                        recv.TriggerGroup(0.034f, -0.008f, akSelector: false, recvHalfW: 0.019f);
+
+                        furn.Box(new Vector3(0f, 0.042f, 0.320f), new Vector3(0.048f, 0.054f, 0.240f)); // keymod/m-lok chassis forend
+                        furn.Box(new Vector3(0f, -0.034f, -0.014f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(-16f, 0f, 0f));
+                        furn.Box(new Vector3(0f, 0.044f, -0.175f), new Vector3(0.030f, 0.024f, 0.240f)); // top stock beam
+                        furn.Box(new Vector3(0f, -0.004f, -0.175f), new Vector3(0.024f, 0.018f, 0.220f)); // lower strut
+                        furn.Box(new Vector3(0f, 0.022f, -0.285f), new Vector3(0.038f, 0.118f, 0.030f)); // adjustable buttpad
+                        furn.Box(new Vector3(0f, 0.068f, -0.165f), new Vector3(0.036f, 0.026f, 0.105f)); // cheek riser
+
+                        // Built-in 6x sniper scope with 16-seg hollow aperture
+                        scope.TubeZ(new Vector3(0f, 0.114f, 0.125f), 0.032f, 0.285f);
+                        scope.HollowRingZ(new Vector3(0f, 0.114f, -0.012f), 0.019f, 0.005f, 0.055f);
+                        scope.HollowRingZ(new Vector3(0f, 0.114f, 0.265f), 0.024f, 0.005f, 0.068f);
+                        scope.Box(new Vector3(0f, 0.092f, 0.055f), new Vector3(0.028f, 0.026f, 0.024f));
+                        scope.Box(new Vector3(0f, 0.092f, 0.185f), new Vector3(0.028f, 0.026f, 0.024f));
+
+                        magPos = new Vector3(0f, -0.018f, 0.135f);
+                        mag.Box(new Vector3(0f, -0.048f, 0f), new Vector3(0.026f, 0.108f, 0.076f));
+
+                        boltPos = new Vector3(0.021f, 0.052f, 0.075f);
+                        bolt.TubeZ(Vector3.zero, 0.016f, 0.088f);
+                        bolt.TubeX(new Vector3(0.018f, -0.008f, -0.022f), 0.009f, 0.034f); // bolt-action handle!
+
+                        kit.Muzzle = new Vector3(0f, 0.054f, 0.840f);
+                        kit.Support = new Vector3(0f, 0.016f, 0.320f);
+                        kit.EjectionPort = new Vector3(0.020f, 0.054f, 0.095f);
+                        kit.RearSight = new Vector3(0f, 0.114f, -0.035f);
+                        kit.FrontSight = new Vector3(0f, 0.114f, 0.280f);
+                        kit.LensRear = new Vector3(0f, 0.114f, -0.036f);
+                        kit.LensFront = new Vector3(0f, 0.114f, 0.285f);
+                        kit.LensRadius = 0.018f;
+                        kit.BoltTravel = 0.095f;
+                    }
+                    break;
+
+                case "g19":
+                    {
+                        recvMat = matDarkSteel;
+                        furnMat = matFdeTan;
+                        magMat = matPolymer;
+
+                        // Glock 19 Tactical: FDE polymer frame, lightened serrations slide, threaded barrel, suppressor-height sights
+                        recv.Box(new Vector3(0f, 0.040f, 0.050f), new Vector3(0.026f, 0.026f, 0.182f));
+                        recv.TubeZ(new Vector3(0f, 0.042f, 0.148f), 0.014f, 0.024f); // threaded muzzle extension
+                        recv.Box(new Vector3(0f, 0.062f, -0.032f), new Vector3(0.015f, 0.010f, 0.010f));
+                        recv.Box(new Vector3(0f, 0.063f, 0.132f), new Vector3(0.005f, 0.011f, 0.012f));
+
+                        furn.Box(new Vector3(0f, 0.020f, 0.052f), new Vector3(0.025f, 0.018f, 0.170f)); // FDE lower frame
+                        furn.Box(new Vector3(0f, -0.024f, -0.004f), new Vector3(0.028f, 0.088f, 0.044f), new Vector3(-20f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.002f, 0.038f), new Vector3(0.010f, 0.005f, 0.044f)); // trigger guard
+                        furn.Box(new Vector3(0f, 0.008f, 0.058f), new Vector3(0.010f, 0.020f, 0.005f));
+                        furn.Box(new Vector3(0f, 0.008f, 0.034f), new Vector3(0.004f, 0.015f, 0.005f), new Vector3(20f, 0f, 0f));
+
+                        magPos = new Vector3(0f, -0.022f, -0.004f);
+                        mag.Box(Vector3.zero, new Vector3(0.021f, 0.088f, 0.034f), new Vector3(-20f, 0f, 0f));
+                        mag.Box(new Vector3(0f, -0.046f, -0.014f), new Vector3(0.024f, 0.007f, 0.038f), new Vector3(-20f, 0f, 0f));
+
+                        boltPos = new Vector3(0f, 0.044f, 0.048f);
+                        bolt.Box(Vector3.zero, new Vector3(0.027f, 0.024f, 0.176f));
+                        for (int s = 0; s < 4; s++)
+                        {
+                            bolt.SharpBox(new Vector3(0f, 0f, -0.068f + s * 0.006f), new Vector3(0.0285f, 0.018f, 0.0025f));
+                            bolt.SharpBox(new Vector3(0f, 0f, 0.052f + s * 0.006f), new Vector3(0.0285f, 0.018f, 0.0025f)); // front serrations
+                        }
+
+                        kit.Muzzle = new Vector3(0f, 0.042f, 0.162f);
+                        kit.Support = new Vector3(0f, -0.022f, 0.01f);
+                        kit.EjectionPort = new Vector3(0.014f, 0.048f, 0.042f);
+                        kit.RearSight = new Vector3(0f, 0.068f, -0.032f);
+                        kit.FrontSight = new Vector3(0f, 0.069f, 0.132f);
+                        kit.BoltTravel = 0.044f;
+                    }
+                    break;
+
                 case "aps":
                 default:
                     {
@@ -1002,13 +1369,132 @@ namespace DummyWarMod.Weapons
                 ModDiagnostics.LogCaught("CustomWeaponMesh.BorrowAkCase", ex);
             }
 
-            var pieces = new List<RifleKit.Piece>(5)
+            // Block 6 + Wave 3 Deep Mechanical Internals:
+            // - Recessed dark rifled bore cavity & ejection port
+            // - Visible brass chambered cartridge + copper-jacketed bullet inside the ejection port (revealed on bolt blowback!)
+            // - Coiled recoil spring on guide rod & internal steel gas piston / extractor rail
+            // - Visible brass top round in magazine / P90 top 50-rd ammo row / PKP brass ammo belt!
+            // - Glowing 3-dot tritium iron sights + optional external .OBJ overrides
+            bool isPistol = id == "deagle" || id == "aps" || id == "g19";
+            var boreAndPort = new MeshComposer();
+            var tritium = new MeshComposer();
+            var internals = new MeshComposer();
+            var brass = new MeshComposer();
+            var copper = new MeshComposer();
+
+            // Dark recessed muzzle bore cavity + crowned barrel lip at kit.Muzzle
+            float boreDiam = (id == "m82" || id == "ks23") ? 0.016f : (id == "saiga12") ? 0.015f : (id == "asval" || id == "vss" || id == "mp5sd" || id == "dvl10") ? 0.012f : 0.0085f;
+            boreAndPort.TubeZ(kit.Muzzle + new Vector3(0f, 0f, -0.002f), boreDiam, 0.014f);
+            recv.TubeZ(kit.Muzzle + new Vector3(0f, 0f, -0.004f), boreDiam + 0.0055f, 0.007f);
+
+            // Recessed dark ejection port cavity + angled brass deflector lip
+            Vector3 portCenter = kit.EjectionPort;
+            boreAndPort.SharpBox(portCenter + new Vector3(-0.0025f, 0f, 0f), new Vector3(0.006f, 0.014f, isPistol ? 0.032f : 0.058f));
+
+            // Visible chambered brass cartridge + copper bullet seated inside the breech (visible when bolt cycles!)
+            float caseDiam = (id == "m82") ? 0.013f : (id == "ks23" || id == "saiga12") ? 0.014f : isPistol ? 0.0085f : 0.0095f;
+            float caseLen = (id == "m82") ? 0.068f : isPistol ? 0.018f : 0.034f;
+            Vector3 chamberPos = new Vector3(0f, portCenter.y, portCenter.z);
+            brass.TubeZ(chamberPos + new Vector3(0f, 0f, -0.004f), caseDiam, caseLen);
+            copper.TubeZ(chamberPos + new Vector3(0f, 0f, caseLen * 0.5f + 0.004f), caseDiam * 0.72f, caseLen * 0.42f);
+
+            // Internal machined steel guide rod + coiled recoil spring (8 precision coils) behind breech
+            if (!isPistol)
             {
-                new RifleKit.Piece { Name = "Receiver", Mesh = recv.Bake(id + "_Recv"), Materials = new[] { recvMat }, Position = Vector3.zero },
-                new RifleKit.Piece { Name = "Furniture", Mesh = furn.Bake(id + "_Furn"), Materials = new[] { furnMat }, Position = Vector3.zero },
-                new RifleKit.Piece { Name = "Magazine", Mesh = mag.Bake(id + "_Mag"), Materials = new[] { magMat }, Position = magPos },
-                new RifleKit.Piece { Name = "Bolt", Mesh = bolt.Bake(id + "_Bolt"), Materials = new[] { matGunmetal }, Position = boltPos }
-            };
+                Vector3 springBase = new Vector3(0f, portCenter.y + 0.004f, portCenter.z - 0.042f);
+                internals.TubeZ(springBase, 0.0045f, 0.088f); // steel guide rod
+                for (int c = 0; c < 8; c++)
+                {
+                    internals.TubeZ(springBase + new Vector3(0f, 0f, -0.036f + c * 0.010f), 0.0085f, 0.0032f);
+                }
+                // Internal bolt-carrier gas piston extension rod moving with the bolt
+                bolt.TubeZ(new Vector3(-boltPos.x * 0.65f, 0.006f, 0.062f), 0.0065f, 0.095f);
+
+                recv.Box(portCenter + new Vector3(0.001f, -0.001f, -0.032f), new Vector3(0.007f, 0.014f, 0.009f), new Vector3(0f, 24f, 0f));
+                // Rear sling swivel loop near receiver/stock junction
+                recv.Box(new Vector3(-0.018f, 0.018f, -0.068f), new Vector3(0.004f, 0.016f, 0.012f));
+            }
+
+            // Special weapon-specific visible internals: P90 top 50-rd horizontal brass ammo row & PKP visible ammo belt!
+            if (id == "p90")
+            {
+                for (int r = 0; r < 14; r++)
+                {
+                    float zOff = -0.10f + r * 0.015f;
+                    brass.TubeX(new Vector3(0f, 0.086f, -0.045f + zOff), 0.0065f, 0.030f);
+                }
+            }
+            else if (id == "pkp")
+            {
+                // Visible 7.62x54R linked brass ammo belt feeding from box into right receiver tray!
+                for (int r = 0; r < 6; r++)
+                {
+                    float yOff = 0.004f + r * 0.012f;
+                    float xOff = 0.046f - r * 0.003f;
+                    brass.TubeZ(new Vector3(xOff, yOff, 0.145f), 0.0095f, 0.048f);
+                    copper.TubeZ(new Vector3(xOff, yOff, 0.175f), 0.0068f, 0.022f);
+                }
+            }
+
+            // Crisp 3-dot glowing tritium iron sights (front center dot + twin rear notch dots)
+            if (kit.FrontSight.sqrMagnitude > 1e-4f && kit.RearSight.sqrMagnitude > 1e-4f)
+            {
+                tritium.SharpBox(kit.FrontSight + new Vector3(0f, -0.0025f, -0.002f), new Vector3(0.0024f, 0.0024f, 0.0028f));
+                tritium.SharpBox(kit.RearSight + new Vector3(-0.0052f, -0.0020f, -0.002f), new Vector3(0.0022f, 0.0022f, 0.0024f));
+                tritium.SharpBox(kit.RearSight + new Vector3(0.0052f, -0.0020f, -0.002f), new Vector3(0.0022f, 0.0022f, 0.0024f));
+            }
+
+            // 1. Real 3D pack / Sculta binary `.dwmesh` model override (Assets/Weapons/weapon_<id>.dwmesh)
+            List<RifleKit.Piece> dwPieces = ExternalWeaponMeshLoader.TryLoadWeaponPieces(id);
+
+            // 2. Optional external .OBJ model override:
+            //   BepInEx/plugins/DummyWarMod/Models/weapon_<id>.obj (full gun mesh)
+            //   or per-part weapon_<id>_recv.obj / _furn.obj / _mag.obj / _bolt.obj
+            Mesh fullObj = dwPieces == null ? ObjMeshLoader.TryLoad("weapon_" + id) : null;
+            Mesh recvObj = (dwPieces == null && fullObj == null) ? ObjMeshLoader.TryLoad("weapon_" + id + "_recv") : null;
+            Mesh furnObj = dwPieces == null ? ObjMeshLoader.TryLoad("weapon_" + id + "_furn") : null;
+            Mesh magObj = dwPieces == null ? ObjMeshLoader.TryLoad("weapon_" + id + "_mag") : null;
+            Mesh boltObj = dwPieces == null ? ObjMeshLoader.TryLoad("weapon_" + id + "_bolt") : null;
+
+            var pieces = new List<RifleKit.Piece>(10);
+            if (dwPieces != null && dwPieces.Count > 0)
+            {
+                pieces.AddRange(dwPieces);
+            }
+            else if (fullObj != null)
+            {
+                pieces.Add(new RifleKit.Piece { Name = "Receiver", Mesh = fullObj, Materials = new[] { recvMat }, Position = Vector3.zero });
+                if (furnObj != null) pieces.Add(new RifleKit.Piece { Name = "Furniture", Mesh = furnObj, Materials = new[] { furnMat }, Position = Vector3.zero });
+                if (magObj != null) pieces.Add(new RifleKit.Piece { Name = "Magazine", Mesh = magObj, Materials = new[] { magMat }, Position = magPos });
+                if (boltObj != null) pieces.Add(new RifleKit.Piece { Name = "Bolt", Mesh = boltObj, Materials = new[] { matGunmetal }, Position = boltPos });
+            }
+            else
+            {
+                pieces.Add(new RifleKit.Piece { Name = "Receiver", Mesh = recvObj ?? recv.Bake(id + "_Recv"), Materials = new[] { recvMat }, Position = Vector3.zero });
+                pieces.Add(new RifleKit.Piece { Name = "Furniture", Mesh = furnObj ?? furn.Bake(id + "_Furn"), Materials = new[] { furnMat }, Position = Vector3.zero });
+                pieces.Add(new RifleKit.Piece { Name = "Magazine", Mesh = magObj ?? mag.Bake(id + "_Mag"), Materials = new[] { magMat }, Position = magPos });
+                pieces.Add(new RifleKit.Piece { Name = "Bolt", Mesh = boltObj ?? bolt.Bake(id + "_Bolt"), Materials = new[] { matMachinedSteel ?? matGunmetal }, Position = boltPos });
+                if (boreAndPort.HasGeometry && matMatteBore != null)
+                {
+                    pieces.Add(new RifleKit.Piece { Name = "BoreAndPort", Mesh = boreAndPort.Bake(id + "_Bore"), Materials = new[] { matMatteBore }, Position = Vector3.zero });
+                }
+                if (internals.HasGeometry && matMachinedSteel != null)
+                {
+                    pieces.Add(new RifleKit.Piece { Name = "Internals", Mesh = internals.Bake(id + "_Internals"), Materials = new[] { matMachinedSteel }, Position = Vector3.zero });
+                }
+                if (brass.HasGeometry && matBrass != null)
+                {
+                    pieces.Add(new RifleKit.Piece { Name = "ChamberBrass", Mesh = brass.Bake(id + "_Brass"), Materials = new[] { matBrass }, Position = Vector3.zero });
+                }
+                if (copper.HasGeometry && matCopperJacket != null)
+                {
+                    pieces.Add(new RifleKit.Piece { Name = "ChamberBullet", Mesh = copper.Bake(id + "_Copper"), Materials = new[] { matCopperJacket }, Position = Vector3.zero });
+                }
+                if (tritium.HasGeometry && matTritiumGreen != null)
+                {
+                    pieces.Add(new RifleKit.Piece { Name = "TritiumSights", Mesh = tritium.Bake(id + "_Tritium"), Materials = new[] { matTritiumGreen }, Position = Vector3.zero });
+                }
+            }
             if (scope.HasGeometry)
             {
                 pieces.Add(new RifleKit.Piece { Name = "Scope", Mesh = scope.Bake(id + "_Scope"), Materials = new[] { recvMat }, Position = Vector3.zero });

@@ -202,6 +202,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float EffectiveDrag(float baseDrag, float speedMs)
         {
+            baseDrag = SimMath.Sanitize(baseDrag); speedMs = SimMath.Sanitize(speedMs);
             if (!(baseDrag > 0f) || float.IsInfinity(baseDrag)) return 0f;
             float spd = (speedMs > 0f && !float.IsInfinity(speedMs)) ? speedMs : 0f;
             float mach = spd / SpeedOfSoundMs;
@@ -222,6 +223,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static void StepFlight(ref SimVec3 pos, ref SimVec3 vel, SimVec3 wind, float baseDrag, float gravityY, float h)
         {
+            baseDrag = SimMath.Sanitize(baseDrag); gravityY = SimMath.Sanitize(gravityY); h = SimMath.Sanitize(h);
             if (!(h > 0f) || float.IsInfinity(h)) return;
             SimVec3 rel = vel - wind;
             float speed = rel.Magnitude;
@@ -236,6 +238,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float EnergyOf(float massKg, float speedMs)
         {
+            massKg = SimMath.Sanitize(massKg); speedMs = SimMath.Sanitize(speedMs);
             if (!(speedMs > 0f) || float.IsInfinity(speedMs)) return 0f;
             float m = (massKg > 0.0001f && !float.IsInfinity(massKg)) ? massKg : 0.0001f;
             float ke = 0.5f * m * speedMs * speedMs;
@@ -292,6 +295,7 @@ namespace DummyWarMod.Simulation
             float rng01,
             SimVec3 scatterUnitSphere)
         {
+            speedMs = SimMath.Sanitize(speedMs); massKg = SimMath.Sanitize(massKg); thicknessMeters = SimMath.Sanitize(thicknessMeters); rng01 = SimMath.Sanitize(rng01);
             if (!(speedMs > 0f) || float.IsInfinity(speedMs)
                 || !(massKg > 0f) || float.IsInfinity(massKg)
                 || !(direction.SqrMagnitude > 1e-10f))

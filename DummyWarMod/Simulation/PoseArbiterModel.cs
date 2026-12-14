@@ -113,6 +113,7 @@ namespace DummyWarMod.Simulation
 
         public void NotifyBoneShattered(float nowSec, int limbSide, bool isLegOrKnee)
         {
+            nowSec = SimMath.Sanitize(nowSec);
             boneFractureStartedAt = nowSec;
             boneFractureSide = limbSide;
             boneFractureIsLeg = isLegOrKnee;
@@ -148,6 +149,7 @@ namespace DummyWarMod.Simulation
 
         public PoseArbiterOutput Evaluate(float nowSec, in PoseArbiterInput inp)
         {
+            nowSec = SimMath.Sanitize(nowSec);
             bool leftOk = !inp.ArmsParalyzed && !inp.LeftArmBroken;
             bool rightOk = !inp.ArmsParalyzed && !inp.RightArmBroken;
 

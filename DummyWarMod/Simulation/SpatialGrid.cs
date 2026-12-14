@@ -224,6 +224,7 @@ namespace DummyWarMod.Simulation
 
         public void QueryRadius(float x, float z, float radius, List<T> results)
         {
+            x = SimMath.Sanitize(x); z = SimMath.Sanitize(z); radius = SimMath.Sanitize(radius);
             if (results == null) return;
             results.Clear();
             if (Count == 0 || radius <= 0f || float.IsNaN(x) || float.IsNaN(z) || float.IsNaN(radius))

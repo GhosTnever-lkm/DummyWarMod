@@ -30,6 +30,7 @@ namespace DummyWarMod.Weapons
         public string PickupPromptText { get; private set; }
 
         private float nextHoverScan;
+        private float nextCorpseWeaponScan;
         private float lastPickupAt = -10f;
         private static int suppressUseKeyFrame = -1;
         private static readonly List<int> scavengeScratchMags = new List<int>(16);
@@ -73,11 +74,34 @@ namespace DummyWarMod.Weapons
             PickupPromptText = null;
         }
 
+        public static bool IsOwnerAlive(ArenaTarget owner)
+        {
+            if (owner == null) return false;
+            if (owner.Body != null && owner.Body.Dead) return false;
+            if (owner.Brain != null && !owner.Brain.Alive) return false;
+            return true;
+        }
+
         public static bool IsSlungOnLivingOwner(CarriedRifle r)
         {
             if (r == null || !r.Slung || r.Owner == null) return false;
-            if (r.Owner.Body != null && r.Owner.Body.Dead) return false;
-            if (r.Owner.Brain != null && !r.Owner.Brain.Alive) return false;
+            return IsOwnerAlive(r.Owner);
+        }
+
+        public static bool IsHeldOrOwnedByLiving(CarriedRifle r)
+        {
+            if (r == null) return false;
+            if (r.Owner != null && IsOwnerAlive(r.Owner))
+            {
+                if (r.Held || r.Stowed || r.Slung) return true;
+            }
+            return false;
+        }
+
+        public static bool IsLootableWeapon(CarriedRifle r)
+        {
+            if (r == null || r.Def == null || !r.gameObject.activeInHierarchy) return false;
+            if (IsHeldOrOwnedByLiving(r)) return false;
             return true;
         }
 
@@ -86,17 +110,53 @@ namespace DummyWarMod.Weapons
             for (int i = WorldDroppedWeapons.Count - 1; i >= 0; i--)
             {
                 CarriedRifle r = WorldDroppedWeapons[i];
-                if (r == null || r.Held || r.Stowed || IsSlungOnLivingOwner(r) || !r.gameObject.activeInHierarchy)
+                if (!IsLootableWeapon(r) || IsSlungOnLivingOwner(r))
                 {
                     WorldDroppedWeapons.RemoveAt(i);
                 }
             }
         }
 
+        private static void ScanDeadAndLooseWeapons()
+        {
+            // 1. Register weapons still attached to dead corpses (Primary/Sidearm/Shotgun/Launcher/Body.Rifle)
+            var allBrains = CombatBrain.All;
+            for (int i = 0; i < allBrains.Count; i++)
+            {
+                CombatBrain b = allBrains[i];
+                if (b == null || b.Alive) continue;
+                TryRegisterCorpseGun(b.Primary);
+                TryRegisterCorpseGun(b.Sidearm);
+                TryRegisterCorpseGun(b.Shotgun);
+                TryRegisterCorpseGun(b.Launcher);
+                if (b.Body != null) TryRegisterCorpseGun(b.Body.Rifle);
+            }
+
+            // 2. Catch any loose CarriedRifle in the scene that bypassed CarriedRifle.Drop
+            var allRifles = UnityEngine.Object.FindObjectsByType<CarriedRifle>(FindObjectsSortMode.None);
+            for (int i = 0; i < allRifles.Length; i++)
+            {
+                CarriedRifle r = allRifles[i];
+                if (IsLootableWeapon(r))
+                {
+                    RegisterDropped(r);
+                }
+            }
+        }
+
+        private static void TryRegisterCorpseGun(CarriedRifle r)
+        {
+            if (r == null || r.Def == null || !r.gameObject.activeInHierarchy) return;
+            if (IsLootableWeapon(r))
+            {
+                RegisterDropped(r);
+            }
+        }
+
         public static void RegisterDropped(CarriedRifle rifle)
         {
-            if (rifle == null || IsSlungOnLivingOwner(rifle)) return;
-            if (WorldDroppedWeapons.Count >= 64)
+            if (rifle == null || IsHeldOrOwnedByLiving(rifle) || IsSlungOnLivingOwner(rifle)) return;
+            if (WorldDroppedWeapons.Count >= 96)
             {
                 PruneDroppedList();
             }
@@ -143,7 +203,7 @@ namespace DummyWarMod.Weapons
                 if (player.Body != null && player.Body.Armed && player.Body.Rifle != null)
                 {
                     CarriedRifle held = player.Body.Rifle;
-                    Camera cam = dir.View != null ? dir.View : Camera.main;
+                    Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
                     Vector3 fwd = cam != null ? cam.transform.forward : player.transform.forward;
                     Vector3 toss = fwd * 2.6f + Vector3.up * 0.9f;
                     string wName = held.Def != null ? held.Def.Name : "Оружие";
@@ -158,18 +218,26 @@ namespace DummyWarMod.Weapons
                 }
             }
 
-            // 2. Scan for pickable loose weapon in front of player (6x/sec)
+            // 2. Periodically register weapons on dead bodies or unregistered world guns (1x/sec)
+            if (Time.unscaledTime >= nextCorpseWeaponScan)
+            {
+                nextCorpseWeaponScan = Time.unscaledTime + 0.9f;
+                ScanDeadAndLooseWeapons();
+            }
+
+            // 3. Scan for pickable loose weapon in front of player (7x/sec)
             if (Time.unscaledTime >= nextHoverScan)
             {
                 nextHoverScan = Time.unscaledTime + 0.14f;
                 UpdateHoveredWeapon(dir, player);
             }
 
-            // 3. Pick up hovered weapon on E, OR scavenge compatible ammo on Alt+E (IDEA-008)!
+            // 4. Pick up hovered weapon on E, OR scavenge compatible ammo on Alt+E (IDEA-008)!
+            bool usePressed = Keys.Down(Keys.Act.Use) || Input.GetKeyDown(KeyCode.E);
             if (!Autopilot.AutopilotManager.IsActive
                 && HoveredWeapon != null
                 && Time.unscaledTime - lastPickupAt > 0.35f
-                && Keys.Down(Keys.Act.Use))
+                && usePressed)
             {
                 bool altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
                 CarriedRifle targetGun = HoveredWeapon;
@@ -197,7 +265,7 @@ namespace DummyWarMod.Weapons
             PickupPromptText = null;
 
             if (player.Body == null || !player.Body.CanHoldRifle || player.Body.Vehicle != null) return;
-            Camera cam = dir.View != null ? dir.View : Camera.main;
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
             Vector3 camPos = cam.transform.position;
@@ -210,20 +278,18 @@ namespace DummyWarMod.Weapons
             for (int i = WorldDroppedWeapons.Count - 1; i >= 0; i--)
             {
                 CarriedRifle r = WorldDroppedWeapons[i];
-                if (r == null) { WorldDroppedWeapons.RemoveAt(i); continue; }
-                if (r.Held || r.Stowed || IsSlungOnLivingOwner(r)) { WorldDroppedWeapons.RemoveAt(i); continue; }
-                if (!r.gameObject.activeInHierarchy) continue;
+                if (!IsLootableWeapon(r) || IsSlungOnLivingOwner(r)) { WorldDroppedWeapons.RemoveAt(i); continue; }
 
                 Vector3 wPos = r.transform.position;
                 float distPlayer = Vector3.Distance(playerPos, wPos);
-                if (distPlayer > 2.85f) continue;
+                if (distPlayer > 3.4f) continue;
 
                 Vector3 toW = wPos - camPos;
                 float distCam = toW.magnitude;
-                if (distCam < 0.15f || distCam > 4.2f) continue;
+                if (distCam < 0.15f || distCam > 4.8f) continue;
 
                 float angle = Vector3.Angle(camFwd, toW / distCam);
-                if (angle > 48f) continue;
+                if (angle > 55f) continue;
 
                 float score = angle * 0.08f + distPlayer;
                 if (score < bestScore)
@@ -276,7 +342,7 @@ namespace DummyWarMod.Weapons
             roundsTaken = 0;
             if (actor == null || !actor.Alive || actor.Body == null || actor.Body.Rifle == null || donor == null || donor.Def == null)
                 return false;
-            if (donor.Held || donor.Stowed || IsSlungOnLivingOwner(donor))
+            if (!IsLootableWeapon(donor))
                 return false;
 
             CarriedRifle recv = actor.Body.Rifle;
@@ -479,7 +545,7 @@ namespace DummyWarMod.Weapons
         {
             if (actor == null || !actor.Alive || actor.Body == null || !actor.Body.CanHoldRifle || actor.Body.Vehicle != null)
                 return false;
-            if (gun == null || gun.Held || gun.Stowed || IsSlungOnLivingOwner(gun) || !gun.gameObject.activeInHierarchy)
+            if (!IsLootableWeapon(gun) || IsSlungOnLivingOwner(gun))
                 return false;
 
             try
@@ -494,9 +560,29 @@ namespace DummyWarMod.Weapons
                     lastOwnerByRifleId.TryGetValue(gunId, out prevOwner);
                 }
                 lastOwnerByRifleId.Remove(gunId);
-                if (prevOwner != null && prevOwner != actor.Body)
+
+                // Cleanly detach from dead corpse / previous owner if still Held/Stowed/Slung on a dead body!
+                if (gun.Stowed) gun.Unstow();
+                if (gun.Held || gun.Slung)
                 {
-                    SetOwnerCollisionsIgnored(gun, prevOwner, ignore: false);
+                    gun.transform.SetParent(null, true);
+                    gun.Drop(Vector3.zero, false);
+                }
+                if (prevOwner != null)
+                {
+                    CombatBrain prevBrain = prevOwner.Brain;
+                    if (prevBrain != null)
+                    {
+                        if (prevBrain.Primary == gun) prevBrain.Primary = null;
+                        if (prevBrain.Sidearm == gun) prevBrain.Sidearm = null;
+                        if (prevBrain.Shotgun == gun) prevBrain.Shotgun = null;
+                        if (prevBrain.Launcher == gun) prevBrain.Launcher = null;
+                    }
+                    if (prevOwner.Rifle == gun) prevOwner.Rifle = null;
+                    if (prevOwner != actor.Body)
+                    {
+                        SetOwnerCollisionsIgnored(gun, prevOwner, ignore: false);
+                    }
                 }
 
                 // Determine target slot & drop existing weapon in that slot if already occupied
