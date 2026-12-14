@@ -25,25 +25,26 @@ namespace DummyWarMod.UI
 
         private const float WinW = 1240f;
         private const float WinH = 688f;
-        private const float LeftPanelW = 456f;
-        private const float ViewportW = 728f;
+        private const float LeftPanelW = 350f;
+        private const float ViewportW = 834f;
         private const float FullViewportW = WinW - 40f;
         private const float BodyH = 516f;
         private const float Rad2Deg = 57.2957795f;
 
-        private static readonly Color BgDark = new Color(0.048f, 0.058f, 0.075f, 0.96f);
-        private static readonly Color PanelBg = new Color(0.025f, 0.032f, 0.045f, 0.72f);
-        private static readonly Color CardBg = new Color(1f, 1f, 1f, 0.048f);
-        private static readonly Color CardSelected = new Color(0.18f, 0.56f, 0.92f, 0.30f);
-        private static readonly Color CardGreenSel = new Color(0.16f, 0.58f, 0.36f, 0.30f);
-        private static readonly Color CardAmberSel = new Color(0.92f, 0.64f, 0.16f, 0.28f);
-        private static readonly Color AccentBlue = new Color(0.26f, 0.70f, 1.00f, 1f);
-        private static readonly Color AccentGreen = new Color(0.24f, 0.85f, 0.50f, 1f);
-        private static readonly Color AccentAmber = new Color(0.98f, 0.74f, 0.24f, 1f);
-        private static readonly Color AccentRed = new Color(0.96f, 0.36f, 0.34f, 1f);
-        private static readonly Color AccentCyan = new Color(0.26f, 0.86f, 0.86f, 1f);
-        private static readonly Color AccentPurple = new Color(0.68f, 0.52f, 0.98f, 1f);
-        private static readonly Color MutedText = new Color(0.66f, 0.72f, 0.80f, 1f);
+        // Strict, matte military-tactical Tarkov palette (no bright neon blues/greens)
+        private static readonly Color BgDark = new Color(0.042f, 0.048f, 0.058f, 0.97f);
+        private static readonly Color PanelBg = new Color(0.022f, 0.026f, 0.034f, 0.84f);
+        private static readonly Color CardBg = new Color(1f, 1f, 1f, 0.042f);
+        private static readonly Color CardSelected = new Color(0.24f, 0.34f, 0.44f, 0.48f);
+        private static readonly Color CardGreenSel = new Color(0.24f, 0.36f, 0.28f, 0.52f);
+        private static readonly Color CardAmberSel = new Color(0.46f, 0.37f, 0.18f, 0.52f);
+        private static readonly Color AccentBlue = new Color(0.56f, 0.68f, 0.78f, 1f);
+        private static readonly Color AccentGreen = new Color(0.52f, 0.74f, 0.56f, 1f);
+        private static readonly Color AccentAmber = new Color(0.84f, 0.70f, 0.38f, 1f);
+        private static readonly Color AccentRed = new Color(0.82f, 0.38f, 0.36f, 1f);
+        private static readonly Color AccentCyan = new Color(0.50f, 0.68f, 0.72f, 1f);
+        private static readonly Color AccentPurple = new Color(0.62f, 0.56f, 0.74f, 1f);
+        private static readonly Color MutedText = new Color(0.62f, 0.66f, 0.72f, 1f);
 
         private static readonly string[] CallsignPresets =
         {
@@ -325,7 +326,7 @@ namespace DummyWarMod.UI
 
             // Main responsive frosted-glass window (fits cleanly at 1920x1080, 1280x720, and 1024x600)
             Image mainImg = UIKit.Box(canvasRt, "OperatorWindow", BgDark);
-            UIKit.Glass(mainImg, new Color(0.24f, 0.34f, 0.46f, 1f), true);
+            UIKit.Glass(mainImg, new Color(0.18f, 0.21f, 0.25f, 0.90f), true);
             mainImg.raycastTarget = true;
 
             panelRoot = mainImg.rectTransform;
@@ -335,9 +336,9 @@ namespace DummyWarMod.UI
             panelRoot.anchoredPosition = Vector2.zero;
             panelRoot.sizeDelta = new Vector2(WinW, WinH);
 
-            // Top accent line
-            Image topLine = UIKit.Box(panelRoot, "TopAccentLine", AccentBlue, UIKit.Pill);
-            UIKit.Place(topLine.rectTransform, new Vector2(0f, 1f), new Vector2(20f, -3f), new Vector2(WinW - 40f, 3f));
+            // Top accent line (strict tactical matte olive-bronze hairline)
+            Image topLine = UIKit.Box(panelRoot, "TopAccentLine", new Color(0.42f, 0.39f, 0.32f, 0.65f), UIKit.Pill);
+            UIKit.Place(topLine.rectTransform, new Vector2(0f, 1f), new Vector2(20f, -2f), new Vector2(WinW - 40f, 2f));
 
             rootCanvas.gameObject.SetActive(false);
         }
@@ -434,7 +435,7 @@ namespace DummyWarMod.UI
             }
 
             // Studio toolbar above 3D viewport (clean spacing before right hint)
-            float stX = 492f;
+            float stX = 486f;
             bool isWpnMode = studio.Mode == StudioPreviewMode.Weapon;
 
             var modeBtn = UIKit.MakeButton(panelRoot, isWpnMode ? "ВИД: ОРУЖИЕ" : "ВИД: БОЕЦ", "", AccentBlue, () =>
@@ -442,9 +443,9 @@ namespace DummyWarMod.UI
                 studio.SetMode(isWpnMode ? StudioPreviewMode.Operator : StudioPreviewMode.Weapon, resetCamera: true);
                 RebuildContent();
             }, 11);
-            UIKit.Place((RectTransform)modeBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(108f, 34f));
+            UIKit.Place((RectTransform)modeBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(102f, 34f));
             TintButton(modeBtn.Button, CardSelected);
-            stX += 113f;
+            stX += 107f;
 
             if (isWpnMode)
             {
@@ -453,30 +454,47 @@ namespace DummyWarMod.UI
                     studio.SetExplodedView(!studio.ExplodedView);
                     RebuildContent();
                 }, 11);
-                UIKit.Place((RectTransform)expBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(114f, 34f));
+                UIKit.Place((RectTransform)expBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(108f, 34f));
                 if (studio.ExplodedView) TintButton(expBtn.Button, CardAmberSel);
-                stX += 119f;
+                stX += 113f;
 
                 var adsBtn = UIKit.MakeButton(panelRoot, "ВИД В ПРИЦЕЛ", "", studio.AdsPreview ? AccentGreen : MutedText, () =>
                 {
                     studio.SetAdsPreview(!studio.AdsPreview);
                     RebuildContent();
                 }, 11);
-                UIKit.Place((RectTransform)adsBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(116f, 34f));
+                UIKit.Place((RectTransform)adsBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(108f, 34f));
                 if (studio.AdsPreview) TintButton(adsBtn.Button, CardGreenSel);
-                stX += 121f;
+                stX += 113f;
+
+                var stripBtn = UIKit.MakeButton(panelRoot, "Снять обвесы", "", AccentAmber, () =>
+                {
+                    p.Optic = 0;
+                    p.Muzzle = 0;
+                    p.Grip = 0;
+                    p.Laser = 0;
+                    p.Flashlight = 0;
+                    p.MagAmmo = 0;
+                    p.WeaponFinishIndex = 0;
+                    sys.Save();
+                    studio.SyncProfile(p, forceRebuild: true);
+                    SetToast("Все обвесы и окраска сняты");
+                    RebuildContent();
+                }, 11);
+                UIKit.Place((RectTransform)stripBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(104f, 34f));
+                stX += 109f;
             }
 
-            var camResetBtn = UIKit.MakeButton(panelRoot, "Сброс вида", "", MutedText, () =>
+            var camResetBtn = UIKit.MakeButton(panelRoot, "Центр камеры", "", MutedText, () =>
             {
                 studio.ResetView();
                 RebuildContent();
             }, 11);
-            UIKit.Place((RectTransform)camResetBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(96f, 34f));
+            UIKit.Place((RectTransform)camResetBtn.Button.transform, new Vector2(0f, 1f), new Vector2(stX, -62f), new Vector2(102f, 34f));
 
             UIKit.Place(
-                UIKit.Label(panelRoot, "ЛКМ - вращать · Колесо - зум", 10, MutedText, TextAnchor.MiddleRight, false).rectTransform,
-                new Vector2(1f, 1f), new Vector2(-20f, -68f), new Vector2(204f, 22f));
+                UIKit.Label(panelRoot, "ЛКМ · Колесо", 10, MutedText, TextAnchor.MiddleRight, false).rectTransform,
+                new Vector2(1f, 1f), new Vector2(-20f, -68f), new Vector2(110f, 22f));
 
             // =========================================================================
             // 3. LEFT PANEL (Tabs 1, 2, 4) OR FULL-SCREEN TARKOV MODDING (Tab 3)
@@ -542,7 +560,7 @@ namespace DummyWarMod.UI
         private void BuildStudioViewport(RectTransform parent, OperatorProfile p, OperatorLoadoutSystem sys, WeaponDef wDef)
         {
             bool fullMod = IsFullScreenModding;
-            float vpX = fullMod ? 20f : 492f;
+            float vpX = fullMod ? 20f : (20f + LeftPanelW + 16f);
             float vpW = fullMod ? FullViewportW : ViewportW;
 
             Image vpFrame = UIKit.Box(parent, "StudioViewport", new Color(0.024f, 0.033f, 0.046f, 1f));
@@ -1305,7 +1323,7 @@ namespace DummyWarMod.UI
                 HideInternal();
                 sys.LaunchFiringRange();
             }, 12);
-            UIKit.Place((RectTransform)rangeBtn.Button.transform, new Vector2(0f, 0f), new Vector2(492f, 14f), new Vector2(200f, 38f));
+            UIKit.Place((RectTransform)rangeBtn.Button.transform, new Vector2(0f, 0f), new Vector2(386f, 14f), new Vector2(200f, 38f));
             TintButton(rangeBtn.Button, CardAmberSel);
 
             if (inBattle)
@@ -1316,7 +1334,7 @@ namespace DummyWarMod.UI
                     HideInternal();
                     sys.ApplyToCurrentOrSpawn();
                 }, 12);
-                UIKit.Place((RectTransform)applyBtn.Button.transform, new Vector2(0f, 0f), new Vector2(704f, 14f), new Vector2(226f, 38f));
+                UIKit.Place((RectTransform)applyBtn.Button.transform, new Vector2(0f, 0f), new Vector2(598f, 14f), new Vector2(226f, 38f));
 
                 var spawnBtn = UIKit.MakeButton(parent, "В БОЙ ЗА БОЙЦА [F10]", "play", AccentGreen, () =>
                 {
@@ -1325,13 +1343,13 @@ namespace DummyWarMod.UI
                     sys.SpawnAndPossessOperator();
                 }, 13, big: true);
                 UIKit.Place((RectTransform)spawnBtn.Button.transform, new Vector2(1f, 0f), new Vector2(-20f, 14f), new Vector2(278f, 38f));
-                TintButton(spawnBtn.Button, new Color(0.16f, 0.58f, 0.36f, 0.48f));
+                TintButton(spawnBtn.Button, CardGreenSel);
             }
             else
             {
                 UIKit.Place(
                     UIKit.Label(parent, "В бою: [F10] спавн · [Shift+F10] редактор", 11, MutedText, TextAnchor.MiddleCenter, false).rectTransform,
-                    new Vector2(0f, 0f), new Vector2(704f, 14f), new Vector2(264f, 38f));
+                    new Vector2(0f, 0f), new Vector2(598f, 14f), new Vector2(264f, 38f));
 
                 var saveBtn = UIKit.MakeButton(parent, "СОХРАНИТЬ ПРОФИЛЬ", "play", AccentGreen, () =>
                 {
@@ -1340,16 +1358,19 @@ namespace DummyWarMod.UI
                     RebuildContent();
                 }, 13, big: true);
                 UIKit.Place((RectTransform)saveBtn.Button.transform, new Vector2(1f, 0f), new Vector2(-20f, 14f), new Vector2(244f, 38f));
-                TintButton(saveBtn.Button, new Color(0.16f, 0.58f, 0.36f, 0.48f));
+                TintButton(saveBtn.Button, CardGreenSel);
             }
         }
 
         // =========================================================================
-        // TAB 1: OPERATOR (456px wide column)
+        // TAB 1: OPERATOR (350px wide column, inner width 326px)
         // =========================================================================
         private float BuildTabOperator(RectTransform parent, OperatorProfile p, OperatorLoadoutSystem sys)
         {
             float y = -12f;
+            float innerW = LeftPanelW - 24f;
+            float halfW = (innerW - 6f) * 0.5f;
+            float thirdW = (innerW - 12f) / 3f;
 
             y = AddSectionTitle(parent, y, "ПОЗЫВНОЙ БОЙЦА");
             float cx = 12f;
@@ -1362,10 +1383,10 @@ namespace DummyWarMod.UI
                     p.Callsign = cs;
                     sys.Save();
                     RebuildContent();
-                }, 11);
-                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(cx, y), new Vector2(140f, 30f));
+                }, 10);
+                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(cx, y), new Vector2(thirdW, 30f));
                 if (sel) TintButton(btn.Button, CardSelected);
-                cx += 146f;
+                cx += thirdW + 6f;
                 if ((i + 1) % 3 == 0) { cx = 12f; y -= 35f; }
             }
             y -= 8f;
@@ -1381,11 +1402,11 @@ namespace DummyWarMod.UI
                     p.Team = idx;
                     sys.Save();
                     RebuildContent();
-                }, 12);
-                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f + idx * 218f, y), new Vector2(212f, 34f));
-                if (sel) TintButton(btn.Button, new Color(c.r, c.g, c.b, 0.25f));
+                }, 11);
+                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f + idx * (halfW + 6f), y), new Vector2(halfW, 32f));
+                if (sel) TintButton(btn.Button, new Color(c.r, c.g, c.b, 0.22f));
             }
-            y -= 44f;
+            y -= 42f;
 
             y = AddSectionTitle(parent, y, "СПЕЦИАЛИЗАЦИЯ / КЛАСС");
             int col = 0;
@@ -1398,8 +1419,8 @@ namespace DummyWarMod.UI
                     p.RoleIndex = idx;
                     sys.Save();
                     RebuildContent();
-                }, 11);
-                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f + col * 218f, y), new Vector2(212f, 30f));
+                }, 10);
+                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f + col * (halfW + 6f), y), new Vector2(halfW, 30f));
                 if (sel) TintButton(btn.Button, CardGreenSel);
                 col++;
                 if (col >= 2) { col = 0; y -= 35f; }
@@ -1418,9 +1439,9 @@ namespace DummyWarMod.UI
                     p.CamoIndex = idx;
                     sys.Save();
                     RebuildContent();
-                }, 11);
+                }, 10);
                 RectTransform brt = (RectTransform)btn.Button.transform;
-                UIKit.Place(brt, new Vector2(0f, 1f), new Vector2(12f + col * 218f, y), new Vector2(212f, 32f));
+                UIKit.Place(brt, new Vector2(0f, 1f), new Vector2(12f + col * (halfW + 6f), y), new Vector2(halfW, 32f));
                 if (sel) TintButton(btn.Button, CardSelected);
 
                 Image swatch = UIKit.Box(brt, "Swatch", OperatorLoadoutSystem.GetCamoPreviewColor(idx));
@@ -1444,7 +1465,7 @@ namespace DummyWarMod.UI
                     sys.Save();
                     RebuildContent();
                 }, 11);
-                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(432f, 32f));
+                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(innerW, 32f));
                 if (sel) TintButton(btn.Button, CardAmberSel);
                 y -= 36f;
             }
@@ -1466,14 +1487,17 @@ namespace DummyWarMod.UI
         }
 
         // =========================================================================
-        // TAB 2: WEAPONS (456px wide column)
+        // TAB 2: WEAPONS (350px wide column, inner width 326px)
         // =========================================================================
         private float BuildTabWeapons(RectTransform parent, OperatorProfile p, OperatorLoadoutSystem sys)
         {
             float y = -12f;
+            float innerW = LeftPanelW - 24f;
+            float halfW = (innerW - 6f) * 0.5f;
 
             y = AddSectionTitle(parent, y, "ОСНОВНОЕ ОРУЖИЕ (КЛИК - 3D ПРЕВЬЮ)");
             float fx = 12f;
+            float pillW = (innerW - (WeaponFilterLabels.Length - 1) * 4f) / WeaponFilterLabels.Length;
             for (int f = 0; f < WeaponFilterLabels.Length; f++)
             {
                 int idx = f;
@@ -1482,10 +1506,10 @@ namespace DummyWarMod.UI
                 {
                     weaponFilter = idx;
                     RebuildContent();
-                }, 10);
-                UIKit.Place((RectTransform)fb.Button.transform, new Vector2(0f, 1f), new Vector2(fx, y), new Vector2(69f, 28f));
+                }, 9);
+                UIKit.Place((RectTransform)fb.Button.transform, new Vector2(0f, 1f), new Vector2(fx, y), new Vector2(pillW, 28f));
                 if (sel) TintButton(fb.Button, CardSelected);
-                fx += 72.5f;
+                fx += pillW + 4f;
             }
             y -= 36f;
 
@@ -1500,15 +1524,15 @@ namespace DummyWarMod.UI
                 bool sel = string.Equals(p.PrimaryWeaponId, wid, StringComparison.OrdinalIgnoreCase);
 
                 Image card = UIKit.Box(parent, "WpnCard_" + wid, sel ? CardSelected : CardBg);
-                UIKit.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(432f, 48f));
+                UIKit.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(innerW, 48f));
 
                 UIKit.Place(
-                    UIKit.Label(card.transform, w.Name, 13, sel ? AccentBlue : UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
-                    new Vector2(0f, 1f), new Vector2(10f, -5f), new Vector2(316f, 20f));
+                    UIKit.Label(card.transform, w.Name, 12, sel ? AccentBlue : UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
+                    new Vector2(0f, 1f), new Vector2(10f, -5f), new Vector2(innerW - 102f, 20f));
 
                 UIKit.Place(
                     UIKit.Label(card.transform, $"{w.Caliber} · {w.Rpm:0} в/м · {w.Magazine} патр.", 10, MutedText, TextAnchor.MiddleLeft, false).rectTransform,
-                    new Vector2(0f, 1f), new Vector2(10f, -25f), new Vector2(316f, 16f));
+                    new Vector2(0f, 1f), new Vector2(10f, -25f), new Vector2(innerW - 102f, 16f));
 
                 var pickBtn = UIKit.MakeButton(card.transform, sel ? "АКТИВНО" : "ВЫБРАТЬ", "", sel ? AccentGreen : UIKit.Text, () =>
                 {
@@ -1516,8 +1540,8 @@ namespace DummyWarMod.UI
                     sys.Save();
                     studio.SetMode(StudioPreviewMode.Weapon, resetCamera: false);
                     RebuildContent();
-                }, 11);
-                UIKit.Place((RectTransform)pickBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(88f, 30f));
+                }, 10);
+                UIKit.Place((RectTransform)pickBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(78f, 28f));
 
                 y -= 53f;
             }
@@ -1534,8 +1558,8 @@ namespace DummyWarMod.UI
                     p.SidearmWeaponId = sid;
                     sys.Save();
                     RebuildContent();
-                }, 11);
-                UIKit.Place((RectTransform)sb.Button.transform, new Vector2(0f, 1f), new Vector2(12f + col * 218f, y), new Vector2(212f, 30f));
+                }, 10);
+                UIKit.Place((RectTransform)sb.Button.transform, new Vector2(0f, 1f), new Vector2(12f + col * (halfW + 6f), y), new Vector2(halfW, 30f));
                 if (sel) TintButton(sb.Button, CardGreenSel);
                 col++;
                 if (col >= 2) { col = 0; y -= 35f; }
@@ -1555,6 +1579,7 @@ namespace DummyWarMod.UI
             y = AddSectionTitle(parent, y, "УЗЕЛ ОРУЖИЯ (ИЛИ КЛИКНИТЕ НА 3D-МОДЕЛЬ)");
 
             // 8 compact slot buttons (2 rows x 4 cols)
+            float slotPillW = (LeftPanelW - 24f - 12f) / 4f;
             string[] slotPills = { "Прицел", "Дульник", "Рукоять", "ЛЦУ", "Фонарь", "Магазин", "Окраска", "Все узлы" };
             for (int i = 0; i < slotPills.Length; i++)
             {
@@ -1578,8 +1603,8 @@ namespace DummyWarMod.UI
                         studio.FocusSlot(selectedSlot);
                     }
                     RebuildContent();
-                }, 11);
-                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f + c * 109f, y - r * 33f), new Vector2(104f, 29f));
+                }, 10);
+                UIKit.Place((RectTransform)btn.Button.transform, new Vector2(0f, 1f), new Vector2(12f + c * (slotPillW + 4f), y - r * 33f), new Vector2(slotPillW, 29f));
                 if (sel) TintButton(btn.Button, CardAmberSel);
             }
             y -= 74f;
@@ -1725,7 +1750,7 @@ namespace DummyWarMod.UI
                         RebuildContent();
                     }, 12);
                     RectTransform brt = (RectTransform)btn.Button.transform;
-                    UIKit.Place(brt, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(432f, 32f));
+                    UIKit.Place(brt, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(LeftPanelW - 24f, 32f));
                     if (sel) TintButton(btn.Button, CardAmberSel);
 
                     Image sw = UIKit.Box(brt, "FinishSwatch", OperatorLoadoutSystem.GetWeaponFinishColor(idx));
@@ -1749,9 +1774,9 @@ namespace DummyWarMod.UI
             Action<OperatorProfile> hoverMutate,
             Action onClick)
         {
-            var btn = UIKit.MakeButton(parent, selected ? ("●  " + label) : label, "", selected ? AccentBlue : UIKit.Text, onClick, 12);
+            var btn = UIKit.MakeButton(parent, selected ? ("●  " + label) : label, "", selected ? AccentBlue : UIKit.Text, onClick, 11);
             RectTransform rt = (RectTransform)btn.Button.transform;
-            UIKit.Place(rt, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(432f, 32f));
+            UIKit.Place(rt, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(LeftPanelW - 24f, 32f));
             if (selected) TintButton(btn.Button, CardSelected);
 
             if (hoverMutate != null)
@@ -1765,18 +1790,19 @@ namespace DummyWarMod.UI
         }
 
         // =========================================================================
-        // TAB 4: TACTICAL GEAR (456px wide column)
+        // TAB 4: TACTICAL GEAR (350px wide column, inner width 326px)
         // =========================================================================
         private float BuildTabGear(RectTransform parent, OperatorProfile p, OperatorLoadoutSystem sys)
         {
             float y = -12f;
+            float innerW = LeftPanelW - 24f;
 
             y = AddSectionTitle(parent, y, "БОЕКОМПЛЕКТ ГРАНАТ");
             Image gCard = UIKit.Box(parent, "GrenadeCard", CardBg);
-            UIKit.Place(gCard.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(432f, 46f));
+            UIKit.Place(gCard.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(innerW, 46f));
             UIKit.Place(
-                UIKit.Label(gCard.transform, $"Гранаты (Ф-1 / такт.):  {p.GrenadeCount} шт.", 13, UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(280f, 26f));
+                UIKit.Label(gCard.transform, $"Гранаты (Ф-1 / такт.):  {p.GrenadeCount} шт.", 12, UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
+                new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(innerW - 110f, 26f));
 
             var minusBtn = UIKit.MakeButton(gCard.transform, "-", "", AccentRed, () =>
             {
@@ -1784,7 +1810,7 @@ namespace DummyWarMod.UI
                 sys.Save();
                 RebuildContent();
             }, 18);
-            UIKit.Place((RectTransform)minusBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-94f, 0f), new Vector2(38f, 30f));
+            UIKit.Place((RectTransform)minusBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-88f, 0f), new Vector2(36f, 28f));
 
             var plusBtn = UIKit.MakeButton(gCard.transform, "+", "", AccentGreen, () =>
             {
@@ -1792,7 +1818,7 @@ namespace DummyWarMod.UI
                 sys.Save();
                 RebuildContent();
             }, 18);
-            UIKit.Place((RectTransform)plusBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-46f, 0f), new Vector2(38f, 30f));
+            UIKit.Place((RectTransform)plusBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-44f, 0f), new Vector2(36f, 28f));
             y -= 56f;
 
             y = AddSectionTitle(parent, y, "СПЕЦИАЛЬНОЕ СНАРЯЖЕНИЕ (ВИДНО НА 3D-БОЙЦЕ)");
@@ -1825,25 +1851,26 @@ namespace DummyWarMod.UI
         {
             UIKit.Place(
                 UIKit.Label(parent, title, 10, AccentBlue, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(432f, 18f));
+                new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(LeftPanelW - 24f, 18f));
             return y - 22f;
         }
 
         private float AddToggleRow(RectTransform parent, float y, string title, string desc, bool value, Action<bool> onChanged)
         {
-            Image card = UIKit.Box(parent, "Toggle_" + title, value ? new Color(0.16f, 0.56f, 0.34f, 0.16f) : CardBg);
-            UIKit.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(432f, 50f));
+            float innerW = LeftPanelW - 24f;
+            Image card = UIKit.Box(parent, "Toggle_" + title, value ? new Color(0.18f, 0.28f, 0.20f, 0.30f) : CardBg);
+            UIKit.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(innerW, 50f));
 
             UIKit.Place(
-                UIKit.Label(card.transform, title, 12, UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(332f, 20f));
+                UIKit.Label(card.transform, title, 11, UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
+                new Vector2(0f, 1f), new Vector2(10f, -6f), new Vector2(innerW - 88f, 20f));
 
             UIKit.Place(
-                UIKit.Label(card.transform, desc, 10, MutedText, TextAnchor.MiddleLeft, false).rectTransform,
-                new Vector2(0f, 1f), new Vector2(12f, -26f), new Vector2(332f, 16f));
+                UIKit.Label(card.transform, desc, 9, MutedText, TextAnchor.MiddleLeft, false).rectTransform,
+                new Vector2(0f, 1f), new Vector2(10f, -26f), new Vector2(innerW - 88f, 16f));
 
-            var btn = UIKit.MakeButton(card.transform, value ? "ВКЛ" : "ВЫКЛ", "", value ? AccentGreen : MutedText, () => onChanged(!value), 11);
-            UIKit.Place((RectTransform)btn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-10f, 0f), new Vector2(74f, 30f));
+            var btn = UIKit.MakeButton(card.transform, value ? "ВКЛ" : "ВЫКЛ", "", value ? AccentGreen : MutedText, () => onChanged(!value), 10);
+            UIKit.Place((RectTransform)btn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(68f, 28f));
             if (value) TintButton(btn.Button, CardGreenSel);
 
             return y - 56f;

@@ -43,7 +43,7 @@ namespace DummyWarMod.Weapons
         private static Texture2D EnsureMicroGrainTexture()
         {
             if (microGrainTex != null) return microGrainTex;
-            const int S = 64;
+            const int S = 128;
             var t = new Texture2D(S, S, TextureFormat.RGBA32, true)
             {
                 name = "DW_ExternalWeaponGrain",
@@ -54,11 +54,15 @@ namespace DummyWarMod.Weapons
             Color32[] px = new Color32[S * S];
             for (int y = 0; y < S; y++)
             {
+                float brush = Mathf.Sin(y * 1.15f) * 0.032f + Mathf.Sin(y * 0.37f) * 0.018f;
                 for (int x = 0; x < S; x++)
                 {
-                    int h = ((x * 73856093) ^ (y * 19349663)) & 1023;
-                    float v = 0.94f + (h / 1023f - 0.5f) * 0.08f + Mathf.Sin(y * 1.4f) * 0.02f;
-                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 205, 255);
+                    int h1 = ((x * 73856093) ^ (y * 19349663)) & 1023;
+                    int h2 = (((x >> 1) * 83492791) ^ ((y >> 1) * 297121507)) & 1023;
+                    float fine = (h1 / 1023f - 0.5f) * 0.11f;
+                    float coarse = (h2 / 1023f - 0.5f) * 0.07f;
+                    float v = 0.90f + brush + fine + coarse;
+                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 175, 255);
                     px[y * S + x] = new Color32(b, b, b, 255);
                 }
             }

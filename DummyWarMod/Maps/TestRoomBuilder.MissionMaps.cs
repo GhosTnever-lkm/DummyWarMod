@@ -13,6 +13,14 @@ namespace DummyWarMod.Maps
         public const string HighwayCheckpointSceneId = "HighwayCheckpoint";
         public const string UrbanCrossroadsSceneId = "UrbanCrossroads";
         public const string WarehouseDepotSceneId = "WarehouseDepot";
+        public const string WarfaceNeonSceneId = "WarfaceNeon";
+        public const string BattlefieldArenaSceneId = "BattlefieldArena";
+        public const string MirageCs2SceneId = "MirageCs2";
+
+        public static bool IsExternalArena(PendingArenaKind kind) =>
+            kind == PendingArenaKind.WarfaceNeon
+            || kind == PendingArenaKind.BattlefieldArena
+            || kind == PendingArenaKind.MirageCs2;
 
         public static PendingArenaKind ToArenaKind(MissionMapKind map)
         {
@@ -36,6 +44,9 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.HighwayCheckpoint: return HighwayCheckpointSceneId;
                 case PendingArenaKind.UrbanCrossroads: return UrbanCrossroadsSceneId;
                 case PendingArenaKind.WarehouseDepot: return WarehouseDepotSceneId;
+                case PendingArenaKind.WarfaceNeon: return WarfaceNeonSceneId;
+                case PendingArenaKind.BattlefieldArena: return BattlefieldArenaSceneId;
+                case PendingArenaKind.MirageCs2: return MirageCs2SceneId;
                 default: return MapSceneId;
             }
         }
@@ -48,6 +59,9 @@ namespace DummyWarMod.Maps
             if (scene == HighwayCheckpointSceneId) { kind = PendingArenaKind.HighwayCheckpoint; return true; }
             if (scene == UrbanCrossroadsSceneId) { kind = PendingArenaKind.UrbanCrossroads; return true; }
             if (scene == WarehouseDepotSceneId) { kind = PendingArenaKind.WarehouseDepot; return true; }
+            if (scene == WarfaceNeonSceneId) { kind = PendingArenaKind.WarfaceNeon; return true; }
+            if (scene == BattlefieldArenaSceneId) { kind = PendingArenaKind.BattlefieldArena; return true; }
+            if (scene == MirageCs2SceneId) { kind = PendingArenaKind.MirageCs2; return true; }
             kind = PendingArenaKind.None;
             return false;
         }
@@ -74,6 +88,9 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.HighwayCheckpoint: return 28.5f;
                 case PendingArenaKind.UrbanCrossroads: return 28.5f;
                 case PendingArenaKind.WarehouseDepot: return 26.5f;
+                case PendingArenaKind.WarfaceNeon: return 22.0f;
+                case PendingArenaKind.BattlefieldArena: return 20.0f;
+                case PendingArenaKind.MirageCs2: return 28.0f;
                 default: return SpawnXOffset;
             }
         }
@@ -87,6 +104,9 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.HighwayCheckpoint: return new Vector3(78f, 16f, 52f);
                 case PendingArenaKind.UrbanCrossroads: return new Vector3(78f, 18f, 58f);
                 case PendingArenaKind.WarehouseDepot: return new Vector3(74f, 16f, 56f);
+                case PendingArenaKind.WarfaceNeon: return new Vector3(72f, 20f, 50f);
+                case PendingArenaKind.BattlefieldArena: return new Vector3(84f, 34f, 60f);
+                case PendingArenaKind.MirageCs2: return new Vector3(136f, 38f, 136f);
                 default: return new Vector3(54f, 10f, 42f);
             }
         }
@@ -105,6 +125,12 @@ namespace DummyWarMod.Maps
                     return new[] { new Vector3(-16f, 4.2f, 0f), new Vector3(0f, 4.6f, 0f), new Vector3(16f, 4.6f, 13f) };
                 case PendingArenaKind.WarehouseDepot:
                     return new[] { new Vector3(-20f, 4.0f, 0f), new Vector3(0f, 4.4f, 0f), new Vector3(20f, 4.0f, 0f) };
+                case PendingArenaKind.WarfaceNeon:
+                    return new[] { new Vector3(-18f, 6.0f, 0f), new Vector3(0f, 6.5f, 0f), new Vector3(18f, 6.0f, 0f) };
+                case PendingArenaKind.BattlefieldArena:
+                    return new[] { new Vector3(-18f, 8.0f, 0f), new Vector3(0f, 9.0f, 0f), new Vector3(18f, 8.0f, 0f) };
+                case PendingArenaKind.MirageCs2:
+                    return new[] { new Vector3(-22f, 8.0f, 0f), new Vector3(0f, 9.0f, 0f), new Vector3(22f, 8.0f, 0f) };
                 default:
                     return new[] { new Vector3(-11f, 3.45f, 0f), new Vector3(0f, 3.45f, 0f), new Vector3(11f, 3.45f, 0f) };
             }
@@ -892,6 +918,23 @@ namespace DummyWarMod.Maps
                     northPt = RoomOrigin + new Vector3(0f, 0.2f, 18.0f);
                     southPt = RoomOrigin + new Vector3(0f, 0.2f, -18.0f);
                     break;
+                case PendingArenaKind.WarfaceNeon:
+                case PendingArenaKind.BattlefieldArena:
+                case PendingArenaKind.MirageCs2:
+                    float sx = GetArenaSpawnX(kind);
+                    westOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(-sx, 1.5f, 0f), out westHit, 14f, -1);
+                    eastOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(sx, 1.5f, 0f), out eastHit, 14f, -1);
+                    centerOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 1.5f, 0f), out elevHit, 14f, -1);
+                    northOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 1.5f, 14f), out _, 14f, -1);
+                    southOk = NavMesh.SamplePosition(RoomOrigin + new Vector3(0f, 1.5f, -14f), out _, 14f, -1);
+                    if (westOk && eastOk)
+                    {
+                        NavMeshPath pExt = new NavMeshPath();
+                        pathWE = NavMesh.CalculatePath(westHit.position, eastHit.position, -1, pExt)
+                            && pExt.status != NavMeshPathStatus.PathInvalid;
+                    }
+                    pathElev = centerOk;
+                    return true;
                 default:
                     return false;
             }
@@ -934,6 +977,40 @@ namespace DummyWarMod.Maps
 
             float objY = kind == PendingArenaKind.AssaultHouse && (index % 3 == 0) ? 2.65f : 0.05f;
             laneObj = RoomOrigin + new Vector3(team == 0 ? 2f : -2f, objY, zOff * 0.45f);
+        }
+
+        private void BuildExternalArenaGeometry(PendingArenaKind kind)
+        {
+            string fileName;
+            bool pointFilter = false;
+            switch (kind)
+            {
+                case PendingArenaKind.WarfaceNeon:
+                    fileName = "map_warface_neon.dwmap";
+                    break;
+                case PendingArenaKind.BattlefieldArena:
+                    fileName = "map_battlefield_arena.dwmap";
+                    pointFilter = true;
+                    break;
+                case PendingArenaKind.MirageCs2:
+                    fileName = "map_mirage_cs2.dwmap";
+                    break;
+                default:
+                    BuildCqbKillhouseGeometry();
+                    return;
+            }
+
+            roomRoot = new GameObject("DummyWarMod_ExtMap_" + kind);
+            roomRoot.transform.position = RoomOrigin;
+
+            activeExternalMap = ExternalMapLoader.BuildMapIntoRoot(roomRoot.transform, fileName, pointFilter);
+            if (activeExternalMap == null)
+            {
+                Plugin.Log?.LogWarning($"[TestRoom] Failed to load external map '{fileName}', falling back to CQB Killhouse.");
+                Destroy(roomRoot);
+                roomRoot = null;
+                BuildCqbKillhouseGeometry();
+            }
         }
     }
 }

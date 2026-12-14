@@ -77,7 +77,7 @@ namespace DummyWarMod.Weapons
 
         private static Texture2D MakeMicroTex(string name, bool metal)
         {
-            const int S = 64;
+            const int S = 128;
             Texture2D t = new Texture2D(S, S, TextureFormat.RGBA32, true)
             {
                 name = "AttTex_" + name,
@@ -88,13 +88,15 @@ namespace DummyWarMod.Weapons
             Color32[] px = new Color32[S * S];
             for (int y = 0; y < S; y++)
             {
+                float brush = Mathf.Sin(y * 1.35f) * 0.042f + Mathf.Sin(y * 0.43f) * 0.020f;
                 for (int x = 0; x < S; x++)
                 {
                     float h = (((x * 73856093) ^ (y * 19349663)) & 1023) / 1023f;
+                    float h2 = ((((x >> 1) * 83492791) ^ ((y >> 1) * 297121507)) & 1023) / 1023f;
                     float v = metal
-                        ? (0.96f + Mathf.Sin(y * 1.6f) * 0.035f + (h - 0.5f) * 0.035f)
-                        : (0.95f + (h - 0.5f) * 0.08f);
-                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 185, 255);
+                        ? (0.91f + brush + (h - 0.5f) * 0.075f + (h2 - 0.5f) * 0.045f)
+                        : (0.89f + (h - 0.5f) * 0.14f + (h2 - 0.5f) * 0.07f);
+                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 160, 255);
                     px[y * S + x] = new Color32(b, b, b, 255);
                 }
             }
@@ -147,11 +149,11 @@ namespace DummyWarMod.Weapons
             spriteShader = Shader.Find("Sprites/Default") ?? std;
             Shader sprite = spriteShader;
 
-            matAnodizedBlack = MakeStd(std, new Color(0.085f, 0.090f, 0.098f), 0.50f, 0.52f, texAnodized);
-            matGunmetal = MakeStd(std, new Color(0.17f, 0.18f, 0.195f), 0.74f, 0.44f, texAnodized);
-            matFdeTan = MakeStd(std, new Color(0.45f, 0.37f, 0.265f), 0.14f, 0.32f, texPolymer);
-            matOlive = MakeStd(std, new Color(0.21f, 0.25f, 0.175f), 0.18f, 0.35f, texPolymer);
-            matSteel = MakeStd(std, new Color(0.34f, 0.36f, 0.38f), 0.86f, 0.58f, texAnodized);
+            matAnodizedBlack = MakeStd(std, new Color(0.11f, 0.115f, 0.125f), 0.36f, 0.44f, texAnodized);
+            matGunmetal = MakeStd(std, new Color(0.19f, 0.20f, 0.215f), 0.46f, 0.46f, texAnodized);
+            matFdeTan = MakeStd(std, new Color(0.46f, 0.38f, 0.27f), 0.10f, 0.30f, texPolymer);
+            matOlive = MakeStd(std, new Color(0.22f, 0.26f, 0.18f), 0.12f, 0.32f, texPolymer);
+            matSteel = MakeStd(std, new Color(0.36f, 0.38f, 0.40f), 0.56f, 0.52f, texAnodized);
 
             // CRITICAL: NEVER use Standard+_ALPHABLEND_ON for optic glass! Sprites/Default stays 100% crystal-clear!
             matGlassBlue = new Material(sprite)

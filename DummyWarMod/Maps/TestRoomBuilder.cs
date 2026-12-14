@@ -20,7 +20,10 @@ namespace DummyWarMod.Maps
         AssaultHouse = 3,
         HighwayCheckpoint = 4,
         UrbanCrossroads = 5,
-        WarehouseDepot = 6
+        WarehouseDepot = 6,
+        WarfaceNeon = 7,
+        BattlefieldArena = 8,
+        MirageCs2 = 9
     }
 
     /// <summary>
@@ -201,6 +204,7 @@ namespace DummyWarMod.Maps
         private Material matDarkWood;
         private readonly List<Light> arenaLights = new List<Light>(4);
         private readonly List<Collider> navIgnoredColliders = new List<Collider>(8);
+        private ExternalMapLoader.LoadedMapInfo activeExternalMap;
 
         private static readonly Color DayFloorColor = new Color(0.42f, 0.44f, 0.47f);
         private static readonly Color DayOuterWallColor = new Color(0.64f, 0.67f, 0.70f);
@@ -258,6 +262,21 @@ namespace DummyWarMod.Maps
                         WarehouseDepotSceneId,
                         "Склад / Промзона",
                         "Промышленный комплекс 58x40 м: большой ангар с 6 воротами, ряды контейнеров и стеллажей, северная эстакада 1.4 м и 3 сектора для диверсий и встречного боя."
+                    ),
+                    (
+                        WarfaceNeonSceneId,
+                        "Warface: Неон (PvP/PvE)",
+                        "Динамичная CQB-арена Warface 60x37 м с многоуровневыми проходами, тактическими укрытиями и высоким FPS. Оптимизирована для ближнего боя и штурма."
+                    ),
+                    (
+                        BattlefieldArenaSceneId,
+                        "Арена Battlefield (Voxel)",
+                        "Укреплённая арена 69x47 м с детализированным воксельным ландшафтом, башнями и позициями для позиционной перестрелки и фланговых обходов."
+                    ),
+                    (
+                        MirageCs2SceneId,
+                        "Mirage (CS2)",
+                        "Классическая тактическая карта Mirage из CS2 в масштабе 1:1 (песчаная архитектура, мид, плэнты A/B, прострелы и автоматическая сетка укрытий + NavMesh)."
                     )
                 };
 
@@ -372,6 +391,11 @@ namespace DummyWarMod.Maps
             {
                 Destroy(roomRoot);
                 roomRoot = null;
+            }
+            if (activeExternalMap != null)
+            {
+                ExternalMapLoader.Dispose(activeExternalMap);
+                activeExternalMap = null;
             }
             arenaLights.Clear();
             navIgnoredColliders.Clear();
@@ -562,6 +586,11 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.WarehouseDepot:
                     BuildWarehouseDepotGeometry();
                     break;
+                case PendingArenaKind.WarfaceNeon:
+                case PendingArenaKind.BattlefieldArena:
+                case PendingArenaKind.MirageCs2:
+                    BuildExternalArenaGeometry(kind);
+                    break;
                 default:
                     BuildCqbKillhouseGeometry();
                     break;
@@ -577,6 +606,13 @@ namespace DummyWarMod.Maps
             // 4. Bake crisp real-time NavMesh directly over the procedural arena!
             yield return BakeRoomNavMeshRoutine(gen, kind);
             if (gen != buildGeneration) yield break;
+
+            // For imported external 3D maps, auto-generate tactical CoverPoints on the baked NavMesh!
+            if (activeExternalMap != null && roomRoot != null)
+            {
+                int cov = ExternalMapLoader.GenerateTacticalCovers(roomRoot.transform, RoomOrigin, activeExternalMap.LocalBounds, maxCovers: 48);
+                Plugin.Log?.LogInfo($"[TestRoom] Auto-generated {cov} tactical CoverPoints for '{kind}'");
+            }
 
             // 5. Point BattleDirector team bases & camera directly into the arena!
             float spawnX = GetArenaSpawnX(kind);
@@ -636,8 +672,8 @@ namespace DummyWarMod.Maps
                             else
                                 GetExtraArenaSkirmishSpawn(kind, team, i, out p, out yaw, out role, out laneObj);
 
-                            if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
-                            if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
+                            if (NavMesh.SamplePosition(p, out NavMeshHit hit, IsExternalArena(kind) ? 14f : 3f, -1)) p = hit.position;
+                            if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, IsExternalArena(kind) ? 16f : 4f, -1)) laneObj = objHit.position;
                             CombatBrain b = dir.Spawn(team, p, role, yaw);
                             if (b != null)
                             {

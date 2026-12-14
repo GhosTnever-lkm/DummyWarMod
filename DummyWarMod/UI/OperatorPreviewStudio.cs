@@ -131,7 +131,7 @@ namespace DummyWarMod.UI
                 studioCam.targetTexture = studioRt;
                 studioCam.cullingMask = 1 << StudioLayer;
                 studioCam.clearFlags = CameraClearFlags.SolidColor;
-                studioCam.backgroundColor = new Color(0.058f, 0.076f, 0.096f, 1f);
+                studioCam.backgroundColor = new Color(0.036f, 0.044f, 0.054f, 1f);
                 studioCam.fieldOfView = 32f;
                 studioCam.nearClipPlane = 0.03f;
                 studioCam.farClipPlane = 24f;
@@ -140,15 +140,15 @@ namespace DummyWarMod.UI
                 studioCam.allowMSAA = true;
                 studioCam.enabled = false;
 
-                // Isolated studio ambient lighting hook: guarantees crisp Tarkov studio lighting
-                // even when the battlefield/menu is in Night (LightingMode=2) or Dusk mode!
+                // Isolated studio lighting hook: mutes non-studio scene lights & sets balanced Tarkov studio ambient
+                // strictly during StudioCamera render, so Day Mode and Night Mode look 100% identical with zero white blowout!
                 camGo.AddComponent<StudioCameraLightingHook>();
 
-                // Camera-tracking 3-Point Studio Lighting (ForcePixel + parented to studioCam so 360-degree orbit is ALWAYS bright & crisp!)
-                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(24f, -24f, 0f), new Color(1.00f, 0.98f, 0.95f), 2.35f);
-                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(-16f, 36f, 0f), new Color(0.78f, 0.88f, 1.00f), 1.55f);
-                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(20f, 156f, 0f), new Color(1.00f, 0.90f, 0.74f), 1.75f);
-                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-48f, -10f, 0f), new Color(0.65f, 0.74f, 0.85f), 0.75f);
+                // Balanced Tarkov 3-Point Studio Lighting (parented to studioCam for consistent 360-degree exposure)
+                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(26f, -28f, 0f), new Color(1.00f, 0.97f, 0.93f), 0.95f);
+                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(-14f, 38f, 0f), new Color(0.76f, 0.85f, 0.98f), 0.42f);
+                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(20f, 154f, 0f), new Color(1.00f, 0.89f, 0.72f), 0.68f);
+                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-48f, -10f, 0f), new Color(0.62f, 0.70f, 0.80f), 0.18f);
 
                 // Weapon Stage
                 weaponStageRoot = new GameObject("WeaponStage");
@@ -192,23 +192,23 @@ namespace DummyWarMod.UI
 
         private void BuildWeaponBackdrop(Transform parent)
         {
-            // Sleek matte dark graphite workbench plinth + subtle Tarkov-style atmospheric depth pillars
-            Material matBase = CreateStudioMat("StudioPlinth", new Color(0.11f, 0.13f, 0.16f, 1f), 0.18f, 0.34f, staticStudioMaterials);
-            Material matTrim = CreateStudioMat("StudioTrim", new Color(0.24f, 0.30f, 0.38f, 1f), 0.30f, 0.48f, staticStudioMaterials);
-            Material matMist = CreateStudioMat("StudioBgPillar", new Color(0.085f, 0.115f, 0.140f, 1f), 0.05f, 0.14f, staticStudioMaterials);
-            Material matMistSoft = CreateStudioMat("StudioBgGlow", new Color(0.115f, 0.155f, 0.185f, 1f), 0.04f, 0.12f, staticStudioMaterials);
+            // Deep matte dark graphite workbench plinth + subtle distant background depth (never distracts from rifle!)
+            Material matBase = CreateStudioMat("StudioPlinth", new Color(0.042f, 0.048f, 0.056f, 1f), 0.14f, 0.24f, staticStudioMaterials);
+            Material matTrim = CreateStudioMat("StudioTrim", new Color(0.10f, 0.125f, 0.155f, 1f), 0.22f, 0.36f, staticStudioMaterials);
+            Material matMist = CreateStudioMat("StudioBgPillar", new Color(0.034f, 0.042f, 0.052f, 1f), 0.04f, 0.10f, staticStudioMaterials);
+            Material matMistSoft = CreateStudioMat("StudioBgGlow", new Color(0.044f, 0.054f, 0.066f, 1f), 0.04f, 0.10f, staticStudioMaterials);
 
             CreatePrimitivePart(parent, PrimitiveType.Cylinder, "WorkbenchDisc",
-                new Vector3(0f, -0.34f, 0f), Vector3.zero, new Vector3(1.10f, 0.010f, 1.10f), matBase);
+                new Vector3(0f, -0.36f, 0f), Vector3.zero, new Vector3(1.10f, 0.010f, 1.10f), matBase);
             CreatePrimitivePart(parent, PrimitiveType.Cylinder, "WorkbenchRing",
-                new Vector3(0f, -0.330f, 0f), Vector3.zero, new Vector3(1.13f, 0.002f, 1.13f), matTrim);
+                new Vector3(0f, -0.350f, 0f), Vector3.zero, new Vector3(1.13f, 0.002f, 1.13f), matTrim);
 
-            // Distant soft atmospheric silhouettes around perimeter (360-degree depth without cluttering rifle silhouette)
-            for (int i = 0; i < 10; i++)
+            // Distant soft atmospheric silhouettes around perimeter (dark & far so rifle silhouette stays razor-clean)
+            for (int i = 0; i < 8; i++)
             {
-                float ang = i * 36f * Deg2Rad;
-                float r = 4.6f + (i % 3) * 0.7f;
-                float w = 0.32f + (i % 2) * 0.24f;
+                float ang = i * 45f * Deg2Rad;
+                float r = 6.2f + (i % 2) * 1.1f;
+                float w = 0.26f + (i % 2) * 0.16f;
                 CreatePrimitivePart(parent, PrimitiveType.Cylinder, "BgSilhouette_" + i,
                     new Vector3(Mathf.Sin(ang) * r, 0.2f, Mathf.Cos(ang) * r),
                     Vector3.zero,
@@ -719,14 +719,14 @@ namespace DummyWarMod.UI
                 if (inst.HasProperty("_SpecGlossMap")) inst.SetTexture("_SpecGlossMap", null);
                 if (inst.HasProperty("_OcclusionStrength")) inst.SetFloat("_OcclusionStrength", 0.30f);
 
-                // Prevent dark/crushed PBR silhouettes in isolated studio (e.g. AK-74M Zenitco / AK-200 / dark .dwmesh metals)
-                float minTarget = inst.mainTexture != null ? 0.42f : 0.28f;
+                // Preserve authentic weapon colors (matte black, FDE, olive, wood); only lift truly crushed <0.12 blacks
+                float minTarget = 0.14f;
                 float maxCh = Mathf.Max(orig.r, Mathf.Max(orig.g, orig.b));
                 if (maxCh < minTarget)
                 {
                     float lift = minTarget - maxCh;
                     orig = new Color(
-                        Mathf.Clamp01(orig.r + lift * 0.95f),
+                        Mathf.Clamp01(orig.r + lift * 0.94f),
                         Mathf.Clamp01(orig.g + lift * 0.97f),
                         Mathf.Clamp01(orig.b + lift * 1.02f),
                         orig.a);
@@ -745,14 +745,14 @@ namespace DummyWarMod.UI
                     inst.color = orig;
                 }
 
-                // Cap metallic on studio clones so Standard shader stays crisp and readable from every orbit angle
-                if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.32f)
+                // Balanced metallic/gloss for realistic gunmetal highlights without specular blowout
+                if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.44f)
                 {
-                    inst.SetFloat("_Metallic", 0.32f);
+                    inst.SetFloat("_Metallic", 0.44f);
                 }
-                if (inst.HasProperty("_Glossiness") && inst.GetFloat("_Glossiness") < 0.44f)
+                if (inst.HasProperty("_Glossiness"))
                 {
-                    inst.SetFloat("_Glossiness", 0.44f);
+                    inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.36f, 0.54f));
                 }
 
                 ownedMaterials.Add(inst);
@@ -797,22 +797,22 @@ namespace DummyWarMod.UI
                     };
                     Color c = src.color;
                     float maxCh = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
-                    if (maxCh < 0.24f)
+                    if (maxCh < 0.13f)
                     {
-                        float lift = 0.24f - maxCh;
+                        float lift = 0.13f - maxCh;
                         inst.color = new Color(
                             Mathf.Clamp01(c.r + lift * 0.94f),
                             Mathf.Clamp01(c.g + lift * 0.97f),
                             Mathf.Clamp01(c.b + lift * 1.02f),
                             c.a);
                     }
-                    if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.34f)
+                    if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.44f)
                     {
-                        inst.SetFloat("_Metallic", 0.34f);
+                        inst.SetFloat("_Metallic", 0.44f);
                     }
-                    if (inst.HasProperty("_Glossiness") && inst.GetFloat("_Glossiness") < 0.42f)
+                    if (inst.HasProperty("_Glossiness"))
                     {
-                        inst.SetFloat("_Glossiness", 0.42f);
+                        inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.36f, 0.54f));
                     }
                     ownedMaterials.Add(inst);
                     cloned[m] = inst;
@@ -1267,6 +1267,11 @@ namespace DummyWarMod.UI
         private bool savedFog;
         private bool applied;
 
+        private readonly List<Light> mutedSceneLights = new List<Light>(8);
+        private readonly List<int> savedLightMasks = new List<int>(8);
+        private Light[] cachedAllLights;
+        private float nextLightScanTime;
+
         private void OnPreRender()
         {
             savedAmbientMode = RenderSettings.ambientMode;
@@ -1274,10 +1279,36 @@ namespace DummyWarMod.UI
             savedAmbientIntensity = RenderSettings.ambientIntensity;
             savedFog = RenderSettings.fog;
 
+            // Exclude StudioLayer from ALL non-studio scene lights (Day Sun, arena lights, etc.)
+            // so Day Mode and Night Mode produce 100% identical Tarkov studio exposure with zero blowout!
+            mutedSceneLights.Clear();
+            savedLightMasks.Clear();
+            if (cachedAllLights == null || Time.unscaledTime >= nextLightScanTime)
+            {
+                cachedAllLights = FindObjectsByType<Light>(FindObjectsSortMode.None);
+                nextLightScanTime = Time.unscaledTime + 1.5f;
+            }
+            int studioBit = 1 << OperatorPreviewStudio.StudioLayer;
+            if (cachedAllLights != null)
+            {
+                for (int i = 0; i < cachedAllLights.Length; i++)
+                {
+                    Light l = cachedAllLights[i];
+                    if (l == null || !l.enabled) continue;
+                    if (l.gameObject.layer == OperatorPreviewStudio.StudioLayer) continue;
+                    if ((l.cullingMask & studioBit) != 0)
+                    {
+                        mutedSceneLights.Add(l);
+                        savedLightMasks.Add(l.cullingMask);
+                        l.cullingMask &= ~studioBit;
+                    }
+                }
+            }
+
             RenderSettings.fog = false;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.58f, 0.64f, 0.72f, 1f);
-            RenderSettings.ambientIntensity = 1.45f;
+            RenderSettings.ambientLight = new Color(0.20f, 0.23f, 0.27f, 1f);
+            RenderSettings.ambientIntensity = 0.52f;
             applied = true;
         }
 
@@ -1285,6 +1316,16 @@ namespace DummyWarMod.UI
         {
             if (!applied) return;
             applied = false;
+            for (int i = 0; i < mutedSceneLights.Count; i++)
+            {
+                if (mutedSceneLights[i] != null)
+                {
+                    mutedSceneLights[i].cullingMask = savedLightMasks[i];
+                }
+            }
+            mutedSceneLights.Clear();
+            savedLightMasks.Clear();
+
             RenderSettings.ambientMode = savedAmbientMode;
             RenderSettings.ambientLight = savedAmbientLight;
             RenderSettings.ambientIntensity = savedAmbientIntensity;

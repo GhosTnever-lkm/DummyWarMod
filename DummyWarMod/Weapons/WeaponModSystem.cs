@@ -852,7 +852,8 @@ namespace DummyWarMod.Weapons
             }
             if (tipCount >= 4 && tipMaxY >= tipMinY)
             {
-                muzzle = new Vector3(0f, 0.5f * (tipMinY + tipMaxY), gunMaxZ);
+                // Seat muzzle devices 4mm onto barrel threads so there is never a visible gap
+                muzzle = new Vector3(0f, 0.5f * (tipMinY + tipMaxY), gunMaxZ - 0.004f);
             }
 
             // 2. EXACT TOP RAIL (5-bin median max-Y along receiver rail, ignoring tall front sight posts & iron blades!)
@@ -880,7 +881,8 @@ namespace DummyWarMod.Weapons
             float minReasonableTop = muzzle.y + (isPistol ? 0.008f : 0.016f);
             float maxReasonableTop = muzzle.y + (isPistol ? 0.042f : 0.078f);
             railSurfaceY = Mathf.Clamp(railSurfaceY, minReasonableTop, maxReasonableTop);
-            topRail = new Vector3(0f, railSurfaceY - 0.0012f, railZ);
+            // Seat optics 2.5mm into top rail teeth so rail clamps sit flush without floating
+            topRail = new Vector3(0f, railSurfaceY - 0.0025f, railZ);
 
             // 3. EXACT UNDER-HANDGUARD GRIP MOUNT (5-bin median min-Y strictly above magazine depth!)
             float gripMinZ = gunMinZ + gunLen * 0.56f;
@@ -894,7 +896,8 @@ namespace DummyWarMod.Weapons
                 handguardBotY = muzzle.y - (isPistol ? 0.020f : 0.028f);
             }
             handguardBotY = Mathf.Clamp(handguardBotY, muzzle.y - 0.058f, muzzle.y - 0.008f);
-            under = new Vector3(0f, handguardBotY + 0.002f, gripZ);
+            // Seat grips/bipods 4.5mm up into the lower rail so clamps never float below curved handguards
+            under = new Vector3(0f, handguardBotY + 0.0045f, gripZ);
 
             // 4. EXACT SIDE RAILS (actual handguard half-width at tacZ)
             float tacZ = isPistol
@@ -930,11 +933,12 @@ namespace DummyWarMod.Weapons
                         if (v.x < minX) minX = v.x;
                     }
                 }
-                float rightX = hasSide ? Mathf.Clamp(maxX, 0.014f, 0.042f) : 0.022f;
-                float leftX = hasSide ? Mathf.Clamp(-minX, 0.014f, 0.042f) : 0.022f;
-                float sideY = Mathf.Clamp(Mathf.Lerp(handguardBotY, railSurfaceY, 0.48f), muzzle.y - 0.016f, muzzle.y + 0.012f);
-                sideRight = new Vector3(rightX - 0.001f, sideY, tacZ);
-                sideLeft = new Vector3(-(leftX - 0.001f), sideY, tacZ);
+                float rightX = hasSide ? Mathf.Clamp(maxX, 0.012f, 0.038f) : 0.020f;
+                float leftX = hasSide ? Mathf.Clamp(-minX, 0.012f, 0.038f) : 0.020f;
+                float sideY = Mathf.Clamp(Mathf.Lerp(handguardBotY, railSurfaceY, 0.50f), muzzle.y - 0.016f, muzzle.y + 0.012f);
+                // Seat PEQ-15 & flashlight 3.5mm into the side rail so they hug tapered handguards cleanly
+                sideRight = new Vector3(Mathf.Max(0.008f, rightX - 0.0035f), sideY, tacZ);
+                sideLeft = new Vector3(-Mathf.Max(0.008f, leftX - 0.0035f), sideY, tacZ);
             }
 
             // 5. MAGAZINE ANCHOR
