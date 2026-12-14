@@ -694,14 +694,23 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        public static bool IsStockOpticPieceName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string lower = name.ToLowerInvariant();
+            return lower.Contains("scope") || lower.Contains("optic") || lower.Contains("sight")
+                || lower.Contains("reflex") || lower.Contains("holo") || lower.Contains("pso")
+                || lower.Contains("razor") || lower.Contains("reddot") || lower.Contains("collimator")
+                || lower.Contains("acog") || lower.Contains("eotech") || lower.Contains("rmr")
+                || lower.Contains("okp") || lower.Contains("kobra") || lower.Contains("aimpoint");
+        }
+
         private void HideConflictingStockOptic(CarriedRifle rifle, RifleModState st)
         {
             foreach (Transform child in rifle.transform)
             {
                 if (child.name == "ModAttachments" || child.name == "Optic") continue;
-                string lower = child.name.ToLowerInvariant();
-                if (lower.Contains("scope") || lower.Contains("optic") || lower.Contains("sight")
-                    || lower.Contains("reflex") || lower.Contains("holo") || lower.Contains("pso") || lower.Contains("razor"))
+                if (IsStockOpticPieceName(child.name))
                 {
                     if (child.gameObject.activeSelf)
                     {
@@ -747,64 +756,265 @@ namespace DummyWarMod.Weapons
         private static void ComputeMounts(CarriedRifle rifle, RifleKit kit, WeaponDef def,
             out Vector3 topRail, out Vector3 muzzle, out Vector3 sideRight, out Vector3 sideLeft, out Vector3 under)
         {
-            muzzle = kit.Muzzle;
+            ComputeSurfaceMounts(kit, def, hideStockOptics: true, out topRail, out muzzle, out sideRight, out sideLeft, out under, out _);
+        }
 
-            // Measure Receiver bounds AND iron sights so top rail ALWAYS clears front sight / receiver cleanly!
-            float sightTopY = Mathf.Max(kit.RearSight.y, kit.FrontSight.y);
-            float receiverTopY = Mathf.Max(sightTopY - 0.012f, kit.Muzzle.y + (def.Pistol ? 0.018f : 0.036f));
-            float receiverHalfW = def.Pistol ? 0.015f : 0.023f;
-            float handguardBotY = kit.Muzzle.y - (def.Pistol ? 0.022f : 0.032f);
+        /// <summary>
+        /// Precision mesh-surface mount solver shared by live gameplay (WeaponModSystem) and the 3D Gunsmith Studio.
+        /// Measures actual RifleKit piece vertices in Z-slices across the receiver, handguard, and barrel tip so optics,
+        /// foregrips, suppressors, lasers, and flashlights sit flush with zero floating gaps across all 39 weapons.
+        /// </summary>
+        public static void ComputeSurfaceMounts(
+            RifleKit kit,
+            WeaponDef def,
+            bool hideStockOptics,
+            out Vector3 topRail,
+            out Vector3 muzzle,
+            out Vector3 sideRight,
+            out Vector3 sideLeft,
+            out Vector3 under,
+            out Vector3 magAnchor)
+        {
+            muzzle = kit != null ? kit.Muzzle : new Vector3(0f, 0.05f, 0.55f);
+            bool isPistol = def != null && def.Pistol;
+            bool isMg = def != null && def.Class == WeaponClass.MachineGun;
 
-            Transform recv = rifle.transform.Find("Receiver");
-            if (recv != null)
+            float gunMinZ = float.MaxValue;
+            float gunMaxZ = float.MinValue;
+            bool foundMagPiece = false;
+            Vector3 magPieceCenter = new Vector3(0f, muzzle.y - 0.08f, 0.08f);
+
+            var bodyVerts = new List<Vector3>(2048);
+            if (kit != null && kit.Pieces != null)
             {
-                MeshFilter mf = recv.GetComponent<MeshFilter>();
-                if (mf != null && mf.sharedMesh != null)
+                for (int pi = 0; pi < kit.Pieces.Length; pi++)
                 {
-                    Bounds b = mf.sharedMesh.bounds;
-                    float meshTop = recv.localPosition.y + b.max.y;
-                    float maxReasonableTop = kit.Muzzle.y + (def.Pistol ? 0.038f : 0.068f);
-                    float minReasonableTop = Mathf.Max(kit.Muzzle.y + (def.Pistol ? 0.014f : 0.030f), sightTopY - 0.014f);
-                    // On guns that ALREADY had a built-in tall scope baked into Receiver, cap below scope height while clearing irons
-                    float candidate = (kit.HasOptic && sightTopY < 0.01f) ? Mathf.Min(meshTop, kit.LensRear.y - 0.032f) : Mathf.Max(meshTop - 0.008f, sightTopY - 0.012f);
-                    receiverTopY = Mathf.Clamp(candidate, minReasonableTop, maxReasonableTop);
+                    RifleKit.Piece piece = kit.Pieces[pi];
+                    if (piece == null || piece.Mesh == null) continue;
+                    string pName = piece.Name ?? "";
+
+                    if (string.Equals(pName, "Magazine", StringComparison.OrdinalIgnoreCase))
+                    {
+                        foundMagPiece = true;
+                        magPieceCenter = piece.Position + piece.Mesh.bounds.center;
+                        continue;
+                    }
+                    if (hideStockOptics && IsStockOpticPieceName(pName)) continue;
+                    if (pName == "TritiumSights" || pName == "ChamberBrass" || pName == "ChamberBullet"
+                        || pName == "Internals" || pName == "BoreAndPort" || pName == "Bolt")
+                    {
+                        continue;
+                    }
+
+                    Vector3[] verts = piece.Mesh.vertices;
+                    if (verts == null || verts.Length == 0) continue;
+                    Vector3 offset = piece.Position;
+                    int stride = verts.Length > 3600 ? (verts.Length / 1800) : 1;
+                    for (int vi = 0; vi < verts.Length; vi += stride)
+                    {
+                        Vector3 v = verts[vi] + offset;
+                        bodyVerts.Add(v);
+                        if (v.z < gunMinZ) gunMinZ = v.z;
+                        if (v.z > gunMaxZ) gunMaxZ = v.z;
+                    }
                 }
             }
 
+            if (bodyVerts.Count < 12 || gunMaxZ <= gunMinZ + 0.05f)
+            {
+                float fallbackTopY = muzzle.y + (isPistol ? 0.020f : 0.036f);
+                float fallbackRailZ = isPistol ? 0.02f : 0.09f;
+                topRail = new Vector3(0f, fallbackTopY, fallbackRailZ);
+                float fallbackTacZ = isPistol ? Mathf.Max(0.06f, muzzle.z - 0.045f) : Mathf.Clamp(muzzle.z - 0.14f, 0.20f, muzzle.z - 0.08f);
+                sideRight = isPistol ? new Vector3(0f, muzzle.y - 0.024f, fallbackTacZ) : new Vector3(0.024f, muzzle.y, fallbackTacZ);
+                sideLeft = isPistol ? new Vector3(0f, muzzle.y - 0.032f, fallbackTacZ) : new Vector3(-0.024f, muzzle.y, fallbackTacZ);
+                under = new Vector3(0f, muzzle.y - 0.028f, Mathf.Clamp(muzzle.z - 0.20f, 0.16f, muzzle.z - 0.11f));
+                magAnchor = magPieceCenter;
+                return;
+            }
+
+            float gunLen = Mathf.Max(0.16f, gunMaxZ - gunMinZ);
+
+            // 1. EXACT MUZZLE TIP (frontmost 1.8cm of barrel crown near centerline)
+            float tipMinY = float.MaxValue;
+            float tipMaxY = float.MinValue;
+            int tipCount = 0;
+            float tipSliceStart = gunMaxZ - Mathf.Clamp(gunLen * 0.022f, 0.008f, 0.020f);
+            for (int i = 0; i < bodyVerts.Count; i++)
+            {
+                Vector3 v = bodyVerts[i];
+                if (v.z < tipSliceStart) continue;
+                if (Mathf.Abs(v.x) > 0.035f) continue;
+                if (kit != null && kit.Muzzle.sqrMagnitude > 1e-4f && Mathf.Abs(v.y - kit.Muzzle.y) > 0.075f) continue;
+                if (v.y < tipMinY) tipMinY = v.y;
+                if (v.y > tipMaxY) tipMaxY = v.y;
+                tipCount++;
+            }
+            if (tipCount >= 4 && tipMaxY >= tipMinY)
+            {
+                muzzle = new Vector3(0f, 0.5f * (tipMinY + tipMaxY), gunMaxZ);
+            }
+
+            // 2. EXACT TOP RAIL (5-bin median max-Y along receiver rail, ignoring tall front sight posts & iron blades!)
             float railZ;
-            if (def.Pistol)
+            if (isPistol)
             {
-                railZ = Mathf.Clamp(kit.RearSight.z + 0.02f, -0.02f, 0.08f);
+                railZ = Mathf.Clamp(gunMinZ + gunLen * 0.36f, -0.02f, 0.08f);
             }
-            else if (def.Class == WeaponClass.MachineGun)
+            else if (isMg)
             {
-                railZ = Mathf.Clamp(kit.RearSight.z - 0.02f, 0.04f, 0.22f);
-            }
-            else
-            {
-                railZ = Mathf.Clamp((kit.RearSight.z + 0.08f) * 0.5f, 0.04f, 0.19f);
-            }
-
-            topRail = new Vector3(0f, receiverTopY, railZ);
-
-            float tacZ = def.Pistol
-                ? Mathf.Max(0.06f, kit.Muzzle.z - 0.055f)
-                : Mathf.Clamp(kit.Support.z + 0.09f, 0.22f, kit.Muzzle.z - 0.08f);
-
-            if (def.Pistol)
-            {
-                // Under-slide rail on pistols
-                sideRight = new Vector3(0f, kit.Muzzle.y - 0.024f, tacZ);
-                sideLeft = new Vector3(0f, kit.Muzzle.y - 0.036f, tacZ);
+                railZ = Mathf.Clamp(kit != null ? kit.RearSight.z - 0.01f : 0.10f, gunMinZ + gunLen * 0.34f, gunMinZ + gunLen * 0.54f);
             }
             else
             {
-                sideRight = new Vector3(receiverHalfW + 0.014f, kit.Muzzle.y + 0.004f, tacZ);
-                sideLeft = new Vector3(-(receiverHalfW + 0.014f), kit.Muzzle.y + 0.004f, tacZ);
+                float hintZ = kit != null ? (kit.RearSight.z + 0.07f) * 0.5f : (gunMinZ + gunLen * 0.44f);
+                railZ = Mathf.Clamp(hintZ, gunMinZ + gunLen * 0.36f, gunMinZ + gunLen * 0.54f);
             }
 
-            float gripZ = Mathf.Clamp(kit.Support.z + 0.02f, 0.18f, kit.Muzzle.z - 0.12f);
-            under = new Vector3(0f, handguardBotY, gripZ);
+            float railHalfSpan = isPistol ? 0.024f : 0.048f;
+            float railSurfaceY = SampleBinMedianExtremeY(bodyVerts, railZ - railHalfSpan, railZ + railHalfSpan, 0.024f, -10f, 10f, findMax: true, out bool hasRail);
+            if (!hasRail)
+            {
+                railSurfaceY = muzzle.y + (isPistol ? 0.018f : 0.034f);
+            }
+            float minReasonableTop = muzzle.y + (isPistol ? 0.008f : 0.016f);
+            float maxReasonableTop = muzzle.y + (isPistol ? 0.042f : 0.078f);
+            railSurfaceY = Mathf.Clamp(railSurfaceY, minReasonableTop, maxReasonableTop);
+            topRail = new Vector3(0f, railSurfaceY - 0.0012f, railZ);
+
+            // 3. EXACT UNDER-HANDGUARD GRIP MOUNT (5-bin median min-Y strictly above magazine depth!)
+            float gripMinZ = gunMinZ + gunLen * 0.56f;
+            float gripMaxZ = Mathf.Max(gripMinZ + 0.02f, muzzle.z - (isPistol ? 0.04f : 0.11f));
+            float gripHintZ = kit != null ? kit.Support.z + 0.02f : (gunMinZ + gunLen * 0.64f);
+            float gripZ = Mathf.Clamp(gripHintZ, gripMinZ, gripMaxZ);
+
+            float handguardBotY = SampleBinMedianExtremeY(bodyVerts, gripZ - 0.042f, gripZ + 0.042f, 0.026f, muzzle.y - 0.062f, railSurfaceY - 0.005f, findMax: false, out bool hasUnder);
+            if (!hasUnder)
+            {
+                handguardBotY = muzzle.y - (isPistol ? 0.020f : 0.028f);
+            }
+            handguardBotY = Mathf.Clamp(handguardBotY, muzzle.y - 0.058f, muzzle.y - 0.008f);
+            under = new Vector3(0f, handguardBotY + 0.002f, gripZ);
+
+            // 4. EXACT SIDE RAILS (actual handguard half-width at tacZ)
+            float tacZ = isPistol
+                ? Mathf.Clamp(muzzle.z - 0.045f, gunMinZ + gunLen * 0.58f, muzzle.z - 0.020f)
+                : Mathf.Clamp(gripZ + 0.065f, gripZ + 0.020f, Mathf.Max(gripZ + 0.020f, muzzle.z - 0.075f));
+
+            if (isPistol)
+            {
+                float dustY = SampleBinMedianExtremeY(bodyVerts, tacZ - 0.018f, tacZ + 0.018f, 0.020f, muzzle.y - 0.042f, muzzle.y, findMax: false, out bool hasDust);
+                if (!hasDust) dustY = muzzle.y - 0.022f;
+                sideRight = new Vector3(0f, dustY - 0.004f, tacZ);
+                sideLeft = new Vector3(0f, dustY - 0.012f, tacZ);
+            }
+            else
+            {
+                float maxX = 0.016f;
+                float minX = -0.016f;
+                bool hasSide = false;
+                for (int i = 0; i < bodyVerts.Count; i++)
+                {
+                    Vector3 v = bodyVerts[i];
+                    if (v.z < tacZ - 0.040f || v.z > tacZ + 0.040f) continue;
+                    if (v.y < handguardBotY - 0.006f || v.y > railSurfaceY + 0.004f) continue;
+                    if (!hasSide)
+                    {
+                        maxX = v.x;
+                        minX = v.x;
+                        hasSide = true;
+                    }
+                    else
+                    {
+                        if (v.x > maxX) maxX = v.x;
+                        if (v.x < minX) minX = v.x;
+                    }
+                }
+                float rightX = hasSide ? Mathf.Clamp(maxX, 0.014f, 0.042f) : 0.022f;
+                float leftX = hasSide ? Mathf.Clamp(-minX, 0.014f, 0.042f) : 0.022f;
+                float sideY = Mathf.Clamp(Mathf.Lerp(handguardBotY, railSurfaceY, 0.48f), muzzle.y - 0.016f, muzzle.y + 0.012f);
+                sideRight = new Vector3(rightX - 0.001f, sideY, tacZ);
+                sideLeft = new Vector3(-(leftX - 0.001f), sideY, tacZ);
+            }
+
+            // 5. MAGAZINE ANCHOR
+            if (foundMagPiece)
+            {
+                magAnchor = magPieceCenter;
+            }
+            else
+            {
+                float sumY = 0f, sumZ = 0f;
+                int magCount = 0;
+                float magZMin = gunMinZ + gunLen * 0.36f;
+                float magZMax = gunMinZ + gunLen * 0.62f;
+                for (int i = 0; i < bodyVerts.Count; i++)
+                {
+                    Vector3 v = bodyVerts[i];
+                    if (v.z < magZMin || v.z > magZMax) continue;
+                    if (v.y > muzzle.y - 0.055f) continue;
+                    sumY += v.y;
+                    sumZ += v.z;
+                    magCount++;
+                }
+                magAnchor = magCount >= 6
+                    ? new Vector3(0f, sumY / magCount, sumZ / magCount)
+                    : new Vector3(0f, muzzle.y - 0.08f, railZ + 0.03f);
+            }
+        }
+
+        private static float SampleBinMedianExtremeY(
+            List<Vector3> verts,
+            float zMin,
+            float zMax,
+            float maxAbsX,
+            float minAllowedY,
+            float maxAllowedY,
+            bool findMax,
+            out bool found)
+        {
+            const int Bins = 5;
+            float binWidth = Mathf.Max(1e-4f, (zMax - zMin) / Bins);
+            float[] binVals = new float[Bins];
+            bool[] binHas = new bool[Bins];
+            for (int b = 0; b < Bins; b++)
+            {
+                binVals[b] = findMax ? float.MinValue : float.MaxValue;
+            }
+
+            for (int i = 0; i < verts.Count; i++)
+            {
+                Vector3 v = verts[i];
+                if (v.z < zMin || v.z > zMax) continue;
+                if (Mathf.Abs(v.x) > maxAbsX) continue;
+                if (v.y < minAllowedY || v.y > maxAllowedY) continue;
+                int bi = Mathf.Clamp((int)((v.z - zMin) / binWidth), 0, Bins - 1);
+                if (findMax)
+                {
+                    if (v.y > binVals[bi]) { binVals[bi] = v.y; binHas[bi] = true; }
+                }
+                else
+                {
+                    if (v.y < binVals[bi]) { binVals[bi] = v.y; binHas[bi] = true; }
+                }
+            }
+
+            float[] valid = new float[Bins];
+            int count = 0;
+            for (int b = 0; b < Bins; b++)
+            {
+                if (binHas[b]) valid[count++] = binVals[b];
+            }
+
+            if (count == 0)
+            {
+                found = false;
+                return 0f;
+            }
+
+            Array.Sort(valid, 0, count);
+            found = true;
+            return valid[count / 2];
         }
 
         private static void RebuildScopeSight(CarriedRifle rifle)

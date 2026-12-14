@@ -128,6 +128,31 @@ namespace DummyWarMod.Simulation
         }
     }
 
+    public readonly struct OperatorStatDiff
+    {
+        public readonly float FirepowerDiff;
+        public readonly float RecoilDiff;
+        public readonly float AccuracyDiff;
+        public readonly float StealthDiff;
+        public readonly float ErgoDiff;
+
+        public OperatorStatDiff(float firepower, float recoil, float accuracy, float stealth, float ergo)
+        {
+            FirepowerDiff = firepower;
+            RecoilDiff = recoil;
+            AccuracyDiff = accuracy;
+            StealthDiff = stealth;
+            ErgoDiff = ergo;
+        }
+
+        public bool HasAnyChange =>
+            Math.Abs(FirepowerDiff) >= 0.5f ||
+            Math.Abs(RecoilDiff) >= 0.5f ||
+            Math.Abs(AccuracyDiff) >= 0.5f ||
+            Math.Abs(StealthDiff) >= 0.5f ||
+            Math.Abs(ErgoDiff) >= 0.5f;
+    }
+
     public sealed class OperatorPresetStoreData
     {
         public int ActiveSlot = 0;
@@ -545,6 +570,16 @@ namespace DummyWarMod.Simulation
 
             data.EnsureSlots();
             return data;
+        }
+
+        public static OperatorStatDiff CompareStats(in OperatorStatSummary current, in OperatorStatSummary candidate)
+        {
+            return new OperatorStatDiff(
+                candidate.Firepower - current.Firepower,
+                candidate.RecoilControl - current.RecoilControl,
+                candidate.Accuracy - current.Accuracy,
+                candidate.Stealth - current.Stealth,
+                candidate.Ergonomics - current.Ergonomics);
         }
 
         private static string Escape(string s)

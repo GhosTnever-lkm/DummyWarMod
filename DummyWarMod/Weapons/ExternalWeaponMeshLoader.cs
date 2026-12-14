@@ -222,11 +222,27 @@ namespace DummyWarMod.Weapons
             return pieces.Count > 0 ? pieces : null;
         }
 
+        public enum AttachmentMountMode
+        {
+            Raw = 0,
+            TopRail = 1,
+            MuzzleCoaxial = 2,
+            UnderRail = 3
+        }
+
         /// <summary>
         /// Tries to attach a converted `.dwmesh` attachment model (`Assets/Attachments/&lt;attKey&gt;.dwmesh`)
-        /// as child renderers under `parent`.
+        /// as child renderers under `parent`, with optional physical dimension clamping and exact pivot alignment.
         /// </summary>
-        public static bool TryAttachExternalAttachment(Transform parent, string attKey, Vector3 localPos, float uniformScale = 1.0f)
+        public static bool TryAttachExternalAttachment(
+            Transform parent,
+            string attKey,
+            Vector3 localPos,
+            float uniformScale = 1.0f,
+            AttachmentMountMode mountMode = AttachmentMountMode.Raw,
+            float targetLengthM = 0f,
+            float maxDiameterM = 0f,
+            float maxHeightM = 0f)
         {
             if (parent == null || string.IsNullOrEmpty(attKey) || string.IsNullOrEmpty(AttachmentsDir)) return false;
 
@@ -239,11 +255,99 @@ namespace DummyWarMod.Weapons
 
             if (cached == null || cached.Length == 0) return false;
 
+            // Measure combined mesh bounds in raw mesh space
+            Bounds combined = new Bounds(Vector3.zero, Vector3.zero);
+            bool hasBounds = false;
+            for (int i = 0; i < cached.Length; i++)
+            {
+                SubmeshAsset sub = cached[i];
+                if (sub == null || sub.Mesh == null) continue;
+                if (!hasBounds)
+                {
+                    combined = sub.Mesh.bounds;
+                    hasBounds = true;
+                }
+                else
+                {
+                    combined.Encapsulate(sub.Mesh.bounds);
+                }
+            }
+
+            Vector3 scaleVec = Vector3.one * Mathf.Max(0.1f, uniformScale);
+            Vector3 pivotOffset = Vector3.zero;
+
+            if (hasBounds && mountMode != AttachmentMountMode.Raw)
+            {
+                float sx = Mathf.Max(1e-4f, combined.size.x);
+                float sy = Mathf.Max(1e-4f, combined.size.y);
+                float sz = Mathf.Max(1e-4f, combined.size.z);
+
+                float baseScale = Mathf.Max(0.1f, uniformScale);
+                if (targetLengthM > 0.001f)
+                {
+                    baseScale = (targetLengthM / sz) * Mathf.Max(0.1f, uniformScale);
+                }
+
+                float scaleX = baseScale;
+                float scaleY = baseScale;
+                float scaleZ = baseScale;
+
+                if (maxDiameterM > 0.001f)
+                {
+                    float radialMax = Mathf.Max(sx * scaleX, sy * scaleY);
+                    if (radialMax > maxDiameterM)
+                    {
+                        float radialFactor = maxDiameterM / radialMax;
+                        scaleX *= radialFactor;
+                        scaleY *= radialFactor;
+                    }
+                }
+
+                if (maxHeightM > 0.001f)
+                {
+                    float curH = sy * scaleY;
+                    if (curH > maxHeightM)
+                    {
+                        float hFactor = maxHeightM / curH;
+                        scaleX *= hFactor;
+                        scaleY *= hFactor;
+                        scaleZ *= hFactor;
+                    }
+                }
+
+                scaleVec = new Vector3(scaleX, scaleY, scaleZ);
+
+                if (mountMode == AttachmentMountMode.TopRail)
+                {
+                    // Bottom of rail clamp sits flush at localY = 0; centered in X and Z
+                    pivotOffset = new Vector3(
+                        -combined.center.x * scaleX,
+                        -combined.min.y * scaleY,
+                        -combined.center.z * scaleZ);
+                }
+                else if (mountMode == AttachmentMountMode.MuzzleCoaxial)
+                {
+                    // Bore centerline at exact (0, 0) in XY; rear threads overlap barrel tip by 6mm for seamless join
+                    pivotOffset = new Vector3(
+                        -combined.center.x * scaleX,
+                        -combined.center.y * scaleY,
+                        -combined.min.z * scaleZ - 0.006f * Mathf.Clamp(uniformScale, 0.6f, 1.2f));
+                }
+                else if (mountMode == AttachmentMountMode.UnderRail)
+                {
+                    // Top of rail clamp sits flush at localY = 0; centered in X and Z
+                    pivotOffset = new Vector3(
+                        -combined.center.x * scaleX,
+                        -combined.max.y * scaleY,
+                        -combined.center.z * scaleZ);
+                }
+            }
+
             var holder = new GameObject("ExtMesh_" + attKey);
             holder.transform.SetParent(parent, false);
-            holder.transform.localPosition = localPos;
+            holder.transform.localPosition = localPos + pivotOffset;
             holder.transform.localRotation = Quaternion.identity;
-            holder.transform.localScale = Vector3.one * Mathf.Max(0.1f, uniformScale);
+            holder.transform.localScale = scaleVec;
 
             for (int i = 0; i < cached.Length; i++)
             {

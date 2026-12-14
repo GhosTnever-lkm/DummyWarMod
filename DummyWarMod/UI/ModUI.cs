@@ -279,7 +279,7 @@ namespace DummyWarMod.UI
         {
             if (perfHudObj != null)
             {
-                bool showPerf = ModConfig.ShowPerfHud.Value;
+                bool showPerf = ModConfig.ShowPerfHud.Value && !OperatorLoadoutUI.IsOpen;
                 if (perfHudObj.activeSelf != showPerf) perfHudObj.SetActive(showPerf);
                 if (showPerf && OptimizationManager.Instance != null)
                 {

@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Missions;
 using DummyWarMod.Simulation;
 using DummyWarMod.TestLab;
 using DummyWarMod.UI;
@@ -51,6 +52,8 @@ namespace DummyWarMod.Tactics
         private CombatBrain lastSpawnedOperator;
         private bool pendingAutoSpawn;
         private float autoSpawnAt;
+        private bool pendingFiringRange;
+        private float firingRangeSetupAt;
 
         public OperatorPresetStoreData Store
         {
@@ -111,6 +114,11 @@ namespace DummyWarMod.Tactics
             pendingAutoSpawn = false;
 
             if (TestLabConfig.AutoRunEnabled) return;
+            if (pendingFiringRange && !IsMainMenuScene(scene.name))
+            {
+                firingRangeSetupAt = Time.unscaledTime + 1.5f;
+                return;
+            }
             if (ActiveProfile != null && ActiveProfile.AutoSpawnOnBattleStart && !IsMainMenuScene(scene.name))
             {
                 pendingAutoSpawn = true;
@@ -194,6 +202,16 @@ namespace DummyWarMod.Tactics
         {
             if (TestLabConfig.AutoRunEnabled) return;
 
+            if (pendingFiringRange && firingRangeSetupAt > 0f && Time.unscaledTime >= firingRangeSetupAt)
+            {
+                if (BattleDirector.Instance != null)
+                {
+                    pendingFiringRange = false;
+                    firingRangeSetupAt = 0f;
+                    SetupFiringRangeEntities();
+                }
+            }
+
             if (pendingAutoSpawn && Time.unscaledTime >= autoSpawnAt)
             {
                 pendingAutoSpawn = false;
@@ -231,6 +249,72 @@ namespace DummyWarMod.Tactics
                 case 6: return CombatBrain.Role.Operator;
                 default: return CombatBrain.Role.Rifleman;
             }
+        }
+
+        /// <summary>
+        /// 1-click Arena Breakout-style Firing Range: launches empty daytime sandbox,
+        /// enables infinite ammo + passive target dummies at 12m / 25m / 45m, and spawns the custom operator.
+        /// </summary>
+        public void LaunchFiringRange()
+        {
+            Save();
+            pendingFiringRange = true;
+            firingRangeSetupAt = 0f;
+            MissionDirector.LaunchEmptySandbox(MissionMapKind.TrenchRedoubt, lighting: 0);
+        }
+
+        private void SetupFiringRangeEntities()
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null) return;
+
+            PlayerSandboxController.InfiniteAmmoEnabled = true;
+            PlayerSandboxController.SetDisableBotAI(true);
+
+            CombatBrain op = SpawnAndPossessOperator();
+            if (op == null) return;
+
+            Vector3 origin = TacticalCombatManager.SafePos(op);
+            Vector3 fwd = op.transform.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+            fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+
+            int enemyTeam = op.Team == 0 ? 1 : 0;
+            float[] distances = { 12f, 25f, 45f };
+            float[] lateral = { -1.8f, 0f, 2.2f };
+            float[] targetHps = { 100f, 145f, 210f };
+            string[] targetNames = { "Мишень 12м (Лёгкая)", "Мишень 25м (Броня)", "Мишень 45м (Тяжёлая)" };
+
+            for (int i = 0; i < distances.Length; i++)
+            {
+                Vector3 desired = origin + fwd * distances[i] + right * lateral[i];
+                Vector3 pos = desired;
+                if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 6f, -1))
+                    pos = hit.position;
+                else if (Physics.Raycast(desired + Vector3.up * 20f, Vector3.down, out RaycastHit gh, 50f))
+                    pos = gh.point;
+
+                try
+                {
+                    CombatBrain dummy = dir.Spawn(enemyTeam, pos, CombatBrain.Role.Rifleman);
+                    if (dummy != null)
+                    {
+                        dummy.gameObject.name = targetNames[i];
+                        if (dummy.Body != null) dummy.Body.Health = targetHps[i];
+                        dummy.transform.LookAt(new Vector3(origin.x, dummy.transform.position.y, origin.z));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("OperatorLoadoutSystem.SpawnRangeTarget", ex);
+                }
+            }
+
+            PlayerSandboxController.SetDisableBotAI(true);
+            dir.Notice?.Invoke("ТИР ГОТОВ: ∞ патроны · 3 мишени (12м / 25м / 45м) · [Shift+F10] вернуть редактор");
+            Plugin.Log?.LogInfo("[Operator] Firing Range initialized with 3 stationary targets (12m/25m/45m).");
         }
 
         /// <summary>

@@ -316,11 +316,13 @@ namespace DummyWarMod.Weapons
 
             public GameObject TubeZ(string name, Vector3 pos, float diameter, float length, Material mat)
             {
+                float dScale = (cylMesh != null && cylMesh.bounds.size.x > 0.1f) ? (diameter / cylMesh.bounds.size.x) : (diameter * 0.5f);
+                float lScale = (cylMesh != null && cylMesh.bounds.size.y > 0.1f) ? (length / cylMesh.bounds.size.y) : (length * 0.5f);
                 GameObject go = new GameObject(name);
                 go.transform.SetParent(root, false);
                 go.transform.localPosition = pos;
                 go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-                go.transform.localScale = new Vector3(diameter, length * 0.5f, diameter);
+                go.transform.localScale = new Vector3(dScale, lScale, dScale);
                 go.AddComponent<MeshFilter>().sharedMesh = cylMesh;
                 MeshRenderer mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = mat;
@@ -334,11 +336,13 @@ namespace DummyWarMod.Weapons
 
             public GameObject TubeY(string name, Vector3 pos, float diameter, float height, Material mat, Vector3 euler = default)
             {
+                float dScale = (cylMesh != null && cylMesh.bounds.size.x > 0.1f) ? (diameter / cylMesh.bounds.size.x) : (diameter * 0.5f);
+                float hScale = (cylMesh != null && cylMesh.bounds.size.y > 0.1f) ? (height / cylMesh.bounds.size.y) : (height * 0.5f);
                 GameObject go = new GameObject(name);
                 go.transform.SetParent(root, false);
                 go.transform.localPosition = pos;
                 go.transform.localRotation = Quaternion.Euler(euler);
-                go.transform.localScale = new Vector3(diameter, height * 0.5f, diameter);
+                go.transform.localScale = new Vector3(dScale, hScale, dScale);
                 go.AddComponent<MeshFilter>().sharedMesh = cylMesh;
                 MeshRenderer mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = mat;
@@ -347,11 +351,13 @@ namespace DummyWarMod.Weapons
 
             public GameObject TubeX(string name, Vector3 pos, float diameter, float width, Material mat)
             {
+                float dScale = (cylMesh != null && cylMesh.bounds.size.x > 0.1f) ? (diameter / cylMesh.bounds.size.x) : (diameter * 0.5f);
+                float wScale = (cylMesh != null && cylMesh.bounds.size.y > 0.1f) ? (width / cylMesh.bounds.size.y) : (width * 0.5f);
                 GameObject go = new GameObject(name);
                 go.transform.SetParent(root, false);
                 go.transform.localPosition = pos;
                 go.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                go.transform.localScale = new Vector3(diameter, width * 0.5f, diameter);
+                go.transform.localScale = new Vector3(dScale, wScale, dScale);
                 go.AddComponent<MeshFilter>().sharedMesh = cylMesh;
                 MeshRenderer mr = go.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = mat;
@@ -451,36 +457,37 @@ namespace DummyWarMod.Weapons
                 return root;
             }
 
-            // Use real 3D pack `.dwmesh` housings for open-window reflex sights (preserving functional glowing reticle!)
+            // Use real 3D pack `.dwmesh` housings for open-window reflex sights with exact TopRail pivot & physical size clamping.
+            // Note: Trijicon_RMR intentionally uses our sleek low-profile procedural RMR Type 2 (avoiding the oversized riser mesh).
             string extOpticKey = null;
-            float extOpticScale = 1.0f;
-            Vector3 extOpticOffset = Vector3.zero;
+            float extOpticLen = 0f;
+            float extOpticMaxH = 0f;
             switch (spec.Type)
             {
                 case OpticType.EOTech_Holo:
                     extOpticKey = "att_eotech";
-                    extOpticOffset = new Vector3(0f, 0.002f, 0.002f);
+                    extOpticLen = 0.078f;
+                    extOpticMaxH = 0.052f;
                     break;
                 case OpticType.MicroT2_RedDot:
                     extOpticKey = "att_reddot";
-                    extOpticOffset = new Vector3(0f, 0.002f, 0f);
+                    extOpticLen = 0.062f;
+                    extOpticMaxH = 0.044f;
                     break;
                 case OpticType.OKP7_Green:
                     extOpticKey = "att_sight_reflex";
-                    extOpticOffset = new Vector3(0f, 0.002f, 0f);
-                    break;
-                case OpticType.Trijicon_RMR:
-                    extOpticKey = "att_sight_holo";
-                    extOpticScale = 0.80f;
-                    extOpticOffset = new Vector3(0f, 0.001f, 0f);
+                    extOpticLen = 0.068f;
+                    extOpticMaxH = 0.046f;
                     break;
             }
-            if (extOpticKey != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(root.transform, extOpticKey, extOpticOffset, extOpticScale))
+            if (extOpticKey != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(
+                root.transform, extOpticKey, new Vector3(0f, -0.001f, 0f), 1.0f,
+                ExternalWeaponMeshLoader.AttachmentMountMode.TopRail, extOpticLen, 0f, extOpticMaxH))
             {
                 if (spec.IsReflex)
                 {
                     var rb = new PartBuilder(root.transform);
-                    rb.ReticleQuad("Reticle", new Vector3(0f, spec.SightRiseY, 0.004f), spec.LensRadius * 1.50f, GetReflexTex(spec.Type), spec.ReticleColor);
+                    rb.ReticleQuad("Reticle", new Vector3(0f, spec.SightRiseY, 0.004f), spec.LensRadius * 1.45f, GetReflexTex(spec.Type), spec.ReticleColor);
                 }
                 return root;
             }
@@ -547,27 +554,27 @@ namespace DummyWarMod.Weapons
                     break;
 
                 case OpticType.Trijicon_RMR:
-                    // Trijicon RMR Type 2 with signature "owl-ear" shock-diverting upper corners & crisp open window!
-                    b.Box("Base", new Vector3(0f, 0.004f, 0f), new Vector3(0.026f, 0.008f, 0.045f), matAnodizedBlack);
-                    b.QdClampDetails(new Vector3(0f, 0.004f, 0f), 0.026f, 0.036f);
-                    b.Box("Deck", new Vector3(0f, 0.0115f, 0.002f), new Vector3(0.029f, 0.009f, 0.030f), matAnodizedBlack);
-                    b.Box("SideL", new Vector3(-0.014f, cy, 0.004f), new Vector3(0.0030f, 0.023f, 0.017f), matAnodizedBlack);
-                    b.Box("SideR", new Vector3(0.014f, cy, 0.004f), new Vector3(0.0030f, 0.023f, 0.017f), matAnodizedBlack);
-                    b.Box("ArchTop", new Vector3(0f, cy + 0.0115f, 0.004f), new Vector3(0.029f, 0.0028f, 0.017f), matAnodizedBlack);
-                    b.GlassQuad("LensGlass", new Vector3(0f, cy, 0.006f), 0.025f, 0.020f, matGlassBlue);
-                    b.ReticleQuad("RmrDot", new Vector3(0f, cy, 0.002f), 0.021f, texRmr, spec.ReticleColor);
+                    // Sleek low-profile Trijicon RMR Type 2 with compact Picatinny base & open window
+                    b.Box("Base", new Vector3(0f, 0.0032f, 0f), new Vector3(0.022f, 0.0065f, 0.040f), matAnodizedBlack);
+                    b.QdClampDetails(new Vector3(0f, 0.0032f, 0f), 0.022f, 0.032f);
+                    b.Box("Deck", new Vector3(0f, 0.0095f, 0.001f), new Vector3(0.025f, 0.0075f, 0.028f), matAnodizedBlack);
+                    b.Box("SideL", new Vector3(-0.0115f, cy, 0.003f), new Vector3(0.0026f, 0.019f, 0.015f), matAnodizedBlack);
+                    b.Box("SideR", new Vector3(0.0115f, cy, 0.003f), new Vector3(0.0026f, 0.019f, 0.015f), matAnodizedBlack);
+                    b.Box("ArchTop", new Vector3(0f, cy + 0.0095f, 0.003f), new Vector3(0.025f, 0.0024f, 0.015f), matAnodizedBlack);
+                    b.GlassQuad("LensGlass", new Vector3(0f, cy, 0.005f), 0.020f, 0.016f, matGlassBlue);
+                    b.ReticleQuad("RmrDot", new Vector3(0f, cy, 0.002f), 0.017f, texRmr, spec.ReticleColor);
                     break;
 
                 case OpticType.ACOG_4x:
-                    // Trijicon ACOG TA31: QD mount, solid front housing ending strictly IN FRONT of LensRear (-0.068), smooth 24-seg hollow eyepiece, glowing fiber tube & backup iron bosses!
-                    b.Box("Mount", new Vector3(0f, 0.013f, -0.005f), new Vector3(0.026f, 0.026f, 0.074f), matGunmetal);
-                    b.QdClampDetails(new Vector3(0f, 0.007f, -0.005f), 0.028f, 0.060f);
-                    b.TubeZ("MainBody", new Vector3(0f, cy, 0.008f), 0.036f, 0.105f, matAnodizedBlack);
-                    b.TubeZ("ObjectiveBell", new Vector3(0f, cy, 0.058f), 0.044f, 0.038f, matAnodizedBlack);
-                    BuildHollowCircularRing(b, "Eyepiece", new Vector3(0f, cy, -0.062f), spec.LensRadius * 1.04f, 0.0036f, 0.036f, matGunmetal);
-                    b.TubeZ("FiberStrip", new Vector3(0f, cy + 0.021f, 0.016f), 0.0055f, 0.060f, matGlowRed);
-                    b.TubeY("TopTurret", new Vector3(0f, cy + 0.023f, -0.012f), 0.014f, 0.011f, matGunmetal);
-                    b.TubeX("WindTurret", new Vector3(0.022f, cy, -0.012f), 0.014f, 0.011f, matGunmetal);
+                    // Compact proportional Trijicon ACOG TA31: QD mount, streamlined body, hollow eyepiece & red fiber tube
+                    b.Box("Mount", new Vector3(0f, 0.010f, -0.004f), new Vector3(0.021f, 0.020f, 0.064f), matGunmetal);
+                    b.QdClampDetails(new Vector3(0f, 0.0055f, -0.004f), 0.022f, 0.052f);
+                    b.TubeZ("MainBody", new Vector3(0f, cy, 0.007f), 0.027f, 0.094f, matAnodizedBlack);
+                    b.TubeZ("ObjectiveBell", new Vector3(0f, cy, 0.052f), 0.033f, 0.034f, matAnodizedBlack);
+                    BuildHollowCircularRing(b, "Eyepiece", new Vector3(0f, cy, -0.056f), spec.LensRadius * 1.04f, 0.0030f, 0.032f, matGunmetal);
+                    b.TubeZ("FiberStrip", new Vector3(0f, cy + 0.016f, 0.014f), 0.0045f, 0.054f, matGlowRed);
+                    b.TubeY("TopTurret", new Vector3(0f, cy + 0.018f, -0.010f), 0.011f, 0.009f, matGunmetal);
+                    b.TubeX("WindTurret", new Vector3(0.017f, cy, -0.010f), 0.011f, 0.009f, matGunmetal);
                     break;
 
                 case OpticType.Vortex_Razor_1_6x:
@@ -578,74 +585,72 @@ namespace DummyWarMod.Weapons
                         bool isLong = spec.Type == OpticType.Nightforce_4_16x;
                         Material bodyMat = isRazor ? matFdeTan : matAnodizedBlack;
                         float len = spec.Length;
-                        float objD = isRazor ? 0.039f : (isLong ? 0.056f : 0.048f);
+                        float objD = isRazor ? 0.030f : (isLong ? 0.042f : 0.036f);
                         float rearZ = -len * 0.48f;
 
                         // Geissele/Badger cantilever dual-ring mount with cross-bolts!
-                        b.Box("RailBase", new Vector3(0f, 0.007f, 0.005f), new Vector3(0.026f, 0.013f, 0.115f), matGunmetal);
-                        b.QdClampDetails(new Vector3(0f, 0.006f, 0.005f), 0.028f, 0.092f);
-                        b.Box("RingRearPost", new Vector3(0f, cy * 0.52f, -0.038f), new Vector3(0.022f, cy, 0.018f), matGunmetal, new Vector3(-8f, 0f, 0f));
-                        b.Box("RingFrontPost", new Vector3(0f, cy * 0.52f, 0.048f), new Vector3(0.022f, cy, 0.018f), matGunmetal, new Vector3(-8f, 0f, 0f));
-                        b.TubeZ("RingRear", new Vector3(0f, cy, -0.040f), 0.040f, 0.020f, matGunmetal);
-                        b.TubeZ("RingFront", new Vector3(0f, cy, 0.048f), 0.040f, 0.020f, matGunmetal);
+                        b.Box("RailBase", new Vector3(0f, 0.0055f, 0.004f), new Vector3(0.021f, 0.011f, 0.102f), matGunmetal);
+                        b.QdClampDetails(new Vector3(0f, 0.005f, 0.004f), 0.022f, 0.082f);
+                        b.Box("RingRearPost", new Vector3(0f, cy * 0.50f, -0.034f), new Vector3(0.018f, cy, 0.015f), matGunmetal, new Vector3(-8f, 0f, 0f));
+                        b.Box("RingFrontPost", new Vector3(0f, cy * 0.50f, 0.042f), new Vector3(0.018f, cy, 0.015f), matGunmetal, new Vector3(-8f, 0f, 0f));
+                        b.TubeZ("RingRear", new Vector3(0f, cy, -0.036f), 0.031f, 0.017f, matGunmetal);
+                        b.TubeZ("RingFront", new Vector3(0f, cy, 0.042f), 0.031f, 0.017f, matGunmetal);
 
-                        // Solid MainTube stops strictly 28mm IN FRONT of rearZ; rear Eyepiece is a 12-segment HOLLOW ring so ScopeSight Optic quad is NEVER occluded!
-                        float solidRearEnd = rearZ + 0.028f;
+                        float solidRearEnd = rearZ + 0.025f;
                         float solidFrontEnd = len * 0.36f;
-                        float solidLen = Mathf.Max(0.08f, solidFrontEnd - solidRearEnd);
-                        b.TubeZ("MainTube", new Vector3(0f, cy, (solidRearEnd + solidFrontEnd) * 0.5f), 0.033f, solidLen, bodyMat);
-                        b.Box("TurretSaddle", new Vector3(0f, cy, 0.004f), new Vector3(0.038f, 0.038f, 0.034f), bodyMat);
-                        BuildHollowCircularRing(b, "Eyepiece", new Vector3(0f, cy, rearZ + 0.012f), spec.LensRadius * 1.04f, 0.0036f, 0.042f, bodyMat);
-                        b.TubeZ("MagRing", new Vector3(0f, cy, solidRearEnd + 0.014f), 0.042f, 0.016f, matAnodizedBlack);
-                        b.Box("ThrowLever", new Vector3(-0.021f, cy + 0.015f, solidRearEnd + 0.014f), new Vector3(0.016f, 0.005f, 0.006f), matAnodizedBlack, new Vector3(0f, 0f, -38f));
+                        float solidLen = Mathf.Max(0.07f, solidFrontEnd - solidRearEnd);
+                        b.TubeZ("MainTube", new Vector3(0f, cy, (solidRearEnd + solidFrontEnd) * 0.5f), 0.025f, solidLen, bodyMat);
+                        b.Box("TurretSaddle", new Vector3(0f, cy, 0.004f), new Vector3(0.030f, 0.030f, 0.028f), bodyMat);
+                        BuildHollowCircularRing(b, "Eyepiece", new Vector3(0f, cy, rearZ + 0.011f), spec.LensRadius * 1.04f, 0.0030f, 0.038f, bodyMat);
+                        b.TubeZ("MagRing", new Vector3(0f, cy, solidRearEnd + 0.013f), 0.033f, 0.014f, matAnodizedBlack);
+                        b.Box("ThrowLever", new Vector3(-0.017f, cy + 0.012f, solidRearEnd + 0.013f), new Vector3(0.013f, 0.004f, 0.005f), matAnodizedBlack, new Vector3(0f, 0f, -38f));
                         b.TubeZ("ObjectiveBell", new Vector3(0f, cy, len * 0.36f), objD, len * 0.28f, bodyMat);
 
-                        // Knurled turrets (elevation, windage, side parallax/illumination)
-                        b.TubeY("ElevTurret", new Vector3(0f, cy + 0.025f, 0.004f), 0.019f, 0.018f, matGunmetal);
-                        b.TubeX("WindTurret", new Vector3(0.025f, cy, 0.004f), 0.018f, 0.016f, matGunmetal);
-                        b.TubeX("ParallaxTurret", new Vector3(-0.023f, cy, 0.004f), 0.017f, 0.013f, matGunmetal);
+                        b.TubeY("ElevTurret", new Vector3(0f, cy + 0.020f, 0.004f), 0.015f, 0.014f, matGunmetal);
+                        b.TubeX("WindTurret", new Vector3(0.020f, cy, 0.004f), 0.014f, 0.013f, matGunmetal);
+                        b.TubeX("ParallaxTurret", new Vector3(-0.018f, cy, 0.004f), 0.014f, 0.011f, matGunmetal);
                     }
                     break;
 
                 case OpticType.PSO1_4x:
-                    b.Box("SideBracket", new Vector3(-0.014f, 0.016f, -0.015f), new Vector3(0.010f, 0.034f, 0.090f), matGunmetal);
-                    b.Box("TopBracket", new Vector3(0f, 0.030f, -0.015f), new Vector3(0.026f, 0.010f, 0.075f), matGunmetal);
-                    b.TubeZ("MainTube", new Vector3(0f, cy, 0.004f), 0.030f, 0.192f, matGunmetal);
-                    BuildHollowCircularRing(b, "RubberEyeCup", new Vector3(0f, cy, -0.108f), spec.LensRadius * 1.04f, 0.0035f, 0.038f, matAnodizedBlack);
-                    b.TubeZ("Sunshade", new Vector3(0f, cy, 0.105f), 0.036f, 0.044f, matGunmetal);
-                    b.TubeY("ElevDrum", new Vector3(0f, cy + 0.021f, -0.008f), 0.016f, 0.014f, matAnodizedBlack);
-                    b.TubeX("WindDrum", new Vector3(0.020f, cy, -0.008f), 0.015f, 0.012f, matAnodizedBlack);
-                    b.TubeY("BatteryCap", new Vector3(-0.010f, cy - 0.018f, 0.020f), 0.013f, 0.016f, matGunmetal);
+                    b.Box("SideBracket", new Vector3(-0.012f, 0.013f, -0.012f), new Vector3(0.008f, 0.027f, 0.076f), matGunmetal);
+                    b.Box("TopBracket", new Vector3(0f, 0.024f, -0.012f), new Vector3(0.021f, 0.008f, 0.064f), matGunmetal);
+                    b.TubeZ("MainTube", new Vector3(0f, cy, 0.004f), 0.023f, 0.165f, matGunmetal);
+                    BuildHollowCircularRing(b, "RubberEyeCup", new Vector3(0f, cy, -0.094f), spec.LensRadius * 1.04f, 0.0028f, 0.034f, matAnodizedBlack);
+                    b.TubeZ("Sunshade", new Vector3(0f, cy, 0.090f), 0.028f, 0.038f, matGunmetal);
+                    b.TubeY("ElevDrum", new Vector3(0f, cy + 0.016f, -0.006f), 0.013f, 0.011f, matAnodizedBlack);
+                    b.TubeX("WindDrum", new Vector3(0.016f, cy, -0.006f), 0.012f, 0.010f, matAnodizedBlack);
+                    b.TubeY("BatteryCap", new Vector3(-0.008f, cy - 0.014f, 0.016f), 0.010f, 0.013f, matGunmetal);
                     break;
 
                 case OpticType.FLIR_Thermal_2_8x:
-                    b.Box("RailClamp", new Vector3(0f, 0.007f, 0f), new Vector3(0.030f, 0.014f, 0.115f), matGunmetal);
-                    b.QdClampDetails(new Vector3(0f, 0.006f, 0f), 0.030f, 0.090f);
-                    b.Box("MountRiser", new Vector3(0f, 0.0195f, 0f), new Vector3(0.034f, 0.013f, 0.098f), matGunmetal);
-                    b.Box("MainHousing", new Vector3(0f, cy, 0.002f), new Vector3(0.048f, 0.048f, 0.140f), matAnodizedBlack);
-                    b.Box("SideBattery", new Vector3(0.028f, cy - 0.004f, -0.008f), new Vector3(0.014f, 0.034f, 0.075f), matGunmetal);
-                    b.Box("ControlPad", new Vector3(0f, cy + 0.026f, -0.016f), new Vector3(0.032f, 0.006f, 0.050f), matGunmetal);
+                    b.Box("RailClamp", new Vector3(0f, 0.0055f, 0f), new Vector3(0.024f, 0.011f, 0.096f), matGunmetal);
+                    b.QdClampDetails(new Vector3(0f, 0.005f, 0f), 0.024f, 0.076f);
+                    b.Box("MountRiser", new Vector3(0f, 0.0155f, 0f), new Vector3(0.026f, 0.010f, 0.082f), matGunmetal);
+                    b.Box("MainHousing", new Vector3(0f, cy, 0.002f), new Vector3(0.036f, 0.035f, 0.118f), matAnodizedBlack);
+                    b.Box("SideBattery", new Vector3(0.021f, cy - 0.003f, -0.006f), new Vector3(0.011f, 0.026f, 0.064f), matGunmetal);
+                    b.Box("ControlPad", new Vector3(0f, cy + 0.019f, -0.014f), new Vector3(0.025f, 0.005f, 0.042f), matGunmetal);
                     for (int btn = 0; btn < 3; btn++)
                     {
-                        b.TubeY("Btn" + btn, new Vector3(0f, cy + 0.030f, -0.030f + btn * 0.014f), 0.007f, 0.003f, matAnodizedBlack);
+                        b.TubeY("Btn" + btn, new Vector3(0f, cy + 0.0225f, -0.024f + btn * 0.012f), 0.0055f, 0.0025f, matAnodizedBlack);
                     }
-                    b.Box("StatusLed", new Vector3(0.011f, cy + 0.029f, -0.036f), new Vector3(0.0035f, 0.003f, 0.0035f), matGlowRed, sharp: true);
-                    b.TubeZ("GermaniumHousing", new Vector3(0f, cy, 0.082f), 0.050f, 0.044f, matGunmetal);
-                    b.TubeZ("FocusRing", new Vector3(0f, cy, 0.076f), 0.053f, 0.014f, matAnodizedBlack);
-                    b.TubeZ("GermaniumLens", new Vector3(0f, cy, 0.103f), 0.042f, 0.005f, matGlassThermal);
-                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.091f), spec.LensRadius * 1.04f, 0.0038f, 0.050f, matAnodizedBlack);
+                    b.Box("StatusLed", new Vector3(0.009f, cy + 0.022f, -0.030f), new Vector3(0.003f, 0.0025f, 0.003f), matGlowRed, sharp: true);
+                    b.TubeZ("GermaniumHousing", new Vector3(0f, cy, 0.070f), 0.038f, 0.036f, matGunmetal);
+                    b.TubeZ("FocusRing", new Vector3(0f, cy, 0.064f), 0.040f, 0.012f, matAnodizedBlack);
+                    b.TubeZ("GermaniumLens", new Vector3(0f, cy, 0.088f), 0.032f, 0.004f, matGlassThermal);
+                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.078f), spec.LensRadius * 1.04f, 0.0032f, 0.042f, matAnodizedBlack);
                     break;
 
                 case OpticType.NVG_1PN93_1_6x:
-                    b.Box("Mount", new Vector3(0f, 0.008f, -0.005f), new Vector3(0.026f, 0.015f, 0.090f), matOlive);
-                    b.QdClampDetails(new Vector3(0f, 0.007f, -0.005f), 0.028f, 0.070f);
-                    b.Box("MountRiser", new Vector3(0f, 0.021f, -0.004f), new Vector3(0.024f, 0.014f, 0.078f), matOlive);
-                    b.TubeZ("IntensifierBody", new Vector3(0f, cy, 0.004f), 0.041f, 0.132f, matOlive);
-                    b.Box("BatteryTube", new Vector3(-0.024f, cy - 0.006f, -0.006f), new Vector3(0.014f, 0.018f, 0.080f), matAnodizedBlack);
-                    b.TubeZ("FrontObjective", new Vector3(0f, cy, 0.082f), 0.046f, 0.034f, matAnodizedBlack);
-                    b.TubeZ("NvgLens", new Vector3(0f, cy, 0.099f), 0.040f, 0.005f, matGlassNvg);
-                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.085f), spec.LensRadius * 1.04f, 0.0034f, 0.048f, matAnodizedBlack);
-                    b.Box("NvgLed", new Vector3(0.014f, cy + 0.020f, -0.040f), new Vector3(0.0035f, 0.0035f, 0.0035f), matGlowGreen, sharp: true);
+                    b.Box("Mount", new Vector3(0f, 0.006f, -0.004f), new Vector3(0.021f, 0.012f, 0.078f), matOlive);
+                    b.QdClampDetails(new Vector3(0f, 0.0055f, -0.004f), 0.022f, 0.060f);
+                    b.Box("MountRiser", new Vector3(0f, 0.016f, -0.003f), new Vector3(0.020f, 0.011f, 0.068f), matOlive);
+                    b.TubeZ("IntensifierBody", new Vector3(0f, cy, 0.004f), 0.031f, 0.114f, matOlive);
+                    b.Box("BatteryTube", new Vector3(-0.019f, cy - 0.005f, -0.005f), new Vector3(0.011f, 0.014f, 0.068f), matAnodizedBlack);
+                    b.TubeZ("FrontObjective", new Vector3(0f, cy, 0.070f), 0.035f, 0.028f, matAnodizedBlack);
+                    b.TubeZ("NvgLens", new Vector3(0f, cy, 0.084f), 0.030f, 0.004f, matGlassNvg);
+                    BuildHollowCircularRing(b, "EyepieceCup", new Vector3(0f, cy, -0.073f), spec.LensRadius * 1.04f, 0.0028f, 0.040f, matAnodizedBlack);
+                    b.Box("NvgLed", new Vector3(0.011f, cy + 0.015f, -0.034f), new Vector3(0.003f, 0.003f, 0.003f), matGlowGreen, sharp: true);
                     break;
             }
 
@@ -848,26 +853,33 @@ namespace DummyWarMod.Weapons
             float scale = isPistol ? 0.78f : 1.0f;
             string extMuzzleKey = null;
             float extAddedLen = 0.055f;
+            float extMaxDiam = 0.032f;
             switch (type)
             {
                 case MuzzleType.Suppressor_SOCOM:
                     extMuzzleKey = "att_silencer_tac";
-                    extAddedLen = 0.175f * scale;
+                    extAddedLen = 0.160f * scale;
+                    extMaxDiam = 0.032f * scale;
                     break;
                 case MuzzleType.Suppressor_Heavy:
                     extMuzzleKey = "att_silencer_fat";
-                    extAddedLen = 0.225f * scale;
+                    extAddedLen = 0.195f * scale;
+                    extMaxDiam = 0.040f * scale;
                     break;
                 case MuzzleType.Compensator_DTK:
                     extMuzzleKey = "att_comp1";
-                    extAddedLen = 0.068f * scale;
+                    extAddedLen = 0.058f * scale;
+                    extMaxDiam = 0.023f * scale;
                     break;
                 case MuzzleType.FlashHider:
                     extMuzzleKey = "att_flashhider";
-                    extAddedLen = 0.058f * scale;
+                    extAddedLen = 0.052f * scale;
+                    extMaxDiam = 0.021f * scale;
                     break;
             }
-            if (extMuzzleKey != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(root.transform, extMuzzleKey, Vector3.zero, scale))
+            if (extMuzzleKey != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(
+                root.transform, extMuzzleKey, Vector3.zero, 1.0f,
+                ExternalWeaponMeshLoader.AttachmentMountMode.MuzzleCoaxial, extAddedLen, extMaxDiam))
             {
                 addedLength = extAddedLen;
                 return root;
@@ -939,19 +951,20 @@ namespace DummyWarMod.Weapons
 
             var b = new PartBuilder(root.transform);
             Material bodyMat = type == LaserType.Red_PEQ15 ? matFdeTan : matAnodizedBlack;
-            b.Box("PEQBody", Vector3.zero, new Vector3(0.030f, 0.020f, 0.078f), bodyMat);
-            b.Box("TopFireButton", new Vector3(0f, 0.0115f, -0.006f), new Vector3(0.016f, 0.003f, 0.024f), matAnodizedBlack);
-            b.TubeY("ModeSelector", new Vector3(0f, 0.0125f, -0.024f), 0.012f, 0.005f, matGunmetal);
-            b.Box("Clamp", new Vector3(-0.014f, 0f, 0f), new Vector3(0.008f, 0.016f, 0.048f), matGunmetal);
-            b.TubeZ("EmitterBezel", new Vector3(0.006f, 0.002f, 0.041f), 0.011f, 0.010f, matGunmetal);
-            b.TubeZ("IlluminatorBezel", new Vector3(-0.006f, 0.002f, 0.041f), 0.010f, 0.010f, matGunmetal);
+            // Clamp hugs rail at X=0; compact PEQ-15 / Perst-4 housing extends cleanly outward (+X)
+            b.Box("Clamp", new Vector3(0.002f, 0f, 0f), new Vector3(0.007f, 0.013f, 0.042f), matGunmetal);
+            b.Box("PEQBody", new Vector3(0.013f, 0f, 0f), new Vector3(0.022f, 0.016f, 0.066f), bodyMat);
+            b.Box("TopFireButton", new Vector3(0.013f, 0.009f, -0.005f), new Vector3(0.012f, 0.0025f, 0.020f), matAnodizedBlack);
+            b.TubeY("ModeSelector", new Vector3(0.013f, 0.010f, -0.020f), 0.010f, 0.004f, matGunmetal);
+            b.TubeZ("EmitterBezel", new Vector3(0.018f, 0.0015f, 0.035f), 0.009f, 0.008f, matGunmetal);
+            b.TubeZ("IlluminatorBezel", new Vector3(0.008f, 0.0015f, 0.035f), 0.008f, 0.008f, matGunmetal);
 
             Material ledMat = type == LaserType.Green_Perst4 ? matGlowGreen : matGlowRed;
-            b.Box("StatusLed", new Vector3(0.008f, 0.011f, -0.032f), new Vector3(0.0035f, 0.002f, 0.0035f), ledMat, sharp: true);
+            b.Box("StatusLed", new Vector3(0.019f, 0.009f, -0.026f), new Vector3(0.003f, 0.002f, 0.003f), ledMat, sharp: true);
 
             GameObject em = new GameObject("LaserEmitter");
             em.transform.SetParent(root.transform, false);
-            em.transform.localPosition = new Vector3(0.006f, 0.002f, 0.048f);
+            em.transform.localPosition = new Vector3(0.018f, 0.0015f, 0.041f);
             emitterPoint = em.transform;
             return root;
         }
@@ -969,20 +982,22 @@ namespace DummyWarMod.Weapons
 
             var b = new PartBuilder(root.transform);
             bool big = type == FlashlightType.HighPower_Flood;
-            float d = big ? 0.032f : 0.024f;
-            float len = big ? 0.115f : 0.092f;
+            // Realistic SureFire Scout Mini (18mm) & Tactical Floodlight (24mm) proportions — never oversized
+            float d = big ? 0.021f : 0.016f;
+            float len = big ? 0.094f : 0.076f;
+            float ox = -(d * 0.56f + 0.003f);
 
-            b.Box("Mount", new Vector3(0.013f, 0f, -0.01f), new Vector3(0.011f, 0.014f, 0.042f), matGunmetal);
-            b.TubeZ("Body", Vector3.zero, d * 0.85f, len * 0.72f, matAnodizedBlack);
-            b.TubeZ("CoolingRib1", new Vector3(0f, 0f, len * 0.22f), d * 1.02f, 0.006f, matGunmetal);
-            b.TubeZ("CoolingRib2", new Vector3(0f, 0f, len * 0.28f), d * 1.08f, 0.006f, matGunmetal);
-            b.TubeZ("HeadBezel", new Vector3(0f, 0f, len * 0.38f), d * 1.18f, len * 0.26f, matGunmetal);
-            b.TubeZ("TailCap", new Vector3(0f, 0f, -len * 0.38f), d * 0.92f, 0.016f, matGunmetal);
-            b.TubeZ("Lens", new Vector3(0f, 0f, len * 0.51f), d * 0.96f, 0.004f, matGlowLamp);
+            b.Box("Mount", new Vector3(-0.002f, 0f, -0.008f), new Vector3(0.008f, 0.011f, 0.036f), matGunmetal);
+            b.TubeZ("Body", new Vector3(ox, 0f, 0f), d * 0.85f, len * 0.72f, matAnodizedBlack);
+            b.TubeZ("CoolingRib1", new Vector3(ox, 0f, len * 0.22f), d * 1.00f, 0.005f, matGunmetal);
+            b.TubeZ("CoolingRib2", new Vector3(ox, 0f, len * 0.28f), d * 1.06f, 0.005f, matGunmetal);
+            b.TubeZ("HeadBezel", new Vector3(ox, 0f, len * 0.38f), d * 1.15f, len * 0.25f, matGunmetal);
+            b.TubeZ("TailCap", new Vector3(ox, 0f, -len * 0.38f), d * 0.90f, 0.014f, matGunmetal);
+            b.TubeZ("Lens", new Vector3(ox, 0f, len * 0.505f), d * 0.90f, 0.003f, matGlowLamp);
 
             GameObject lp = new GameObject("FlashlightOrigin");
             lp.transform.SetParent(root.transform, false);
-            lp.transform.localPosition = new Vector3(0f, 0f, len * 0.54f);
+            lp.transform.localPosition = new Vector3(ox, 0f, len * 0.53f);
             lensPoint = lp.transform;
             return root;
         }
@@ -1001,30 +1016,30 @@ namespace DummyWarMod.Weapons
             switch (type)
             {
                 case GripType.Vertical_Grip:
-                    b.Box("RailClamp", new Vector3(0f, 0f, 0f), new Vector3(0.028f, 0.012f, 0.046f), matGunmetal);
-                    b.TubeY("Handle", new Vector3(0f, -0.052f, 0f), 0.027f, 0.092f, matAnodizedBlack);
+                    b.Box("RailClamp", new Vector3(0f, -0.003f, 0f), new Vector3(0.023f, 0.010f, 0.040f), matGunmetal);
+                    b.TubeY("Handle", new Vector3(0f, -0.044f, 0f), 0.022f, 0.078f, matAnodizedBlack);
                     for (int r = 0; r < 4; r++)
                     {
-                        b.TubeY("GripRib" + r, new Vector3(0f, -0.024f - r * 0.018f, 0f), 0.0295f, 0.007f, matAnodizedBlack);
+                        b.TubeY("GripRib" + r, new Vector3(0f, -0.020f - r * 0.015f, 0f), 0.024f, 0.0055f, matAnodizedBlack);
                     }
-                    b.TubeY("Cap", new Vector3(0f, -0.102f, 0f), 0.029f, 0.010f, matGunmetal);
+                    b.TubeY("Cap", new Vector3(0f, -0.085f, 0f), 0.0235f, 0.008f, matGunmetal);
                     break;
 
                 case GripType.Angled_AFG:
-                    b.Box("RailClamp", new Vector3(0f, 0f, 0f), new Vector3(0.030f, 0.012f, 0.115f), matFdeTan);
-                    b.Box("AngledBody", new Vector3(0f, -0.021f, 0.008f), new Vector3(0.028f, 0.026f, 0.088f), matFdeTan, new Vector3(-22f, 0f, 0f));
-                    b.Box("FingerShelf", new Vector3(0f, -0.018f, 0.024f), new Vector3(0.031f, 0.010f, 0.012f), matAnodizedBlack, new Vector3(-10f, 0f, 0f));
-                    b.Box("FrontStop", new Vector3(0f, -0.028f, 0.050f), new Vector3(0.028f, 0.034f, 0.014f), matAnodizedBlack);
+                    b.Box("RailClamp", new Vector3(0f, -0.003f, 0f), new Vector3(0.025f, 0.010f, 0.098f), matFdeTan);
+                    b.Box("AngledBody", new Vector3(0f, -0.020f, 0.007f), new Vector3(0.024f, 0.022f, 0.076f), matFdeTan, new Vector3(-22f, 0f, 0f));
+                    b.Box("FingerShelf", new Vector3(0f, -0.017f, 0.020f), new Vector3(0.026f, 0.008f, 0.010f), matAnodizedBlack, new Vector3(-10f, 0f, 0f));
+                    b.Box("FrontStop", new Vector3(0f, -0.025f, 0.043f), new Vector3(0.024f, 0.028f, 0.012f), matAnodizedBlack);
                     break;
 
                 case GripType.Bipod:
-                    b.Box("Pivot", new Vector3(0f, -0.008f, 0.035f), new Vector3(0.038f, 0.018f, 0.044f), matGunmetal);
-                    b.TubeZ("SpringL", new Vector3(-0.016f, -0.014f, 0.005f), 0.007f, 0.038f, matSteel);
-                    b.TubeZ("SpringR", new Vector3(0.016f, -0.014f, 0.005f), 0.007f, 0.038f, matSteel);
-                    b.TubeZ("LegL", new Vector3(-0.022f, -0.020f, -0.035f), 0.012f, 0.145f, matAnodizedBlack);
-                    b.TubeZ("LegR", new Vector3(0.022f, -0.020f, -0.035f), 0.012f, 0.145f, matAnodizedBlack);
-                    b.TubeZ("FootL", new Vector3(-0.022f, -0.020f, -0.110f), 0.018f, 0.016f, matSteel);
-                    b.TubeZ("FootR", new Vector3(0.022f, -0.020f, -0.110f), 0.018f, 0.016f, matSteel);
+                    b.Box("Pivot", new Vector3(0f, -0.007f, 0.030f), new Vector3(0.032f, 0.015f, 0.038f), matGunmetal);
+                    b.TubeZ("SpringL", new Vector3(-0.013f, -0.012f, 0.004f), 0.006f, 0.034f, matSteel);
+                    b.TubeZ("SpringR", new Vector3(0.013f, -0.012f, 0.004f), 0.006f, 0.034f, matSteel);
+                    b.TubeZ("LegL", new Vector3(-0.018f, -0.018f, -0.030f), 0.010f, 0.130f, matAnodizedBlack);
+                    b.TubeZ("LegR", new Vector3(0.018f, -0.018f, -0.030f), 0.010f, 0.130f, matAnodizedBlack);
+                    b.TubeZ("FootL", new Vector3(-0.018f, -0.018f, -0.098f), 0.015f, 0.014f, matSteel);
+                    b.TubeZ("FootR", new Vector3(0.018f, -0.018f, -0.098f), 0.015f, 0.014f, matSteel);
                     break;
             }
 

@@ -5375,6 +5375,15 @@ namespace DummyWarMod.Tests
             Assert(stats.RecoilDelta > 20f, "Heavy Suppressor + Vertical Grip must boost RecoilControl delta");
             Assert(stats.EffectiveMaxHp >= 200f && stats.MoveSpeedMult < 0.90f, "Juggernaut tier must grant >=200 HP with speed tradeoff");
 
+            // 1b. Verify Arena Breakout Gunsmith hover comparison diff
+            var naked = restored.ActiveProfile.Clone();
+            naked.Muzzle = 0;
+            naked.Grip = 0;
+            OperatorStatSummary nakedStats = OperatorLoadoutModel.EvaluateStats(naked);
+            OperatorStatDiff diff = OperatorLoadoutModel.CompareStats(nakedStats, stats);
+            Assert(diff.HasAnyChange && diff.StealthDiff > 35f && diff.RecoilDiff > 15f,
+                $"CompareStats must report positive Stealth/Recoil diff when mounting suppressor+grip (stealth={diff.StealthDiff:0.0}, recoil={diff.RecoilDiff:0.0})");
+
             // 2. Verify converted 3D .dwmesh packs exist and have valid DWM1 headers
             string modDir = FindModSourceDirectory();
             string repoRoot = Path.GetFullPath(Path.Combine(modDir, "..", ".."));

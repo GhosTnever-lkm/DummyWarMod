@@ -2763,28 +2763,111 @@ namespace DummyWarMod.TestLab
                 }
             }
 
-            // 3. Operator Loadout Editor: all 4 tabs at 1280x720
+            // 3. Operator Loadout Editor: all 4 tabs + 3D Gunsmith Exploded & ADS modes at 1280x720
             DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(0);
-            for (int f = 0; f < 5; f++) yield return null;
+            for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("03_operator_tab1_fighter.png");
 
             DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(1);
-            for (int f = 0; f < 5; f++) yield return null;
+            for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("04_operator_tab2_weapons.png");
 
             DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(2);
-            for (int f = 0; f < 5; f++) yield return null;
+            for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("05_operator_tab3_gunsmith.png");
 
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditMode(2, exploded: false, ads: false, slotFocus: 0);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("05d_operator_tarkov_popover.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditMode(2, exploded: true, ads: false, slotFocus: -1);
+            for (int f = 0; f < 16; f++) yield return null;
+            yield return CaptureShot("05b_operator_gunsmith_exploded.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditMode(2, exploded: false, ads: true, slotFocus: -1);
+            for (int f = 0; f < 16; f++) yield return null;
+            yield return CaptureShot("05c_operator_gunsmith_ads.png");
+
             DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(3);
-            for (int f = 0; f < 5; f++) yield return null;
+            for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("06_operator_tab4_gear.png");
 
-            // 4. Edge-case narrow resolution (1024x600) on Operator Editor
+            // 3b. Mass 39-Weapon Geometric & Piece-Name Audit (writes qa_screens/mass_39_weapon_audit.txt)
+            RunMass39WeaponAudit(qaDir);
+
+            // 3c. Close-up Gunsmith QA shots covering all reported attachment/alignment edge cases
+            OperatorProfile origProfile = OperatorLoadoutSystem.Instance?.ActiveProfile;
+            string origWep = origProfile != null ? origProfile.PrimaryWeaponId : "ak200";
+            int origOpt = origProfile != null ? origProfile.Optic : 0;
+            int origMuz = origProfile != null ? origProfile.Muzzle : 0;
+            int origGrp = origProfile != null ? origProfile.Grip : 0;
+            int origLas = origProfile != null ? origProfile.Laser : 0;
+            int origFls = origProfile != null ? origProfile.Flashlight : 0;
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "ak200", OpticType.Trijicon_RMR, MuzzleType.Suppressor_Heavy, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.HighPower_Flood, slotFocus: 0, orbitYaw: -34f, orbitPitch: 12f, zoomDist: 0.68f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("11_closeup_ak200_rmr_heavy_flood.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "ak200", OpticType.ACOG_4x, MuzzleType.Compensator_DTK, GripType.Angled_AFG,
+                LaserType.Green_Perst4, FlashlightType.Tactical_SureFire, slotFocus: 1, orbitYaw: -26f, orbitPitch: 10f, zoomDist: 0.64f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("12_closeup_ak200_acog_dtk.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "hk416", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, slotFocus: 0, orbitYaw: -22f, orbitPitch: 8f, zoomDist: 0.72f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("13_closeup_hk416_eotech_grip.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "ak12", OpticType.PSO1_4x, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.None, slotFocus: 0, orbitYaw: -24f, orbitPitch: 10f, zoomDist: 0.72f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("14_closeup_ak12_pso1_socom.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "awm", OpticType.FLIR_Thermal_2_8x, MuzzleType.Suppressor_Heavy, GripType.Bipod,
+                LaserType.None, FlashlightType.None, slotFocus: 0, orbitYaw: -22f, orbitPitch: 10f, zoomDist: 0.88f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("15_closeup_awm_flir_heavy.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "g19", OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, slotFocus: 0, orbitYaw: -28f, orbitPitch: 12f, zoomDist: 0.44f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("16_closeup_glock19_rmr_socom.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "ak74m", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, slotFocus: -1, orbitYaw: 18f, orbitPitch: 8f, zoomDist: 0.72f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("18_closeup_ak74m_zenitco_lit.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
+                "ak200", OpticType.FLIR_Thermal_2_8x, MuzzleType.Suppressor_Heavy, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.HighPower_Flood, slotFocus: 1, orbitYaw: 152f, orbitPitch: 10f, zoomDist: 0.76f);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("17_closeup_flipped_180_callouts.png");
+
+            // Restore user's original profile
+            if (origProfile != null)
+            {
+                origProfile.PrimaryWeaponId = origWep;
+                origProfile.Optic = origOpt;
+                origProfile.Muzzle = origMuz;
+                origProfile.Grip = origGrp;
+                origProfile.Laser = origLas;
+                origProfile.Flashlight = origFls;
+            }
+
+            // 4. Edge-case narrow resolution (1024x600) on Operator Editor (Gunsmith view)
             Screen.SetResolution(1024, 600, FullScreenMode.Windowed);
             for (int f = 0; f < 8; f++) yield return null;
-            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(0);
-            for (int f = 0; f < 5; f++) yield return null;
+            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(2);
+            for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("10_narrow_res_operator.png");
 
             DummyWarMod.UI.OperatorLoadoutUI.Close();
@@ -2858,6 +2941,139 @@ namespace DummyWarMod.TestLab
             report.Passed = errCount == 0 && exCount == 0 && report.Screenshots.Count >= 8;
             completedReports.Add(report);
             Plugin.Log?.LogInfo($"[QA_VISUAL] Completed ui_qa_audit: {report.Screenshots.Count} screenshots, Err={errCount}, Ex={exCount}");
+        }
+
+        private static bool TryComputeBounds(GameObject root, out Bounds b)
+        {
+            b = new Bounds(Vector3.zero, Vector3.zero);
+            if (root == null) return false;
+            Renderer[] rends = root.GetComponentsInChildren<Renderer>(true);
+            bool any = false;
+            for (int i = 0; i < rends.Length; i++)
+            {
+                Renderer r = rends[i];
+                if (r == null) continue;
+                if (!any) { b = r.bounds; any = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            return any;
+        }
+
+        private static void RunMass39WeaponAudit(string qaDir)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("=== DUMMYWAR MASS 39-WEAPON & ATTACHMENT GEOMETRIC AUDIT ===");
+            sb.AppendLine($"Weapons in catalog: {WeaponCatalog.All.Length}");
+            sb.AppendLine();
+
+            int warnCount = 0;
+            int okCount = 0;
+
+            for (int i = 0; i < WeaponCatalog.All.Length; i++)
+            {
+                WeaponDef w = WeaponCatalog.All[i];
+                if (w == null) continue;
+                RifleKit kit = CustomWeaponRegistry.EnsureKitBuilt(w) ?? w.Kit;
+                if (kit == null || kit.Pieces == null || kit.Pieces.Length == 0)
+                {
+                    sb.AppendLine($"[WARN] {w.Id} ({w.Name}): NO RifleKit/Pieces!");
+                    warnCount++;
+                    continue;
+                }
+
+                var pieceNames = new List<string>(kit.Pieces.Length);
+                var hiddenOptics = new List<string>();
+                for (int p = 0; p < kit.Pieces.Length; p++)
+                {
+                    string pn = kit.Pieces[p].Name ?? ("Piece_" + p);
+                    pieceNames.Add(pn);
+                    if (WeaponModSystem.IsStockOpticPieceName(pn)) hiddenOptics.Add(pn);
+                }
+
+                WeaponModSystem.ComputeSurfaceMounts(kit, w, hideStockOptics: true,
+                    out Vector3 topRail, out Vector3 muzzle, out Vector3 sideR, out Vector3 sideL, out Vector3 under, out Vector3 mag);
+
+                GameObject probe = new GameObject("AuditProbe_" + w.Id);
+                probe.transform.position = Vector3.zero;
+
+                GameObject optHolder = new GameObject("Optic");
+                optHolder.transform.SetParent(probe.transform, false);
+                AttachmentMeshFactory.BuildOptic(optHolder.transform, AttachmentCatalog.GetOptic(OpticType.EOTech_Holo), topRail);
+
+                GameObject muzHolder = new GameObject("Muzzle");
+                muzHolder.transform.SetParent(probe.transform, false);
+                AttachmentMeshFactory.BuildMuzzle(muzHolder.transform, MuzzleType.Suppressor_Heavy, muzzle, w.Pistol, out _);
+
+                GameObject grpHolder = new GameObject("Grip");
+                grpHolder.transform.SetParent(probe.transform, false);
+                if (!w.Pistol) AttachmentMeshFactory.BuildGripUnit(grpHolder.transform, GripType.Vertical_Grip, under);
+
+                GameObject flsHolder = new GameObject("Flash");
+                flsHolder.transform.SetParent(probe.transform, false);
+                AttachmentMeshFactory.BuildFlashlightUnit(flsHolder.transform, FlashlightType.HighPower_Flood, sideL, out _);
+
+                float optGapMm = TryComputeBounds(optHolder, out Bounds ob) ? (ob.min.y - topRail.y) * 1000f : 999f;
+                float muzOffYmm = TryComputeBounds(muzHolder, out Bounds mb) ? (mb.center.y - muzzle.y) * 1000f : 999f;
+                float muzDiamMm = TryComputeBounds(muzHolder, out mb) ? Mathf.Max(mb.size.x, mb.size.y) * 1000f : 0f;
+                float grpGapMm = (!w.Pistol && TryComputeBounds(grpHolder, out Bounds gb)) ? (under.y - gb.max.y) * 1000f : 0f;
+                float flsDiamMm = TryComputeBounds(flsHolder, out Bounds fb) ? Mathf.Max(fb.size.x, fb.size.y) * 1000f : 0f;
+
+                UnityEngine.Object.DestroyImmediate(probe);
+
+                bool warn = Mathf.Abs(optGapMm) > 6f || Mathf.Abs(muzOffYmm) > 5f || muzDiamMm > 44f
+                    || (!w.Pistol && Mathf.Abs(grpGapMm) > 6f) || flsDiamMm > 32f
+                    || topRail.y < 0.01f || muzzle.z < 0.05f;
+                if (warn) warnCount++; else okCount++;
+
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "[{0}] {1,-14} | topRail=({2:0.000},{3:0.000}) muzZ={4:0.000} underY={5:0.000} | optGap={6:+0.0;-0.0}mm muzOffY={7:+0.0;-0.0}mm muzD={8:0.0}mm grpGap={9:+0.0;-0.0}mm flsD={10:0.0}mm | pieces=[{11}] hidden=[{12}]",
+                    warn ? "WARN" : "OK  ",
+                    w.Id, topRail.y, topRail.z, muzzle.z, under.y,
+                    optGapMm, muzOffYmm, muzDiamMm, grpGapMm, flsDiamMm,
+                    string.Join(",", pieceNames), string.Join(",", hiddenOptics)));
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("=== ALL 11 OPTICS & 5 MUZZLES DIMENSION AUDIT (ON REFERENCE MOUNT) ===");
+            GameObject refRoot = new GameObject("AuditRefAttachments");
+            refRoot.transform.position = Vector3.zero;
+            Vector3 refMount = new Vector3(0f, 0.080f, 0.120f);
+            foreach (OpticType ot in Enum.GetValues(typeof(OpticType)))
+            {
+                if (ot == OpticType.Stock) continue;
+                GameObject h = new GameObject("Opt_" + ot);
+                h.transform.SetParent(refRoot.transform, false);
+                AttachmentMeshFactory.BuildOptic(h.transform, AttachmentCatalog.GetOptic(ot), refMount);
+                if (TryComputeBounds(h, out Bounds b))
+                {
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "OPTIC  {0,-18} | L={1:0.0}mm W={2:0.0}mm H={3:0.0}mm | gapY={4:+0.0;-0.0}mm",
+                        ot, b.size.z * 1000f, b.size.x * 1000f, b.size.y * 1000f, (b.min.y - refMount.y) * 1000f));
+                }
+            }
+            Vector3 refMuz = new Vector3(0f, 0.055f, 0.550f);
+            foreach (MuzzleType mt in Enum.GetValues(typeof(MuzzleType)))
+            {
+                if (mt == MuzzleType.Stock) continue;
+                GameObject h = new GameObject("Muz_" + mt);
+                h.transform.SetParent(refRoot.transform, false);
+                AttachmentMeshFactory.BuildMuzzle(h.transform, mt, refMuz, false, out _);
+                if (TryComputeBounds(h, out Bounds b))
+                {
+                    sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                        "MUZZLE {0,-18} | L={1:0.0}mm W={2:0.0}mm H={3:0.0}mm | offY={4:+0.0;-0.0}mm rearZ={5:+0.0;-0.0}mm",
+                        mt, b.size.z * 1000f, b.size.x * 1000f, b.size.y * 1000f,
+                        (b.center.y - refMuz.y) * 1000f, (b.min.z - refMuz.z) * 1000f));
+                }
+            }
+            UnityEngine.Object.DestroyImmediate(refRoot);
+
+            sb.AppendLine();
+            sb.AppendLine($"SUMMARY: OK={okCount}, WARN={warnCount}");
+
+            string outPath = Path.Combine(qaDir, "mass_39_weapon_audit.txt");
+            File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(false));
+            Plugin.Log?.LogInfo($"[QA_AUDIT_39] Mass 39-weapon audit written to '{outPath}': OK={okCount}, WARN={warnCount}");
         }
     }
 }

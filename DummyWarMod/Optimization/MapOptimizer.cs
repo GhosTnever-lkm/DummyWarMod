@@ -563,7 +563,8 @@ namespace DummyWarMod.Optimization
                     Light[] lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
                     for (int i = 0; i < lights.Length; i++)
                     {
-                        if (lights[i] != null && lights[i].type == LightType.Directional)
+                        if (lights[i] != null && lights[i].type == LightType.Directional
+                            && lights[i].gameObject.layer != DummyWarMod.UI.OperatorPreviewStudio.StudioLayer)
                             TrackSunLight(lights[i]);
                     }
                 }
