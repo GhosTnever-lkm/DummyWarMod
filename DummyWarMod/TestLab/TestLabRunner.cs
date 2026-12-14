@@ -1799,6 +1799,64 @@ namespace DummyWarMod.TestLab
                         }
                     }
 
+                    // (B) Close-up Repeated Limb Shooting & Dismemberment Uniform Audit
+                    CombatBrain limbVictim = dir.Spawn(1, stageOrigin + new Vector3(7.5f, 0f, 0f), CombatBrain.Role.Rifleman, 180f);
+                    yield return null;
+                    yield return null;
+                    HitZone shin = null;
+                    if (limbVictim != null && limbVictim.Body != null && limbVictim.Body.Body != null && limbVictim.Body.Body.Parts != null)
+                    {
+                        foreach (var hz in limbVictim.Body.Body.Parts)
+                        {
+                            if (hz != null && hz.Region == BodyRegion.Shin) { shin = hz; break; }
+                        }
+                    }
+                    if (shin != null)
+                    {
+                        TacticalCombatManager.DisarmCompletely(limbVictim);
+                        Vector3 lDir = -shin.transform.forward;
+                        for (int s = 0; s < 10; s++)
+                        {
+                            Vector3 lPt = shin.transform.position + shin.transform.forward * 0.04f;
+                            BodyDeformationSystem.Instance?.DeformAtImpact(limbVictim.Body, shin, lPt, lDir, 6.5f, isBluntArmorDent: false, boneFractured: true);
+                            DummyWarMod.Tactics.BlastDismembermentPatches.TryBallisticLimbDismemberment(limbVictim.Body, shin, lPt, lDir, 6.5f, boneShattered: true);
+                        }
+                        if (!shin.Lost && !shin.Severed) limbVictim.Body.LoseLimb(shin);
+                        yield return null;
+                        yield return null;
+
+                        var us = limbVictim.Body.GetComponent<UniformSkin>() ?? limbVictim.Body.Body.GetComponent<UniformSkin>();
+                        if (us != null && us.Skins != null)
+                        {
+                            for (int si = 0; si < us.Skins.Length; si++)
+                            {
+                                var sk = us.Skins[si];
+                                Plugin.Log.LogInfo($"[LIMB_AUDIT] Skin[{si}]={(sk != null ? sk.name : "null")} en={(sk != null && sk.enabled)} mat={(sk != null && sk.sharedMaterial != null ? sk.sharedMaterial.name : "null")} tris={(sk != null && sk.sharedMesh != null ? sk.sharedMesh.triangles.Length / 3 : -1)}");
+                            }
+                        }
+                        foreach (var hz in limbVictim.Body.Body.Parts)
+                        {
+                            if (hz == null) continue;
+                            var surf = hz.transform.Find("Surface")?.GetComponent<MeshRenderer>();
+                            if (surf != null)
+                            {
+                                Plugin.Log.LogInfo($"[LIMB_AUDIT] Zone={hz.Region}({hz.name}) lost={hz.Lost} sev={hz.Severed} surfEn={surf.enabled} surfMat={(surf.sharedMaterial != null ? surf.sharedMaterial.name : "null")}");
+                            }
+                        }
+
+                        Vector3 focus = limbVictim.Body.Body.Pelvis != null ? limbVictim.Body.Body.Pelvis.transform.position : shin.transform.position;
+                        Vector3 lCamPos = focus + new Vector3(0.45f, 0.75f, -1.65f);
+                        dir.LookFrom(lCamPos, focus);
+                        yield return null;
+                        cam.transform.position = lCamPos;
+                        cam.transform.LookAt(focus);
+                        string limbShotPath = Path.Combine(activeScreenshotDir, "v24_limb_dismember_closeup.png");
+                        if (PngWriter.CaptureCameraToPng(cam, limbShotPath, 1280, 720))
+                        {
+                            report?.Screenshots.Add(limbShotPath);
+                        }
+                    }
+
                     // (C) Close-up Upgraded Civilians Lineup (Man, Woman, Child 0.68x, Elderly side-by-side facing camera in clear daylight!)
                     if (CivilianManager.Instance != null)
                     {

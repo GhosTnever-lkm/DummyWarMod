@@ -1364,14 +1364,34 @@ namespace DummyWarMod.Tactics
             UniformSkin us = target.GetComponent<UniformSkin>() ?? (target.Body != null ? target.Body.GetComponent<UniformSkin>() : null);
             if (us != null && us.Skins != null)
             {
+                Material fallback = null;
                 for (int i = 0; i < us.Skins.Length; i++)
                 {
                     SkinnedMeshRenderer smr = us.Skins[i];
-                    if (smr != null && smr.sharedMaterial != null)
-                        return smr.sharedMaterial;
+                    if (smr == null) continue;
+                    Material[] mats = smr.sharedMaterials;
+                    if (mats == null) continue;
+                    for (int m = 0; m < mats.Length; m++)
+                    {
+                        Material mat = mats[m];
+                        if (mat == null) continue;
+                        if (fallback == null) fallback = mat;
+                        string mn = mat.name;
+                        if (mn.IndexOf("black", StringComparison.OrdinalIgnoreCase) >= 0
+                            || mn.IndexOf("skin", StringComparison.OrdinalIgnoreCase) >= 0)
+                            continue;
+                        return mat;
+                    }
                 }
+                return fallback;
             }
             return null;
+        }
+
+        private static bool IsClothedLimbRegion(BodyRegion region)
+        {
+            return region == BodyRegion.Thigh || region == BodyRegion.Shin
+                || region == BodyRegion.UpperArm || region == BodyRegion.Forearm;
         }
 
         private static void RestoreLimbSurfaceRenderer(HitZone hz, Material uniformMat)
@@ -1823,15 +1843,24 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                // 3. Strip severed limb triangles from UniformSkin.Skins[] so severed uniformed limbs NEVER stretch like rubber taffy!
-                BodyDeformationSystem.Instance?.DetachLimbFromUniformSkin(__instance, part, loseLimbDescScratch);
+                // 3. Split severed limb triangles from UniformSkin.Skins[] onto severRoot (zero rubber-taffy, keeps real camo!)
+                bool uniformPreserved = BodyDeformationSystem.Instance != null
+                    && BodyDeformationSystem.Instance.DetachLimbFromUniformSkin(__instance, part, loseLimbDescScratch);
 
-                // 4. Re-enable underlying Surface MeshRenderer on severed HitZone + descendants with soldier's real uniform camo!
+                // 4. Only re-enable Surface MeshRenderer for bare extremities (Hand/Foot/Head) or non-uniformed targets!
                 Material uniformMat = ResolveUniformMaterial(__instance);
-                RestoreLimbSurfaceRenderer(part, uniformMat);
+                if (!uniformPreserved || !IsClothedLimbRegion(part.Region))
+                {
+                    RestoreLimbSurfaceRenderer(part, uniformMat);
+                }
                 for (int i = 0; i < loseLimbDescScratch.Count; i++)
                 {
-                    RestoreLimbSurfaceRenderer(loseLimbDescScratch[i], uniformMat);
+                    HitZone descHz = loseLimbDescScratch[i];
+                    if (descHz == null) continue;
+                    if (!uniformPreserved || !IsClothedLimbRegion(descHz.Region))
+                    {
+                        RestoreLimbSurfaceRenderer(descHz, uniformMat);
+                    }
                 }
 
                 // 5. Spawn 7-layer textured anatomical stumps on BOTH cut faces + initial spray + wall splatter + live arterial pulser!
