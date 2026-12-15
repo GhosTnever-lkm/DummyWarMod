@@ -354,8 +354,9 @@ namespace DummyWarMod.Missions
             yield return null;
 
             ConfigureMapAnchors(def);
-            SpawnMissionForces(dir, def);
+            yield return SpawnMissionForcesStaggered(dir, def);
             SpawnObjectivePropsAndBeacons(def);
+            Optimization.FrameWarmupSystem.Instance?.TriggerWarmup(def.AllyCount + def.EnemyCount);
 
             TacticalCombatManager.Instance?.RebuildSpatialGrids();
             yield return null;
@@ -416,11 +417,16 @@ namespace DummyWarMod.Missions
             }
         }
 
-        private void SpawnMissionForces(BattleDirector dir, MissionDefinition def)
+        private IEnumerator SpawnMissionForcesStaggered(BattleDirector dir, MissionDefinition def)
         {
             Vector3 O = TestRoomBuilder.RoomOrigin;
             Vector3 allyHome = extractZoneWorld;
             Vector3 enemyHome = primaryZoneWorld;
+            int batch = FrameWarmupModel.ComputeSpawnBatchSize(
+                def.AllyCount + def.EnemyCount,
+                ModConfig.RagdollSolverPreset != null ? ModConfig.RagdollSolverPreset.Value : 1,
+                TestLab.TestLabConfig.IsHeadless);
+            int inFrame = 0;
 
             // --- TEAM 0 (PLAYER ALLIES) ---
             for (int i = 0; i < def.AllyCount; i++)
@@ -444,10 +450,15 @@ namespace DummyWarMod.Missions
                         ApplyPreWoundedVipTrauma(b);
                     }
                 }
+                if (++inFrame >= batch) { inFrame = 0; yield return null; }
             }
 
             // --- TEAM 1 (ENEMIES) ---
-            SpawnEnemyWave(dir, def, def.EnemyCount, waveNum: 1);
+            for (int i = 0; i < def.EnemyCount; i++)
+            {
+                SpawnSingleEnemy(dir, def, i, waveNum: 1, O);
+                if (++inFrame >= batch) { inFrame = 0; yield return null; }
+            }
 
             // --- HOSTAGES (Mission 03) ---
             if (def.ObjectiveKind == MissionObjectiveKind.HostageRescue && CivilianManager.Instance != null && def.HostageCount > 0)
@@ -475,24 +486,29 @@ namespace DummyWarMod.Missions
             Vector3 O = TestRoomBuilder.RoomOrigin;
             for (int i = 0; i < count; i++)
             {
-                Vector3 pos = ResolveEnemySpawnPos(def, i, waveNum, O);
-                bool isHvt = def.ObjectiveKind == MissionObjectiveKind.HvtElimination && waveNum == 1 && i == 0;
-                CombatBrain.Role role = isHvt ? CombatBrain.Role.Commander : PickEnemyRole(def, i, waveNum);
-                Vector3 obj = (def.ObjectiveKind == MissionObjectiveKind.WaveDefense || def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac)
-                    ? primaryZoneWorld
-                    : (def.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination ? domZonePos[i % 3] : (waveNum > 1 ? primaryZoneWorld : pos));
-                bool attack = def.ObjectiveKind == MissionObjectiveKind.WaveDefense
-                    || def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac
-                    || def.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination
-                    || waveNum > 1;
-                float yaw = pos.x >= 0f ? -90f : 90f;
+                SpawnSingleEnemy(dir, def, i, waveNum, O);
+            }
+        }
 
-                CombatBrain b = SpawnOnNavMesh(dir, 1, pos, role, yaw, obj, primaryZoneWorld, attack);
-                if (b != null && isHvt)
-                {
-                    hvtBrain = b;
-                    b.name = "HVT_Commander";
-                }
+        private void SpawnSingleEnemy(BattleDirector dir, MissionDefinition def, int i, int waveNum, Vector3 O)
+        {
+            Vector3 pos = ResolveEnemySpawnPos(def, i, waveNum, O);
+            bool isHvt = def.ObjectiveKind == MissionObjectiveKind.HvtElimination && waveNum == 1 && i == 0;
+            CombatBrain.Role role = isHvt ? CombatBrain.Role.Commander : PickEnemyRole(def, i, waveNum);
+            Vector3 obj = (def.ObjectiveKind == MissionObjectiveKind.WaveDefense || def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac)
+                ? primaryZoneWorld
+                : (def.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination ? domZonePos[i % 3] : (waveNum > 1 ? primaryZoneWorld : pos));
+            bool attack = def.ObjectiveKind == MissionObjectiveKind.WaveDefense
+                || def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac
+                || def.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination
+                || waveNum > 1;
+            float yaw = pos.x >= 0f ? -90f : 90f;
+
+            CombatBrain b = SpawnOnNavMesh(dir, 1, pos, role, yaw, obj, primaryZoneWorld, attack);
+            if (b != null && isHvt)
+            {
+                hvtBrain = b;
+                b.name = "HVT_Commander";
             }
         }
 

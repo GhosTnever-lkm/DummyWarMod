@@ -394,6 +394,18 @@ namespace DummyWarMod.Tactics
                 if (mgr == null) return;
                 SoldierTacticalState st = mgr.GetState(__instance);
 
+                // Individual soldier marksmanship & reaction-time window on newly acquired targets
+                if (st != null)
+                {
+                    float aimMult = st.Skills.AimErrorMultiplier > 0.1f ? st.Skills.AimErrorMultiplier : 1.0f;
+                    extra = Mathf.Max(0.15f, extra * aimMult + (aimMult - 1.0f) * 1.15f);
+                    if (Time.time < st.ReactionReadyAt)
+                    {
+                        float remain = Mathf.Clamp(st.ReactionReadyAt - Time.time, 0f, 0.65f);
+                        extra += remain * 3.2f;
+                    }
+                }
+
                 if (ModConfig.EnableSuppressionOverhaul.Value)
                     extra += st.LastSuppression.AccuracyPenaltyDeg * 0.45f;
                 if (ModConfig.EnableMoraleSystem.Value && st.LastMorale.AccuracyMult > 1.01f)

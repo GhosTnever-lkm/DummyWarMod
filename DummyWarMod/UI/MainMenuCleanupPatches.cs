@@ -195,10 +195,10 @@ namespace DummyWarMod.UI
                         }
                     }
 
-                    // 3. Inject unified "Оружейная (3D)" & "Мой боец / Склад" entries cleanly below the main column
+                    // 3. Inject unified "Быстрый бой", "Оружейная (3D)" & "Мой боец / Склад" cleanly below the main column
                     if (rootRt != null && root.Find("DW_GunsmithBtn") == null)
                     {
-                        float sepY = Mathf.Max(lowestY - 14f, -330f);
+                        float sepY = Mathf.Max(lowestY - 10f, -260f);
                         Image sep = TacticalTheme.CreateHairline(rootRt, "DW_MenuSep", TacticalTheme.BorderSubtle);
                         sep.rectTransform.anchorMin = new Vector2(0f, 0.5f);
                         sep.rectTransform.anchorMax = new Vector2(0f, 0.5f);
@@ -206,12 +206,28 @@ namespace DummyWarMod.UI
                         sep.rectTransform.anchoredPosition = new Vector2(colX, sepY);
                         sep.rectTransform.sizeDelta = new Vector2(colW, 1f);
 
+                        Button qbBtn = TacticalTheme.CreateButton(
+                            rootRt,
+                            "   ▶  БЫСТРЫЙ БОЙ  ·  КОНСТРУКТОР",
+                            TacticalButtonStyle.PrimaryOrange,
+                            () => QuickBattleConstructorUI.Open(),
+                            16,
+                            bold: true,
+                            align: TextAnchor.MiddleLeft,
+                            objName: "DW_QuickBattleBtn");
+                        RectTransform qbRt = (RectTransform)qbBtn.transform;
+                        qbRt.anchorMin = new Vector2(0f, 0.5f);
+                        qbRt.anchorMax = new Vector2(0f, 0.5f);
+                        qbRt.pivot = new Vector2(0f, 0.5f);
+                        qbRt.anchoredPosition = new Vector2(colX, sepY - 30f);
+                        qbRt.sizeDelta = new Vector2(colW, 46f);
+
                         Button gunBtn = TacticalTheme.CreateButton(
                             rootRt,
                             "   ОРУЖЕЙНАЯ  ·  3D СБОРКА",
                             TacticalButtonStyle.Selected,
                             () => OperatorLoadoutUI.Open(2),
-                            17,
+                            16,
                             bold: true,
                             align: TextAnchor.MiddleLeft,
                             objName: "DW_GunsmithBtn");
@@ -219,8 +235,8 @@ namespace DummyWarMod.UI
                         gRt.anchorMin = new Vector2(0f, 0.5f);
                         gRt.anchorMax = new Vector2(0f, 0.5f);
                         gRt.pivot = new Vector2(0f, 0.5f);
-                        gRt.anchoredPosition = new Vector2(colX, sepY - 38f);
-                        gRt.sizeDelta = new Vector2(colW, 54f);
+                        gRt.anchoredPosition = new Vector2(colX, sepY - 82f);
+                        gRt.sizeDelta = new Vector2(colW, 46f);
 
                         Text gunBadge = TacticalTheme.CreateText(gunBtn.transform, "GUNSMITH", 11, TacticalTheme.AccentOrange, TextAnchor.MiddleRight, true);
                         TacticalTheme.Place(gunBadge.rectTransform, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(102f, 22f));
@@ -230,7 +246,7 @@ namespace DummyWarMod.UI
                             "   МОЙ БОЕЦ  ·  СКЛАД И СНАРЯЖЕНИЕ",
                             TacticalButtonStyle.Secondary,
                             () => OperatorLoadoutUI.Open(0),
-                            15,
+                            14,
                             bold: true,
                             align: TextAnchor.MiddleLeft,
                             objName: "DW_OperatorBtn");
@@ -238,8 +254,8 @@ namespace DummyWarMod.UI
                         oRt.anchorMin = new Vector2(0f, 0.5f);
                         oRt.anchorMax = new Vector2(0f, 0.5f);
                         oRt.pivot = new Vector2(0f, 0.5f);
-                        oRt.anchoredPosition = new Vector2(colX, sepY - 98f);
-                        oRt.sizeDelta = new Vector2(colW, 50f);
+                        oRt.anchoredPosition = new Vector2(colX, sepY - 132f);
+                        oRt.sizeDelta = new Vector2(colW, 44f);
 
                         Image brassBar = TacticalTheme.CreateHairline(opBtn.transform, "BrassBar", TacticalTheme.AccentBrass);
                         brassBar.rectTransform.anchorMin = new Vector2(0f, 0f);
@@ -291,8 +307,8 @@ namespace DummyWarMod.UI
                     if (side != null)
                     {
                         RestyleContainerPanel(side.gameObject);
-                        if (side.sizeDelta.y < 756f)
-                            side.sizeDelta = new Vector2(side.sizeDelta.x, 756f);
+                        if (side.sizeDelta.y < 808f)
+                            side.sizeDelta = new Vector2(side.sizeDelta.x, 808f);
                     }
 
                     Button[] pauseBtns = root.GetComponentsInChildren<Button>(true);
@@ -324,11 +340,24 @@ namespace DummyWarMod.UI
                     // Restyle glaring pure-white keycap badges on Pause controls panel into matte charcoal keycaps
                     RestyleKeycapBadges(root);
 
-                    // 2. Place unified "Оружейная / Боец [Shift+F10]" cleanly above Cleanup button
+                    // 2. Place unified "Оружейная / Боец" & "Конструктор быстрого боя" cleanly above Cleanup button
                     Transform targetHost = side != null ? (Transform)side : root.Find("Actions");
                     RectTransform hostRt = targetHost as RectTransform;
                     if (hostRt != null && hostRt.Find("DW_PauseOperatorBtn") == null)
                     {
+                        Button qbPauseBtn = TacticalTheme.CreateButton(
+                            hostRt,
+                            "▶  Быстрый бой · Конструктор",
+                            TacticalButtonStyle.Secondary,
+                            () => QuickBattleConstructorUI.Open(),
+                            14,
+                            bold: true,
+                            objName: "DW_PauseQuickBattleBtn");
+                        if (side != null)
+                            TacticalTheme.Place((RectTransform)qbPauseBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, 124f), new Vector2(390f, 40f));
+                        else
+                            TacticalTheme.Place((RectTransform)qbPauseBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, -102f), new Vector2(390f, 40f));
+
                         Button opBtn = TacticalTheme.CreateButton(
                             hostRt,
                             "Оружейная / Боец  [Shift+F10]",

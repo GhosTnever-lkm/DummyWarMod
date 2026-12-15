@@ -31,7 +31,29 @@ namespace DummyWarMod.Simulation
         PowCmdProne = 23,        // Player POW command [3]: Lie Prone!
         PowCmdDisarm = 24,       // Player POW command [4]: Drop ALL weapons!
         PowCmdRear = 25,         // Player POW command [5]: Send to Rear!
-        PowCmdRelease = 26       // Player POW command [6]: Release!
+        PowCmdRelease = 26,      // Player POW command [6]: Release!
+        ReloadingCoverMe = 27,   // Friendly/enemy tactical reload callout ("Перезаряжаюсь, прикрой!")
+        MagEmpty = 28,           // Magazine dry / out of ammo ("Пустой!")
+        WeaponJammed = 29,       // Weapon malfunction / jam ("Клин!")
+        MedicEvacDrag = 30,      // Medic/ally dragging wounded to cover ("Держись, тащу!")
+        MedicTreating = 31       // Medic applying tourniquet/bandage ("Жгут пошёл!")
+    }
+
+    public enum VoiceTeamRelation
+    {
+        Unknown = 0,
+        Friendly = 1,
+        Enemy = 2
+    }
+
+    public struct VoiceTeamAcousticProfile
+    {
+        public bool UseRadioComms;
+        public bool PlayRadioSquelch;
+        public float RadioLowPassHz;
+        public float RadioMinGain;
+        public float SpatialBlend;
+        public float TeamPitchMultiplier;
     }
 
     public enum SpeakerGenderAge
@@ -65,6 +87,7 @@ namespace DummyWarMod.Simulation
         public bool LungDamaged;         // Punctured lung -> blocks loud shouting, halves volume/range, transmutes screams to LungWheezeCough!
         public bool WindKnockedOut;      // Ribs / Diaphragm -> blocks loud shouting for ~4.8s!
         public bool BypassGlobalCooldown;// Explicit player self-actions (e.g. actual grenade throw) never get muted by an unrelated NPC's recent shout
+        public VoiceTeamRelation TeamRelation;
         public int VariantCount;
         public int Seed;
     }
@@ -272,9 +295,14 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.CivilianPlead: return 82;
                 case VoiceCategory.GrenadeThrow: return 78;
                 case VoiceCategory.MedicHelpCall: return 74;
+                case VoiceCategory.WeaponJammed: return 73;
                 case VoiceCategory.LungWheezeCough: return 72;
+                case VoiceCategory.MedicEvacDrag: return 71;
+                case VoiceCategory.MedicTreating: return 70;
+                case VoiceCategory.MagEmpty: return 69;
                 case VoiceCategory.SquadContactCallout: return 68;
                 case VoiceCategory.CommanderFlankAttack: return 67;
+                case VoiceCategory.ReloadingCoverMe: return 66;
                 case VoiceCategory.PainHit: return 65;
                 case VoiceCategory.CivilianPanic: return 62;
                 case VoiceCategory.WoundAgonyGroan: return 52;
@@ -328,7 +356,13 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.PerfidyAmbush:
                 case VoiceCategory.MedicHelpCall:
                 case VoiceCategory.CivilianPanic:
+                case VoiceCategory.ReloadingCoverMe:
+                case VoiceCategory.MagEmpty:
+                case VoiceCategory.WeaponJammed:
+                case VoiceCategory.MedicEvacDrag:
                     return 46f;
+                case VoiceCategory.MedicTreating:
+                    return 34f;
                 case VoiceCategory.ThroatChoke:
                 case VoiceCategory.MouthMuffledGroan:
                 case VoiceCategory.LungWheezeCough:
@@ -448,6 +482,11 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.ThroatChoke: return 1.5f;
                 case VoiceCategory.PainHit: return 1.15f;
                 case VoiceCategory.PerfidyAmbush: return 2.5f;
+                case VoiceCategory.ReloadingCoverMe: return 3.6f;
+                case VoiceCategory.MagEmpty: return 3.4f;
+                case VoiceCategory.WeaponJammed: return 3.2f;
+                case VoiceCategory.MedicEvacDrag: return 4.0f;
+                case VoiceCategory.MedicTreating: return 4.2f;
                 case VoiceCategory.PowDemandSurrender:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
@@ -483,6 +522,11 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WitnessExecutionRage: return 14.0f;
                 case VoiceCategory.CivilianPanic: return 6.0f;
                 case VoiceCategory.CivilianPlead: return 6.5f;
+                case VoiceCategory.ReloadingCoverMe: return 7.5f;
+                case VoiceCategory.MagEmpty: return 7.0f;
+                case VoiceCategory.WeaponJammed: return 6.5f;
+                case VoiceCategory.MedicEvacDrag: return 8.0f;
+                case VoiceCategory.MedicTreating: return 8.0f;
                 case VoiceCategory.PowDemandSurrender:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
@@ -506,6 +550,13 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.SquadContactCallout: return 1.7f;
                 case VoiceCategory.GrenadeThrow:
                 case VoiceCategory.GrenadeWarning: return 1.5f;
+                case VoiceCategory.ReloadingCoverMe:
+                case VoiceCategory.MagEmpty:
+                case VoiceCategory.WeaponJammed:
+                    return 1.3f;
+                case VoiceCategory.MedicEvacDrag:
+                case VoiceCategory.MedicTreating:
+                    return 1.5f;
                 case VoiceCategory.ThroatChoke:
                 case VoiceCategory.LungWheezeCough: return 2.2f;
                 case VoiceCategory.WoundAgonyGroan: return 2.1f;
@@ -524,6 +575,101 @@ namespace DummyWarMod.Simulation
         public static bool IsPlayerCommandCategory(VoiceCategory c)
         {
             return c >= VoiceCategory.PowDemandSurrender && c <= VoiceCategory.PowCmdRelease;
+        }
+
+        public static bool IsFriendlyRadioEligible(VoiceCategory c)
+        {
+            switch (c)
+            {
+                case VoiceCategory.SquadContactCallout:
+                case VoiceCategory.CommanderNoSurrender:
+                case VoiceCategory.CommanderFlankAttack:
+                case VoiceCategory.SuppressionPinned:
+                case VoiceCategory.GrenadeThrow:
+                case VoiceCategory.GrenadeWarning:
+                case VoiceCategory.MedicHelpCall:
+                case VoiceCategory.ReloadingCoverMe:
+                case VoiceCategory.MagEmpty:
+                case VoiceCategory.WeaponJammed:
+                case VoiceCategory.MedicEvacDrag:
+                case VoiceCategory.MedicTreating:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static bool IsCombatActionCalloutCategory(VoiceCategory c)
+        {
+            return c >= VoiceCategory.ReloadingCoverMe && c <= VoiceCategory.MedicTreating;
+        }
+
+        /// <summary>
+        /// Computes Friend-vs-Foe acoustic & radio comms profile so players can immediately distinguish
+        /// allied callouts (crisp tactical radio PTT squelch + narrowband filter + clearer range floor + slightly brighter timbre)
+        /// from enemy shouts (strictly raw 3D acoustics + wall occlusion + deeper natural timbre).
+        /// </summary>
+        public static VoiceTeamAcousticProfile ComputeTeamAcousticProfile(
+            VoiceCategory category,
+            VoiceTeamRelation relation,
+            float distanceMeters,
+            bool isPlayerSelfVoice)
+        {
+            float d = SimMath.Max(0f, SimMath.Sanitize(distanceMeters));
+            if (isPlayerSelfVoice)
+            {
+                return new VoiceTeamAcousticProfile
+                {
+                    UseRadioComms = false,
+                    PlayRadioSquelch = false,
+                    RadioLowPassHz = 0f,
+                    RadioMinGain = 0f,
+                    SpatialBlend = 1.0f,
+                    TeamPitchMultiplier = 1.0f
+                };
+            }
+
+            if (relation == VoiceTeamRelation.Friendly)
+            {
+                bool radioEligible = IsFriendlyRadioEligible(category);
+                bool onRadio = radioEligible && d >= 5.5f && d <= 85f;
+                bool playSquelch = radioEligible && d >= 3.5f && d <= 85f;
+                float radioFloor = onRadio
+                    ? SimMath.Lerp(0.32f, 0.16f, SimMath.Clamp01((d - 5.5f) / 70f))
+                    : 0f;
+                return new VoiceTeamAcousticProfile
+                {
+                    UseRadioComms = onRadio,
+                    PlayRadioSquelch = playSquelch,
+                    RadioLowPassHz = onRadio ? 2950f : 0f,
+                    RadioMinGain = radioFloor,
+                    SpatialBlend = onRadio ? 0.36f : 1.0f,
+                    TeamPitchMultiplier = 1.03f
+                };
+            }
+
+            if (relation == VoiceTeamRelation.Enemy)
+            {
+                return new VoiceTeamAcousticProfile
+                {
+                    UseRadioComms = false,
+                    PlayRadioSquelch = false,
+                    RadioLowPassHz = 0f,
+                    RadioMinGain = 0f,
+                    SpatialBlend = 1.0f,
+                    TeamPitchMultiplier = 0.92f
+                };
+            }
+
+            return new VoiceTeamAcousticProfile
+            {
+                UseRadioComms = false,
+                PlayRadioSquelch = false,
+                RadioLowPassHz = 0f,
+                RadioMinGain = 0f,
+                SpatialBlend = 1.0f,
+                TeamPitchMultiplier = 1.0f
+            };
         }
 
         /// <summary>
@@ -772,6 +918,10 @@ namespace DummyWarMod.Simulation
             bool transmuted = effCat != req.Category;
 
             float maxDist = GetEffectiveMaxDistance(effCat, rangeMult);
+            if (req.TeamRelation == VoiceTeamRelation.Friendly && IsFriendlyRadioEligible(effCat))
+            {
+                maxDist = SimMath.Max(maxDist, 82f);
+            }
             if (dist > maxDist)
                 return Reject("too_far");
 

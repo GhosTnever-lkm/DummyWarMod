@@ -1150,6 +1150,129 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             if (sharedPropBlock == null) sharedPropBlock = new MaterialPropertyBlock();
         }
 
+        /// <summary>
+        /// Incrementally prewarms procedural textures, meshes, materials, and pooled inactive GameObjects
+        /// over multiple frames after map load so the first bullet impact triggers ZERO frame-time spikes.
+        /// Returns true when all requested warmup targets are ready.
+        /// </summary>
+        public bool StepWarmupChunk(
+            int targetDecals,
+            int targetDrips,
+            int targetDeathPools,
+            int targetFootprints,
+            int decalBatch,
+            int dripBatch,
+            int deathPoolBatch,
+            int footprintBatch)
+        {
+            if (TestLabConfig.IsHeadless) return true;
+
+            // Pass 0: allocate textures, quad meshes & shared materials on their own frame
+            if (sharedDecalMat == null || sharedDripMat == null || sharedPoolMat == null || sharedBootMat == null || sharedPropBlock == null)
+            {
+                EnsurePoolInitialized();
+                return false;
+            }
+
+            int maxD = Mathf.Clamp(targetDecals, 0, MaxDecals);
+            int maxDr = Mathf.Clamp(targetDrips, 0, MaxDrips);
+            int maxP = Mathf.Clamp(targetDeathPools, 0, MaxDeathPools);
+            int maxF = Mathf.Clamp(targetFootprints, 0, MaxFootprints);
+
+            int created = 0;
+            for (int i = 0; i < maxD && created < decalBatch; i++)
+            {
+                if (slotObjects[i] != null) continue;
+                GameObject go = new GameObject("ModWallBlood_" + i);
+                go.layer = 2;
+                go.transform.SetParent(poolRoot.transform, false);
+                MeshFilter mf = go.AddComponent<MeshFilter>();
+                mf.sharedMesh = tileQuadMeshes[i & 3];
+                MeshRenderer mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = sharedDecalMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                mr.lightProbeUsage = LightProbeUsage.Off;
+                mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                go.SetActive(false);
+                slotObjects[i] = go;
+                slotFilters[i] = mf;
+                slotRenderers[i] = mr;
+                slotTransforms[i] = go.transform;
+                created++;
+            }
+
+            int createdDrips = 0;
+            for (int i = 0; i < maxDr && createdDrips < dripBatch; i++)
+            {
+                if (dripSlots[i].Obj != null) continue;
+                GameObject go = new GameObject("ModWallBloodDrip_" + i);
+                go.layer = 2;
+                go.transform.SetParent(poolRoot.transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = dripQuadMesh;
+                MeshRenderer mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = sharedDripMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                mr.lightProbeUsage = LightProbeUsage.Off;
+                mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                go.SetActive(false);
+                dripSlots[i].Obj = go;
+                dripSlots[i].Tf = go.transform;
+                dripSlots[i].Rend = mr;
+                createdDrips++;
+            }
+
+            int createdPools = 0;
+            for (int i = 0; i < maxP && createdPools < deathPoolBatch; i++)
+            {
+                if (deathPoolSlots[i].Obj != null) continue;
+                GameObject go = new GameObject("ModDeathBloodPool_" + i);
+                go.layer = 2;
+                go.transform.SetParent(poolRoot.transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = fullUnitQuadMesh;
+                MeshRenderer mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = sharedPoolMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                mr.lightProbeUsage = LightProbeUsage.Off;
+                mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                go.SetActive(false);
+                deathPoolSlots[i].Obj = go;
+                deathPoolSlots[i].Tf = go.transform;
+                deathPoolSlots[i].Rend = mr;
+                createdPools++;
+            }
+
+            int createdPrints = 0;
+            for (int i = 0; i < maxF && createdPrints < footprintBatch; i++)
+            {
+                if (footprintSlots[i].Obj != null) continue;
+                GameObject go = new GameObject("ModBloodFootprint_" + i);
+                go.layer = 2;
+                go.transform.SetParent(poolRoot.transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = fullUnitQuadMesh;
+                MeshRenderer mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = sharedBootMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                mr.lightProbeUsage = LightProbeUsage.Off;
+                mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                go.SetActive(false);
+                footprintSlots[i].Obj = go;
+                footprintSlots[i].Tf = go.transform;
+                footprintSlots[i].Rend = mr;
+                createdPrints++;
+            }
+
+            bool allDone = true;
+            for (int i = 0; i < maxD; i++) if (slotObjects[i] == null) { allDone = false; break; }
+            if (allDone) for (int i = 0; i < maxDr; i++) if (dripSlots[i].Obj == null) { allDone = false; break; }
+            if (allDone) for (int i = 0; i < maxP; i++) if (deathPoolSlots[i].Obj == null) { allDone = false; break; }
+            if (allDone) for (int i = 0; i < maxF; i++) if (footprintSlots[i].Obj == null) { allDone = false; break; }
+            return allDone;
+        }
+
         private void PlacePooledDecal(Vector3 point, Vector3 normal, Vector3 bulletDir, in WallSplatterSpec spec, bool isSatellite)
         {
             EnsurePoolInitialized();

@@ -12,6 +12,57 @@ namespace DummyWarMod.Simulation
         SupportMedic = 4 // Stays just behind line for CASEVAC & healing
     }
 
+    public enum SquadPlanKind
+    {
+        FlankEnvelopment = 0,  // Pin enemy front while FlankLeft / FlankRight wrap wings
+        BaitAndAmbush = 1,     // Tight cover/corner ambush luring enemy into crossfire
+        SuppressAndBreach = 2, // BaseOfFire pins while AssaultCap breaches with grenades
+        PhasedWithdrawal = 3   // Bounding retreat to fallback line under heavy losses/low morale
+    }
+
+    public enum BoundingOverwatchPhase
+    {
+        FreeMove = 0,
+        MoveBound = 1,
+        HoldAndCover = 2
+    }
+
+    public struct SquadPlanState
+    {
+        public bool Initialized;
+        public SquadPlanKind Plan;
+        public float ChosenAtSec;
+        public float HoldUntilSec;
+        public int ActingCommanderId;
+        public int ActingMedicId;
+        public float BoundCycleStartSec;
+        public bool OverwatchMovesFirst;
+
+        public void Reset()
+        {
+            Initialized = false;
+            Plan = SquadPlanKind.FlankEnvelopment;
+            ChosenAtSec = -100f;
+            HoldUntilSec = -100f;
+            ActingCommanderId = 0;
+            ActingMedicId = 0;
+            BoundCycleStartSec = 0f;
+            OverwatchMovesFirst = false;
+        }
+    }
+
+    public struct SquadMemberBrief
+    {
+        public int MemberId;
+        public bool IsNominalCommander;
+        public bool IsNominalMedic;
+        public bool IsHeavyOrSniper;
+        public float Discipline;
+        public float Courage;
+        public float Empathy;
+        public int PreferredPeekSide; // -1 left, +1 right
+    }
+
     public struct KillzoneEntry
     {
         public SimVec3 Position;
@@ -126,6 +177,284 @@ namespace DummyWarMod.Simulation
                 case 3: return FireteamRole.FlankRight;
                 default: return FireteamRole.AssaultCap;
             }
+        }
+
+        public static string SquadPlanNameRu(SquadPlanKind plan)
+        {
+            switch (plan)
+            {
+                case SquadPlanKind.BaitAndAmbush: return "Засада и приманка";
+                case SquadPlanKind.SuppressAndBreach: return "Подавление и прорыв";
+                case SquadPlanKind.PhasedWithdrawal: return "Отход перекатами";
+                default: return "Фланговый охват";
+            }
+        }
+
+        /// <summary>
+        /// Commander-level squad tactical plan selection with 14-22s hysteresis and emergency withdrawal override.
+        /// </summary>
+        public static SquadPlanKind SelectSquadPlan(
+            ref SquadPlanState state,
+            int friendlyAlive,
+            int knownEnemies,
+            float avgMorale,
+            float casualtyRatio01,
+            bool isCloseQuarters,
+            float nowSec,
+            int teamSeed)
+        {
+            nowSec = SimMath.Sanitize(nowSec);
+            avgMorale = SimMath.Sanitize(avgMorale);
+            casualtyRatio01 = SimMath.Clamp01(SimMath.Sanitize(casualtyRatio01));
+
+            bool severeCollapse = (avgMorale < 38f && friendlyAlive > 0 && knownEnemies > friendlyAlive)
+                || (casualtyRatio01 >= 0.58f && avgMorale < 48f && knownEnemies >= 2);
+
+            if (state.Initialized && nowSec < state.HoldUntilSec && !severeCollapse)
+            {
+                return state.Plan;
+            }
+
+            SquadPlanKind chosen;
+            if (severeCollapse)
+            {
+                chosen = SquadPlanKind.PhasedWithdrawal;
+            }
+            else if (knownEnemies <= 0)
+            {
+                chosen = isCloseQuarters ? SquadPlanKind.SuppressAndBreach : SquadPlanKind.FlankEnvelopment;
+            }
+            else
+            {
+                float ratio = (friendlyAlive + 0.5f) / Math.Max(1f, knownEnemies);
+                uint h = (uint)(teamSeed * 1664525 + (int)(Math.Max(0f, nowSec) * 0.08f) * 1013904223);
+                h ^= h >> 15;
+                float roll = (h & 0xFFu) / 255f;
+
+                if (ratio < 0.72f && avgMorale >= 42f)
+                {
+                    chosen = roll < 0.72f ? SquadPlanKind.BaitAndAmbush : SquadPlanKind.PhasedWithdrawal;
+                }
+                else if (isCloseQuarters)
+                {
+                    chosen = roll < 0.58f ? SquadPlanKind.SuppressAndBreach
+                        : (roll < 0.82f ? SquadPlanKind.BaitAndAmbush : SquadPlanKind.FlankEnvelopment);
+                }
+                else if (ratio >= 1.25f)
+                {
+                    chosen = roll < 0.55f ? SquadPlanKind.FlankEnvelopment : SquadPlanKind.SuppressAndBreach;
+                }
+                else
+                {
+                    chosen = roll < 0.45f ? SquadPlanKind.FlankEnvelopment
+                        : (roll < 0.75f ? SquadPlanKind.SuppressAndBreach : SquadPlanKind.BaitAndAmbush);
+                }
+            }
+
+            state.Initialized = true;
+            state.Plan = chosen;
+            state.ChosenAtSec = nowSec;
+            state.HoldUntilSec = nowSec + (severeCollapse ? 12f : 18f);
+            if (state.BoundCycleStartSec <= 0f) state.BoundCycleStartSec = nowSec;
+            return chosen;
+        }
+
+        /// <summary>
+        /// Dynamically assigns squad roles among living members:
+        /// - Reassigns Acting Commander if nominal commander died (highest Discipline + Courage)
+        /// - Reassigns Acting Field Medic if nominal medic died (highest Empathy non-heavy, when squad >= 4)
+        /// - Honors each soldier's PreferredPeekSide (-1 left / +1 right) and active SquadPlanKind!
+        /// </summary>
+        public static void AssignDynamicSquadRoles(
+            IList<SquadMemberBrief> aliveMembers,
+            ref SquadPlanState plan,
+            IList<FireteamRole> outRoles)
+        {
+            if (outRoles == null) return;
+            outRoles.Clear();
+            if (aliveMembers == null || aliveMembers.Count == 0)
+            {
+                plan.ActingCommanderId = 0;
+                plan.ActingMedicId = 0;
+                return;
+            }
+
+            int n = aliveMembers.Count;
+            int cmdIdx = -1;
+            int medIdx = -1;
+            float bestCmdScore = -1f;
+            float bestMedScore = -1f;
+
+            for (int i = 0; i < n; i++)
+            {
+                SquadMemberBrief m = aliveMembers[i];
+                if (m.IsNominalCommander) { cmdIdx = i; bestCmdScore = 999f; }
+                else if (bestCmdScore < 999f)
+                {
+                    float cs = m.Discipline * 0.60f + m.Courage * 0.40f;
+                    if (cs > bestCmdScore) { bestCmdScore = cs; cmdIdx = i; }
+                }
+
+                if (m.IsNominalMedic) { medIdx = i; bestMedScore = 999f; }
+                else if (bestMedScore < 999f && n >= 4 && !m.IsHeavyOrSniper && !m.IsNominalCommander)
+                {
+                    if (m.Empathy > bestMedScore) { bestMedScore = m.Empathy; medIdx = i; }
+                }
+            }
+
+            if (medIdx == cmdIdx && n >= 4)
+            {
+                // Keep commander distinct from acting field medic when squad has enough bodies
+                int altMed = -1;
+                float altScore = -1f;
+                for (int i = 0; i < n; i++)
+                {
+                    if (i == cmdIdx) continue;
+                    SquadMemberBrief m = aliveMembers[i];
+                    if (m.IsHeavyOrSniper) continue;
+                    if (m.Empathy > altScore) { altScore = m.Empathy; altMed = i; }
+                }
+                if (altMed >= 0) medIdx = altMed;
+            }
+
+            plan.ActingCommanderId = cmdIdx >= 0 ? aliveMembers[cmdIdx].MemberId : 0;
+            plan.ActingMedicId = medIdx >= 0 ? aliveMembers[medIdx].MemberId : 0;
+
+            int leftFlankers = 0;
+            int rightFlankers = 0;
+            int overwatchCount = 0;
+            int assaultCount = 0;
+
+            for (int i = 0; i < n; i++)
+            {
+                SquadMemberBrief m = aliveMembers[i];
+                if (i == medIdx)
+                {
+                    outRoles.Add(FireteamRole.SupportMedic);
+                    continue;
+                }
+                if (m.IsHeavyOrSniper)
+                {
+                    outRoles.Add(FireteamRole.BaseOfFire);
+                    overwatchCount++;
+                    continue;
+                }
+                if (n <= 2)
+                {
+                    outRoles.Add(FireteamRole.AssaultCap);
+                    assaultCount++;
+                    continue;
+                }
+
+                FireteamRole role;
+                switch (plan.Plan)
+                {
+                    case SquadPlanKind.BaitAndAmbush:
+                        // Mostly tight BaseOfFire ambushers + 1-2 flankers to spring trap
+                        if (overwatchCount <= assaultCount + leftFlankers + rightFlankers)
+                        {
+                            role = FireteamRole.BaseOfFire;
+                            overwatchCount++;
+                        }
+                        else if (m.PreferredPeekSide < 0 ? leftFlankers <= rightFlankers : rightFlankers > leftFlankers)
+                        {
+                            role = FireteamRole.FlankLeft;
+                            leftFlankers++;
+                        }
+                        else
+                        {
+                            role = FireteamRole.FlankRight;
+                            rightFlankers++;
+                        }
+                        break;
+
+                    case SquadPlanKind.SuppressAndBreach:
+                        // Half lay suppression, half breach AssaultCap
+                        if (overwatchCount < Math.Max(1, n / 3))
+                        {
+                            role = FireteamRole.BaseOfFire;
+                            overwatchCount++;
+                        }
+                        else
+                        {
+                            role = FireteamRole.AssaultCap;
+                            assaultCount++;
+                        }
+                        break;
+
+                    case SquadPlanKind.PhasedWithdrawal:
+                        // Alternate BaseOfFire (rear guard) and AssaultCap (bounding back)
+                        if (overwatchCount <= assaultCount)
+                        {
+                            role = FireteamRole.BaseOfFire;
+                            overwatchCount++;
+                        }
+                        else
+                        {
+                            role = FireteamRole.AssaultCap;
+                            assaultCount++;
+                        }
+                        break;
+
+                    default: // FlankEnvelopment
+                        if (overwatchCount == 0)
+                        {
+                            role = FireteamRole.BaseOfFire;
+                            overwatchCount++;
+                        }
+                        else if (leftFlankers + rightFlankers < Math.Max(2, n / 2))
+                        {
+                            bool pickLeft = m.PreferredPeekSide < 0 ? (leftFlankers <= rightFlankers) : (leftFlankers < rightFlankers);
+                            if (pickLeft) { role = FireteamRole.FlankLeft; leftFlankers++; }
+                            else { role = FireteamRole.FlankRight; rightFlankers++; }
+                        }
+                        else if (assaultCount <= overwatchCount)
+                        {
+                            role = FireteamRole.AssaultCap;
+                            assaultCount++;
+                        }
+                        else
+                        {
+                            role = FireteamRole.BaseOfFire;
+                            overwatchCount++;
+                        }
+                        break;
+                }
+                outRoles.Add(role);
+            }
+        }
+
+        /// <summary>
+        /// Bounding Overwatch ("перекаты"): alternates cover &amp; movement every 5.5s between
+        /// BaseOfFire (Element A) and Assault/Flankers (Element B) during active maneuvers.
+        /// </summary>
+        public static BoundingOverwatchPhase EvaluateBoundingOverwatch(FireteamRole role, in SquadPlanState plan, float nowSec)
+        {
+            if (role == FireteamRole.SupportMedic) return BoundingOverwatchPhase.FreeMove;
+            if (plan.Plan == SquadPlanKind.BaitAndAmbush)
+            {
+                return role == FireteamRole.BaseOfFire ? BoundingOverwatchPhase.HoldAndCover : BoundingOverwatchPhase.FreeMove;
+            }
+            nowSec = SimMath.Sanitize(nowSec);
+            float elapsed = Math.Max(0f, nowSec - plan.BoundCycleStartSec);
+            int halfCycle = (int)(elapsed / 5.5f);
+            bool elementAMoves = ((halfCycle & 1) == 0) ? plan.OverwatchMovesFirst : !plan.OverwatchMovesFirst;
+            bool isElementA = role == FireteamRole.BaseOfFire;
+            return (isElementA == elementAMoves) ? BoundingOverwatchPhase.MoveBound : BoundingOverwatchPhase.HoldAndCover;
+        }
+
+        /// <summary>
+        /// Realistic command propagation delay (0.25..1.15s) scaled by distance from commander so
+        /// squad plans &amp; orders ripple organically across a unit instead of snapping on 1 frame.
+        /// </summary>
+        public static float ComputeOrderPropagationDelaySec(float distToCommanderM, float discipline01, int seed)
+        {
+            float d = SimMath.Clamp(SimMath.Sanitize(distToCommanderM), 0f, 80f);
+            float disc = SimMath.Clamp01(SimMath.Sanitize(discipline01));
+            uint h = (uint)(seed * 747796405 + 2891336453u);
+            float jitter = ((h >> 16) & 0xFFu) / 255f * 0.16f;
+            float delay = 0.22f + (d / 48f) * 0.65f + (1f - disc) * 0.18f + jitter;
+            return SimMath.Clamp(delay, 0.22f, 1.25f);
         }
 
         /// <summary>

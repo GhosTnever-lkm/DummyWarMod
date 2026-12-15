@@ -74,6 +74,11 @@ namespace DummyWarMod.Tactics
             }
 
             Vector3 srcPos = SafePos(thrower);
+            // Individual habit: RoomEntryGrenadePropensity biases CQB/cover grenade readiness
+            float rawRng = UnityEngine.Random.value;
+            float habitRng = inCover
+                ? Mathf.Clamp01(rawRng - (st.Skills.RoomEntryGrenadePropensity - 0.45f) * 0.30f)
+                : rawRng;
             var dec = GrenadeDisciplineModel.EvaluateThrow(new GrenadeThrowInput
             {
                 MatchElapsedSec = MatchElapsedSeconds,
@@ -88,7 +93,7 @@ namespace DummyWarMod.Tactics
                 NearestFriendlyToTargetDist = nearestFriendly,
                 NearestCivilianToTargetDist = nearestCiv,
                 Archetype = st.Traits.Archetype,
-                Rng01 = UnityEngine.Random.value
+                Rng01 = habitRng
             });
 
             nextDelay = dec.NextCheckDelaySec;
@@ -293,7 +298,9 @@ namespace DummyWarMod.Tactics
                 CombatBrain b = all[i];
                 if (b != null && b.Alive && b.Team == team)
                 {
-                    GetState(b).Morale.OnObjectiveCaptured();
+                    SoldierTacticalState st = GetState(b);
+                    st.Morale.OnObjectiveCaptured();
+                    st.Memory.RecordObjectiveVictory();
                 }
             }
         }
@@ -822,6 +829,50 @@ namespace DummyWarMod.Tactics
             Vector3 threatCenter = enemyRefs > 0 ? enemySum / enemyRefs : Vector3.zero;
             bool hasThreat = enemyRefs > 0;
 
+            // Squad-level tactical planning, dynamic commander/medic role reassignment, bounding overwatch & order delay!
+            if (count > teamInitialCount[team]) teamInitialCount[team] = count;
+            float casualtyRatio = teamInitialCount[team] > 0
+                ? Mathf.Clamp01(1f - (count / (float)teamInitialCount[team]))
+                : 0f;
+            Vector3 squadCenter = Vector3.zero;
+            squadBriefScratch.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                CombatBrain b = squad[i];
+                SoldierTacticalState st = GetState(b);
+                squadCenter += SafePos(b);
+                squadBriefScratch.Add(new SquadMemberBrief
+                {
+                    MemberId = st.InstanceId,
+                    IsNominalCommander = b.Duty == CombatBrain.Role.Commander,
+                    IsNominalMedic = b.Duty == CombatBrain.Role.Medic,
+                    IsHeavyOrSniper = b.Duty == CombatBrain.Role.Gunner || b.Duty == CombatBrain.Role.Sniper,
+                    Discipline = st.Traits.Discipline,
+                    Courage = st.Traits.Courage,
+                    Empathy = st.Traits.Empathy,
+                    PreferredPeekSide = st.Skills.PreferredPeekSide
+                });
+            }
+            squadCenter /= count;
+            bool squadCqb = hasThreat && FlatDist(squadCenter, threatCenter) < 24f;
+            SquadPlanKind prevPlan = TeamPlans[team].Plan;
+            TacticalCoordinatorModel.SelectSquadPlan(
+                ref TeamPlans[team], count, enemyRefs, TeamAverageMorale[team], casualtyRatio, squadCqb, Time.time, team * 7919 + 1337);
+            TacticalCoordinatorModel.AssignDynamicSquadRoles(squadBriefScratch, ref TeamPlans[team], squadRoleScratch);
+
+            // Locate acting commander position for realistic distance-scaled order propagation delay
+            Vector3 commanderPos = squadCenter;
+            int actCmdId = TeamPlans[team].ActingCommanderId;
+            for (int i = 0; i < count; i++)
+            {
+                if (squad[i].GetInstanceID() == actCmdId)
+                {
+                    commanderPos = SafePos(squad[i]);
+                    break;
+                }
+            }
+            bool planChanged = TeamPlans[team].Plan != prevPlan;
+
             bool anyFlankerMoving = false;
 
             for (int i = 0; i < count; i++)
@@ -830,9 +881,20 @@ namespace DummyWarMod.Tactics
                 SoldierTacticalState st = GetState(b);
                 st.SquadSlot = i;
 
-                bool isMedic = b.Duty == CombatBrain.Role.Medic;
-                bool isHeavy = b.Duty == CombatBrain.Role.Gunner || b.Duty == CombatBrain.Role.Sniper;
-                st.Role = TacticalCoordinatorModel.AssignRole(i, count, isMedic, isHeavy);
+                FireteamRole targetRole = i < squadRoleScratch.Count
+                    ? squadRoleScratch[i]
+                    : TacticalCoordinatorModel.AssignRole(i, count, b.Duty == CombatBrain.Role.Medic, b.Duty == CombatBrain.Role.Gunner || b.Duty == CombatBrain.Role.Sniper);
+
+                if (st.Role != targetRole || planChanged)
+                {
+                    float distCmd = FlatDist(SafePos(b), commanderPos);
+                    float propDelay = TacticalCoordinatorModel.ComputeOrderPropagationDelaySec(distCmd, st.Traits.Discipline, st.InstanceId);
+                    st.PendingRole = targetRole;
+                    st.PendingRoleApplyAt = Time.time + propDelay;
+                }
+                st.BoundingPhase = hasThreat
+                    ? TacticalCoordinatorModel.EvaluateBoundingOverwatch(st.Role, in TeamPlans[team], Time.time)
+                    : BoundingOverwatchPhase.FreeMove;
 
                 // Realistic vocal Squad Intel sharing ("Контакт! Вижу противника / группу в том секторе!")
                 // Replaces telepathic GPS Reveal(): requires actual forward FOV + LOS (never behind back!),

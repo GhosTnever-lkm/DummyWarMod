@@ -656,6 +656,12 @@ namespace DummyWarMod.Maps
                     Vector3 eastBase = RoomOrigin + new Vector3(spawnX, 0.05f, 0f);
                     int perTeam = kind == PendingArenaKind.TrenchRedoubt ? TrenchDefaultSkirmishPerTeam
                         : (kind == PendingArenaKind.CqbRoom ? DefaultSkirmishPerTeam : 8);
+                    int spawnBatch = DummyWarMod.Simulation.FrameWarmupModel.ComputeSpawnBatchSize(
+                        perTeam * 2,
+                        ModConfig.RagdollSolverPreset != null ? ModConfig.RagdollSolverPreset.Value : 1,
+                        DummyWarMod.TestLab.TestLabConfig.IsHeadless);
+                    int spawnedInFrame = 0;
+
                     for (int i = 0; i < perTeam; i++)
                     {
                         bool spawnAFirst = (i & 1) == 0;
@@ -685,8 +691,16 @@ namespace DummyWarMod.Maps
                                 b.HasHome = true;
                                 b.Attack = true;
                             }
+                            spawnedInFrame++;
+                            if (spawnedInFrame >= spawnBatch)
+                            {
+                                spawnedInFrame = 0;
+                                yield return null;
+                                if (gen != buildGeneration) yield break;
+                            }
                         }
                     }
+                    Optimization.FrameWarmupSystem.Instance?.TriggerWarmup(perTeam * 2);
                 }
 
                 if (spawnDefaultSquads)
@@ -1322,7 +1336,24 @@ namespace DummyWarMod.Maps
             Plugin.Log?.LogInfo($"[TestRoom] Runtime NavMesh baked ({kind}): sources={sources.Count}, ready={NavMeshReady} (C={centerOk}, W={westOk}, E={eastOk}, N={northOk}, S={southOk}, PathWE={pathWE}, PathHill={pathHill})");
         }
 
-        private static void ClearAllSoldiers()
+        public static void GetArenaSpawnSlot(
+            PendingArenaKind kind,
+            int team,
+            int index,
+            out Vector3 worldPos,
+            out float yawDeg,
+            out CombatBrain.Role role,
+            out Vector3 laneObjective)
+        {
+            if (kind == PendingArenaKind.TrenchRedoubt)
+                GetTrenchSpawnSlot(team, index, out worldPos, out yawDeg, out role, out laneObjective);
+            else if (kind == PendingArenaKind.CqbRoom)
+                GetDefaultSpawnSlot(team, index, out worldPos, out yawDeg, out role, out laneObjective);
+            else
+                GetExtraArenaSkirmishSpawn(kind, team, index, out worldPos, out yawDeg, out role, out laneObjective);
+        }
+
+        public static void ClearAllSoldiers()
         {
             ReconstructionDemo demo = ReconstructionDemo.Instance;
             if (demo != null && demo.Targets != null)

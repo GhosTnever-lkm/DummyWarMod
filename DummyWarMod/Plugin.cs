@@ -125,6 +125,7 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<SquadTacticsExtSystem>();
                 runtimeHost.AddComponent<CombatImmersionSystem>();
                 runtimeHost.AddComponent<PerformanceGovernorSystem>();
+                runtimeHost.AddComponent<DummyWarMod.Optimization.FrameWarmupSystem>();
                 runtimeHost.AddComponent<AirSupportSystem>();
                 runtimeHost.AddComponent<FragmentationRuntimeSystem>();
                 runtimeHost.AddComponent<FpvDroneSystem>();
@@ -142,6 +143,11 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<DummyWarMod.CameraTools.DirectorCameraSystem>();
                 var opSys = runtimeHost.AddComponent<OperatorLoadoutSystem>();
                 RunStartupStep("Plugin.InitOperatorLoadout", () => opSys.InitializeStore(Paths.ConfigPath));
+                if (!TestLabConfig.IsHeadless)
+                {
+                    var qbUi = runtimeHost.AddComponent<QuickBattleConstructorUI>();
+                    RunStartupStep("Plugin.InitQuickBattlePresets", () => qbUi.InitializePresets(Paths.ConfigPath));
+                }
                 runtimeHost.AddComponent<TestLabRunner>();
 
                 string reflSummary = ModDiagnostics.ReflectionHealthy

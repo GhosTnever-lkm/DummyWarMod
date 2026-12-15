@@ -463,7 +463,9 @@ namespace DummyWarMod.Tactics
                     if (shooterBrain != null && (shooterBrain == item || shooterBrain.Team == item.Team)) continue;
 
                     float d = Vector3.Distance(at, TacticalCombatManager.SafePos(item));
-                    if (d > item.HearingRange * (suppressed ? 0.2f : 1f)) continue;
+                    SoldierTacticalState itemSt = mgr.GetState(item);
+                    float hearMult = (itemSt != null && itemSt.Skills.HearingRadiusMult > 0.1f) ? itemSt.Skills.HearingRadiusMult : 1.0f;
+                    if (d > item.HearingRange * hearMult * (suppressed ? 0.2f : 1f)) continue;
 
                     Vector3 heard = at + UnityEngine.Random.insideUnitSphere * (d * 0.08f);
                     heard.y = at.y;
@@ -524,14 +526,20 @@ namespace DummyWarMod.Tactics
                 }
 
                 int lightingMode = ModConfig.LightingMode.Value;
-                if (lightingMode > 0 && other.Body != null)
+                if (other.Body != null && !__instance.PlayerControlled)
                 {
-                    bool targetFlashlight = TacticalModules.HasAnyActiveFlashlight && TacticalModules.IsFlashlightOn(other.Body);
-                    SoldierTacticalState otherSt = mgr != null ? mgr.GetState(other) : null;
-                    bool targetMuzzleFlash = otherSt != null && Time.time < otherSt.MuzzleFlashUntil;
-                    float visMult = MapOptModel.EvaluateLightingVisibilityMultiplier(
-                        lightingMode, targetFlashlight, targetMuzzleFlash, viewerHasNvgOrThermal: false);
-                    float maxRange = BaseDaySightRangeM * visMult;
+                    SoldierTacticalState viewerSightSt = mgr != null ? mgr.GetState(__instance) : null;
+                    float sightMult = (viewerSightSt != null && viewerSightSt.Skills.SightRangeMult > 0.1f) ? viewerSightSt.Skills.SightRangeMult : 1.0f;
+                    float visMult = 1.0f;
+                    if (lightingMode > 0)
+                    {
+                        bool targetFlashlight = TacticalModules.HasAnyActiveFlashlight && TacticalModules.IsFlashlightOn(other.Body);
+                        SoldierTacticalState otherSt = mgr != null ? mgr.GetState(other) : null;
+                        bool targetMuzzleFlash = otherSt != null && Time.time < otherSt.MuzzleFlashUntil;
+                        visMult = MapOptModel.EvaluateLightingVisibilityMultiplier(
+                            lightingMode, targetFlashlight, targetMuzzleFlash, viewerHasNvgOrThermal: false);
+                    }
+                    float maxRange = BaseDaySightRangeM * visMult * sightMult;
                     if ((TacticalCombatManager.SafePos(other) - eye).sqrMagnitude > maxRange * maxRange)
                     {
                         __result = false;
@@ -828,7 +836,23 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                // 3. SuppressForSquad steadies crouch in cover while flankers move
+                // 3. SuppressForSquad & Bounding Overwatch ("перекаты"): covering element steadies in cover while bounding element moves!
+                bool holdingOverwatchBound = st.BoundingPhase == BoundingOverwatchPhase.HoldAndCover
+                    && atCover && enemyKnown && !__instance.Storming && !st.HasActivePlayerOrder
+                    && dec.Intent != TacticalIntent.AggressivePush && dec.Intent != TacticalIntent.FightToTheDeath;
+                if (holdingOverwatchBound)
+                {
+                    Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
+                        ? TacticalCombatManager.SafePos(__instance.Enemy)
+                        : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
+                    orders.Move = false;
+                    orders.Crouch = Mathf.Max(orders.Crouch, 0.56f);
+                    orders.Face = true;
+                    orders.FaceTo = threatPos;
+                    if (body != null && body.Armed) orders.Carry = RifleCarry.Aim;
+                    return;
+                }
+
                 if (dec.Intent == TacticalIntent.SuppressForSquad && atCover
                     && (st.Role == FireteamRole.BaseOfFire || (__instance.Enemy != null && __instance.Enemy.Alive))
                     && !__instance.Storming)

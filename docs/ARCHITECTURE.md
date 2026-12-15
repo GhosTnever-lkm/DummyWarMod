@@ -25,8 +25,8 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 │   ├── AREAS.md                      # Карта владения областями (для мультиагентной работы)
 │   ├── verify.ps1                    # Удобная обёртка из src\ -> run_tests.ps1
 │   ├── docs\                         # Модульная документация (загружать только по задаче)
-│   ├── DummyWarMod\                  # Исходники мода (169 .cs файлов)
-│   ├── DummyWarMod.Tests\            # Автономные тесты .NET 8 (Program.cs + 10 Tests.*.cs = 131 тест)
+│   ├── DummyWarMod\                  # Исходники мода (173 .cs файла)
+│   ├── DummyWarMod.Tests\            # Автономные тесты .NET 8 (Program.cs + 11 Tests.*.cs = 139 тестов)
 │   ├── DummyWarNative\               # Rust cdylib (src/lib.rs -> dummywar_native.dll)
 │   └── TestReports\                  # Генерируемые отчёты локальной проверки (gitignored)
 ├── qa_screens\                       # Скриншоты визуального аудита (ui_qa_audit)
@@ -58,12 +58,12 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 | :--- | :---: | :--- | :--- |
 | Корень | 2 | Точка входа BepInEx, регистрация всех систем и конфиг | `Plugin.cs`, `ModConfig.cs` |
 | `Diagnostics/` | 1 | Троттлинг-лог исключений (`LogCaught`) и стартовая проверка всех привязок рефлексии | `ModDiagnostics.cs` |
-| `Simulation/` | 64 | Чистая логика без Unity (тактика, баллистика, 27-органная анатомия, ATLS-физиология, медицина, пленные, гражданские, миссии, техника, дроны, ПТРК, мины, дым, погода, стамина, миникарта, кампании, Gunsmith-статы, Rust FFI-обёртка) | `SimMath.cs`, `SpatialGrid.cs`, `BallisticsModel.cs`, `AnatomyModel.cs`, `DeepPhysiologyModel.cs`, `PrisonerModel.cs`, `MissionModel.cs`, `OperatorLoadoutModel.cs`, `NativeRustBridge.cs` |
+| `Simulation/` | 66 | Чистая логика без Unity (Utility AI и эволюция характера, планы отряда, баллистика, 27-органная анатомия, ATLS-физиология, медицина, пленные, гражданские, миссии, техника, дроны, ПТРК, мины, дым, погода, стамина, миникарта, кампании, Gunsmith-статы, бюджеты предпрогрева, конфиг Быстрого боя, Rust FFI-обёртка) | `SimMath.cs`, `BotPersonalityModel.cs`, `TacticalCoordinatorModel.cs`, `VoiceDirectorModel.cs`, `FrameWarmupModel.cs`, `QuickBattleConfigModel.cs`, `NativeRustBridge.cs` |
 | `Tactics/` | 44 | Боевой рантайм: ядро координации, Harmony-патчи, терминальная баллистика (`Tactics/Ballistics/`), деформация/расчленение/кровь, физиология, рэгдолл, техника, ПТРК, FPV, авиация, мины, дым, щит, ПНВ, пинги, спавн своего бойца | `TacticalCombatManager*.cs` (4 partial), `TacticalPatches*.cs` (5 partial), `TacticalReflectionCache.cs`, `TacticalTelemetry.cs`, `BodyDeformationSystem.cs`, `BlastDismembermentSystem.cs`, `DeepPhysiologyRuntime.cs`, `OperatorLoadoutSystem.cs`, `PlayerSandboxController.cs`, `TacticalVehicleSystem.cs` |
 | `Tactics/Ballistics/` | (в 44) | Модульная физическая анатомия (`AnatomyLayer = 29`), пробитие/collateral, локальный flinch, 5-слойный пул крови/декалей | `AnatomyZoneCollider.cs`, `BallisticPenetrationPipeline.cs`, `LocalFlinchController.cs`, `WallBloodDecalPool.cs` |
 | `Weapons/` | 16 | 39 видов оружия (`16` ванильных + `23` кастомных), `.dwmesh`/`.obj` загрузчики, 10 категорий обвесов, FLIR/ПНВ-оптика, ГП-25, флешки «Заря-2», подбор/патроны, нагрев/клины | `CustomWeaponRegistry.cs`, `CustomWeaponMeshBuilder.cs`, `ExternalWeaponMeshLoader.cs`, `AttachmentDefinitions.cs`, `AttachmentMeshFactory.cs`, `WeaponModSystem.cs`, `WeaponLoadoutStore.cs`, `WeaponDropPickupSystem.cs`, `ThermalScopeEffect.cs`, `FlashbangSystem.cs`, `UnderbarrelLauncherSystem.cs` |
-| `UI/` | 9 | Единая дизайн-система, полноэкранная 3D-оружейная Gunsmith и 5-вкладочный хаб бойца, радиальное меню, миникарта, `[P]`/`[O]` меню и очистка главного меню/паузы | `TacticalTheme.cs`, `OperatorPreviewStudio.cs`, `OperatorLoadoutUI.cs`, `OperatorLoadoutUI.Gunsmith.cs`, `OperatorLoadoutUI.Tabs.cs`, `ModUI.cs`, `MainMenuCleanupPatches.cs`, `ContextualRadialMenu.cs`, `TacticalMinimapSystem.cs` |
-| `Optimization/` | 11 | 3D Render Scale при чётком UI, оптимизатор карт и освещения (День/Сумерки/Ночь), PhysX/AI LOD, очистка поля боя, адаптивный FPS-губернатор, вкладка «Оптимизация+», безопасные утилиты камеры | `RenderScaleSystem.cs`, `MapOptimizer.cs`, `OptimizationManager.cs`, `OptimizationPatches.cs`, `SettingsTabInjector.cs`, `BattlefieldCleanupSystem.cs`, `PerformanceGovernorSystem.cs`, `ModCameraUtil.cs`, `FrameTransformCache.cs`, `InstancedBatchRenderer.cs`, `ParallelRaycastBatch.cs` |
+| `UI/` | 10 | Единая дизайн-система, полноэкранная 3D-оружейная Gunsmith и 5-вкладочный хаб бойца, конструктор Быстрого боя, радиальное меню, миникарта, `[P]`/`[O]` меню и очистка главного меню/паузы | `TacticalTheme.cs`, `QuickBattleConstructorUI.cs`, `OperatorPreviewStudio.cs`, `OperatorLoadoutUI.cs`, `OperatorLoadoutUI.Gunsmith.cs`, `OperatorLoadoutUI.Tabs.cs`, `ModUI.cs`, `MainMenuCleanupPatches.cs`, `ContextualRadialMenu.cs`, `TacticalMinimapSystem.cs` |
+| `Optimization/` | 12 | 3D Render Scale при чётком UI, предпрогрев пулов по кадрам (`FrameWarmupSystem`), оптимизатор карт и освещения (День/Сумерки/Ночь), PhysX/AI LOD, очистка поля боя, адаптивный FPS-губернатор, вкладка «Оптимизация+», безопасные утилиты камеры | `RenderScaleSystem.cs`, `FrameWarmupSystem.cs`, `MapOptimizer.cs`, `OptimizationManager.cs`, `OptimizationPatches.cs`, `SettingsTabInjector.cs`, `BattlefieldCleanupSystem.cs`, `PerformanceGovernorSystem.cs`, `ModCameraUtil.cs`, `FrameTransformCache.cs`, `InstancedBatchRenderer.cs`, `ParallelRaycastBatch.cs` |
 | `Maps/` | 4 | 6 процедурных арен (`TestRoom`, `TrenchRedoubt`, `AssaultHouse`, `HighwayCheckpoint`, `UrbanCrossroads`, `WarehouseDepot`), 20 процедурных текстур, внешний загрузчик карт | `TestRoomBuilder.cs`, `TestRoomBuilder.MapProps.cs`, `TestRoomBuilder.MissionMaps.cs`, `ExternalMapLoader.cs` |
 | `Missions/` | 2 | Контроллер 10 тактических миссий с целями (7 типов целей, фаза расстановки, C4, заложники, HVT, CASEVAC) и кампания отряда | `MissionDirector.cs`, `SquadCampaignSystem.cs` |
 | `Audio/` | 5 | Загрузчик WAV (PCM16/24/Float32), 3D-режиссёр голосов (185 клипов), озвучка оружия и глушителей (43 клипа), сверхзвуковые щелчки пуль, иммерсия/тиннитус | `WavLoader.cs`, `VoiceSoundManager.cs`, `WeaponAudioManager.cs`, `SupersonicCrackSystem.cs`, `CombatImmersionSystem.cs` |
@@ -82,10 +82,11 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 
 ---
 
-## 5. Тестовый проект (`DummyWarMod.Tests/`, 131 тест)
+## 5. Тестовый проект (`DummyWarMod.Tests/`, 139 тестов)
 
 - **`Program.cs`** — движок запуска и полный реестр `Run(...)`.
-- **Тематические файлы** (10 файлов `Tests.*.cs`):
+- **Тематические файлы** (11 файлов `Tests.*.cs`):
+  - `Tests.AiVoiceWarmupQuickBattle.cs` — Utility AI/Softmax, гистерезис намерений, эволюция характера и навыки, планы отряда/перекаты/задержка приказов, рация «Свой/Враг» и 5 боевых реплик, бюджеты предпрогрева, Конструктор быстрого боя и JSON-пресеты
   - `Tests.BallisticsTactics.cs` — баллистика, пробитие, координация, сетка, LOD
   - `Tests.BonesIntel.cs` — переломы костей, разведданные отряда, наведение
   - `Tests.EquipmentQa.cs` — Gunsmith, `OperatorLoadoutModel`, `TacticalTheme`, QA-волны 1–4, проверка отсутствия пустых `catch` и гвардов HUD

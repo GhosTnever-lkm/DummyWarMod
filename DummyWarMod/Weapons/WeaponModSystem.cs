@@ -1293,9 +1293,16 @@ namespace DummyWarMod.Weapons
                     WeaponShotReliabilityResult res = WeaponReliabilityModel.EvaluateShot(ref relState, in inp);
                     reliabilityStates[id] = relState;
 
-                    if (isPlayerManual && res.NewlyJammed)
+                    if (res.NewlyJammed)
                     {
-                        dir.Notice?.Invoke($"Клин оружия! Нажмите [{Keys.Label(Keys.Act.Reload)}]");
+                        if (isPlayerManual)
+                        {
+                            dir.Notice?.Invoke($"Клин оружия! Нажмите [{Keys.Label(Keys.Act.Reload)}]");
+                        }
+                        else
+                        {
+                            Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, Simulation.VoiceCategory.WeaponJammed);
+                        }
                     }
 
                     if (res.ShotBlockedByJam)

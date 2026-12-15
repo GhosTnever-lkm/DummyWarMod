@@ -157,6 +157,13 @@ namespace DummyWarMod.Tests
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
             Run("v2.5.1 Overhaul: Operator Editor persistence/stats, 180s corpse tangibility, realistic dismemberment & 3D .dwmesh packs", TestUserRequestedOverhaul);
             Run("Voice Perception & Realism: actual-throw G-key guard, live grenade FOV/LOS warnings, call-and-response & silence gates", TestVoicePerceptionAndRealismGates);
+            Run("Utility AI: Softmax diversity, hard POW/unarmed vetoes & continuous scoring", TestUtilityAiSoftmaxAndVetoes);
+            Run("Intent Commitment: 3-6s discipline hysteresis & emergency override", TestIntentCommitmentHysteresis);
+            Run("Dynamic Character Evolution & Skills: courage shift, Rookie->Disciplined, Stoic break & individual habits", TestDynamicCharacterEvolutionAndIndividualSkills);
+            Run("Squad Plans: tactical plan hysteresis, dynamic commander/medic promotion, bounding overwatch & order delay", TestSquadPlansRoleReassignmentBoundingAndDelay);
+            Run("Friend/Foe Radio & Combat Action Voices: PTT squelch/narrowband filter, raw 3D enemies & 5 action callouts", TestFriendFoeRadioAcousticsAndActionCallouts);
+            Run("Frame Warmup Budgets: multi-frame pool prewarm chunks & Intel UHD staggered spawn batches", TestFrameWarmupModelBudgets);
+            Run("Quick Battle Constructor: 9 maps, 4 presets, clamping & UTF-8 JSON round-trip", TestQuickBattleCatalogPresetsAndJsonRoundTrip);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

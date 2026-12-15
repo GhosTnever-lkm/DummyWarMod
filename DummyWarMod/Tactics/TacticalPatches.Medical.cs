@@ -181,6 +181,17 @@ namespace DummyWarMod.Tactics
                     return;
                 TacticalTelemetry.RescueDragCount++;
                 TacticalTelemetry.OrdersIssued++;
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, VoiceCategory.MedicEvacDrag);
+            }
+        }
+
+        [HarmonyPatch(typeof(CombatBrain), "TryTreat")]
+        private static class Patch_CombatBrain_TryTreat
+        {
+            private static void Postfix(CombatBrain __instance, bool __result)
+            {
+                if (!__result || __instance == null || __instance.PlayerControlled) return;
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, VoiceCategory.MedicTreating);
             }
         }
 

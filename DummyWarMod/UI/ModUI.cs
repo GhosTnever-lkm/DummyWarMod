@@ -26,7 +26,7 @@ namespace DummyWarMod.UI
     public sealed class ModUI : MonoBehaviour
     {
         public static ModUI Instance { get; private set; }
-        public static bool IsAnyWindowOpen => Instance != null && (Instance.showMenu || Instance.showWorkbench || Instance.IsMissionResultVisible);
+        public static bool IsAnyWindowOpen => (Instance != null && (Instance.showMenu || Instance.showWorkbench || Instance.IsMissionResultVisible)) || QuickBattleConstructorUI.IsOpen;
         public static int LastEscConsumedFrame { get; private set; } = -1;
         public static void ConsumeEscapeThisFrame() { LastEscConsumedFrame = Time.frameCount; }
         public void OpenModMenuDirect() { SetWindows(true, false); }

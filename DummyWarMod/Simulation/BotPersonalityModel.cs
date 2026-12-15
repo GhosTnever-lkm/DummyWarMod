@@ -69,6 +69,71 @@ namespace DummyWarMod.Simulation
         public float BaseTrust;        // 0.20 .. 1.0 (baseline willingness to believe surrender is safe)
     }
 
+    /// <summary>
+    /// Individual combat skills &amp; behavioral habits seeded per soldier (stableSeed + archetype).
+    /// </summary>
+    public struct SoldierSkillProfile
+    {
+        public float ReactionDelaySec;          // 0.12s (veteran) .. 0.55s (rookie)
+        public float AimErrorMultiplier;        // 0.78x (marksman/stoic) .. 1.32x (rookie/coward)
+        public float HearingRadiusMult;         // 0.84x .. 1.24x
+        public float SightRangeMult;            // 0.86x .. 1.20x
+        public int PreferredPeekSide;           // -1 (left-handed/left peek) or +1 (right peek)
+        public float RoomEntryGrenadePropensity;// 0.10 .. 0.85 (tendency to prep CQB room with grenade)
+        public float TacticalReloadThreshold01; // 0.00 (shoots dry) .. 0.34 (tactical reload in cover <= 34% mag)
+    }
+
+    /// <summary>
+    /// Per-soldier commitment &amp; hysteresis memory preventing intent oscillation between ticks.
+    /// </summary>
+    public struct IntentCommitmentState
+    {
+        public bool HasCommitted;
+        public TacticalIntent CommittedIntent;
+        public float CommittedAtSec;
+        public float MinHoldUntilSec;
+        public float CommittedScore;
+        public float CommittedPeakScore;
+
+        public void Reset()
+        {
+            HasCommitted = false;
+            CommittedIntent = TacticalIntent.HoldAndEngage;
+            CommittedAtSec = -100f;
+            MinHoldUntilSec = -100f;
+            CommittedScore = 0f;
+            CommittedPeakScore = 0f;
+        }
+    }
+
+    public struct UtilityScoreBreakdown
+    {
+        public float HoldAndEngage;
+        public float AggressivePush;
+        public float FlankAndEnvelope;
+        public float TacticalWithdraw;
+        public float AmbushCorner;
+        public float SuppressForSquad;
+        public float FightToTheDeath;
+        public float ConsiderSurrender;
+
+        public float Get(TacticalIntent intent)
+        {
+            switch (intent)
+            {
+                case TacticalIntent.HoldAndEngage: return HoldAndEngage;
+                case TacticalIntent.AggressivePush: return AggressivePush;
+                case TacticalIntent.FlankAndEnvelope: return FlankAndEnvelope;
+                case TacticalIntent.TacticalWithdraw: return TacticalWithdraw;
+                case TacticalIntent.AmbushCorner: return AmbushCorner;
+                case TacticalIntent.SuppressForSquad: return SuppressForSquad;
+                case TacticalIntent.FightToTheDeath: return FightToTheDeath;
+                case TacticalIntent.ConsiderSurrender: return ConsiderSurrender;
+                default: return -999f;
+            }
+        }
+    }
+
     public struct HitReactionInput
     {
         public float InjurySeverity;       // 0..1
@@ -109,6 +174,11 @@ namespace DummyWarMod.Simulation
         public int WitnessedEnemyMercyCount { get; private set; }
         public int WitnessedAllyDeathsCount { get; private set; }
         public int WitnessedCivilianHarmCount { get; private set; }
+        public int ConsecutiveAllyDeaths { get; private set; }
+        public int ConfirmedKills { get; private set; }
+        public int ObjectivesCaptured { get; private set; }
+        public float SurroundedSeconds { get; private set; }
+        public float DynamicCourageDelta { get; private set; }
 
         /// <summary>Legacy flag kept false: witnessing a POW death reduces personal surrender chance by archetype instead of a 100% hard lock.</summary>
         public bool NeverSurrender => false;
@@ -135,10 +205,86 @@ namespace DummyWarMod.Simulation
         public void RecordAllyDeath()
         {
             WitnessedAllyDeathsCount++;
+            ConsecutiveAllyDeaths++;
+            if (ConsecutiveAllyDeaths >= 3)
+            {
+                float drop = ConsecutiveAllyDeaths == 3 ? 0.14f : 0.05f;
+                DynamicCourageDelta = SimMath.Clamp(DynamicCourageDelta - drop, -0.35f, 0.30f);
+            }
             if (WitnessedPowExecution)
             {
                 VengeanceRage = SimMath.Clamp01(VengeanceRage + 0.15f);
             }
+        }
+
+        public void RecordConfirmedKill()
+        {
+            ConfirmedKills++;
+            ConsecutiveAllyDeaths = 0;
+            DynamicCourageDelta = SimMath.Clamp(DynamicCourageDelta + 0.09f, -0.35f, 0.30f);
+        }
+
+        public void RecordObjectiveVictory()
+        {
+            ObjectivesCaptured++;
+            ConsecutiveAllyDeaths = 0;
+            DynamicCourageDelta = SimMath.Clamp(DynamicCourageDelta + 0.11f, -0.35f, 0.30f);
+        }
+
+        public void StepSurrounded(float dt, bool isSurrounded)
+        {
+            dt = SimMath.SafeDt(dt);
+            if (dt <= 0f) return;
+            if (isSurrounded)
+            {
+                SurroundedSeconds = Math.Min(60f, SurroundedSeconds + dt);
+                if (SurroundedSeconds > 6f)
+                {
+                    DynamicCourageDelta = SimMath.Clamp(DynamicCourageDelta - dt * 0.015f, -0.35f, 0.30f);
+                }
+            }
+            else if (SurroundedSeconds > 0f)
+            {
+                SurroundedSeconds = Math.Max(0f, SurroundedSeconds - dt * 0.5f);
+            }
+        }
+
+        /// <summary>
+        /// Computes dynamic battlefield character evolution:
+        /// - 3+ consecutive ally deaths erode Courage &amp; raise SelfPreservation
+        /// - Kills / victories build Courage &amp; break death-streak dread
+        /// - Rookie battle-hardens into Disciplined after kills; Stoic cracks into Cautious when prolonged surrounded!
+        /// </summary>
+        public BotTraits ResolveEffectiveTraits(in BotTraits baseTraits)
+        {
+            BotTraits eff = baseTraits;
+            eff.Courage = SimMath.Clamp(eff.Courage + DynamicCourageDelta, 0.10f, 1.0f);
+            eff.SelfPreservation = SimMath.Clamp(eff.SelfPreservation - DynamicCourageDelta * 0.45f, 0.10f, 1.0f);
+
+            if (WitnessedPowExecution && VengeanceRage >= 0.72f)
+            {
+                eff.Archetype = BotArchetype.Vengeful;
+                eff.Courage = Math.Max(eff.Courage, 0.84f);
+                eff.Aggression = SimMath.Clamp(eff.Aggression + 0.14f, 0.20f, 1.0f);
+                return eff;
+            }
+
+            if (baseTraits.Archetype == BotArchetype.Rookie && (ConfirmedKills >= 2 || (ConfirmedKills >= 1 && ObjectivesCaptured >= 1)))
+            {
+                eff.Archetype = BotArchetype.Disciplined;
+                eff.Courage = SimMath.Clamp(eff.Courage + 0.14f, 0.48f, 0.90f);
+                eff.Discipline = SimMath.Clamp(eff.Discipline + 0.18f, 0.58f, 0.92f);
+                eff.Initiative = SimMath.Clamp(eff.Initiative + 0.12f, 0.45f, 0.88f);
+            }
+            else if (baseTraits.Archetype == BotArchetype.Stoic && !WitnessedPowExecution && (SurroundedSeconds >= 9.0f || ConsecutiveAllyDeaths >= 4))
+            {
+                eff.Archetype = BotArchetype.Cautious;
+                eff.Courage = SimMath.Clamp(eff.Courage - 0.22f, 0.30f, 0.78f);
+                eff.Caution = SimMath.Clamp(eff.Caution + 0.16f, 0.60f, 0.98f);
+                eff.SelfPreservation = SimMath.Clamp(eff.SelfPreservation + 0.20f, 0.55f, 0.96f);
+            }
+
+            return eff;
         }
 
         public void Step(float dt)
@@ -178,6 +324,11 @@ namespace DummyWarMod.Simulation
             WitnessedEnemyMercyCount = 0;
             WitnessedAllyDeathsCount = 0;
             WitnessedCivilianHarmCount = 0;
+            ConsecutiveAllyDeaths = 0;
+            ConfirmedKills = 0;
+            ObjectivesCaptured = 0;
+            SurroundedSeconds = 0f;
+            DynamicCourageDelta = 0f;
         }
     }
 
@@ -413,6 +564,60 @@ namespace DummyWarMod.Simulation
             }
         }
 
+        public static SoldierSkillProfile GenerateSkillProfile(int stableSeed, in BotTraits traits)
+        {
+            float u1 = (Hash(stableSeed, 0x1A2B3C4Du) & 0xFFFFu) / 65535f;
+            float u2 = (Hash(stableSeed, 0x5E6F7A8Bu) & 0xFFFFu) / 65535f;
+            float u3 = (Hash(stableSeed, 0x9C0D1E2Fu) & 0xFFFFu) / 65535f;
+            float u4 = (Hash(stableSeed, 0x33445566u) & 0xFFFFu) / 65535f;
+            float u5 = (Hash(stableSeed, 0x778899AAu) & 0xFFFFu) / 65535f;
+
+            float baseReaction;
+            float baseAimErr;
+            float baseGrenHabit;
+            float baseReloadThresh;
+
+            switch (traits.Archetype)
+            {
+                case BotArchetype.Stoic:
+                    baseReaction = 0.15f; baseAimErr = 0.82f; baseGrenHabit = 0.46f; baseReloadThresh = 0.28f; break;
+                case BotArchetype.Disciplined:
+                    baseReaction = 0.22f; baseAimErr = 0.90f; baseGrenHabit = 0.52f; baseReloadThresh = 0.30f; break;
+                case BotArchetype.Aggressive:
+                    baseReaction = 0.20f; baseAimErr = 0.98f; baseGrenHabit = 0.72f; baseReloadThresh = 0.14f; break;
+                case BotArchetype.Fanatic:
+                    baseReaction = 0.24f; baseAimErr = 1.06f; baseGrenHabit = 0.78f; baseReloadThresh = 0.04f; break;
+                case BotArchetype.Deceiver:
+                    baseReaction = 0.21f; baseAimErr = 0.92f; baseGrenHabit = 0.58f; baseReloadThresh = 0.25f; break;
+                case BotArchetype.Cautious:
+                    baseReaction = 0.27f; baseAimErr = 0.94f; baseGrenHabit = 0.42f; baseReloadThresh = 0.32f; break;
+                case BotArchetype.MedicHeart:
+                    baseReaction = 0.28f; baseAimErr = 1.02f; baseGrenHabit = 0.26f; baseReloadThresh = 0.26f; break;
+                case BotArchetype.Rookie:
+                    baseReaction = 0.52f; baseAimErr = 1.24f; baseGrenHabit = 0.22f; baseReloadThresh = 0.06f; break;
+                case BotArchetype.Coward:
+                    baseReaction = 0.46f; baseAimErr = 1.26f; baseGrenHabit = 0.16f; baseReloadThresh = 0.12f; break;
+                default:
+                    baseReaction = 0.26f; baseAimErr = 1.00f; baseGrenHabit = 0.45f; baseReloadThresh = 0.20f; break;
+            }
+
+            // Habit: some disciplined soldiers reload early in cover (~25-34%), others shoot mags dry (0%)
+            float reloadHabit = (u5 < 0.32f && traits.Discipline < 0.72f)
+                ? 0f
+                : SimMath.Clamp(baseReloadThresh + (u5 - 0.5f) * 0.12f, 0f, 0.35f);
+
+            return new SoldierSkillProfile
+            {
+                ReactionDelaySec = SimMath.Clamp(baseReaction + (u1 - 0.5f) * 0.12f, 0.10f, 0.62f),
+                AimErrorMultiplier = SimMath.Clamp(baseAimErr + (u2 - 0.5f) * 0.16f, 0.76f, 1.36f),
+                HearingRadiusMult = SimMath.Clamp(0.92f + traits.Discipline * 0.14f + (u3 - 0.5f) * 0.24f, 0.82f, 1.25f),
+                SightRangeMult = SimMath.Clamp(0.92f + traits.Initiative * 0.12f + (u4 - 0.5f) * 0.22f, 0.85f, 1.22f),
+                PreferredPeekSide = (Hash(stableSeed, 0xAABBCCDDu) & 1u) == 0u ? -1 : 1,
+                RoomEntryGrenadePropensity = SimMath.Clamp(baseGrenHabit + (u3 - 0.5f) * 0.24f, 0.08f, 0.88f),
+                TacticalReloadThreshold01 = reloadHabit
+            };
+        }
+
         public static string ArchetypeNameRu(BotArchetype arch)
         {
             switch (arch)
@@ -630,159 +835,458 @@ namespace DummyWarMod.Simulation
             };
         }
 
+        /// <summary>
+        /// Backwards-compatible deterministic Utility AI evaluation (uses Utility scores + hard vetoes without stochastic softmax).
+        /// </summary>
         public static SituationalDecision EvaluateSituation(in BotTraits traits, WitnessMemory memory, in SituationInput sit)
         {
-            bool neverSurrender = (memory != null && memory.NeverSurrender) || traits.Archetype == BotArchetype.Fanatic;
+            SoldierSkillProfile neutralSkills = new SoldierSkillProfile
+            {
+                ReactionDelaySec = 0.25f,
+                AimErrorMultiplier = 1.0f,
+                HearingRadiusMult = 1.0f,
+                SightRangeMult = 1.0f,
+                PreferredPeekSide = 1,
+                RoomEntryGrenadePropensity = 0.45f,
+                TacticalReloadThreshold01 = 0.20f
+            };
+            IntentCommitmentState none = default;
+            return EvaluateSituationWithCommitment(in traits, memory, in neutralSkills, ref none, in sit, nowSec: 0f, stableSeed: 1, useSoftmax: false);
+        }
+
+        /// <summary>
+        /// Computes Utility AI scores across all 8 tactical intents with explicit hard vetoes on top.
+        /// Zero heap allocations.
+        /// </summary>
+        public static void ScoreIntents(
+            in BotTraits effTraits,
+            WitnessMemory memory,
+            in SituationInput sit,
+            in SoldierSkillProfile skills,
+            out UtilityScoreBreakdown scores,
+            out bool emergencyOverride)
+        {
+            const float Veto = -999f;
+            emergencyOverride = false;
+
+            bool neverSurrender = (memory != null && memory.NeverSurrender)
+                || effTraits.Archetype == BotArchetype.Fanatic
+                || (memory != null && memory.WitnessedPowExecution && memory.VengeanceRage >= 0.72f);
             float rage = memory != null ? memory.VengeanceRage : 0f;
-            BotArchetype effArch = (memory != null && memory.NeverSurrender) ? BotArchetype.Vengeful : traits.Archetype;
+            BotArchetype effArch = effTraits.Archetype;
 
             float forceRatio = (sit.NearbyAllies + 1f) / Math.Max(1f, sit.NearbyEnemies);
             bool heavilyOutnumbered = sit.NearbyEnemies >= 2 && forceRatio < 0.45f;
             bool hasAdvantage = sit.NearbyEnemies > 0 && forceRatio >= 1.35f;
             bool canFight = !sit.Unarmed && !sit.OutOfAmmo;
+            float maxPushSup = (effArch == BotArchetype.Stoic || effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful) ? 0.60f : 0.45f;
 
-            // 1. Witnessed POW execution OR Fanatic -> NEVER surrender; cornered with active enemies triggers FightToTheDeath!
+            // 1. HoldAndEngage (baseline fallback — always valid, modulated by suppression & firepower)
+            float sHold = 0.62f
+                + (sit.HasCover ? 0.14f : -0.06f)
+                + (sit.NearbyEnemies == 0 ? 0.55f : 0f)
+                - (sit.Unarmed ? 0.45f : 0f)
+                + (effTraits.Discipline - 0.5f) * 0.14f;
+
+            // 2. FightToTheDeath (hard-vetoed unless Fanatic/Vengeful cornered with active enemies!)
+            float sFightDeath = Veto;
             bool corneredOutOfAmmo = sit.OutOfAmmo && (sit.NearbyAllies == 0 || sit.NearestEnemyDist < 22f);
             if (neverSurrender && sit.NearbyEnemies > 0
                 && (sit.Morale < 38f || corneredOutOfAmmo || sit.Unarmed || heavilyOutnumbered))
             {
-                return new SituationalDecision
-                {
-                    Intent = TacticalIntent.FightToTheDeath,
-                    EffectiveArchetype = effArch,
-                    Emotion = BotEmotion.Rage,
-                    RefuseSurrender = true,
-                    WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist >= 5f && sit.NearestEnemyDist <= 28f,
-                    SpeedMult = 1.14f,
-                    AggressionBoost = 0.45f + rage * 0.35f,
-                    Reason = traits.Archetype == BotArchetype.Fanatic ? "fanatic_last_stand" : "vengeful_last_stand"
-                };
+                sFightDeath = 2.45f + rage * 0.45f + (effArch == BotArchetype.Fanatic ? 0.25f : 0f);
+                emergencyOverride = true;
             }
 
-            // 2. Coward / Rookie / Broken & isolated -> ConsiderSurrender (unarmed with healthy buddies nearby withdraws instead!)
-            bool isolatedOrBrokenUnarmed = sit.Unarmed && traits.SelfPreservation > 0.52f && (sit.NearbyAllies == 0 || sit.Morale < 42f);
-            if (!neverSurrender && sit.NearbyEnemies > 0 && sit.NearestEnemyDist < 28f
-                && ((sit.Morale < (20f + (1f - traits.Courage) * 18f) && sit.NearbyAllies == 0)
-                    || isolatedOrBrokenUnarmed))
+            // 3. ConsiderSurrender (hard-vetoed for Fanatic/Vengeful, distant enemies, or healthy supported troops!)
+            float sSurrender = Veto;
+            bool isolatedOrBrokenUnarmed = sit.Unarmed && effTraits.SelfPreservation > 0.52f && (sit.NearbyAllies == 0 || sit.Morale < 42f);
+            bool brokenCornered = sit.Morale < (20f + (1f - effTraits.Courage) * 18f) && sit.NearbyAllies == 0;
+            if (!neverSurrender && sit.NearbyEnemies > 0 && sit.NearestEnemyDist < 28f && (brokenCornered || isolatedOrBrokenUnarmed))
             {
-                BotEmotion em = traits.Deception >= 0.70f ? BotEmotion.DeceptiveCalm : BotEmotion.Despair;
-                return new SituationalDecision
-                {
-                    Intent = TacticalIntent.ConsiderSurrender,
-                    EffectiveArchetype = effArch,
-                    Emotion = em,
-                    RefuseSurrender = false,
-                    WantThrowGrenade = false,
-                    SpeedMult = 0.85f,
-                    AggressionBoost = -0.35f,
-                    Reason = traits.Deception >= 0.70f ? "deceptive_surrender_setup" : "cornered_low_morale"
-                };
+                float despair = SimMath.Clamp01((42f - sit.Morale) / 42f);
+                sSurrender = 1.95f + despair * 0.50f + effTraits.SelfPreservation * 0.30f + (effTraits.Deception >= 0.70f ? 0.20f : 0f);
+                emergencyOverride = true;
             }
 
-            // 3. Unarmed, exposed empty-mag, breaking morale (<34), or heavily outnumbered/injured cautious -> Tactical Withdrawal
-            bool breakingMorale = sit.Morale < 34f && sit.NearbyEnemies > 0 && traits.Courage < 0.82f;
+            // 4. TacticalWithdraw (hard-vetoed for Fanatic/Vengeful or no enemies)
+            float sWithdraw = Veto;
+            bool breakingMorale = sit.Morale < 34f && sit.NearbyEnemies > 0 && effTraits.Courage < 0.82f;
             bool unarmedFallback = sit.Unarmed && sit.NearbyEnemies > 0;
             bool exposedReloadFallback = sit.OutOfAmmo && !sit.HasCover && sit.NearbyEnemies > 0 && sit.NearestEnemyDist < 22f;
-            if (!neverSurrender
-                && (unarmedFallback
-                    || exposedReloadFallback
-                    || breakingMorale
-                    || ((heavilyOutnumbered || (sit.InjurySeverity > 0.45f && sit.CautionThresholdCheck(traits)))
-                        && sit.Morale < 58f && traits.Aggression < 0.80f)))
+            if (!neverSurrender && sit.NearbyEnemies > 0)
             {
-                return new SituationalDecision
-                {
-                    Intent = TacticalIntent.TacticalWithdraw,
-                    EffectiveArchetype = effArch,
-                    Emotion = traits.Courage < 0.40f ? BotEmotion.Panic : BotEmotion.Fear,
-                    RefuseSurrender = false,
-                    WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist < 20f && traits.Discipline > 0.55f,
-                    SpeedMult = 1.15f,
-                    AggressionBoost = -0.22f,
-                    Reason = unarmedFallback ? "unarmed_withdraw" : (exposedReloadFallback ? "reload_withdraw" : "tactical_withdraw")
-                };
+                float w = 0.25f;
+                if (unarmedFallback) { w += 1.65f; emergencyOverride = true; }
+                if (exposedReloadFallback) { w += 1.35f; emergencyOverride = true; }
+                if (breakingMorale) { w += 1.45f; emergencyOverride = true; }
+                if (heavilyOutnumbered) w += 0.62f + (1f - effTraits.Aggression) * 0.48f + (sit.HasCover ? 0f : 0.28f);
+                if (sit.InjurySeverity > 0.42f && sit.CautionThresholdCheck(effTraits)) w += 0.58f + sit.InjurySeverity * 0.40f;
+                if (sit.Morale < 58f) w += ((58f - sit.Morale) / 58f) * (0.45f + effTraits.SelfPreservation * 0.35f);
+                w -= effTraits.Aggression * 0.32f + effTraits.Courage * 0.18f;
+                if (w > 0.35f) sWithdraw = w;
             }
 
-            // 4. Close quarters (indoors / CQB) or enemy suppressed/reloading -> Aggressive Push or Flank!
-            //    Requires a loaded weapon; Stoic/Fanatic/Vengeful push through higher suppression; Deceiver holds CQB ambush unless enemy weak.
-            float maxPushSup = (effArch == BotArchetype.Stoic || effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful) ? 0.60f : 0.45f;
-            bool boldCqbCharge = sit.InCloseQuarters && sit.NearestEnemyDist <= 18f && sit.Morale >= 45f && sit.Suppression < maxPushSup
-                && (effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful
-                    || (effArch == BotArchetype.Aggressive && traits.Aggression >= 0.78f));
+            // 5. AggressivePush (CQB push / close assault; requires loaded weapon & acceptable suppression)
+            float sPush = Veto;
             bool deceiverHoldsAmbush = effArch == BotArchetype.Deceiver && sit.InCloseQuarters && sit.HasCover && !sit.EnemySuppressedOrReloading;
-
-            if (canFight && !deceiverHoldsAmbush && sit.NearbyEnemies > 0
-                && (sit.EnemySuppressedOrReloading || hasAdvantage || boldCqbCharge) && sit.Suppression < maxPushSup)
+            if (canFight && !deceiverHoldsAmbush && sit.NearbyEnemies > 0 && sit.Suppression < maxPushSup)
             {
-                if (traits.Aggression >= 0.62f || traits.Initiative >= 0.76f || effArch == BotArchetype.Vengeful || effArch == BotArchetype.Fanatic)
+                float p = 0.14f
+                    + effTraits.Aggression * 0.88f
+                    + effTraits.Initiative * 0.28f
+                    + (sit.InCloseQuarters ? 0.42f : -0.18f)
+                    + (sit.EnemySuppressedOrReloading ? 0.46f : 0f)
+                    + (hasAdvantage ? 0.22f : 0f)
+                    + (sit.NearestEnemyDist <= 18f ? 0.18f : -0.25f)
+                    + rage * 0.34f
+                    - sit.Suppression * 0.55f
+                    - effTraits.Caution * 0.62f
+                    - (sit.HasCover && !sit.EnemySuppressedOrReloading ? 0.14f : 0f)
+                    - sit.InjurySeverity * 0.35f;
+                if (sit.Morale < 42f) p -= 0.45f;
+                if (p > 0.38f) sPush = p;
+            }
+
+            // 6. FlankAndEnvelope (outdoor / medium-range maneuver around enemy; requires loaded weapon)
+            float sFlank = Veto;
+            if (canFight && !deceiverHoldsAmbush && sit.NearbyEnemies > 0 && sit.Suppression < maxPushSup)
+            {
+                float f = 0.22f
+                    + effTraits.Initiative * 0.56f
+                    + effTraits.Aggression * 0.46f
+                    + effTraits.Discipline * 0.24f
+                    + (!sit.InCloseQuarters ? 0.44f : -0.18f)
+                    + (sit.EnemySuppressedOrReloading ? 0.34f : 0f)
+                    + (hasAdvantage ? 0.28f : 0f)
+                    + (sit.NearbyAllies >= 1 ? 0.18f : -0.10f)
+                    - sit.Suppression * 0.50f
+                    - sit.InjurySeverity * 0.30f;
+                if (sit.Morale < 42f) f -= 0.40f;
+                if (f > 0.38f) sFlank = f;
+            }
+
+            // 7. AmbushCorner (CQB cover hold; Cautious / Deceiver excel here!)
+            float sAmbush = Veto;
+            if (canFight && sit.NearbyEnemies > 0 && sit.InCloseQuarters && sit.HasCover && sit.NearestEnemyDist < 24f)
+            {
+                float a = 0.36f
+                    + effTraits.Caution * 0.92f
+                    + effTraits.Discipline * 0.28f
+                    + (effArch == BotArchetype.Deceiver ? 0.46f : 0f)
+                    + (effArch == BotArchetype.Cautious ? 0.20f : 0f)
+                    + (!sit.EnemySuppressedOrReloading ? 0.24f : -0.28f)
+                    - effTraits.Aggression * 0.44f;
+                if (a > 0.40f) sAmbush = a;
+            }
+
+            // 8. SuppressForSquad (disciplined overwatch while >=2 allies maneuver)
+            float sSuppress = Veto;
+            if (canFight && sit.NearbyAllies >= 2 && sit.NearbyEnemies > 0 && sit.HasCover && sit.Suppression < 0.55f)
+            {
+                float sup = 0.24f
+                    + effTraits.Discipline * 0.68f
+                    + effTraits.Empathy * 0.22f
+                    + (sit.NearbyAllies >= 3 ? 0.16f : 0f)
+                    + (!sit.InCloseQuarters ? 0.18f : -0.08f)
+                    - effTraits.Aggression * 0.24f;
+                if (sup > 0.42f) sSuppress = sup;
+            }
+
+            scores = new UtilityScoreBreakdown
+            {
+                HoldAndEngage = sHold,
+                AggressivePush = sPush,
+                FlankAndEnvelope = sFlank,
+                TacticalWithdraw = sWithdraw,
+                AmbushCorner = sAmbush,
+                SuppressForSquad = sSuppress,
+                FightToTheDeath = sFightDeath,
+                ConsiderSurrender = sSurrender
+            };
+        }
+
+        /// <summary>
+        /// Selects a tactical intent via numerically stable Softmax sampling with deterministic seeded noise.
+        /// Guarantees vetoed intents (score &lt;= -500) have strictly 0 probability.
+        /// </summary>
+        public static TacticalIntent SelectIntentSoftmax(in UtilityScoreBreakdown scores, float temperature, int seed, out float chosenScore)
+        {
+            float temp = SimMath.Clamp(SimMath.Sanitize(temperature), 0.08f, 1.5f);
+            float maxScore = -1000f;
+            TacticalIntent bestIntent = TacticalIntent.HoldAndEngage;
+
+            for (int i = 0; i < 8; i++)
+            {
+                TacticalIntent it = (TacticalIntent)i;
+                float s = scores.Get(it);
+                if (s > maxScore)
+                {
+                    maxScore = s;
+                    bestIntent = it;
+                }
+            }
+
+            if (temp <= 0.09f)
+            {
+                chosenScore = maxScore;
+                return bestIntent;
+            }
+
+            float sumW = 0f;
+            float w0 = 0f, w1 = 0f, w2 = 0f, w3 = 0f, w4 = 0f, w5 = 0f, w6 = 0f, w7 = 0f;
+            for (int i = 0; i < 8; i++)
+            {
+                float s = scores.Get((TacticalIntent)i);
+                if (s <= -500f || (maxScore - s) > 0.95f) continue; // Ignore vetoed & far-inferior options
+                float w = (float)Math.Exp((s - maxScore) / temp);
+                sumW += w;
+                switch (i)
+                {
+                    case 0: w0 = w; break;
+                    case 1: w1 = w; break;
+                    case 2: w2 = w; break;
+                    case 3: w3 = w; break;
+                    case 4: w4 = w; break;
+                    case 5: w5 = w; break;
+                    case 6: w6 = w; break;
+                    case 7: w7 = w; break;
+                }
+            }
+
+            if (sumW <= 1e-6f)
+            {
+                chosenScore = maxScore;
+                return bestIntent;
+            }
+
+            float u = (Hash(seed, 0x51F7D239u) & 0xFFFFu) / 65536f;
+            float target = u * sumW;
+            float acc = 0f;
+            for (int i = 0; i < 8; i++)
+            {
+                float w = i == 0 ? w0 : (i == 1 ? w1 : (i == 2 ? w2 : (i == 3 ? w3 : (i == 4 ? w4 : (i == 5 ? w5 : (i == 6 ? w6 : w7))))));
+                if (w <= 0f) continue;
+                acc += w;
+                if (target <= acc)
+                {
+                    TacticalIntent picked = (TacticalIntent)i;
+                    chosenScore = scores.Get(picked);
+                    return picked;
+                }
+            }
+
+            chosenScore = maxScore;
+            return bestIntent;
+        }
+
+        /// <summary>
+        /// Full Utility AI evaluation with dynamic character evolution, softmax diversity, and commitment hysteresis (3-6s hold).
+        /// </summary>
+        public static SituationalDecision EvaluateSituationWithCommitment(
+            in BotTraits baseTraits,
+            WitnessMemory memory,
+            in SoldierSkillProfile skills,
+            ref IntentCommitmentState commitment,
+            in SituationInput sit,
+            float nowSec,
+            int stableSeed,
+            bool useSoftmax = true)
+        {
+            nowSec = SimMath.Sanitize(nowSec);
+            BotTraits effTraits = memory != null ? memory.ResolveEffectiveTraits(in baseTraits) : baseTraits;
+            BotArchetype effArch = effTraits.Archetype;
+            bool neverSurrender = (memory != null && memory.NeverSurrender)
+                || effArch == BotArchetype.Fanatic
+                || (memory != null && memory.WitnessedPowExecution && memory.VengeanceRage >= 0.72f);
+            float rage = memory != null ? memory.VengeanceRage : 0f;
+
+            ScoreIntents(in effTraits, memory, in sit, in skills, out UtilityScoreBreakdown scores, out bool emergency);
+
+            // Softmax temperature: disciplined veterans are sharper (0.20), rookies/impulsives show wider variance (0.34)
+            float temp = useSoftmax ? SimMath.Lerp(0.34f, 0.20f, effTraits.Discipline) : 0.05f;
+            int timeBucket = (int)(Math.Max(0f, nowSec) * 0.25f);
+            TacticalIntent candidate = SelectIntentSoftmax(in scores, temp, stableSeed ^ (timeBucket * 265443576), out float candScore);
+
+            // Intent Commitment & Hysteresis (prevents rapid oscillation & raises order completion!)
+            float peakScore = scores.Get(TacticalIntent.HoldAndEngage);
+            for (int i = 1; i < 8; i++)
+            {
+                float sc = scores.Get((TacticalIntent)i);
+                if (sc > peakScore) peakScore = sc;
+            }
+
+            TacticalIntent chosen = candidate;
+            float chosenScore = candScore;
+            float holdDuration = SimMath.Lerp(3.0f, 6.0f, effTraits.Discipline);
+
+            if (commitment.HasCommitted && !emergency)
+            {
+                float curScore = scores.Get(commitment.CommittedIntent);
+                bool curStillValid = curScore > -500f;
+                if (curStillValid)
+                {
+                    bool inHoldWindow = nowSec < commitment.MinHoldUntilSec;
+                    float switchMargin = inHoldWindow
+                        ? SimMath.Lerp(0.32f, 0.50f, effTraits.Discipline)
+                        : 0.12f;
+                    float baselineToBeat = inHoldWindow
+                        ? Math.Max(curScore, commitment.CommittedPeakScore)
+                        : curScore;
+
+                    if (candidate == commitment.CommittedIntent || candScore < baselineToBeat + switchMargin)
+                    {
+                        chosen = commitment.CommittedIntent;
+                        chosenScore = curScore;
+                    }
+                    else
+                    {
+                        commitment.CommittedIntent = chosen;
+                        commitment.CommittedAtSec = nowSec;
+                        commitment.MinHoldUntilSec = nowSec + holdDuration;
+                        commitment.CommittedScore = chosenScore;
+                        commitment.CommittedPeakScore = peakScore;
+                    }
+                }
+                else
+                {
+                    commitment.CommittedIntent = chosen;
+                    commitment.CommittedAtSec = nowSec;
+                    commitment.MinHoldUntilSec = nowSec + holdDuration;
+                    commitment.CommittedScore = chosenScore;
+                    commitment.CommittedPeakScore = peakScore;
+                }
+            }
+            else
+            {
+                commitment.HasCommitted = true;
+                commitment.CommittedIntent = chosen;
+                commitment.CommittedAtSec = nowSec;
+                commitment.MinHoldUntilSec = nowSec + holdDuration;
+                commitment.CommittedScore = chosenScore;
+                commitment.CommittedPeakScore = peakScore;
+            }
+
+            return BuildDecisionFromIntent(chosen, in effTraits, in skills, in sit, neverSurrender, rage);
+        }
+
+        private static SituationalDecision BuildDecisionFromIntent(
+            TacticalIntent intent,
+            in BotTraits effTraits,
+            in SoldierSkillProfile skills,
+            in SituationInput sit,
+            bool neverSurrender,
+            float rage)
+        {
+            BotArchetype effArch = effTraits.Archetype;
+            bool roomGrenadeHabit = sit.HasGrenades && sit.NearestEnemyDist >= 6f && sit.NearestEnemyDist <= 24f
+                && (sit.InCloseQuarters ? (skills.RoomEntryGrenadePropensity >= 0.35f || effTraits.Aggression > 0.70f) : effTraits.Aggression > 0.72f);
+
+            switch (intent)
+            {
+                case TacticalIntent.FightToTheDeath:
+                    return new SituationalDecision
+                    {
+                        Intent = TacticalIntent.FightToTheDeath,
+                        EffectiveArchetype = effArch,
+                        Emotion = BotEmotion.Rage,
+                        RefuseSurrender = true,
+                        WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist >= 5f && sit.NearestEnemyDist <= 28f,
+                        SpeedMult = 1.14f,
+                        AggressionBoost = 0.45f + rage * 0.35f,
+                        Reason = effArch == BotArchetype.Fanatic ? "fanatic_last_stand" : "vengeful_last_stand"
+                    };
+
+                case TacticalIntent.ConsiderSurrender:
+                    return new SituationalDecision
+                    {
+                        Intent = TacticalIntent.ConsiderSurrender,
+                        EffectiveArchetype = effArch,
+                        Emotion = effTraits.Deception >= 0.70f ? BotEmotion.DeceptiveCalm : BotEmotion.Despair,
+                        RefuseSurrender = false,
+                        WantThrowGrenade = false,
+                        SpeedMult = 0.85f,
+                        AggressionBoost = -0.35f,
+                        Reason = effTraits.Deception >= 0.70f ? "deceptive_surrender_setup" : "cornered_low_morale"
+                    };
+
+                case TacticalIntent.TacticalWithdraw:
+                    return new SituationalDecision
+                    {
+                        Intent = TacticalIntent.TacticalWithdraw,
+                        EffectiveArchetype = effArch,
+                        Emotion = effTraits.Courage < 0.40f ? BotEmotion.Panic : BotEmotion.Fear,
+                        RefuseSurrender = false,
+                        WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist < 20f && effTraits.Discipline > 0.55f,
+                        SpeedMult = 1.15f,
+                        AggressionBoost = -0.22f,
+                        Reason = sit.Unarmed ? "unarmed_withdraw" : (sit.OutOfAmmo ? "reload_withdraw" : "tactical_withdraw")
+                    };
+
+                case TacticalIntent.AggressivePush:
+                case TacticalIntent.FlankAndEnvelope:
                 {
                     float pushSpeed = (effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful) ? 1.18f : 1.12f;
                     return new SituationalDecision
                     {
-                        Intent = sit.InCloseQuarters ? TacticalIntent.AggressivePush : TacticalIntent.FlankAndEnvelope,
+                        Intent = intent,
                         EffectiveArchetype = effArch,
                         Emotion = (effArch == BotArchetype.Vengeful || effArch == BotArchetype.Fanatic) ? BotEmotion.Rage : BotEmotion.Adrenaline,
                         RefuseSurrender = neverSurrender,
-                        WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist >= 6f && sit.NearestEnemyDist <= 24f && (sit.InCloseQuarters || traits.Aggression > 0.7f),
+                        WantThrowGrenade = roomGrenadeHabit,
                         SpeedMult = pushSpeed,
                         AggressionBoost = 0.28f + rage * 0.22f + (effArch == BotArchetype.Fanatic ? 0.12f : 0f),
-                        Reason = sit.InCloseQuarters ? "cqb_push" : "flank_advantage"
+                        Reason = intent == TacticalIntent.AggressivePush ? "utility_cqb_push" : "utility_flank"
+                    };
+                }
+
+                case TacticalIntent.AmbushCorner:
+                    return new SituationalDecision
+                    {
+                        Intent = TacticalIntent.AmbushCorner,
+                        EffectiveArchetype = effArch,
+                        Emotion = BotEmotion.Focused,
+                        RefuseSurrender = neverSurrender,
+                        WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist >= 7f && sit.NearestEnemyDist <= 16f && sit.NearbyEnemies >= 2,
+                        SpeedMult = 0.85f,
+                        AggressionBoost = 0.08f,
+                        Reason = "utility_ambush_corner"
+                    };
+
+                case TacticalIntent.SuppressForSquad:
+                    return new SituationalDecision
+                    {
+                        Intent = TacticalIntent.SuppressForSquad,
+                        EffectiveArchetype = effArch,
+                        Emotion = BotEmotion.Focused,
+                        RefuseSurrender = neverSurrender,
+                        WantThrowGrenade = false,
+                        SpeedMult = 0.95f,
+                        AggressionBoost = 0.12f,
+                        Reason = "utility_suppress_squad"
+                    };
+
+                default:
+                {
+                    BotEmotion fallbackEmotion = sit.Suppression > 0.55f
+                        ? (effTraits.Courage < 0.45f ? BotEmotion.Fear : BotEmotion.Adrenaline)
+                        : (sit.NearbyEnemies > 0 ? BotEmotion.Focused : BotEmotion.Calm);
+                    float fallbackSpeed = (effArch == BotArchetype.Aggressive || effArch == BotArchetype.Fanatic) ? 1.07f
+                        : ((effArch == BotArchetype.Cautious || effArch == BotArchetype.Coward) && sit.Suppression > 0.25f ? 0.92f : 1.0f);
+                    float fallbackAggro = rage * 0.25f + (effTraits.Aggression - 0.55f) * 0.22f;
+                    return new SituationalDecision
+                    {
+                        Intent = TacticalIntent.HoldAndEngage,
+                        EffectiveArchetype = effArch,
+                        Emotion = fallbackEmotion,
+                        RefuseSurrender = neverSurrender,
+                        WantThrowGrenade = false,
+                        SpeedMult = fallbackSpeed,
+                        AggressionBoost = fallbackAggro,
+                        Reason = "utility_hold_engage"
                     };
                 }
             }
-
-            // 5. Cautious / Deceiver in CQB cover with loaded weapon & active enemy -> hold corner ambush!
-            if (canFight && sit.NearbyEnemies > 0 && sit.InCloseQuarters && sit.HasCover
-                && (traits.Caution >= 0.68f || traits.Archetype == BotArchetype.Deceiver) && sit.NearestEnemyDist < 22f)
-            {
-                return new SituationalDecision
-                {
-                    Intent = TacticalIntent.AmbushCorner,
-                    EffectiveArchetype = effArch,
-                    Emotion = BotEmotion.Focused,
-                    RefuseSurrender = neverSurrender,
-                    WantThrowGrenade = sit.HasGrenades && sit.NearestEnemyDist >= 7f && sit.NearestEnemyDist <= 16f && sit.NearbyEnemies >= 2,
-                    SpeedMult = 0.85f,
-                    AggressionBoost = 0.08f,
-                    Reason = "ambush_corner"
-                };
-            }
-
-            // 6. Suppress for squad when allies are maneuvering (requires loaded weapon!)
-            if (canFight && sit.NearbyAllies >= 2 && sit.NearbyEnemies > 0 && sit.HasCover && sit.Suppression < 0.55f && traits.Discipline >= 0.65f)
-            {
-                return new SituationalDecision
-                {
-                    Intent = TacticalIntent.SuppressForSquad,
-                    EffectiveArchetype = effArch,
-                    Emotion = BotEmotion.Focused,
-                    RefuseSurrender = neverSurrender,
-                    WantThrowGrenade = false,
-                    SpeedMult = 0.95f,
-                    AggressionBoost = 0.12f,
-                    Reason = "suppress_for_squad"
-                };
-            }
-
-            BotEmotion fallbackEmotion = sit.Suppression > 0.55f
-                ? (traits.Courage < 0.45f ? BotEmotion.Fear : BotEmotion.Adrenaline)
-                : (sit.NearbyEnemies > 0 ? BotEmotion.Focused : BotEmotion.Calm);
-
-            float fallbackSpeed = (effArch == BotArchetype.Aggressive || effArch == BotArchetype.Fanatic) ? 1.07f
-                : ((effArch == BotArchetype.Cautious || effArch == BotArchetype.Coward) && sit.Suppression > 0.25f ? 0.92f : 1.0f);
-            float fallbackAggro = rage * 0.25f + (traits.Aggression - 0.55f) * 0.22f;
-
-            return new SituationalDecision
-            {
-                Intent = TacticalIntent.HoldAndEngage,
-                EffectiveArchetype = effArch,
-                Emotion = fallbackEmotion,
-                RefuseSurrender = neverSurrender,
-                WantThrowGrenade = false,
-                SpeedMult = fallbackSpeed,
-                AggressionBoost = fallbackAggro,
-                Reason = "standard_engage"
-            };
         }
 
         private static bool CautionThresholdCheck(this SituationInput sit, in BotTraits traits)

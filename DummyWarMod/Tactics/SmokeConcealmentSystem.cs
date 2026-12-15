@@ -192,6 +192,12 @@ namespace DummyWarMod.Tactics
             SyncSmokeVolumes();
         }
 
+        public void WarmupAssets()
+        {
+            if (IsHeadless) return;
+            EnsureVisuals();
+        }
+
         private static void EnsureVisuals()
         {
             if (matSmokeParticle != null && texSmokeSoft != null) return;

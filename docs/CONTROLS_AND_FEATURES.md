@@ -10,6 +10,7 @@
 - **`P`** — Меню мода (`ModUI`: Оптимизация, Бой/Тесты, Миссии, Автопилот, Клавиши)
 - **`O`** — Полевой Арсенал / Модернизация / Игрок и Песочница (`ModUI`)
 - **`Shift+F10`** — Полноэкранный 3D-хаб **Оружейная (Gunsmith) / Боец / Склад / Снаряжение / Сборки** (`OperatorLoadoutUI`); также открывается из Главного меню и Паузы (`Esc`)
+- **«▶ Быстрый бой · Конструктор»** — единая панель в стиле `TacticalTheme` в Главном меню и меню Паузы (`QuickBattleConstructorUI`): выбор 1 из 9 карт, времени суток, погоды, численности Альфа/Браво (2–50), мирных, техники, FPV-дронов, режима «Вступить/Наблюдатель» и сохранение пресетов в `BepInEx\config\DummyWarMod_QuickBattlePresets.json`
 - **`F10`** — Заспавнить и вселиться в своего настроенного оперативника в бою (`OperatorLoadoutSystem`)
 - **`L`** — Умный Автопилот-Бот ВКЛ/ВЫКЛ (`AutopilotManager`)
 - **`F2`** — Старт боя из расстановки миссии / быстрый сброс с автоочисткой поля боя (`BattlefieldCleanupSystem`)
@@ -58,3 +59,4 @@
   - `com.dummywar.ultimatemod.cfg` — основные настройки мода (`ModConfig.cs`).
   - `DummyWarMod_Weapons.json` — сохранённые конфигурации оружия (`WeaponLoadoutStore.cs`).
   - `DummyWarMod_Operator.cfg` — 5 слотов профиля оперативника и сборок (`OperatorLoadoutModel.cs`, INI v2).
+- `DummyWarMod_QuickBattlePresets.json` — сохранённые пользовательские пресеты Конструктора быстрого боя (`QuickBattleConstructorUI.cs`, UTF-8 без BOM).

@@ -27,7 +27,17 @@ namespace DummyWarMod.Tactics
         public MoraleModel Morale = new MoraleModel(85f, 0.65f);
         public MedicalModel Medical = new MedicalModel();
         public BotTraits Traits;
+        public SoldierSkillProfile Skills;
+        public IntentCommitmentState IntentCommitment;
         public WitnessMemory Memory = new WitnessMemory();
+        public FireteamRole PendingRole;
+        public float PendingRoleApplyAt = -100f;
+        public BoundingOverwatchPhase BoundingPhase = BoundingOverwatchPhase.FreeMove;
+        public int LastSpottedEnemyId;
+        public float ReactionReadyAt = -100f;
+        public bool WasReloading;
+        public bool WasMagEmpty;
+        public bool WasWeaponJammed;
         public NeckWoundModel NeckWound = new NeckWoundModel();
         public WoundAnimationModel WoundAnim = new WoundAnimationModel();
         public AnatomyModel Anatomy = new AnatomyModel();
@@ -208,6 +218,11 @@ namespace DummyWarMod.Tactics
         private readonly List<SquadOrderCandidate> squadOrderCandidatesScratch = new List<SquadOrderCandidate>(32);
         private readonly List<SquadOrderAssignment> squadOrderResultsScratch = new List<SquadOrderAssignment>(6);
         private readonly List<CombatBrain> squadOrderBrainsScratch = new List<CombatBrain>(32);
+        public readonly SquadPlanState[] TeamPlans = new SquadPlanState[2];
+        private readonly int[] teamInitialCount = new int[2];
+        private readonly List<SquadMemberBrief> squadBriefScratch = new List<SquadMemberBrief>(64);
+        private readonly List<FireteamRole> squadRoleScratch = new List<FireteamRole>(64);
+        private static readonly MethodInfo MiBrainTacticalReload = AccessTools.Method(typeof(CombatBrain), "TacticalReload");
 
         public readonly List<KillzoneEntry>[] Killzones = new List<KillzoneEntry>[2]
         {
@@ -289,6 +304,9 @@ namespace DummyWarMod.Tactics
             TeamAverageMorale[0] = TeamAverageMorale[1] = 85f;
             TeamPanickedCount[0] = TeamPanickedCount[1] = 0;
             TeamSurrenderedCount[0] = TeamSurrenderedCount[1] = 0;
+            TeamPlans[0].Reset();
+            TeamPlans[1].Reset();
+            teamInitialCount[0] = teamInitialCount[1] = 0;
             lastTeamGrenadeAt[0] = lastTeamGrenadeAt[1] = -100f;
             lastTeamDeserterExecAt[0] = lastTeamDeserterExecAt[1] = -100f;
             recentGrenadeZones.Clear();
@@ -317,12 +335,14 @@ namespace DummyWarMod.Tactics
                     id ^ (brain.Team * 7919),
                     brain.Duty == CombatBrain.Role.Commander,
                     brain.Duty == CombatBrain.Role.Medic);
+                SoldierSkillProfile skills = BotPersonalityModel.GenerateSkillProfile(id ^ (brain.Team * 7919), in traits);
                 float bravery = Mathf.Clamp(brain.Bravery + (traits.Aggression - traits.SelfPreservation) * 0.16f, 0.30f, 0.95f);
                 st = new SoldierTacticalState
                 {
                     InstanceId = id,
                     Team = Mathf.Clamp(brain.Team, 0, 1),
                     Traits = traits,
+                    Skills = skills,
                     Morale = new MoraleModel(85f, bravery),
                     LastProgressPos = SafePos(brain),
                     WasAlive = brain.Alive,
@@ -475,6 +495,9 @@ namespace DummyWarMod.Tactics
                 lastTeamDeserterExecAt[0] = lastTeamDeserterExecAt[1] = -100f;
                 recentGrenadeZones.Clear();
                 activeGrenadeAlerts.Clear();
+                TeamPlans[0].Reset();
+                TeamPlans[1].Reset();
+                teamInitialCount[0] = teamInitialCount[1] = 0;
             }
             wasEditingLastFrame = editing;
 
@@ -580,6 +603,9 @@ namespace DummyWarMod.Tactics
             int[] cntMorale = teamCntMoraleScratch;
             TeamPanickedCount[0] = TeamPanickedCount[1] = 0;
             TeamSurrenderedCount[0] = TeamSurrenderedCount[1] = 0;
+            TeamPlans[0].Reset();
+            TeamPlans[1].Reset();
+            teamInitialCount[0] = teamInitialCount[1] = 0;
 
             for (int i = 0; i < all.Count; i++)
             {
@@ -623,6 +649,17 @@ namespace DummyWarMod.Tactics
                         WeaponDropPickupSystem.RegisterDropped(b.Body.Rifle);
                     }
                     RecordKillzone(t, pos, b.Duty == CombatBrain.Role.Commander ? 2.0f : 1.0f);
+
+                    // Dynamic character evolution: credit confirmed kill to enemy attacker so rookies battle-harden!
+                    if (b.Body != null && b.Body.LastAttacker != null && b.Body.LastAttacker.Brain != null)
+                    {
+                        CombatBrain killer = b.Body.LastAttacker.Brain;
+                        if (killer != b && killer.Alive && killer.Team != b.Team)
+                        {
+                            SoldierTacticalState kst = GetState(killer);
+                            if (kst != null) kst.Memory.RecordConfirmedKill();
+                        }
+                    }
 
                     bool killedByFriendlyCommissar = st.TargetedByFriendlyCommissar
                         && b.Body != null && b.Body.LastAttacker != null
@@ -949,9 +986,65 @@ namespace DummyWarMod.Tactics
                     st.WasPinned = isPinned;
                 }
 
+                // Apply delayed squad role / plan propagation cleanly
+                if (st.PendingRoleApplyAt > 0f && Time.time >= st.PendingRoleApplyAt)
+                {
+                    st.Role = st.PendingRole;
+                    st.PendingRoleApplyAt = -100f;
+                }
+
+                // Track individual reaction delay when spotting a brand-new enemy
+                int curEnemyId = (b.Enemy != null && b.Enemy.Alive) ? b.Enemy.GetInstanceID() : 0;
+                if (curEnemyId != 0 && curEnemyId != st.LastSpottedEnemyId)
+                {
+                    st.LastSpottedEnemyId = curEnemyId;
+                    st.ReactionReadyAt = Time.time + st.Skills.ReactionDelaySec;
+                }
+                else if (curEnemyId == 0)
+                {
+                    st.LastSpottedEnemyId = 0;
+                }
+
+                // Individual tactical reload habit: disciplined soldiers reload in cover <= TacticalReloadThreshold01 (e.g. 30% mag)
+                if (!b.PlayerControlled && b.Captive == CombatBrain.Captivity.None
+                    && b.Body != null && b.Body.Armed && b.Body.Rifle != null && !b.Body.Rifle.Launcher
+                    && !b.Reloading && st.Skills.TacticalReloadThreshold01 > 0.05f
+                    && inCover && (Time.time - b.Body.LastAttackTime) > 1.2f && b.Suppression < 0.65f)
+                {
+                    CarriedRifle r = b.Body.Rifle;
+                    int cap = r.Def != null ? r.Def.Magazine : 30;
+                    if (cap >= 8 && r.Rounds > 0 && r.SpareRounds > 0 && (r.Rounds / (float)cap) <= st.Skills.TacticalReloadThreshold01)
+                    {
+                        if (MiBrainTacticalReload != null)
+                        {
+                            try { MiBrainTacticalReload.Invoke(b, null); }
+                            catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.TacticalReload", ex); }
+                        }
+                    }
+                }
+
+                // Combat action voice callouts: reloading ("Перезаряжаюсь, прикрой!") and mag dry ("Пустой!")
+                bool reloadingNow = b.Reloading;
+                bool magDryNow = b.Body != null && b.Body.Rifle != null && !b.Body.Rifle.Launcher && b.Body.Rifle.Empty;
+                if (!b.PlayerControlled && b.Captive == CombatBrain.Captivity.None && nearbyAllies > 0)
+                {
+                    if (reloadingNow && !st.WasReloading && (b.Enemy != null || b.Suppression > 0.14f))
+                    {
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ReloadingCoverMe);
+                    }
+                    else if (magDryNow && !st.WasMagEmpty && b.Enemy != null)
+                    {
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.MagEmpty);
+                    }
+                }
+                st.WasReloading = reloadingNow;
+                st.WasMagEmpty = magDryNow;
+
                 // 3. Morale step
                 if (morOn && !b.PlayerControlled && b.Captive == CombatBrain.Captivity.None)
                 {
+                    bool surroundedNow = nearbyEnemies >= 3 && nearbyAllies <= 1;
+                    st.Memory.StepSurrounded(dt, surroundedNow);
                     bool isFlanked = false;
                     if (b.Enemy != null && b.Body != null && b.Body.Body != null && b.Body.Body.Chest != null)
                     {
@@ -1003,7 +1096,8 @@ namespace DummyWarMod.Tactics
                         EnemySuppressedOrReloading = enemyWeak,
                         InCloseQuarters = nearestEnemyDist < 20f
                     };
-                    st.LastDecision = BotPersonalityModel.EvaluateSituation(in st.Traits, st.Memory, in sit);
+                    st.LastDecision = BotPersonalityModel.EvaluateSituationWithCommitment(
+                        in st.Traits, st.Memory, in st.Skills, ref st.IntentCommitment, in sit, Time.time, st.InstanceId, useSoftmax: true);
                     if (Time.time >= st.HitReactionUntil)
                     {
                         st.CurrentEmotion = st.LastDecision.Emotion;
