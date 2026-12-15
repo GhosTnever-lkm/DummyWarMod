@@ -1,0 +1,100 @@
+# DummyWarMod — Карта проекта и архитектуры (`docs/ARCHITECTURE.md`)
+
+> **Когда читать**: перед поиском файлов, изменением связей между подсистемами или добавлением новых модулей.  
+> **Стек**: C# (`netstandard2.1`, BepInEx 5.4.23.6 + HarmonyX) + нативная Rust-библиотека (`dummywar_native.dll`) + автономные тесты `.NET 8`.  
+> **Версия мода**: `2.5.1` (`Plugin.cs`, `PluginGuid = "com.dummywar.ultimatemod"`).
+
+---
+
+## 1. Топология папок
+
+```text
+D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
+├── DummyWar Alpha 0.0.5 Hotfix1\     # Исполняемая папка игры (НЕ редактировать ванильные DLL/сцены!)
+│   ├── DummyWar.exe                  # Unity 2022.3.22f1 (Mono 6.13 x64, DX11 Built-in RP)
+│   ├── CONTEXT.md                    # Компактный индекс-точка входа из папки игры
+│   ├── run_tests.ps1                 # Главный раннер сборки, тестов, деплоя и AI_TEST_LAB
+│   ├── BepInEx\
+│   │   ├── core\                     # BepInEx 5 + 0Harmony.dll
+│   │   ├── unstripped_corlib\        # Windows Mono 6.13 unstripped corlib (НЕ менять!)
+│   │   ├── config\                   # com.dummywar.ultimatemod.cfg, DummyWarMod_Weapons.json, DummyWarMod_Operator.cfg
+│   │   └── plugins\DummyWarMod\      # Установленный мод: DummyWarMod.dll, dummywar_native.dll, Audio/, Assets/, Models/
+│   └── TestLabResults\               # Вывод живых прогонов AI_TEST_LAB (report.json, report.md, unity_test.log)
+├── src\                              # Основной Git-репозиторий (ветка night-fixes)
+│   ├── AGENTS.md                     # Компактная точка входа для всех AI coding agents
+│   ├── AREAS.md                      # Карта владения областями (для мультиагентной работы)
+│   ├── verify.ps1                    # Удобная обёртка из src\ -> run_tests.ps1
+│   ├── docs\                         # Модульная документация (загружать только по задаче)
+│   ├── DummyWarMod\                  # Исходники мода (169 .cs файлов)
+│   ├── DummyWarMod.Tests\            # Автономные тесты .NET 8 (Program.cs + 10 Tests.*.cs = 131 тест)
+│   ├── DummyWarNative\               # Rust cdylib (src/lib.rs -> dummywar_native.dll)
+│   └── TestReports\                  # Генерируемые отчёты локальной проверки (gitignored)
+├── qa_screens\                       # Скриншоты визуального аудита (ui_qa_audit)
+└── tools\                            # Вспомогательные скрипты (конвертеры, img_to_b64.ps1)
+```
+
+---
+
+## 2. Архитектурный принцип: `Simulation/` vs Unity Runtime
+
+Проект разделён на **два чётких слоя**, чтобы 131 тест выполнялся за ~5 секунд без запуска Unity:
+
+1. **Чистый слой (`DummyWarMod/Simulation/`, 64 `.cs`)**
+   - **НОЛЬ** зависимостей от `UnityEngine`, `BepInEx` или `Assembly-CSharp`.
+   - Использует собственный `SimMath.cs` (`SimVec3`, `SimMath`, детерминированный `SimRng`).
+   - Включён напрямую в `DummyWarMod.Tests.csproj` через `<Compile Include="..\DummyWarMod\Simulation\*.cs" />`.
+   - Любую новую математику, балансные формулы, конечные автоматы и правила **всегда выноси сюда** и покрывай юнит-тестами.
+
+2. **Слой интеграции Unity (`Tactics/`, `Weapons/`, `UI/`, `Optimization/`, `Audio/`, `Maps/`, `Missions/`, `Civilians/`, `Camera/`, `Autopilot/`, `Diagnostics/`, `TestLab/`)**
+   - Подключается к игре через `Plugin.cs` (`Harmony.PatchAll` + `runtimeHost` с `MonoBehaviour`-системами).
+   - **В headless-режиме** (`TestLabConfig.IsHeadless`) `Plugin.cs` пропускает чисто графические/UI-компоненты (`RenderScaleSystem`, `WeaponModSystem`, `WeaponCameraController`, `AutopilotManager`, `ModUI`, `OperatorLoadoutUI`, `ContextualRadialMenu`, `SupersonicCrackSystem`).
+   - **Никогда не мутируй** общие ванильные `WeaponCatalog` / `RifleKit` / `Material` ассеты — клонируй на экземпляр.
+
+---
+
+## 3. Карта подсистем (`DummyWarMod/`, 169 `.cs` файлов)
+
+| Папка | Кол-во | Назначение | Ключевые точки входа |
+| :--- | :---: | :--- | :--- |
+| Корень | 2 | Точка входа BepInEx, регистрация всех систем и конфиг | `Plugin.cs`, `ModConfig.cs` |
+| `Diagnostics/` | 1 | Троттлинг-лог исключений (`LogCaught`) и стартовая проверка всех привязок рефлексии | `ModDiagnostics.cs` |
+| `Simulation/` | 64 | Чистая логика без Unity (тактика, баллистика, 27-органная анатомия, ATLS-физиология, медицина, пленные, гражданские, миссии, техника, дроны, ПТРК, мины, дым, погода, стамина, миникарта, кампании, Gunsmith-статы, Rust FFI-обёртка) | `SimMath.cs`, `SpatialGrid.cs`, `BallisticsModel.cs`, `AnatomyModel.cs`, `DeepPhysiologyModel.cs`, `PrisonerModel.cs`, `MissionModel.cs`, `OperatorLoadoutModel.cs`, `NativeRustBridge.cs` |
+| `Tactics/` | 44 | Боевой рантайм: ядро координации, Harmony-патчи, терминальная баллистика (`Tactics/Ballistics/`), деформация/расчленение/кровь, физиология, рэгдолл, техника, ПТРК, FPV, авиация, мины, дым, щит, ПНВ, пинги, спавн своего бойца | `TacticalCombatManager*.cs` (4 partial), `TacticalPatches*.cs` (5 partial), `TacticalReflectionCache.cs`, `TacticalTelemetry.cs`, `BodyDeformationSystem.cs`, `BlastDismembermentSystem.cs`, `DeepPhysiologyRuntime.cs`, `OperatorLoadoutSystem.cs`, `PlayerSandboxController.cs`, `TacticalVehicleSystem.cs` |
+| `Tactics/Ballistics/` | (в 44) | Модульная физическая анатомия (`AnatomyLayer = 29`), пробитие/collateral, локальный flinch, 5-слойный пул крови/декалей | `AnatomyZoneCollider.cs`, `BallisticPenetrationPipeline.cs`, `LocalFlinchController.cs`, `WallBloodDecalPool.cs` |
+| `Weapons/` | 16 | 39 видов оружия (`16` ванильных + `23` кастомных), `.dwmesh`/`.obj` загрузчики, 10 категорий обвесов, FLIR/ПНВ-оптика, ГП-25, флешки «Заря-2», подбор/патроны, нагрев/клины | `CustomWeaponRegistry.cs`, `CustomWeaponMeshBuilder.cs`, `ExternalWeaponMeshLoader.cs`, `AttachmentDefinitions.cs`, `AttachmentMeshFactory.cs`, `WeaponModSystem.cs`, `WeaponLoadoutStore.cs`, `WeaponDropPickupSystem.cs`, `ThermalScopeEffect.cs`, `FlashbangSystem.cs`, `UnderbarrelLauncherSystem.cs` |
+| `UI/` | 9 | Единая дизайн-система, полноэкранная 3D-оружейная Gunsmith и 5-вкладочный хаб бойца, радиальное меню, миникарта, `[P]`/`[O]` меню и очистка главного меню/паузы | `TacticalTheme.cs`, `OperatorPreviewStudio.cs`, `OperatorLoadoutUI.cs`, `OperatorLoadoutUI.Gunsmith.cs`, `OperatorLoadoutUI.Tabs.cs`, `ModUI.cs`, `MainMenuCleanupPatches.cs`, `ContextualRadialMenu.cs`, `TacticalMinimapSystem.cs` |
+| `Optimization/` | 11 | 3D Render Scale при чётком UI, оптимизатор карт и освещения (День/Сумерки/Ночь), PhysX/AI LOD, очистка поля боя, адаптивный FPS-губернатор, вкладка «Оптимизация+», безопасные утилиты камеры | `RenderScaleSystem.cs`, `MapOptimizer.cs`, `OptimizationManager.cs`, `OptimizationPatches.cs`, `SettingsTabInjector.cs`, `BattlefieldCleanupSystem.cs`, `PerformanceGovernorSystem.cs`, `ModCameraUtil.cs`, `FrameTransformCache.cs`, `InstancedBatchRenderer.cs`, `ParallelRaycastBatch.cs` |
+| `Maps/` | 4 | 6 процедурных арен (`TestRoom`, `TrenchRedoubt`, `AssaultHouse`, `HighwayCheckpoint`, `UrbanCrossroads`, `WarehouseDepot`), 20 процедурных текстур, внешний загрузчик карт | `TestRoomBuilder.cs`, `TestRoomBuilder.MapProps.cs`, `TestRoomBuilder.MissionMaps.cs`, `ExternalMapLoader.cs` |
+| `Missions/` | 2 | Контроллер 10 тактических миссий с целями (7 типов целей, фаза расстановки, C4, заложники, HVT, CASEVAC) и кампания отряда | `MissionDirector.cs`, `SquadCampaignSystem.cs` |
+| `Audio/` | 5 | Загрузчик WAV (PCM16/24/Float32), 3D-режиссёр голосов (185 клипов), озвучка оружия и глушителей (43 клипа), сверхзвуковые щелчки пуль, иммерсия/тиннитус | `WavLoader.cs`, `VoiceSoundManager.cs`, `WeaponAudioManager.cs`, `SupersonicCrackSystem.cs`, `CombatImmersionSystem.cs` |
+| `Civilians/` | 3 | Гражданские (`Man`/`Woman`/`Child`/`Elderly`), 6 характеров, 10 состояний ИИ, процедурные модели | `CivilianManager.cs`, `CivilianAgent.cs`, `CivilianVisualBuilder.cs` |
+| `Camera/` | 2 | Камера от автомата (`Gun Cam` на `V`/`Alt+V`) и режиссёрская камера | `WeaponCameraController.cs`, `DirectorCameraSystem.cs` |
+| `Autopilot/` | 1 | Тактический автопилот-бот игрока (`L`) | `AutopilotManager.cs` |
+| `TestLab/` | 5 | CLI-парсер `AI_TEST_LAB`, Win32 RAM/CPU метрики, чистый C# PNG-кодер, детерминированный `seed`, 19+5+`ui_qa_audit` сценариев | `TestLabConfig.cs`, `TestLabRunner.cs`, `TestLabPatches.cs`, `NativeMetrics.cs`, `PngWriter.cs` |
+
+---
+
+## 4. Нативный Rust-модуль (`DummyWarNative/`)
+
+- **Исходник**: `src/DummyWarNative/src/lib.rs`, конфиг `Cargo.toml` (`cdylib`, `opt-level = 3`, `lto = "fat"`).
+- **C#-обёртка**: `DummyWarMod/Simulation/NativeRustBridge.cs` (автоматический fallback на C#, если `dummywar_native.dll` недоступна).
+- **Ядра**: SIMD-деформация мешей, трансзвуковая баллистика и ветер, многопоточная оценка угроз, пакетные проверки окклюзии дыма, мин и физиологии.
+
+---
+
+## 5. Тестовый проект (`DummyWarMod.Tests/`, 131 тест)
+
+- **`Program.cs`** — движок запуска и полный реестр `Run(...)`.
+- **Тематические файлы** (10 файлов `Tests.*.cs`):
+  - `Tests.BallisticsTactics.cs` — баллистика, пробитие, координация, сетка, LOD
+  - `Tests.BonesIntel.cs` — переломы костей, разведданные отряда, наведение
+  - `Tests.EquipmentQa.cs` — Gunsmith, `OperatorLoadoutModel`, `TacticalTheme`, QA-волны 1–4, проверка отсутствия пустых `catch` и гвардов HUD
+  - `Tests.GameplayModels.cs` — техника, авиация, ПТРК, FPV, огонь, мины, дым, ПНВ, ГП-25, щит, миникарта, стамина, пинги, кампании, Rust FFI
+  - `Tests.HeadlessSim.cs` — 5-минутные бои (10v10/50v50/100v100), симметрия Alpha/Bravo по 12 сидам, 30-минутный endurance-прогон
+  - `Tests.MedicalPrisoners.cs` — медицина, сортировка, CASEVAC, базовые правила пленных
+  - `Tests.PrisonersDeathPhysics.cs` — многостадийная сдача, ложная сдача, физика смерти и расчленения
+  - `Tests.Realism.cs` — летальность калибров, анатомия 27 органов, деформация, озвучка, гражданские, гранатная дисциплина
+  - `Tests.Regression.cs` — регрессионный щит (`REG-*`), проверка путей исходников и stripped API
+  - `Tests.SuppressionMorale.cs` — подавление и мораль
+
+> **Важно**: часть тестов в `Tests.EquipmentQa.cs` и `Tests.Regression.cs` сканирует исходники `DummyWarMod/**/*.cs` статически (проверяет отсутствие пустых `catch {}`, stripped Unity API, `OperatorLoadoutUI.IsOpen` в IMGUI HUD, наличие `DummyWarMod.csproj`). При переименовании/переносе файлов проверяй `Tests.EquipmentQa.cs` и `Tests.Regression.cs`.

@@ -1,0 +1,91 @@
+# Сборка, установка и тестирование (`docs/TESTING_AND_BUILD.md`)
+
+> **Когда читать**: перед сборкой, запуском тестов, установкой DLL в игру или запуском живых сценариев `AI_TEST_LAB`.
+
+---
+
+## 1. Четыре разделённых этапа (безопасный пайплайн)
+
+Обычная сборка **больше НЕ перезаписывает** `DummyWarMod.dll` в папке игры (`DeployToGame=false` по умолчанию в `DummyWarMod.csproj`). Все этапы строго разделены:
+
+| Этап | Команда из `src\` | Команда из папки игры | Что делает | Трогает папку игры / `DummyWar.exe`? |
+| :--- | :--- | :--- | :--- | :---: |
+| **1. Безопасная проверка (по умолчанию)** | `.\verify.ps1` | `.\run_tests.ps1 -Mode check` | Сборка `Release` (`DeployToGame=false`) + все `131` автономных тестов + отчёт `src\TestReports\latest_check.*` | **НЕТ** |
+| **2. Только сборка** | `.\verify.ps1 -Mode build` (или `dotnet build DummyWarMod\DummyWarMod.csproj -c Release`) | `.\run_tests.ps1 -Mode build` | Компиляция `DummyWarMod.dll` в `src\DummyWarMod\bin\Release\netstandard2.1\` | **НЕТ** |
+| **3. Только юнит-тесты** | `.\verify.ps1 -Mode unit` (или `dotnet run --project DummyWarMod.Tests\DummyWarMod.Tests.csproj -c Release`) | `.\run_tests.ps1 -Mode unit` | Запуск всех 131 тестов чистой логики, регрессий и 5/30-мин headless-симуляций (`~5 с`, `~50 МБ ОЗУ`) | **НЕТ** |
+| **4. Явная установка мода** | `.\verify.ps1 -Mode deploy` | `.\run_tests.ps1 -Mode deploy` | Проверяет, что `DummyWar.exe` не запущен -> сохраняет `.bak` прошлой DLL -> копирует новую `DummyWarMod.dll` -> сверяет SHA-256 | **Только DLL** (безопасно, с `.bak`) |
+| **5. Живой `AI_TEST_LAB`** | `.\verify.ps1 -Mode smoke -Deploy` | `.\run_tests.ps1 -Mode smoke -Deploy` | Сборка + юнит-тесты + (если `-Deploy`) установка DLL + запуск `DummyWar.exe` под замком `src\game.lock` | **ДА** (1 копия игры, без авто-убийства) |
+
+### Прямая MSBuild-команда с явным деплоем (при необходимости)
+```powershell
+dotnet build DummyWarMod\DummyWarMod.csproj -c Release -p:DeployToGame=true
+```
+
+---
+
+## 2. Правила безопасности для живой игры
+
+1. **Никакого принудительного убийства `DummyWar.exe` по умолчанию**:
+   - Если `DummyWar.exe` уже запущен (например, играет пользователь) или существует `src\game.lock`, `run_tests.ps1` **безопасно завершится с кодом `2`** и предупреждением — чужой игровой процесс не пострадает.
+   - Принудительное завершение старого процесса возможно **только** при явном флаге `-AllowKillExisting` (не использовать без веской причины).
+2. **Единый замок `src\game.lock` (8 ГБ ОЗУ)**:
+   - При живых прогонах скрипт автоматически создаёт `src\game.lock` и гарантированно удаляет его в `finally`.
+   - Запрещено запускать две копии `DummyWar.exe` одновременно.
+3. **Синхронизация DLL перед живым тестом**:
+   - Если запустить `-Mode smoke` без `-Deploy`, скрипт сравнит SHA-256 собранной DLL и установленной в `BepInEx\plugins\DummyWarMod\DummyWarMod.dll` и явно предупредит, если они различаются.
+4. **Откат установленной DLL**:
+   - При каждом `-Mode deploy` предыдущая версия сохраняется рядом как `DummyWarMod.dll.bak`.
+
+---
+
+## 3. Примеры запуска живых сценариев `AI_TEST_LAB`
+
+```powershell
+# Безопасная локальная проверка (сборка без деплоя + 131 unit-тест + отчёт):
+.\verify.ps1
+
+# Явная установка собранной DLL в игру (с бэкапом и SHA-256 проверкой):
+.\verify.ps1 -Mode deploy
+
+# Дымовой прогон (8 headless-сценариев: 10v10, cqb_room, civilians, perfidy, realism_audit, anatomy_audio, v24_audit, v25_audit):
+.\verify.ps1 -Mode smoke -Deploy
+
+# Полный прогон всех 19 headless-сценариев:
+.\verify.ps1 -Mode full -Deploy -Duration 18 -TimeScale 2.5
+
+# Выборочный сценарий в оконном визуальном режиме со скриншотами:
+.\verify.ps1 -Mode custom -Scenario "optics_audit" -Visual -Deploy
+
+# Полный визуальный аудит всего UI (24 скриншота в qa_screens\, 1280x720 + 1024x600):
+.\verify.ps1 -Mode custom -Scenario "ui_qa_audit" -Visual -Deploy -TimeoutSec 180
+```
+
+### Полный список сценариев `TestLabConfig`
+- **Основные (`AllScenarios`, 19)**: `10v10`, `50v50`, `100v100`, `trenches`, `hills`, `buildings`, `cqb_room`, `trench_lab`, `missions_audit`, `wounded`, `cover`, `civilians`, `perfidy`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`, `optics_audit`, `stability`.
+- **Дымовые (`SmokeScenarios`, 8)**: `10v10`, `cqb_room`, `civilians`, `perfidy`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`.
+- **Дополнительные (`ExtraScenarios`)**: `playtest`, `autopilot`, `playtest_cqb`, `playtest_trench`, `playtest_urban`, плюс визуальный `ui_qa_audit`.
+- **CLI-флаги `DummyWar.exe`**: `--test-lab`, `--headless`, `--scenario=...`, `--seed=...`, `--timescale=0.5..8.0`, `--duration=8..14400`, `--screenshots`, `--output=...`, `--ram-limit-mb=...`.
+
+---
+
+## 4. Отчёты и как добавлять тесты
+
+- **Локальный отчёт проверки (`check`/`build`/`unit`/`deploy`)**: `src\TestReports\latest_check.md` и `src\TestReports\latest_check.json` (gitignored).
+- **Отчёт живого `AI_TEST_LAB`**: `DummyWar Alpha 0.0.5 Hotfix1\TestLabResults\report.md`, `report.json`, `unity_test.log` + логи мода в `BepInEx\LogOutput.log`.
+- **Добавление нового юнит-теста**:
+  1. Реализуй тестовый метод в подходящем файле `src\DummyWarMod.Tests\Tests.<Topic>.cs`.
+  2. Зарегистрируй вызов `Run("Название теста", ...)` в `src\DummyWarMod.Tests\Program.cs`.
+  3. Проверь через `.\verify.ps1 -Mode unit`.
+
+---
+
+## 5. Сборка нативного Rust-модуля (`DummyWarNative/`)
+
+Требуется только при правке `src\DummyWarNative\src\lib.rs`:
+```powershell
+cd D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\src\DummyWarNative
+cargo build --release
+# Артефакт: target\release\dummywar_native.dll
+# Установка в игру (при выключенной игре): .\verify.ps1 -Mode deploy -IncludeNative
+```
+Если `dummywar_native.dll` не собрана или отсутствует, мод безопасно работает на C#-fallback.

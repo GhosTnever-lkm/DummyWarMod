@@ -14,3 +14,5 @@ game.lock
 STOP
 DummyWarNative/target/
 DummyWarMod.Tests/dummywar_native.dll
+TestReports/
+VoiceBackup_Old/
