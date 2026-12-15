@@ -45,8 +45,6 @@ namespace DummyWarMod.UI
         private int blipCount;
         private float nextScanAt;
 
-        private Texture2D px;
-        private GUIStyle headerStyle;
 
         private void Awake()
         {
@@ -63,7 +61,6 @@ namespace DummyWarMod.UI
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
-            if (px != null) Destroy(px);
             if (Instance == this) Instance = null;
         }
 
@@ -196,51 +193,30 @@ namespace DummyWarMod.UI
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || DisplayMode == MinimapDisplayMode.Off || GameMenu.Blocking || ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || DisplayMode == MinimapDisplayMode.Off || GameMenu.Blocking || ModUI.IsAnyWindowOpen || OperatorLoadoutUI.IsOpen) return;
             if (FpvDroneSystem.Instance != null && FpvDroneSystem.Instance.IsPilotingFpv) return;
 
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
-            if (px == null)
-            {
-                px = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                px.SetPixel(0, 0, Color.white);
-                px.Apply();
-                px.hideFlags = HideFlags.HideAndDontSave;
-            }
-            if (headerStyle == null)
-            {
-                headerStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 11,
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleCenter
-                };
-            }
+            Texture2D p = TacticalTheme.ImGuiPixel;
 
             float size = DisplayMode == MinimapDisplayMode.Expanded ? 300f : 184f;
             float rangeM = TacticalMinimapModel.GetRangeMeters(DisplayMode);
             float pad = 16f;
             float x = Screen.width - size - pad;
-            float y = 52f;
+            float y = 112f;
             float cx = x + size * 0.5f;
             float cy = y + size * 0.5f;
             float half = size * 0.45f;
 
-            // Tablet background & frame
-            GUI.color = new Color(0.05f, 0.08f, 0.07f, 0.80f);
-            GUI.DrawTexture(new Rect(x, y, size, size), px);
-            GUI.color = new Color(0.24f, 0.72f, 0.42f, 0.75f);
-            GUI.DrawTexture(new Rect(x, y, size, 2f), px);
-            GUI.DrawTexture(new Rect(x, y + size - 2f, size, 2f), px);
-            GUI.DrawTexture(new Rect(x, y, 2f, size), px);
-            GUI.DrawTexture(new Rect(x + size - 2f, y, 2f, size), px);
+            // Unified TacticalTheme matte graphite ATAK tablet bezel
+            TacticalTheme.DrawHudPanel(new Rect(x, y, size, size), TacticalTheme.AccentOrange, 0.86f);
 
-            // Crosshair grid lines
-            GUI.color = new Color(0.22f, 0.55f, 0.35f, 0.25f);
-            GUI.DrawTexture(new Rect(x + 4f, cy, size - 8f, 1f), px);
-            GUI.DrawTexture(new Rect(cx, y + 4f, 1f, size - 8f), px);
+            // Subtle technical crosshair hairlines
+            GUI.color = new Color(0.28f, 0.32f, 0.38f, 0.38f);
+            GUI.DrawTexture(new Rect(x + 4f, cy, size - 8f, 1f), p);
+            GUI.DrawTexture(new Rect(cx, y + 4f, 1f, size - 8f), p);
 
             Vector3 pPos = cam.transform.position;
             float yaw = cam.transform.eulerAngles.y;
@@ -257,48 +233,47 @@ namespace DummyWarMod.UI
                 switch (b.Kind)
                 {
                     case BlipKind.Friendly:
-                        GUI.color = new Color(0.25f, 0.78f, 1f, proj.ClampedToEdge ? 0.55f : 0.95f);
+                        GUI.color = new Color(TacticalTheme.AccentSteel.r, TacticalTheme.AccentSteel.g, TacticalTheme.AccentSteel.b, proj.ClampedToEdge ? 0.55f : 0.95f);
                         dot = 5f;
                         break;
                     case BlipKind.Enemy:
-                        GUI.color = new Color(1f, 0.25f, 0.22f, proj.ClampedToEdge ? 0.60f : 0.98f);
+                        GUI.color = new Color(TacticalTheme.AccentNegative.r, TacticalTheme.AccentNegative.g, TacticalTheme.AccentNegative.b, proj.ClampedToEdge ? 0.60f : 0.98f);
                         dot = 6f;
                         break;
                     case BlipKind.VehicleFriendly:
-                        GUI.color = new Color(0.28f, 0.95f, 0.52f, 0.98f);
+                        GUI.color = TacticalTheme.AccentPositive;
                         dot = 8f;
                         break;
                     case BlipKind.VehicleEnemy:
-                        GUI.color = new Color(1f, 0.58f, 0.14f, 0.98f);
+                        GUI.color = TacticalTheme.AccentOrange;
                         dot = 8f;
                         break;
                     case BlipKind.Ping:
-                        GUI.color = new Color(1f, 0.88f, 0.22f, 1f);
+                        GUI.color = TacticalTheme.AccentBrass;
                         dot = 7f;
                         break;
                     default:
-                        GUI.color = new Color(0.75f, 1f, 0.22f, 0.98f);
+                        GUI.color = TacticalTheme.AccentPositive;
                         dot = 7f;
                         break;
                 }
-                GUI.DrawTexture(new Rect(bx - dot * 0.5f, by - dot * 0.5f, dot, dot), px);
+                GUI.DrawTexture(new Rect(bx - dot * 0.5f, by - dot * 0.5f, dot, dot), p);
             }
 
             // Player center marker
+            GUI.color = TacticalTheme.TextPrimary;
+            GUI.DrawTexture(new Rect(cx - 3.5f, cy - 3.5f, 7f, 7f), p);
+            GUI.color = TacticalTheme.AccentOrange;
+            GUI.DrawTexture(new Rect(cx - 1f, cy - 13f, 2f, 10f), p);
             GUI.color = Color.white;
-            GUI.DrawTexture(new Rect(cx - 3.5f, cy - 3.5f, 7f, 7f), px);
-            GUI.color = new Color(0.35f, 1f, 0.55f, 0.75f);
-            GUI.DrawTexture(new Rect(cx - 1f, cy - 13f, 2f, 10f), px);
 
-            GUI.color = Color.white;
-            headerStyle.normal.textColor = new Color(0.45f, 0.96f, 0.62f);
             int rangeInt = Mathf.RoundToInt(rangeM);
             if (rangeInt != cachedRangeHeaderInt)
             {
                 cachedRangeHeaderInt = rangeInt;
-                cachedRangeHeader = $"ATAK [{rangeInt}м] • [F6] вид";
+                cachedRangeHeader = $"ATAK [{rangeInt}м] · [F6]";
             }
-            GUI.Label(new Rect(x, y - 18f, size, 18f), cachedRangeHeader, headerStyle);
+            TacticalTheme.DrawHudChip(new Rect(x, y - 22f, size, 20f), cachedRangeHeader, TacticalTheme.TextPrimary, TacticalTheme.AccentOrange, TextAnchor.MiddleCenter, 10);
         }
 
         private int cachedRangeHeaderInt = -1;

@@ -7,6 +7,7 @@ using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Tactics;
 using DummyWarMod.Tactics.TerminalBallistics;
+using DummyWarMod.UI;
 using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
@@ -364,22 +365,25 @@ namespace DummyWarMod.Optimization
                     RectTransform side = stats.transform.parent as RectTransform;
                     if (side == null) return;
 
-                    // Give a clean extra bottom strip so the cleanup button never overlaps vanilla Pause buttons
-                    if (side.sizeDelta.y < 696f)
+                    // Give a clean extra bottom strip so Gunsmith & Cleanup buttons never overlap vanilla Pause buttons
+                    if (side.sizeDelta.y < 756f)
                     {
-                        side.sizeDelta = new Vector2(side.sizeDelta.x, 696f);
+                        side.sizeDelta = new Vector2(side.sizeDelta.x, 756f);
                     }
 
                     if (side.Find("ModCleanBattlefieldBtn") != null) return;
 
-                    var cleanBtn = UIKit.MakeButton(side, "Очистить поле боя (мусор/стволы)", "trash", UIKit.Accent, () =>
-                    {
-                        UISound.Click();
-                        CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: false, showNotice: true);
-                    }, 15);
-                    cleanBtn.Button.gameObject.name = "ModCleanBattlefieldBtn";
-                    UIKit.Place((RectTransform)cleanBtn.Button.transform, new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(390f, 48f));
-                    UIKit.ApplyFont(cleanBtn.Button.transform);
+                    Button cleanBtn = TacticalTheme.CreateButton(
+                        side,
+                        "Очистить поле боя (мусор / стволы)",
+                        TacticalButtonStyle.Secondary,
+                        () => CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: false, showNotice: true),
+                        14,
+                        bold: true,
+                        customTextColor: TacticalTheme.AccentBrass,
+                        objName: "ModCleanBattlefieldBtn");
+                    TacticalTheme.Place((RectTransform)cleanBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(390f, 44f));
+                    UIKit.ApplyFont(cleanBtn.transform);
                 }
                 catch (Exception ex)
                 {

@@ -39,8 +39,6 @@ namespace DummyWarMod.Audio
         private AudioSource heartbeatSource;
         private AudioClip tinnitusClip;
         private AudioClip heartbeatClip;
-        private Texture2D pixelTex;
-        private GUIStyle radioStyle;
 
         private void Awake()
         {
@@ -67,7 +65,6 @@ namespace DummyWarMod.Audio
             SceneManager.sceneLoaded -= OnSceneLoaded;
             if (tinnitusClip != null) Destroy(tinnitusClip);
             if (heartbeatClip != null) Destroy(heartbeatClip);
-            if (pixelTex != null) Destroy(pixelTex);
             if (Instance == this) Instance = null;
         }
 
@@ -209,14 +206,9 @@ namespace DummyWarMod.Audio
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
             if (TestLabConfig.IsHeadless) return;
-            if (CombatSandbox.Demo.GameMenu.Blocking || DummyWarMod.UI.ModUI.IsAnyWindowOpen) return;
-            if (pixelTex == null)
-            {
-                pixelTex = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                pixelTex.SetPixel(0, 0, Color.white);
-                pixelTex.Apply();
-            }
+            if (CombatSandbox.Demo.GameMenu.Blocking || DummyWarMod.UI.ModUI.IsAnyWindowOpen || DummyWarMod.UI.OperatorLoadoutUI.IsOpen) return;
 
+            Texture2D px = DummyWarMod.UI.TacticalTheme.ImGuiPixel;
             float w = Screen.width;
             float h = Screen.height;
 
@@ -224,7 +216,7 @@ namespace DummyWarMod.Audio
             if (VehicleOpticsMode > 0 && TacticalVehicleSystem.Instance != null && TacticalVehicleSystem.Instance.IsPlayerInVehicle)
             {
                 GUI.color = VehicleOpticsMode == 1 ? new Color(0.08f, 0.45f, 0.14f, 0.26f) : new Color(0.75f, 0.78f, 0.82f, 0.22f);
-                GUI.DrawTexture(new Rect(0, 0, w, h), pixelTex);
+                GUI.DrawTexture(new Rect(0, 0, w, h), px);
                 GUI.color = Color.white;
             }
 
@@ -235,25 +227,25 @@ namespace DummyWarMod.Audio
                 var vig = CombatImmersionModel.ComputeShockVignette(shock, st2.HeartRateBpm, Time.time);
                 float edge = 36f + shock * 18f;
                 GUI.color = new Color(0.22f, 0f, 0f, vig.RedPulseAlpha + vig.DarkEdgeAlpha * 0.45f);
-                GUI.DrawTexture(new Rect(0, 0, w, edge), pixelTex);
-                GUI.DrawTexture(new Rect(0, h - edge, w, edge), pixelTex);
-                GUI.DrawTexture(new Rect(0, 0, edge, h), pixelTex);
-                GUI.DrawTexture(new Rect(w - edge, 0, edge, h), pixelTex);
+                GUI.DrawTexture(new Rect(0, 0, w, edge), px);
+                GUI.DrawTexture(new Rect(0, h - edge, w, edge), px);
+                GUI.DrawTexture(new Rect(0, 0, edge, h), px);
+                GUI.DrawTexture(new Rect(w - edge, 0, edge, h), px);
                 GUI.color = Color.white;
             }
 
             // 3. Directional threat arc indicator
             if (threatArcAlpha > 0.02f)
             {
-                GUI.color = new Color(1f, 0.22f, 0.18f, threatArcAlpha * 0.75f);
+                GUI.color = new Color(0.855f, 0.314f, 0.290f, threatArcAlpha * 0.78f);
                 if (Mathf.Abs(threatArcAngleDeg) < 45f)
-                    GUI.DrawTexture(new Rect(w * 0.42f, h * 0.22f, w * 0.16f, 6f), pixelTex);
+                    GUI.DrawTexture(new Rect(w * 0.42f, h * 0.22f, w * 0.16f, 5f), px);
                 else if (Mathf.Abs(threatArcAngleDeg) > 135f)
-                    GUI.DrawTexture(new Rect(w * 0.42f, h * 0.78f, w * 0.16f, 6f), pixelTex);
+                    GUI.DrawTexture(new Rect(w * 0.42f, h * 0.78f, w * 0.16f, 5f), px);
                 else if (threatArcAngleDeg > 0f)
-                    GUI.DrawTexture(new Rect(w * 0.74f, h * 0.42f, 6f, h * 0.16f), pixelTex);
+                    GUI.DrawTexture(new Rect(w * 0.74f, h * 0.42f, 5f, h * 0.16f), px);
                 else
-                    GUI.DrawTexture(new Rect(w * 0.26f, h * 0.42f, 6f, h * 0.16f), pixelTex);
+                    GUI.DrawTexture(new Rect(w * 0.26f, h * 0.42f, 5f, h * 0.16f), px);
                 GUI.color = Color.white;
             }
 
@@ -261,22 +253,22 @@ namespace DummyWarMod.Audio
             if (dropletAlpha > 0.05f)
             {
                 GUI.color = new Color(0.55f, 0.65f, 0.75f, dropletAlpha * 0.12f);
-                GUI.DrawTexture(new Rect(0, 0, w, 18), pixelTex);
+                GUI.DrawTexture(new Rect(0, 0, w, 18), px);
                 GUI.color = Color.white;
             }
 
-            // 5. Radio Sitrep Feed (bottom-left)
+            // 5. Unified TacticalTheme Radio Sitrep Feed (bottom-left)
             if (radioFeed.Count > 0)
             {
-                if (radioStyle == null)
-                {
-                    radioStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold };
-                    radioStyle.normal.textColor = new Color(0.84f, 0.96f, 0.86f);
-                }
-                float y = h - 115f - radioFeed.Count * 18f;
+                float rowH = 20f;
+                float boxH = radioFeed.Count * rowH + 8f;
+                float y = h - 118f - boxH;
+                DummyWarMod.UI.TacticalTheme.DrawHudPanel(new Rect(16f, y, 444f, boxH), DummyWarMod.UI.TacticalTheme.AccentOrange, 0.80f);
+                GUIStyle st = DummyWarMod.UI.TacticalTheme.GetHudStyle(TextAnchor.MiddleLeft, 11, false);
+                st.normal.textColor = DummyWarMod.UI.TacticalTheme.TextPrimary;
                 for (int i = 0; i < radioFeed.Count; i++)
                 {
-                    GUI.Label(new Rect(14, y + i * 18f, 440f, 18f), "▸ " + radioFeed[i].Text, radioStyle);
+                    GUI.Label(new Rect(26f, y + 4f + i * rowH, 426f, rowH), "▸ " + radioFeed[i].Text, st);
                 }
             }
         }

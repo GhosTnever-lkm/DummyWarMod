@@ -24,7 +24,10 @@ namespace DummyWarMod.UI
         Laser = 3,
         Flashlight = 4,
         MagAmmo = 5,
-        Finish = 6
+        Finish = 6,
+        Barrel = 7,
+        Stock = 8,
+        Handguard = 9
     }
 
     /// <summary>
@@ -52,6 +55,9 @@ namespace DummyWarMod.UI
         private Transform gripHolder;
         private Transform laserHolder;
         private Transform flashHolder;
+        private Transform barrelHolder;
+        private Transform stockHolder;
+        private Transform handguardHolder;
         private Transform magPieceTransform;
         private Vector3 magBaseLocalPos;
 
@@ -63,8 +69,31 @@ namespace DummyWarMod.UI
         private Vector3 anchorFlash;
         private Vector3 anchorMag;
         private Vector3 anchorFinish;
+        private Vector3 anchorBarrel;
+        private Vector3 anchorStock;
+        private Vector3 anchorHandguard;
         private Vector3 adsEyeLocalPos;
         private Vector3 adsLookLocalPos;
+
+        // Clean studio vs workshop backdrop toggle (defaults to clean matte charcoal studio matching reference!)
+        private GameObject workshopPropsRoot;
+        private GameObject cleanStudioBackdropRoot;
+        private bool cleanStudioBackdrop = true;
+
+        // Dedicated real-time 3D attachment thumbnail generator (cached 96x96 textures, 0 ongoing cost!)
+        private GameObject thumbStageRoot;
+        private Camera thumbCam;
+        private RenderTexture thumbRt;
+        private readonly Dictionary<int, Texture2D> thumbCache = new Dictionary<int, Texture2D>(64);
+        private Vector3 userPanOffset = Vector3.zero;
+        private Vector3 targetPanOffset = Vector3.zero;
+        private Bounds weaponLocalBounds = new Bounds(Vector3.zero, new Vector3(0.12f, 0.24f, 0.80f));
+        private bool rightDrawerOpen;
+
+        private static Mesh cachedCubeMesh;
+        private static Mesh cachedCylinderMesh;
+        private static Mesh cachedSphereMesh;
+        private static Mesh cachedCapsuleMesh;
 
         // Owned preview resources (never mutates shared WeaponCatalog / RifleKit assets)
         private readonly List<Material> ownedMaterials = new List<Material>(64);
@@ -103,6 +132,25 @@ namespace DummyWarMod.UI
         public GunsmithSlot FocusedSlot => focusedSlot;
         public bool ExplodedView => explodedView;
         public bool AdsPreview => adsPreview;
+        public bool CleanStudioBackdrop => cleanStudioBackdrop;
+
+        public void SetCleanStudioBackdrop(bool clean)
+        {
+            cleanStudioBackdrop = clean;
+            ApplyBackdropVisibility();
+        }
+
+        private void ApplyBackdropVisibility()
+        {
+            if (workshopPropsRoot != null) workshopPropsRoot.SetActive(!cleanStudioBackdrop);
+            if (cleanStudioBackdropRoot != null) cleanStudioBackdropRoot.SetActive(cleanStudioBackdrop);
+            if (studioCam != null)
+            {
+                studioCam.backgroundColor = cleanStudioBackdrop
+                    ? new Color(0.082f, 0.092f, 0.106f, 1f)
+                    : new Color(0.11f, 0.125f, 0.145f, 1f);
+            }
+        }
 
         public void EnsureInitialized()
         {
@@ -110,7 +158,7 @@ namespace DummyWarMod.UI
 
             try
             {
-                studioRt = new RenderTexture(1280, 600, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+                studioRt = new RenderTexture(1600, 900, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
                 {
                     name = "OperatorPreviewStudio_RT",
                     antiAliasing = 2,
@@ -145,20 +193,29 @@ namespace DummyWarMod.UI
                 // strictly during StudioCamera render, so Day Mode and Night Mode look 100% identical with zero blowout or black crush!
                 camGo.AddComponent<StudioCameraLightingHook>();
 
-                // Balanced Tarkov Armory 3-Point + Overhead Workshop Lighting (parented to studioCam for 360-degree clarity)
-                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(28f, -24f, 0f), new Color(1.00f, 0.97f, 0.93f), 1.60f);
-                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(12f, 44f, 0f), new Color(0.88f, 0.94f, 1.00f), 0.95f);
-                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(24f, 154f, 0f), new Color(1.00f, 0.95f, 0.86f), 1.15f);
-                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-42f, -6f, 0f), new Color(0.86f, 0.82f, 0.76f), 0.48f);
+                // Calibrated Tarkov / ABI Matte-Charcoal Studio 3-Point Rig (Linear ColorSpace -> sRGB RT, zero whiteout!)
+                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(28f, -24f, 0f), new Color(1.00f, 0.97f, 0.94f), 1.38f);
+                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(14f, 46f, 0f), new Color(0.86f, 0.93f, 1.00f), 0.68f);
+                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(34f, 152f, 0f), new Color(0.95f, 0.98f, 1.00f), 1.48f);
+                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-42f, -6f, 0f), new Color(0.84f, 0.88f, 0.94f), 0.42f);
 
                 // Weapon Stage
                 weaponStageRoot = new GameObject("WeaponStage");
                 weaponStageRoot.transform.SetParent(studioRoot.transform, false);
-                BuildWeaponBackdrop(weaponStageRoot.transform);
+                workshopPropsRoot = new GameObject("WorkshopBackdrop");
+                workshopPropsRoot.transform.SetParent(weaponStageRoot.transform, false);
+                BuildWeaponBackdrop(workshopPropsRoot.transform);
+                cleanStudioBackdropRoot = new GameObject("CleanStudioBackdrop");
+                cleanStudioBackdropRoot.transform.SetParent(weaponStageRoot.transform, false);
+                BuildCleanStudioBackdrop(cleanStudioBackdropRoot.transform);
+                ApplyBackdropVisibility();
 
                 weaponPivot = new GameObject("WeaponPivot");
                 weaponPivot.transform.SetParent(weaponStageRoot.transform, false);
                 weaponPivot.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+
+                // Isolated 3D Thumbnail Renderer Stage (offset +28m away from main weapon stage on StudioLayer)
+                InitThumbnailStage();
 
                 // Operator Stage
                 operatorStageRoot = new GameObject("OperatorStage");
@@ -294,8 +351,23 @@ namespace DummyWarMod.UI
 
         private void BuildOperatorPedestal(Transform parent)
         {
-            Material matBase = CreateStudioMat("OpPedestal", new Color(0.07f, 0.08f, 0.098f, 1f), 0.32f, 0.34f, staticStudioMaterials);
-            Material matRing = CreateStudioMat("OpPedestalRing", new Color(0.18f, 0.24f, 0.30f, 1f), 0.50f, 0.45f, staticStudioMaterials);
+            // Dark matte-charcoal Tarkov / ABI studio cyclorama (calibrated for Linear ColorSpace: #1B1F26 center -> #0E1115 edges)
+            Material matBack = CreateStudioMat("OpStudioWall", new Color(0.056f, 0.064f, 0.076f, 1f), 0.0f, 0.04f, staticStudioMaterials);
+            Material matSide = CreateStudioMat("OpStudioSide", new Color(0.036f, 0.041f, 0.048f, 1f), 0.0f, 0.04f, staticStudioMaterials);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Back", new Vector3(0f, 1.4f, -2.8f), Vector3.zero, new Vector3(9.0f, 5.4f, 0.14f), matBack);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Front", new Vector3(0f, 1.4f, 5.4f), Vector3.zero, new Vector3(9.0f, 5.4f, 0.14f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_L", new Vector3(-4.4f, 1.4f, 1.3f), Vector3.zero, new Vector3(0.14f, 5.4f, 8.4f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_R", new Vector3(4.4f, 1.4f, 1.3f), Vector3.zero, new Vector3(0.14f, 5.4f, 8.4f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Floor", new Vector3(0f, -0.14f, 1.3f), Vector3.zero, new Vector3(9.0f, 0.12f, 8.4f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Ceil", new Vector3(0f, 4.1f, 1.3f), Vector3.zero, new Vector3(9.0f, 0.12f, 8.4f), matSide);
+
+            // Soft sculpted operator studio lighting (halo behind + gentle key + cool rim)
+            CreateStudioPointLight(parent, "OpBackHalo", new Vector3(0f, 1.45f, -1.35f), new Color(0.86f, 0.92f, 1.00f), 0.95f, 5.0f);
+            CreateStudioPointLight(parent, "OpFrontKey", new Vector3(-1.35f, 2.15f, 2.15f), new Color(1.00f, 0.97f, 0.92f), 0.85f, 6.2f);
+            CreateStudioPointLight(parent, "OpRimFill", new Vector3(1.45f, 1.90f, -0.95f), new Color(0.84f, 0.93f, 1.00f), 0.80f, 5.8f);
+
+            Material matBase = CreateStudioMat("OpPedestal", new Color(0.092f, 0.105f, 0.124f, 1f), 0.10f, 0.34f, staticStudioMaterials);
+            Material matRing = CreateStudioMat("OpPedestalRing", new Color(0.28f, 0.33f, 0.40f, 1f), 0.12f, 0.52f, staticStudioMaterials);
 
             CreatePrimitivePart(parent, PrimitiveType.Cylinder, "PedestalMain",
                 new Vector3(0f, -0.045f, 0f), Vector3.zero, new Vector3(1.16f, 0.042f, 1.16f), matBase);
@@ -330,14 +402,52 @@ namespace DummyWarMod.UI
                     focusedSlot = GunsmithSlot.None;
                     targetYawDeg = 20f;
                     targetPitchDeg = 7f;
-                    targetDistance = 3.18f;
-                    targetFocusLocal = new Vector3(0f, 0.90f, 0f);
+                    targetDistance = 3.55f;
+                    targetFocusLocal = new Vector3(0f, 0.92f, 0f);
+                    targetPanOffset = Vector3.zero;
+                    if (changed) SnapCameraImmediate();
                 }
                 else
                 {
                     ResetWeaponCamera();
+                    if (changed) SnapCameraImmediate();
                 }
             }
+        }
+
+        public void SetRightDrawerOpen(bool open)
+        {
+            rightDrawerOpen = open;
+            if (mode == StudioPreviewMode.Weapon && !adsPreview && focusedSlot == GunsmithSlot.None)
+            {
+                targetFocusLocal = ComputeDefaultWeaponFocus();
+            }
+        }
+
+        private Vector3 ComputeDefaultWeaponFocus()
+        {
+            bool wide = customViewportAspect > 1.55f;
+            // Looking +X: +Z is screen-left, -Z is screen-right.
+            // Shifting look target to -Z shifts weapon LEFT (clear of right drawer);
+            // shifting look target to +Z shifts weapon RIGHT (clear of left telemetry bars).
+            // Slight +Y shifts weapon ~2.5% down so top callouts stay cleanly below top toolbar.
+            float zBias = rightDrawerOpen ? -0.095f : (wide ? 0.032f : 0.0f);
+            float yBias = wide ? 0.018f : 0.005f;
+            return new Vector3(0f, yBias, zBias);
+        }
+
+        private float ComputeFittedWeaponDistance(bool exploded)
+        {
+            bool wide = customViewportAspect > 1.55f;
+            float aspect = customViewportAspect > 0.4f ? customViewportAspect : 1.77f;
+            float tanHalfV = Mathf.Tan(33f * 0.5f * Deg2Rad);
+            float tanHalfH = tanHalfV * aspect;
+            // Guarantee full weapon length (including suppressor + stock) fits cleanly with generous side margins!
+            float fillFrac = exploded ? 0.52f : (wide ? 0.64f : 0.68f);
+            float fitH = (weaponLengthApprox * 0.5f) / Mathf.Max(0.10f, tanHalfH * fillFrac);
+            float fitV = (Mathf.Max(0.24f, weaponLocalBounds.size.y) * 0.5f) / Mathf.Max(0.10f, tanHalfV * (exploded ? 0.42f : 0.50f));
+            float dist = Mathf.Max(fitH, fitV);
+            return Mathf.Clamp(dist, exploded ? 0.88f : 0.54f, exploded ? 1.85f : 1.58f);
         }
 
         public void SetExplodedView(bool enabled)
@@ -348,8 +458,13 @@ namespace DummyWarMod.UI
                 adsPreview = false;
                 if (mode == StudioPreviewMode.Weapon)
                 {
-                    targetDistance = Mathf.Max(targetDistance, Mathf.Clamp(weaponLengthApprox * 1.18f, 0.68f, 1.18f));
+                    targetFocusLocal = ComputeDefaultWeaponFocus();
+                    targetDistance = ComputeFittedWeaponDistance(exploded: true);
                 }
+            }
+            else if (mode == StudioPreviewMode.Weapon && focusedSlot == GunsmithSlot.None)
+            {
+                ResetWeaponCamera();
             }
         }
 
@@ -413,9 +528,27 @@ namespace DummyWarMod.UI
                     break;
                 case GunsmithSlot.Finish:
                     targetFocusLocal = Vector3.zero;
-                    targetYawDeg = -24f;
+                    targetYawDeg = -18f;
+                    targetPitchDeg = 9f;
+                    targetDistance = Mathf.Clamp(weaponLengthApprox * 1.05f, 0.60f, 1.10f);
+                    break;
+                case GunsmithSlot.Barrel:
+                    targetFocusLocal = anchorBarrel;
+                    targetYawDeg = -34f;
+                    targetPitchDeg = 8f;
+                    targetDistance = Mathf.Clamp(weaponLengthApprox * 0.68f, 0.42f, 0.66f);
+                    break;
+                case GunsmithSlot.Stock:
+                    targetFocusLocal = anchorStock;
+                    targetYawDeg = -22f;
+                    targetPitchDeg = 8f;
+                    targetDistance = Mathf.Clamp(weaponLengthApprox * 0.72f, 0.46f, 0.74f);
+                    break;
+                case GunsmithSlot.Handguard:
+                    targetFocusLocal = anchorHandguard;
+                    targetYawDeg = -30f;
                     targetPitchDeg = 10f;
-                    targetDistance = Mathf.Clamp(weaponLengthApprox * 1.12f, 0.62f, 1.15f);
+                    targetDistance = Mathf.Clamp(weaponLengthApprox * 0.68f, 0.42f, 0.68f);
                     break;
                 default:
                     ResetWeaponCamera();
@@ -427,17 +560,28 @@ namespace DummyWarMod.UI
         {
             adsPreview = false;
             focusedSlot = GunsmithSlot.None;
+            targetPanOffset = Vector3.zero;
             if (mode == StudioPreviewMode.Operator)
             {
                 targetYawDeg = 20f;
                 targetPitchDeg = 7f;
-                targetDistance = 3.18f;
-                targetFocusLocal = new Vector3(0f, 0.90f, 0f);
+                targetDistance = 3.55f;
+                targetFocusLocal = new Vector3(0f, 0.92f, 0f);
             }
             else
             {
                 ResetWeaponCamera();
             }
+        }
+
+        public void AddPanDrag(float deltaX, float deltaY)
+        {
+            if (adsPreview || studioCam == null) return;
+            float scale = distance * 0.0014f;
+            Vector3 right = studioCam.transform.right;
+            Vector3 up = studioCam.transform.up;
+            targetPanOffset -= (right * deltaX + up * deltaY) * scale;
+            targetPanOffset = Vector3.ClampMagnitude(targetPanOffset, mode == StudioPreviewMode.Operator ? 0.65f : 0.36f);
         }
 
         public void SetViewportAspect(float aspect)
@@ -452,13 +596,13 @@ namespace DummyWarMod.UI
 
         private void ResetWeaponCamera()
         {
-            bool wide = customViewportAspect > 1.8f;
-            targetFocusLocal = new Vector3(0f, -0.01f, 0f);
-            targetYawDeg = wide ? -10f : 20f;
-            targetPitchDeg = wide ? 6f : 10f;
-            targetDistance = wide
-                ? Mathf.Clamp(weaponLengthApprox * 0.86f, 0.50f, 0.96f)
-                : Mathf.Clamp(weaponLengthApprox * 0.96f, 0.56f, 1.04f);
+            bool wide = customViewportAspect > 1.55f;
+            targetFocusLocal = ComputeDefaultWeaponFocus();
+            targetPanOffset = Vector3.zero;
+            // Clean gallery angle matching Arena Breakout / EFT Gunsmith
+            targetYawDeg = wide ? -6f : 10f;
+            targetPitchDeg = wide ? 5f : 7f;
+            targetDistance = ComputeFittedWeaponDistance(explodedView);
         }
 
         public void AddOrbitDrag(float deltaX, float deltaY)
@@ -493,6 +637,20 @@ namespace DummyWarMod.UI
             distance = dist;
             userDragVelocityX = 0f;
             userDragVelocityY = 0f;
+            SnapCameraImmediate();
+        }
+
+        public void SnapCameraImmediate()
+        {
+            yawDeg = targetYawDeg;
+            pitchDeg = targetPitchDeg;
+            distance = targetDistance;
+            currentFocusLocal = targetFocusLocal;
+            userPanOffset = targetPanOffset;
+            explodeT = (mode == StudioPreviewMode.Weapon && explodedView) ? 1f : 0f;
+            adsT = (mode == StudioPreviewMode.Weapon && adsPreview) ? 1f : 0f;
+            ApplyExplodedOffsets(explodeT);
+            ApplyCameraTransform(immediate: true);
         }
 
         public void SyncProfile(OperatorProfile p, bool forceRebuild = false)
@@ -501,6 +659,7 @@ namespace DummyWarMod.UI
             EnsureInitialized();
 
             string sig = $"{p.PrimaryWeaponId}|{p.WeaponFinishIndex}|{p.Optic}|{p.Muzzle}|{p.Grip}|{p.Laser}|{p.Flashlight}|{p.MagAmmo}|" +
+                         $"{p.Barrel}|{p.Stock}|{p.Handguard}|" +
                          $"{p.CamoIndex}|{p.ArmorTier}|{p.Team}|{p.RoleIndex}|{p.HasNvg}|{p.HasRiotShield}|{p.HasFpvDrone}|{p.HasAtgm}|{p.GrenadeCount}";
             if (!forceRebuild && sig == lastBuildSignature) return;
             lastBuildSignature = sig;
@@ -517,7 +676,8 @@ namespace DummyWarMod.UI
 
                 if (mode == StudioPreviewMode.Weapon && focusedSlot == GunsmithSlot.None && !adsPreview)
                 {
-                    targetDistance = Mathf.Clamp(weaponLengthApprox * 0.96f, 0.56f, 1.04f);
+                    targetDistance = ComputeFittedWeaponDistance(explodedView);
+                    targetFocusLocal = ComputeDefaultWeaponFocus();
                 }
             }
             catch (Exception ex)
@@ -534,6 +694,9 @@ namespace DummyWarMod.UI
             gripHolder = null;
             laserHolder = null;
             flashHolder = null;
+            barrelHolder = null;
+            stockHolder = null;
+            handguardHolder = null;
             magPieceTransform = null;
 
             WeaponDef def = OperatorLoadoutSystem.FindWeaponDef(p.PrimaryWeaponId);
@@ -545,30 +708,42 @@ namespace DummyWarMod.UI
             GameObject gunRoot = BuildWeaponAssembly(
                 weaponPivot.transform, def, kit, p,
                 out opticHolder, out muzzleHolder, out gripHolder, out laserHolder, out flashHolder,
+                out barrelHolder, out stockHolder, out handguardHolder,
                 out magPieceTransform, out magBaseLocalPos,
                 out Vector3 topRail, out Vector3 muzzlePos, out Vector3 sideRight, out Vector3 sideLeft, out Vector3 underPos,
-                out Vector3 magAnchor, out Vector3 boundsCenter, out float gunLen);
+                out Vector3 magAnchor, out Vector3 barrelAnchor, out Vector3 stockAnchor, out Vector3 hgAnchor,
+                out Vector3 boundsCenter, out Vector3 boundsSize, out float gunLen);
 
             if (gunRoot == null) return;
 
             // Center weapon around its visual bounding box center inside weaponPivot
             gunRoot.transform.localPosition = -boundsCenter;
-            weaponLengthApprox = Mathf.Clamp(gunLen, 0.36f, 1.25f);
+            weaponLengthApprox = Mathf.Clamp(gunLen, 0.36f, 1.28f);
+            weaponLocalBounds = new Bounds(Vector3.zero, boundsSize);
 
-            anchorOptic = topRail - boundsCenter + new Vector3(0f, 0.032f, 0f);
+            // Anchor Stock Optic directly ON top dust cover/rail (zero floating in mid-air!); mounted optics anchor on housing
+            anchorOptic = topRail - boundsCenter + new Vector3(0f, p.Optic > 0 ? 0.026f : 0.004f, 0f);
             anchorMuzzle = muzzlePos - boundsCenter;
-            anchorGrip = underPos - boundsCenter + new Vector3(0f, -0.025f, 0f);
+            anchorGrip = underPos - boundsCenter + new Vector3(0f, p.Grip > 0 ? -0.052f : -0.012f, 0f);
             anchorLaser = sideRight - boundsCenter + new Vector3(0.015f, 0f, 0f);
             anchorFlash = sideLeft - boundsCenter + new Vector3(-0.015f, 0f, 0f);
             anchorMag = magAnchor - boundsCenter;
-            anchorFinish = new Vector3(0f, 0.01f, -0.06f);
+            anchorBarrel = barrelAnchor - boundsCenter;
+            anchorStock = stockAnchor - boundsCenter;
+            anchorHandguard = hgAnchor - boundsCenter;
+            // Anchor Finish directly on the solid receiver side instead of empty space below the gun
+            anchorFinish = new Vector3(0f, (topRail.y + underPos.y) * 0.52f, (topRail.z + stockAnchor.z) * 0.42f) - boundsCenter;
 
-            // ADS camera anchor aligned to the exact optic lens centerline
+            // ADS camera anchor strictly aligned along topRail centerline looking straight down +Z barrel axis
             OpticSpec oSpec = AttachmentCatalog.GetOptic((OpticType)p.Optic);
-            float opticEyeY = p.Optic > 0 ? (topRail.y + Mathf.Max(0.016f, oSpec.SightRiseY)) : (kit.RearSight.y + 0.007f);
-            float opticEyeZ = p.Optic > 0 ? (topRail.z - Mathf.Max(0.17f, oSpec.Length * 0.88f)) : (kit.RearSight.z - 0.16f);
+            float opticEyeY = p.Optic > 0
+                ? (topRail.y + Mathf.Max(0.020f, oSpec.SightRiseY))
+                : (topRail.y + 0.023f);
+            float opticEyeZ = p.Optic > 0
+                ? (topRail.z - Mathf.Max(0.16f, oSpec.Length * 0.85f))
+                : (topRail.z - 0.19f);
             adsEyeLocalPos = new Vector3(0f, opticEyeY, opticEyeZ) - boundsCenter;
-            adsLookLocalPos = new Vector3(0f, opticEyeY - 0.002f, muzzlePos.z + 0.50f) - boundsCenter;
+            adsLookLocalPos = new Vector3(0f, opticEyeY + 0.002f, muzzlePos.z + 1.20f) - boundsCenter;
         }
 
         private GameObject BuildWeaponAssembly(
@@ -581,6 +756,9 @@ namespace DummyWarMod.UI
             out Transform outGrip,
             out Transform outLaser,
             out Transform outFlash,
+            out Transform outBarrel,
+            out Transform outStock,
+            out Transform outHandguard,
             out Transform outMagTf,
             out Vector3 outMagBasePos,
             out Vector3 topRail,
@@ -589,7 +767,11 @@ namespace DummyWarMod.UI
             out Vector3 sideLeft,
             out Vector3 underPos,
             out Vector3 magAnchor,
+            out Vector3 barrelAnchor,
+            out Vector3 stockAnchor,
+            out Vector3 hgAnchor,
             out Vector3 boundsCenter,
+            out Vector3 boundsSize,
             out float gunLength)
         {
             GameObject root = new GameObject("PreviewGun_" + def.Id);
@@ -643,26 +825,39 @@ namespace DummyWarMod.UI
             {
                 magAnchor = outMagBasePos + new Vector3(0f, -0.05f, 0f);
             }
+            barrelAnchor = muzzlePos + new Vector3(0f, 0f, -0.055f);
+            stockAnchor = new Vector3(0f, topRail.y - 0.048f, topRail.z - (def.Pistol ? 0.09f : 0.21f));
+            hgAnchor = new Vector3(0f, (topRail.y + underPos.y) * 0.5f, underPos.z);
 
             // 3. Build attachments inside separate slot holders for smooth Exploded View
             outOptic = new GameObject("Slot_Optic").transform;
             outOptic.SetParent(root.transform, false);
-            if (p.Optic > 0)
+            if (p.Optic > 0 && AttachmentCatalog.IsOpticCompatible(def, (OpticType)p.Optic))
             {
                 OpticSpec spec = AttachmentCatalog.GetOptic((OpticType)p.Optic);
                 AttachmentMeshFactory.BuildOptic(outOptic, spec, topRail);
             }
 
+            outBarrel = new GameObject("Slot_Barrel").transform;
+            outBarrel.SetParent(root.transform, false);
+            Vector3 effectiveMuzzle = muzzlePos;
+            if (p.Barrel > 0 && AttachmentCatalog.IsBarrelCompatible(def, (BarrelType)p.Barrel))
+            {
+                AttachmentMeshFactory.BuildBarrelUnit(outBarrel, (BarrelType)p.Barrel, muzzlePos, def.Pistol, out float barrelExt);
+                effectiveMuzzle = muzzlePos + new Vector3(0f, 0f, barrelExt);
+                muzzlePos = effectiveMuzzle;
+            }
+
             outMuzzle = new GameObject("Slot_Muzzle").transform;
             outMuzzle.SetParent(root.transform, false);
-            if (p.Muzzle > 0)
+            if (p.Muzzle > 0 && AttachmentCatalog.IsMuzzleCompatible(def, (MuzzleType)p.Muzzle))
             {
-                AttachmentMeshFactory.BuildMuzzle(outMuzzle, (MuzzleType)p.Muzzle, muzzlePos, def.Pistol, out _);
+                AttachmentMeshFactory.BuildMuzzle(outMuzzle, (MuzzleType)p.Muzzle, effectiveMuzzle, def.Pistol, out _);
             }
 
             outGrip = new GameObject("Slot_Grip").transform;
             outGrip.SetParent(root.transform, false);
-            if (p.Grip > 0 && !def.Pistol)
+            if (p.Grip > 0 && AttachmentCatalog.IsGripCompatible(def, (GripType)p.Grip))
             {
                 AttachmentMeshFactory.BuildGripUnit(outGrip, (GripType)p.Grip, underPos);
             }
@@ -681,12 +876,29 @@ namespace DummyWarMod.UI
                 AttachmentMeshFactory.BuildFlashlightUnit(outFlash, (FlashlightType)p.Flashlight, sideLeft, out _);
             }
 
+            outStock = new GameObject("Slot_Stock").transform;
+            outStock.SetParent(root.transform, false);
+            if (p.Stock > 0 && AttachmentCatalog.IsStockCompatible(def, (StockType)p.Stock))
+            {
+                AttachmentMeshFactory.BuildStockUnit(outStock, (StockType)p.Stock, stockAnchor);
+            }
+
+            outHandguard = new GameObject("Slot_Handguard").transform;
+            outHandguard.SetParent(root.transform, false);
+            if (p.Handguard > 0 && AttachmentCatalog.IsHandguardCompatible(def, (HandguardType)p.Handguard))
+            {
+                AttachmentMeshFactory.BuildHandguardUnit(outHandguard, (HandguardType)p.Handguard, hgAnchor);
+            }
+
             // Normalize attachment materials on studio clones so dark metal scopes/suppressors stay crisp and never turn black
             NormalizeAttachmentStudioMaterials(outOptic);
             NormalizeAttachmentStudioMaterials(outMuzzle);
+            NormalizeAttachmentStudioMaterials(outBarrel);
             NormalizeAttachmentStudioMaterials(outGrip);
             NormalizeAttachmentStudioMaterials(outLaser);
             NormalizeAttachmentStudioMaterials(outFlash);
+            NormalizeAttachmentStudioMaterials(outStock);
+            NormalizeAttachmentStudioMaterials(outHandguard);
 
             // 4. Measure visual bounds so camera frames pistols, SMGs, rifles & snipers identically
             Bounds combined = new Bounds(Vector3.zero, Vector3.zero);
@@ -710,11 +922,13 @@ namespace DummyWarMod.UI
             if (hasBounds)
             {
                 boundsCenter = root.transform.InverseTransformPoint(combined.center);
+                boundsSize = combined.size;
                 gunLength = Mathf.Max(combined.size.z, combined.size.x, combined.size.y * 1.4f);
             }
             else
             {
                 boundsCenter = new Vector3(0f, 0f, 0.16f);
+                boundsSize = new Vector3(0.12f, 0.24f, 0.78f);
                 gunLength = 0.78f;
             }
 
@@ -794,22 +1008,22 @@ namespace DummyWarMod.UI
                 if (inst.HasProperty("_SpecGlossMap")) inst.SetTexture("_SpecGlossMap", null);
                 if (inst.HasProperty("_OcclusionStrength")) inst.SetFloat("_OcclusionStrength", 0.30f);
 
-                // Keep authentic weapon colors while guaranteeing 100% visibility in sRGB studio RT:
-                // 1) Lift crushed black gunmetal up to 0.35 sRGB so every rail, bolt & rivet is clearly readable.
-                // 2) Compress over-bright whites down to 0.72 so nothing ever blows out.
+                // Keep authentic weapon colors while guaranteeing crisp contrast against dark matte studio in Linear Space:
+                // 1) Lift crushed black gunmetal up to 0.42 sRGB so suppressors, rails & rivets stay detailed.
+                // 2) Compress over-bright whites down to 0.64 so highlights never blow out.
                 float maxCh = Mathf.Max(orig.r, Mathf.Max(orig.g, orig.b));
-                if (maxCh < 0.35f)
+                if (maxCh < 0.42f)
                 {
-                    float lift = 0.35f - maxCh;
+                    float lift = 0.42f - maxCh;
                     orig = new Color(
                         Mathf.Clamp01(orig.r + lift * 0.94f),
                         Mathf.Clamp01(orig.g + lift * 0.97f),
                         Mathf.Clamp01(orig.b + lift * 1.02f),
                         orig.a);
                 }
-                else if (maxCh > 0.72f && inst.mainTexture == null)
+                else if (maxCh > 0.64f && inst.mainTexture == null)
                 {
-                    float k = 0.72f / maxCh;
+                    float k = 0.64f / maxCh;
                     orig = new Color(orig.r * k, orig.g * k, orig.b * k, orig.a);
                 }
 
@@ -843,7 +1057,7 @@ namespace DummyWarMod.UI
             return result;
         }
 
-        private void NormalizeAttachmentStudioMaterials(Transform slotRoot)
+        private void NormalizeAttachmentStudioMaterials(Transform slotRoot, float minLuma = 0.42f)
         {
             if (slotRoot == null) return;
             Renderer[] rends = slotRoot.GetComponentsInChildren<Renderer>(true);
@@ -879,14 +1093,19 @@ namespace DummyWarMod.UI
                     };
                     Color c = src.color;
                     float maxCh = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
-                    if (maxCh < 0.35f)
+                    if (maxCh < minLuma)
                     {
-                        float lift = 0.35f - maxCh;
+                        float lift = minLuma - maxCh;
                         inst.color = new Color(
                             Mathf.Clamp01(c.r + lift * 0.94f),
                             Mathf.Clamp01(c.g + lift * 0.97f),
                             Mathf.Clamp01(c.b + lift * 1.02f),
                             c.a);
+                    }
+                    else if (maxCh > 0.68f && inst.mainTexture == null)
+                    {
+                        float k = 0.68f / maxCh;
+                        inst.color = new Color(c.r * k, c.g * k, c.b * k, c.a);
                     }
                     if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.14f)
                     {
@@ -909,27 +1128,39 @@ namespace DummyWarMod.UI
             ClearChildren(operatorPivot.transform);
 
             Color camo = OperatorLoadoutSystem.GetCamoPreviewColor(p.CamoIndex);
-            Color teamColor = p.Team == 0 ? new Color(0.22f, 0.64f, 0.98f, 1f) : new Color(0.95f, 0.30f, 0.28f, 1f);
+            // Calibrate operator camo for Linear ColorSpace: lift dark camos >= 0.28 and cap light camos <= 0.60 (zero whiteout!)
+            float camoMax = Mathf.Max(camo.r, Mathf.Max(camo.g, camo.b));
+            if (camoMax < 0.28f)
+            {
+                float l = 0.28f - camoMax;
+                camo = new Color(Mathf.Clamp01(camo.r + l), Mathf.Clamp01(camo.g + l), Mathf.Clamp01(camo.b + l), 1f);
+            }
+            else if (camoMax > 0.60f)
+            {
+                float k = 0.60f / camoMax;
+                camo = new Color(camo.r * k, camo.g * k, camo.b * k, 1f);
+            }
+            Color teamColor = p.Team == 0 ? new Color(0.24f, 0.56f, 0.86f, 1f) : new Color(0.84f, 0.26f, 0.24f, 1f);
             Color darkGear = new Color(
-                Mathf.Clamp01(camo.r * 0.44f + 0.055f),
-                Mathf.Clamp01(camo.g * 0.44f + 0.055f),
-                Mathf.Clamp01(camo.b * 0.44f + 0.055f), 1f);
+                Mathf.Clamp01(camo.r * 0.52f + 0.08f),
+                Mathf.Clamp01(camo.g * 0.52f + 0.08f),
+                Mathf.Clamp01(camo.b * 0.52f + 0.09f), 1f);
             Color pouchGear = new Color(
-                Mathf.Clamp01(camo.r * 0.56f + 0.04f),
-                Mathf.Clamp01(camo.g * 0.56f + 0.04f),
-                Mathf.Clamp01(camo.b * 0.56f + 0.04f), 1f);
-            Color skinCol = new Color(0.76f, 0.60f, 0.49f, 1f);
-            Color balaclavaCol = new Color(0.11f, 0.12f, 0.13f, 1f);
-            Color bootCol = new Color(0.13f, 0.13f, 0.14f, 1f);
-            Color visorCol = new Color(0.08f, 0.11f, 0.15f, 1f);
+                Mathf.Clamp01(camo.r * 0.66f + 0.07f),
+                Mathf.Clamp01(camo.g * 0.66f + 0.07f),
+                Mathf.Clamp01(camo.b * 0.66f + 0.07f), 1f);
+            Color skinCol = new Color(0.62f, 0.48f, 0.39f, 1f);
+            Color balaclavaCol = new Color(0.18f, 0.20f, 0.22f, 1f);
+            Color bootCol = new Color(0.20f, 0.21f, 0.23f, 1f);
+            Color visorCol = new Color(0.16f, 0.22f, 0.30f, 1f);
 
-            Material matUniform = CreateStudioMat("OpUniform", camo, 0.04f, 0.18f, ownedMaterials);
-            Material matArmor = CreateStudioMat("OpArmor", darkGear, 0.14f, 0.30f, ownedMaterials);
-            Material matPouch = CreateStudioMat("OpPouch", pouchGear, 0.08f, 0.24f, ownedMaterials);
-            Material matBoot = CreateStudioMat("OpBoot", bootCol, 0.12f, 0.28f, ownedMaterials);
-            Material matBalaclava = CreateStudioMat("OpBalaclava", balaclavaCol, 0.04f, 0.16f, ownedMaterials);
-            Material matSkin = CreateStudioMat("OpSkin", skinCol, 0.02f, 0.16f, ownedMaterials);
-            Material matVisor = CreateStudioMat("OpVisor", visorCol, 0.25f, 0.85f, ownedMaterials);
+            Material matUniform = CreateStudioMat("OpUniform", camo, 0.04f, 0.22f, ownedMaterials);
+            Material matArmor = CreateStudioMat("OpArmor", darkGear, 0.10f, 0.36f, ownedMaterials);
+            Material matPouch = CreateStudioMat("OpPouch", pouchGear, 0.08f, 0.28f, ownedMaterials);
+            Material matBoot = CreateStudioMat("OpBoot", bootCol, 0.10f, 0.34f, ownedMaterials);
+            Material matBalaclava = CreateStudioMat("OpBalaclava", balaclavaCol, 0.04f, 0.20f, ownedMaterials);
+            Material matSkin = CreateStudioMat("OpSkin", skinCol, 0.02f, 0.18f, ownedMaterials);
+            Material matVisor = CreateStudioMat("OpVisor", visorCol, 0.14f, 0.85f, ownedMaterials);
             Material matTeam = CreateStudioMat("OpTeam", teamColor, 0.08f, 0.55f, ownedMaterials);
             Material matNvgGlow = CreateStudioMat("OpNvg", new Color(0.16f, 0.92f, 0.52f, 1f), 0.10f, 0.88f, ownedMaterials);
             if (matNvgGlow.HasProperty("_EmissionColor"))
@@ -1065,8 +1296,8 @@ namespace DummyWarMod.UI
 
                     GameObject gun = BuildWeaponAssembly(
                         heldHolder.transform, def, kit, p,
-                        out _, out _, out _, out _, out _, out _, out _,
-                        out _, out _, out _, out _, out Vector3 underMount, out _, out Vector3 center, out _);
+                        out _, out _, out _, out _, out _, out _, out _, out _, out _, out _,
+                        out _, out _, out _, out _, out Vector3 underMount, out _, out _, out _, out _, out Vector3 center, out _, out _);
                     if (gun != null)
                     {
                         gun.transform.localPosition = -center;
@@ -1094,23 +1325,56 @@ namespace DummyWarMod.UI
             CreatePrimitivePart(root, PrimitiveType.Sphere, "GloveL", handL, Vector3.zero, Vector3.one * 0.082f, matBoot);
         }
 
+        private static Mesh GetBuiltinPrimitiveMesh(PrimitiveType kind)
+        {
+            switch (kind)
+            {
+                case PrimitiveType.Cube:
+                    if (cachedCubeMesh == null) cachedCubeMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+                    if (cachedCubeMesh != null) return cachedCubeMesh;
+                    break;
+                case PrimitiveType.Cylinder:
+                    if (cachedCylinderMesh == null) cachedCylinderMesh = Resources.GetBuiltinResource<Mesh>("Cylinder.fbx");
+                    if (cachedCylinderMesh != null) return cachedCylinderMesh;
+                    break;
+                case PrimitiveType.Sphere:
+                    if (cachedSphereMesh == null) cachedSphereMesh = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
+                    if (cachedSphereMesh != null) return cachedSphereMesh;
+                    break;
+                case PrimitiveType.Capsule:
+                    if (cachedCapsuleMesh == null) cachedCapsuleMesh = Resources.GetBuiltinResource<Mesh>("Capsule.fbx");
+                    if (cachedCapsuleMesh != null) return cachedCapsuleMesh;
+                    break;
+            }
+            GameObject tmp = GameObject.CreatePrimitive(kind);
+            Mesh m = tmp.GetComponent<MeshFilter>()?.sharedMesh;
+            DestroyImmediate(tmp);
+            switch (kind)
+            {
+                case PrimitiveType.Cube: cachedCubeMesh = m; break;
+                case PrimitiveType.Cylinder: cachedCylinderMesh = m; break;
+                case PrimitiveType.Sphere: cachedSphereMesh = m; break;
+                case PrimitiveType.Capsule: cachedCapsuleMesh = m; break;
+            }
+            return m;
+        }
+
         private static void CreateLimbSegment(Transform parent, string name, Vector3 a, Vector3 b, float diameter, Material mat)
         {
             Vector3 delta = b - a;
             float len = delta.magnitude;
             if (len < 0.005f) return;
-            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            go.name = name;
+            GameObject go = new GameObject(name);
             go.transform.SetParent(parent, false);
             go.transform.localPosition = (a + b) * 0.5f;
             Quaternion look = ModCameraUtil.SafeLookRotation(delta.normalized, Vector3.up);
             // Capsule local +Y is its long axis; rotate +90 around X so +Y aligns with +Z (look direction)
             go.transform.localRotation = look * Quaternion.Euler(90f, 0f, 0f);
             go.transform.localScale = new Vector3(diameter, len * 0.54f, diameter);
-            Collider col = go.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-            Renderer r = go.GetComponent<Renderer>();
-            if (r != null && mat != null) r.sharedMaterial = mat;
+            MeshFilter mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = GetBuiltinPrimitiveMesh(PrimitiveType.Capsule);
+            MeshRenderer r = go.AddComponent<MeshRenderer>();
+            if (mat != null) r.sharedMaterial = mat;
         }
 
         private void Update()
@@ -1142,21 +1406,29 @@ namespace DummyWarMod.UI
             float adsTarget = (mode == StudioPreviewMode.Weapon && adsPreview) ? 1f : 0f;
             adsT = Mathf.Lerp(adsT, adsTarget, 1f - Mathf.Exp(-9f * dt));
 
-            // Smooth camera orbit / focus
+            // Smooth camera orbit / focus / pan
             float camLerp = 1f - Mathf.Exp(-10f * dt);
             yawDeg = Mathf.Lerp(yawDeg, targetYawDeg, camLerp);
             pitchDeg = Mathf.Lerp(pitchDeg, targetPitchDeg, camLerp);
             distance = Mathf.Lerp(distance, targetDistance, camLerp);
             currentFocusLocal = Vector3.Lerp(currentFocusLocal, targetFocusLocal, camLerp);
+            userPanOffset = Vector3.Lerp(userPanOffset, targetPanOffset, camLerp);
+
+            ApplyCameraTransform(immediate: false, camLerp: camLerp);
+        }
+
+        private void ApplyCameraTransform(bool immediate, float camLerp = 1f)
+        {
+            if (studioCam == null || operatorPivot == null || weaponPivot == null) return;
 
             Transform pivot = mode == StudioPreviewMode.Operator ? operatorPivot.transform : weaponPivot.transform;
-            Vector3 orbitCenter = pivot.position + currentFocusLocal;
+            Vector3 orbitCenter = pivot.position + currentFocusLocal + userPanOffset;
 
             float yawRad = yawDeg * Deg2Rad;
             float pitchRad = pitchDeg * Deg2Rad;
             float cosP = Mathf.Cos(pitchRad);
 
-            // Weapon faces +Z in local space; camera on -X side looking +X puts stock on LEFT and muzzle on RIGHT!
+            // Weapon faces +Z in local space; camera on -X side looking +X puts muzzle on LEFT and stock on RIGHT!
             Vector3 orbitOffset;
             if (mode == StudioPreviewMode.Weapon)
             {
@@ -1186,10 +1458,10 @@ namespace DummyWarMod.UI
                 Vector3 adsLookWorld = weaponPivot.transform.TransformPoint(adsLookLocalPos);
                 finalPos = Vector3.Lerp(orbitCamPos, adsPosWorld, adsT);
                 finalLook = Vector3.Lerp(orbitLookAt, adsLookWorld, adsT);
-                targetFov = Mathf.Lerp(33f, 26f, adsT);
+                targetFov = Mathf.Lerp(33f, 24f, adsT);
             }
 
-            currentFov = Mathf.Lerp(currentFov, targetFov, camLerp);
+            currentFov = immediate ? targetFov : Mathf.Lerp(currentFov, targetFov, camLerp);
             studioCam.fieldOfView = currentFov;
             studioCam.transform.position = finalPos;
             Vector3 lookDir = finalLook - finalPos;
@@ -1199,13 +1471,69 @@ namespace DummyWarMod.UI
             }
         }
 
+        public bool TryGetWeaponScreenBounds01(out Vector2 min01, out Vector2 max01)
+        {
+            min01 = new Vector2(0.25f, 0.35f);
+            max01 = new Vector2(0.75f, 0.65f);
+            if (!isStudioActive || studioCam == null || weaponPivot == null || mode != StudioPreviewMode.Weapon)
+                return false;
+
+            Vector3 c = weaponLocalBounds.center;
+            Vector3 e = weaponLocalBounds.extents + new Vector3(0.02f, 0.03f + 0.09f * explodeT, 0.04f + 0.14f * explodeT);
+            float minX = 1f, minY = 1f, maxX = 0f, maxY = 0f;
+            bool any = false;
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                for (int sy = -1; sy <= 1; sy += 2)
+                {
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        Vector3 lp = new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z);
+                        if (TryProjectLocalToViewport01(lp, out Vector2 vp))
+                        {
+                            any = true;
+                            if (vp.x < minX) minX = vp.x;
+                            if (vp.y < minY) minY = vp.y;
+                            if (vp.x > maxX) maxX = vp.x;
+                            if (vp.y > maxY) maxY = vp.y;
+                        }
+                    }
+                }
+            }
+            if (!any) return false;
+            min01 = new Vector2(Mathf.Clamp01(minX), Mathf.Clamp01(minY));
+            max01 = new Vector2(Mathf.Clamp01(maxX), Mathf.Clamp01(maxY));
+            return true;
+        }
+
+        private bool TryProjectLocalToViewport01(Vector3 localAnchor, out Vector2 viewport01)
+        {
+            viewport01 = new Vector2(0.5f, 0.5f);
+            Vector3 worldPos = weaponPivot.transform.TransformPoint(localAnchor);
+            Vector3 camLocal = studioCam.transform.InverseTransformPoint(worldPos);
+            if (camLocal.z <= 0.02f) return false;
+
+            float tanHalfFov = Mathf.Tan(studioCam.fieldOfView * 0.5f * Deg2Rad);
+            float aspect = customViewportAspect > 0.2f
+                ? customViewportAspect
+                : ((studioRt != null && studioRt.height > 0) ? ((float)studioRt.width / studioRt.height) : (1280f / 600f));
+            float ndcY = camLocal.y / (camLocal.z * tanHalfFov);
+            float ndcX = camLocal.x / (camLocal.z * tanHalfFov * aspect);
+
+            viewport01 = new Vector2(ndcX * 0.5f + 0.5f, ndcY * 0.5f + 0.5f);
+            return true;
+        }
+
         private void ApplyExplodedOffsets(float t)
         {
             if (opticHolder != null) opticHolder.localPosition = new Vector3(0f, 0.115f * t, 0f);
-            if (muzzleHolder != null) muzzleHolder.localPosition = new Vector3(0f, 0f, 0.125f * t);
+            if (muzzleHolder != null) muzzleHolder.localPosition = new Vector3(0f, 0f, 0.145f * t);
+            if (barrelHolder != null) barrelHolder.localPosition = new Vector3(0f, 0f, 0.068f * t);
             if (gripHolder != null) gripHolder.localPosition = new Vector3(0f, -0.105f * t, 0f);
             if (laserHolder != null) laserHolder.localPosition = new Vector3(0.105f * t, 0.015f * t, 0f);
             if (flashHolder != null) flashHolder.localPosition = new Vector3(-0.105f * t, 0.015f * t, 0f);
+            if (stockHolder != null) stockHolder.localPosition = new Vector3(0f, 0f, -0.125f * t);
+            if (handguardHolder != null) handguardHolder.localPosition = new Vector3(0f, 0.032f * t, 0.035f * t);
             if (magPieceTransform != null) magPieceTransform.localPosition = magBaseLocalPos + new Vector3(0f, -0.095f * t, 0f);
         }
 
@@ -1219,11 +1547,14 @@ namespace DummyWarMod.UI
             switch (slot)
             {
                 case GunsmithSlot.Optic: localAnchor = anchorOptic + new Vector3(0f, 0.115f * explodeT, 0f); break;
-                case GunsmithSlot.Muzzle: localAnchor = anchorMuzzle + new Vector3(0f, 0f, 0.125f * explodeT); break;
+                case GunsmithSlot.Muzzle: localAnchor = anchorMuzzle + new Vector3(0f, 0f, 0.145f * explodeT); break;
+                case GunsmithSlot.Barrel: localAnchor = anchorBarrel + new Vector3(0f, 0f, 0.068f * explodeT); break;
                 case GunsmithSlot.Grip: localAnchor = anchorGrip + new Vector3(0f, -0.105f * explodeT, 0f); break;
                 case GunsmithSlot.Laser: localAnchor = anchorLaser + new Vector3(0.105f * explodeT, 0.015f * explodeT, 0f); break;
                 case GunsmithSlot.Flashlight: localAnchor = anchorFlash + new Vector3(-0.105f * explodeT, 0.015f * explodeT, 0f); break;
                 case GunsmithSlot.MagAmmo: localAnchor = anchorMag + new Vector3(0f, -0.095f * explodeT, 0f); break;
+                case GunsmithSlot.Stock: localAnchor = anchorStock + new Vector3(0f, 0f, -0.125f * explodeT); break;
+                case GunsmithSlot.Handguard: localAnchor = anchorHandguard + new Vector3(0f, 0.032f * explodeT, 0.035f * explodeT); break;
                 case GunsmithSlot.Finish: localAnchor = anchorFinish; break;
                 default: return false;
             }
@@ -1248,16 +1579,15 @@ namespace DummyWarMod.UI
             Transform parent, PrimitiveType kind, string name,
             Vector3 localPos, Vector3 localEuler, Vector3 localScale, Material mat)
         {
-            GameObject go = GameObject.CreatePrimitive(kind);
-            go.name = name;
+            GameObject go = new GameObject(name);
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
             go.transform.localRotation = Quaternion.Euler(localEuler);
             go.transform.localScale = localScale;
-            Collider col = go.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-            Renderer r = go.GetComponent<Renderer>();
-            if (r != null && mat != null) r.sharedMaterial = mat;
+            MeshFilter mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = GetBuiltinPrimitiveMesh(kind);
+            MeshRenderer r = go.AddComponent<MeshRenderer>();
+            if (mat != null) r.sharedMaterial = mat;
             return go;
         }
 
@@ -1306,9 +1636,223 @@ namespace DummyWarMod.UI
             ownedMaterials.Clear();
         }
 
+        private void BuildCleanStudioBackdrop(Transform parent)
+        {
+            // Dark matte-charcoal Tarkov / Arena Breakout studio cyclorama (calibrated for Linear ColorSpace: #1B2027 center -> #0E1115 edges!)
+            Material matBack = CreateStudioMat("CleanStudioWall", new Color(0.056f, 0.064f, 0.076f, 1f), 0.0f, 0.04f, staticStudioMaterials);
+            Material matSide = CreateStudioMat("CleanStudioSide", new Color(0.036f, 0.041f, 0.048f, 1f), 0.0f, 0.04f, staticStudioMaterials);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Back", new Vector3(2.8f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 4.8f, 8.6f), matBack);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Front", new Vector3(-3.8f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 4.8f, 8.6f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_L", new Vector3(-0.5f, 0f, -4.2f), Vector3.zero, new Vector3(6.8f, 4.8f, 0.12f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_R", new Vector3(-0.5f, 0f, 4.2f), Vector3.zero, new Vector3(6.8f, 4.8f, 0.12f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Floor", new Vector3(-0.5f, -1.6f, 0f), Vector3.zero, new Vector3(6.8f, 0.12f, 8.6f), matSide);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Ceil", new Vector3(-0.5f, 2.2f, 0f), Vector3.zero, new Vector3(6.8f, 0.12f, 8.6f), matSide);
+            // Gentle radial gallery spotlight behind the weapon creating crisp subtle center halo without blowing out dark background
+            CreateStudioPointLight(parent, "CleanStudioGlow", new Vector3(1.35f, 0.25f, 0f), new Color(0.88f, 0.93f, 1.00f), 0.95f, 4.8f);
+        }
+
+        private void InitThumbnailStage()
+        {
+            if (thumbStageRoot != null) return;
+            thumbRt = new RenderTexture(96, 96, 16, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+            {
+                name = "GunsmithPartThumb_RT",
+                antiAliasing = 2,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            thumbRt.Create();
+
+            thumbStageRoot = new GameObject("ThumbStage");
+            thumbStageRoot.transform.SetParent(studioRoot.transform, false);
+            thumbStageRoot.transform.localPosition = new Vector3(28f, 0f, 0f);
+
+            GameObject camGo = new GameObject("ThumbCamera");
+            camGo.transform.SetParent(thumbStageRoot.transform, false);
+            thumbCam = camGo.AddComponent<Camera>();
+            thumbCam.targetTexture = thumbRt;
+            thumbCam.cullingMask = 1 << StudioLayer;
+            thumbCam.clearFlags = CameraClearFlags.SolidColor;
+            thumbCam.backgroundColor = new Color(0.086f, 0.098f, 0.116f, 0f);
+            thumbCam.fieldOfView = 30f;
+            thumbCam.nearClipPlane = 0.01f;
+            thumbCam.farClipPlane = 8f;
+            thumbCam.allowHDR = false;
+            thumbCam.allowMSAA = true;
+            thumbCam.enabled = false;
+            camGo.AddComponent<StudioCameraLightingHook>();
+
+            CreateStudioLight(camGo.transform, "ThumbKey", new Vector3(28f, -26f, 0f), new Color(1f, 0.98f, 0.95f), 1.72f);
+            CreateStudioLight(camGo.transform, "ThumbFill", new Vector3(12f, 48f, 0f), new Color(0.88f, 0.94f, 1f), 0.92f);
+            CreateStudioLight(camGo.transform, "ThumbRim", new Vector3(26f, 152f, 0f), new Color(0.92f, 0.97f, 1f), 1.55f);
+            SetLayerRecursive(thumbStageRoot, StudioLayer);
+        }
+
+        /// <summary>
+        /// Renders and caches a real 96x96 3D isometric thumbnail of any Gunsmith attachment directly from AttachmentMeshFactory!
+        /// Cached in thumbCache so each part is rendered at most once per session.
+        /// </summary>
+        public Texture2D GetAttachmentThumbnail(GunsmithSlot slot, int optionIndex)
+        {
+            int key = ((int)slot << 8) | (optionIndex & 0xFF);
+            if (thumbCache.TryGetValue(key, out Texture2D cached) && cached != null)
+            {
+                return cached;
+            }
+
+            try
+            {
+                EnsureInitialized();
+                if (thumbStageRoot == null) InitThumbnailStage();
+                if (thumbCam == null || thumbRt == null) return null;
+
+                bool wasRootActive = studioRoot != null && studioRoot.activeSelf;
+                if (!wasRootActive && studioRoot != null) studioRoot.SetActive(true);
+
+                GameObject holder = new GameObject("ThumbPartHolder");
+                holder.transform.SetParent(thumbStageRoot.transform, false);
+                holder.transform.localPosition = Vector3.zero;
+
+                bool built = false;
+                switch (slot)
+                {
+                    case GunsmithSlot.Optic:
+                        if (optionIndex > 0)
+                        {
+                            AttachmentMeshFactory.BuildOptic(holder.transform, AttachmentCatalog.GetOptic((OpticType)optionIndex), Vector3.zero);
+                            built = true;
+                        }
+                        break;
+                    case GunsmithSlot.Muzzle:
+                        if (optionIndex > 0)
+                        {
+                            AttachmentMeshFactory.BuildMuzzle(holder.transform, (MuzzleType)optionIndex, Vector3.zero, false, out _);
+                            built = true;
+                        }
+                        break;
+                    case GunsmithSlot.Grip:
+                        if (optionIndex > 0)
+                        {
+                            AttachmentMeshFactory.BuildGripUnit(holder.transform, (GripType)optionIndex, Vector3.zero);
+                            built = true;
+                        }
+                        break;
+                    case GunsmithSlot.Laser:
+                        if (optionIndex > 0)
+                        {
+                            AttachmentMeshFactory.BuildLaserUnit(holder.transform, (LaserType)optionIndex, Vector3.zero, out _);
+                            built = true;
+                        }
+                        break;
+                    case GunsmithSlot.Flashlight:
+                        if (optionIndex > 0)
+                        {
+                            AttachmentMeshFactory.BuildFlashlightUnit(holder.transform, (FlashlightType)optionIndex, Vector3.zero, out _);
+                            built = true;
+                        }
+                        break;
+                    case GunsmithSlot.MagAmmo:
+                        AttachmentMeshFactory.BuildMagazinePreviewMesh(holder.transform, (MagAmmoType)Mathf.Clamp(optionIndex, 0, 4));
+                        built = true;
+                        break;
+                    case GunsmithSlot.Barrel:
+                        if (optionIndex > 0)
+                        {
+                            AttachmentMeshFactory.BuildBarrelUnit(holder.transform, (BarrelType)optionIndex, Vector3.zero, false, out _);
+                            built = true;
+                        }
+                        else
+                        {
+                            AttachmentMeshFactory.BuildBarrelUnit(holder.transform, BarrelType.Short_CQB, Vector3.zero, false, out _);
+                            built = true;
+                        }
+                        break;
+                    case GunsmithSlot.Stock:
+                        AttachmentMeshFactory.BuildStockUnit(holder.transform, optionIndex > 0 ? (StockType)optionIndex : StockType.Tactical_Buffer, Vector3.zero);
+                        built = true;
+                        break;
+                    case GunsmithSlot.Handguard:
+                        AttachmentMeshFactory.BuildHandguardUnit(holder.transform, optionIndex > 0 ? (HandguardType)optionIndex : HandguardType.Lightweight_MLOK, Vector3.zero);
+                        built = true;
+                        break;
+                    case GunsmithSlot.Finish:
+                    {
+                        Color fin = OperatorLoadoutSystem.GetWeaponFinishColor(optionIndex);
+                        Material mat = CreateStudioMat("ThumbFin_" + optionIndex, fin, 0.14f, 0.52f, staticStudioMaterials);
+                        CreatePrimitivePart(holder.transform, PrimitiveType.Cube, "FinishPlate", Vector3.zero, new Vector3(18f, -32f, 10f), new Vector3(0.08f, 0.055f, 0.025f), mat);
+                        built = true;
+                        break;
+                    }
+                }
+
+                if (!built || holder.transform.childCount == 0)
+                {
+                    DestroyImmediate(holder);
+                    if (!wasRootActive && studioRoot != null) studioRoot.SetActive(false);
+                    return null;
+                }
+
+                NormalizeAttachmentStudioMaterials(holder.transform, minLuma: 0.48f);
+                SetLayerRecursive(holder, StudioLayer);
+
+                Bounds b = new Bounds(holder.transform.position, Vector3.one * 0.02f);
+                bool hasB = false;
+                Renderer[] rs = holder.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < rs.Length; i++)
+                {
+                    if (rs[i] == null) continue;
+                    if (!hasB) { b = rs[i].bounds; hasB = true; }
+                    else b.Encapsulate(rs[i].bounds);
+                }
+
+                float radius = Mathf.Max(0.025f, b.extents.magnitude);
+                float dist = (radius / Mathf.Tan(thumbCam.fieldOfView * 0.5f * Deg2Rad)) * 1.16f;
+                Vector3 camDir = new Vector3(-0.82f, 0.34f, -0.46f).normalized;
+                thumbCam.transform.position = b.center + camDir * dist;
+                thumbCam.transform.rotation = ModCameraUtil.SafeLookRotation((b.center - thumbCam.transform.position).normalized, Vector3.up);
+
+                RenderTexture prevActive = RenderTexture.active;
+                thumbCam.Render();
+                RenderTexture.active = thumbRt;
+                Texture2D snap = new Texture2D(thumbRt.width, thumbRt.height, TextureFormat.RGBA32, false)
+                {
+                    name = $"Thumb_{slot}_{optionIndex}",
+                    filterMode = FilterMode.Bilinear,
+                    wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                snap.ReadPixels(new Rect(0, 0, thumbRt.width, thumbRt.height), 0, 0);
+                snap.Apply(false, false);
+                RenderTexture.active = prevActive;
+
+                DestroyImmediate(holder);
+                if (!wasRootActive && studioRoot != null) studioRoot.SetActive(false);
+
+                thumbCache[key] = snap;
+                return snap;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("OperatorPreviewStudio.GetAttachmentThumbnail", ex);
+                return null;
+            }
+        }
+
         private void OnDestroy()
         {
             ClearOwnedMaterials();
+            foreach (var kv in thumbCache)
+            {
+                if (kv.Value != null) Destroy(kv.Value);
+            }
+            thumbCache.Clear();
+            if (thumbCam != null) thumbCam.targetTexture = null;
+            if (thumbRt != null)
+            {
+                thumbRt.Release();
+                Destroy(thumbRt);
+                thumbRt = null;
+            }
             for (int i = 0; i < staticStudioMaterials.Count; i++)
             {
                 if (staticStudioMaterials[i] != null) Destroy(staticStudioMaterials[i]);
@@ -1389,8 +1933,8 @@ namespace DummyWarMod.UI
 
             RenderSettings.fog = false;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.42f, 0.44f, 0.48f, 1f);
-            RenderSettings.ambientIntensity = 0.95f;
+            RenderSettings.ambientLight = new Color(0.32f, 0.35f, 0.39f, 1f);
+            RenderSettings.ambientIntensity = 0.78f;
             applied = true;
         }
 

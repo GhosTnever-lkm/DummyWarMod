@@ -753,8 +753,95 @@ namespace DummyWarMod.Tests
             Assert(diff.HasAnyChange && diff.StealthDiff > 35f && diff.RecoilDiff > 15f,
                 $"CompareStats must report positive Stealth/Recoil diff when mounting suppressor+grip (stealth={diff.StealthDiff:0.0}, recoil={diff.RecoilDiff:0.0})");
 
-            // 2. Verify converted 3D .dwmesh packs exist and have valid DWM1 headers
+            // 1c. Verify Gunsmith Tarkov/ABI 8-metric telemetry, Barrel/Stock/Handguard, Price, Mass & BuildCode round-trip
+            var stockProfile = new OperatorProfile();
+            stockProfile.PrimaryWeaponId = "ak12";
+            stockProfile.Optic = 0; stockProfile.Muzzle = 0; stockProfile.Grip = 0;
+            stockProfile.Laser = 0; stockProfile.Flashlight = 0; stockProfile.MagAmmo = 0;
+            stockProfile.Barrel = 0; stockProfile.Stock = 0; stockProfile.Handguard = 0; stockProfile.WeaponFinishIndex = 0;
+            OperatorStatSummary baseGun = OperatorLoadoutModel.EvaluateStats(stockProfile, 900f, 1.0f, 1.8f, 3.5f, false);
+
+            var heavyProfile = stockProfile.Clone();
+            heavyProfile.Optic = 7;      // Vortex Razor LPVO
+            heavyProfile.Muzzle = 3;     // DTK
+            heavyProfile.Grip = 1;       // Vertical Grip
+            heavyProfile.Barrel = 2;     // Heavy Long Barrel
+            heavyProfile.Stock = 2;      // Tactical Buffer Stock
+            heavyProfile.Handguard = 2;  // Quad-Rail
+            heavyProfile.WeaponFinishIndex = 3;
+            OperatorStatSummary heavyGun = OperatorLoadoutModel.EvaluateStats(heavyProfile, 900f, 1.0f, 1.8f, 3.5f, false);
+
+            Assert(heavyGun.VerticalRecoilControl > baseGun.VerticalRecoilControl + 15f
+                && heavyGun.HorizontalRecoilControl > baseGun.HorizontalRecoilControl + 10f,
+                "DTK + Vertical Grip + Buffer Stock + Quad-Rail must boost Vertical & Horizontal Recoil Control");
+            Assert(heavyGun.MuzzleVelocityMs > baseGun.MuzzleVelocityMs + 40f
+                && heavyGun.EffectiveRangeM > baseGun.EffectiveRangeM + 20f
+                && heavyGun.Accuracy > baseGun.Accuracy + 5f,
+                "Heavy Long Barrel + LPVO must boost Muzzle Velocity, Effective Range & Accuracy");
+            Assert(heavyGun.WeaponStability > baseGun.WeaponStability + 5f
+                && heavyGun.ReferencePriceRub > baseGun.ReferencePriceRub + 50000
+                && heavyGun.TotalMassKg > baseGun.TotalMassKg + 0.5f,
+                "Mounted modules must raise Stability, ReferencePriceRub & TotalMassKg");
+
+            var cqbProfile = stockProfile.Clone();
+            cqbProfile.Barrel = 1;    // Short CQB Barrel
+            cqbProfile.Stock = 1;     // Skeleton Folding
+            cqbProfile.Handguard = 1; // Lightweight M-LOK
+            OperatorStatSummary cqbGun = OperatorLoadoutModel.EvaluateStats(cqbProfile, 900f, 1.0f, 1.8f, 3.5f, false);
+            Assert(cqbGun.Ergonomics > baseGun.Ergonomics + 8f && cqbGun.AdsSpeed > baseGun.AdsSpeed + 5f && cqbGun.AdsTimeMs < baseGun.AdsTimeMs,
+                "CQB Barrel + Skeleton Stock + M-LOK must boost Ergonomics & ADS Speed");
+
+            // Barrel/Stock/Handguard INI persistence & clamping
+            var storeV2 = new OperatorPresetStoreData();
+            storeV2.EnsureSlots();
+            storeV2.Slots[0] = heavyProfile.Clone();
+            storeV2.Slots[0].Barrel = 99;
+            string serV2 = OperatorLoadoutModel.SerializeStore(storeV2);
+            var desV2 = OperatorLoadoutModel.DeserializeStore(serV2);
+            Assert(desV2.Slots[0].Barrel == 3 && desV2.Slots[0].Stock == 2 && desV2.Slots[0].Handguard == 2,
+                $"Barrel/Stock/Handguard must serialize & clamp cleanly (got B={desV2.Slots[0].Barrel}, S={desV2.Slots[0].Stock}, H={desV2.Slots[0].Handguard})");
+
+            // BuildCode encode/decode round-trip
+            string code = OperatorLoadoutModel.EncodeBuildCode(heavyProfile);
+            var decoded = new OperatorProfile();
+            Assert(OperatorLoadoutModel.TryApplyBuildCode(code, decoded)
+                && decoded.PrimaryWeaponId == "ak12"
+                && decoded.Optic == 7 && decoded.Muzzle == 3 && decoded.Grip == 1
+                && decoded.Barrel == 2 && decoded.Stock == 2 && decoded.Handguard == 2
+                && decoded.WeaponFinishIndex == 3,
+                $"BuildCode '{code}' must round-trip all 10 Gunsmith slots cleanly");
+            Assert(!OperatorLoadoutModel.TryApplyBuildCode("INVALID-CODE", decoded),
+                "TryApplyBuildCode must reject malformed codes cleanly");
+
+            // 1d. Verify unified TacticalTheme & OperatorLoadoutUI.IsOpen guard across all 14 IMGUI HUD overlays
             string modDir = FindModSourceDirectory();
+            string themeSrc = File.ReadAllText(Path.Combine(modDir, "UI", "TacticalTheme.cs"));
+            Assert(themeSrc.Contains("CreatePanel(") && themeSrc.Contains("CreateButton(") && themeSrc.Contains("DrawHudPanel("),
+                "TacticalTheme must expose unified uGUI and IMGUI design-system primitives");
+            string[] allHudOverlays =
+            {
+                Path.Combine("Audio", "CombatImmersionSystem.cs"),
+                Path.Combine("Optimization", "PerformanceGovernorSystem.cs"),
+                Path.Combine("Tactics", "AirSupportSystem.cs"),
+                Path.Combine("Tactics", "AtgmSystem.cs"),
+                Path.Combine("Tactics", "BallisticShieldSystem.cs"),
+                Path.Combine("Tactics", "CombatStaminaSystem.cs"),
+                Path.Combine("Tactics", "FpvDroneSystem.cs"),
+                Path.Combine("Tactics", "NightVisionSystem.cs"),
+                Path.Combine("Tactics", "SquadTacticsExtSystem.cs"),
+                Path.Combine("Tactics", "TacticalEquipmentSystem.cs"),
+                Path.Combine("Tactics", "TacticalPingSystem.cs"),
+                Path.Combine("UI", "TacticalMinimapSystem.cs"),
+                Path.Combine("Weapons", "AdvancedWeaponRealismSystem.cs"),
+                Path.Combine("Weapons", "UnderbarrelLauncherSystem.cs")
+            };
+            foreach (string rel in allHudOverlays)
+            {
+                string s = File.ReadAllText(Path.Combine(modDir, rel));
+                Assert(s.Contains("OperatorLoadoutUI.IsOpen"), $"{rel} OnGUI must hide while full-screen 3D Gunsmith (OperatorLoadoutUI) is open");
+            }
+
+            // 2. Verify converted 3D .dwmesh packs exist and have valid DWM1 headers
             string repoRoot = Path.GetFullPath(Path.Combine(modDir, "..", ".."));
             string weaponsDir = Path.Combine(repoRoot, "DummyWar Alpha 0.0.5 Hotfix1", "BepInEx", "plugins", "DummyWarMod", "Assets", "Weapons");
             string attDir = Path.Combine(repoRoot, "DummyWar Alpha 0.0.5 Hotfix1", "BepInEx", "plugins", "DummyWarMod", "Assets", "Attachments");

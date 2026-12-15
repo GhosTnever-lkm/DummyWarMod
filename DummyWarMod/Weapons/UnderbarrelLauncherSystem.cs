@@ -42,8 +42,6 @@ namespace DummyWarMod.Weapons
         private Material matRound;
         private AudioSource thumpAudio;
         private AudioClip thumpClip;
-        private Texture2D px;
-        private GUIStyle hudStyle;
 
         private void Awake()
         {
@@ -64,7 +62,6 @@ namespace DummyWarMod.Weapons
             if (meshSphere != null) Destroy(meshSphere);
             if (matRound != null) Destroy(matRound);
             if (thumpClip != null) Destroy(thumpClip);
-            if (px != null) Destroy(px);
             if (Instance == this) Instance = null;
         }
 
@@ -282,47 +279,30 @@ namespace DummyWarMod.Weapons
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !IsUglModeActive || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || !IsUglModeActive || CombatSandbox.Demo.GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
 
-            if (px == null)
-            {
-                px = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                px.SetPixel(0, 0, Color.white);
-                px.Apply();
-                px.hideFlags = HideFlags.HideAndDontSave;
-            }
-            if (hudStyle == null)
-            {
-                hudStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 12,
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleCenter
-                };
-            }
-
+            Texture2D p = UI.TacticalTheme.ImGuiPixel;
             float cx = Screen.width * 0.5f;
             float cy = Screen.height * 0.5f;
             Color col = SelectedAmmo == UglAmmoKind.Gdm40Smoke
-                ? new Color(0.75f, 0.90f, 1f, 0.9f)
-                : (SelectedAmmo == UglAmmoKind.Vg40Incendiary ? new Color(1f, 0.55f, 0.22f, 0.9f) : new Color(1f, 0.85f, 0.30f, 0.9f));
+                ? UI.TacticalTheme.AccentSteel
+                : (SelectedAmmo == UglAmmoKind.Vg40Incendiary ? UI.TacticalTheme.AccentOrange : UI.TacticalTheme.AccentBrass);
 
             // Quadrant elevation ladder reticle
             GUI.color = col;
-            GUI.DrawTexture(new Rect(cx - 26f, cy, 52f, 2f), px);
-            GUI.DrawTexture(new Rect(cx - 18f, cy + 20f, 36f, 2f), px);
-            GUI.DrawTexture(new Rect(cx - 12f, cy + 40f, 24f, 2f), px);
-            GUI.DrawTexture(new Rect(cx - 1f, cy - 12f, 2f, 64f), px);
-
+            GUI.DrawTexture(new Rect(cx - 26f, cy, 52f, 2f), p);
+            GUI.DrawTexture(new Rect(cx - 18f, cy + 20f, 36f, 2f), p);
+            GUI.DrawTexture(new Rect(cx - 12f, cy + 40f, 24f, 2f), p);
+            GUI.DrawTexture(new Rect(cx - 1f, cy - 12f, 2f, 64f), p);
             GUI.color = Color.white;
-            hudStyle.normal.textColor = col;
+
             if (cachedUglAmmo != SelectedAmmo || cachedUglRounds != RoundsRemaining)
             {
                 cachedUglAmmo = SelectedAmmo;
                 cachedUglRounds = RoundsRemaining;
-                cachedUglHud = $"ГП-25: {UnderbarrelLauncherModel.GetAmmoLabel(SelectedAmmo)} | БК: {RoundsRemaining} | [Tab] тип  [Alt+C] выход";
+                cachedUglHud = $"ГП-25: {UnderbarrelLauncherModel.GetAmmoLabel(SelectedAmmo)} · БК {RoundsRemaining} · [Tab] тип  [Alt+C] выход";
             }
-            GUI.Label(new Rect(cx - 190f, cy + 72f, 380f, 20f), cachedUglHud, hudStyle);
+            UI.TacticalTheme.DrawHudChip(new Rect(cx - 210f, cy + 72f, 420f, 24f), cachedUglHud, UI.TacticalTheme.TextPrimary, col, TextAnchor.MiddleCenter, 11);
         }
     }
 }

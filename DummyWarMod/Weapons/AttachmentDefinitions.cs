@@ -63,6 +63,30 @@ namespace DummyWarMod.Weapons
         Subsonic_Stealth = 4
     }
 
+    public enum BarrelType
+    {
+        Stock = 0,
+        Short_CQB = 1,
+        Heavy_Long = 2,
+        Fluted_Match = 3
+    }
+
+    public enum StockType
+    {
+        Stock = 0,
+        Skeleton_Folded = 1,
+        Tactical_Buffer = 2,
+        Sniper_CheekRest = 3
+    }
+
+    public enum HandguardType
+    {
+        Stock = 0,
+        Lightweight_MLOK = 1,
+        Tactical_QuadRail = 2,
+        Carbon_FreeFloat = 3
+    }
+
     public enum ThermalPalette
     {
         WhiteHot = 0,
@@ -80,6 +104,9 @@ namespace DummyWarMod.Weapons
         public int Flashlight;
         public int Grip;
         public int MagAmmo;
+        public int Barrel;
+        public int Stock;
+        public int Handguard;
         public bool LaserOn = true;
         public bool FlashlightOn = false;
         public int ThermalPalette = 0;
@@ -90,6 +117,9 @@ namespace DummyWarMod.Weapons
         private const int MaxFlashlightIndex = (int)FlashlightType.HighPower_Flood;
         private const int MaxGripIndex = (int)GripType.Bipod;
         private const int MaxMagAmmoIndex = (int)MagAmmoType.Subsonic_Stealth;
+        private const int MaxBarrelIndex = (int)BarrelType.Fluted_Match;
+        private const int MaxStockIndex = (int)StockType.Sniper_CheekRest;
+        private const int MaxHandguardIndex = (int)HandguardType.Carbon_FreeFloat;
         private const int MaxThermalPaletteIndex = (int)Weapons.ThermalPalette.IronAmber;
 
         private static int SafeEnumIndex(int raw, int max) => (raw >= 0 && raw <= max) ? raw : 0;
@@ -100,6 +130,9 @@ namespace DummyWarMod.Weapons
         public FlashlightType FlashlightEnum { get => (FlashlightType)SafeEnumIndex(Flashlight, MaxFlashlightIndex); set => Flashlight = SafeEnumIndex((int)value, MaxFlashlightIndex); }
         public GripType GripEnum { get => (GripType)SafeEnumIndex(Grip, MaxGripIndex); set => Grip = SafeEnumIndex((int)value, MaxGripIndex); }
         public MagAmmoType MagAmmoEnum { get => (MagAmmoType)SafeEnumIndex(MagAmmo, MaxMagAmmoIndex); set => MagAmmo = SafeEnumIndex((int)value, MaxMagAmmoIndex); }
+        public BarrelType BarrelEnum { get => (BarrelType)SafeEnumIndex(Barrel, MaxBarrelIndex); set => Barrel = SafeEnumIndex((int)value, MaxBarrelIndex); }
+        public StockType StockEnum { get => (StockType)SafeEnumIndex(Stock, MaxStockIndex); set => Stock = SafeEnumIndex((int)value, MaxStockIndex); }
+        public HandguardType HandguardEnum { get => (HandguardType)SafeEnumIndex(Handguard, MaxHandguardIndex); set => Handguard = SafeEnumIndex((int)value, MaxHandguardIndex); }
         public ThermalPalette ThermalPaletteEnum { get => (ThermalPalette)SafeEnumIndex(ThermalPalette, MaxThermalPaletteIndex); set => ThermalPalette = SafeEnumIndex((int)value, MaxThermalPaletteIndex); }
 
         public void Sanitize()
@@ -111,6 +144,9 @@ namespace DummyWarMod.Weapons
             Flashlight = SafeEnumIndex(Flashlight, MaxFlashlightIndex);
             Grip = SafeEnumIndex(Grip, MaxGripIndex);
             MagAmmo = SafeEnumIndex(MagAmmo, MaxMagAmmoIndex);
+            Barrel = SafeEnumIndex(Barrel, MaxBarrelIndex);
+            Stock = SafeEnumIndex(Stock, MaxStockIndex);
+            Handguard = SafeEnumIndex(Handguard, MaxHandguardIndex);
             ThermalPalette = SafeEnumIndex(ThermalPalette, MaxThermalPaletteIndex);
         }
 
@@ -121,7 +157,10 @@ namespace DummyWarMod.Weapons
                 && LaserEnum == LaserType.None
                 && FlashlightEnum == FlashlightType.None
                 && GripEnum == GripType.None
-                && MagAmmoEnum == MagAmmoType.Stock;
+                && MagAmmoEnum == MagAmmoType.Stock
+                && BarrelEnum == BarrelType.Stock
+                && StockEnum == StockType.Stock
+                && HandguardEnum == HandguardType.Stock;
         }
 
         public WeaponAttachmentConfig Clone()
@@ -196,5 +235,112 @@ namespace DummyWarMod.Weapons
 
         public static readonly string[] MagAmmoNamesRu = { "Штатный", "Увеличенный магазин (+50%)", "Красные трассеры (все)", "Зелёные трассеры (все)", "Дозвуковые (Тихие)" };
         public static readonly string[] MagAmmoNamesEn = { "Stock", "Extended Mag (+50%)", "Full Red Tracers", "Full Green Tracers", "Subsonic Stealth" };
+
+        public static readonly string[] BarrelNamesRu =
+        {
+            "Штатный ствол",
+            "Укороченный CQB (+Эрго / +ADS)",
+            "Удлинённый тяжёлый (+Скор. / +Точн.)",
+            "Каннелированный матчовый (Баланс)"
+        };
+        public static readonly string[] BarrelNamesEn =
+        {
+            "Stock Barrel",
+            "Short CQB Barrel (+Ergo / +ADS)",
+            "Heavy Extended Barrel (+Vel / +Acc)",
+            "Fluted Match Barrel (Balanced)"
+        };
+
+        public static readonly string[] StockNamesRu =
+        {
+            "Штатный приклад",
+            "Складной скелетный (+Эрго / CQB)",
+            "Тактический буфер (-Отдача / +Стаб.)",
+            "Снайперский с щекой (+Точн. / +Стаб.)"
+        };
+        public static readonly string[] StockNamesEn =
+        {
+            "Stock Buttstock",
+            "Skeleton Folding (+Ergo / CQB)",
+            "Tactical Buffer (-Recoil / +Stab)",
+            "Marksman Cheek-Rest (+Acc / +Stab)"
+        };
+
+        public static readonly string[] HandguardNamesRu =
+        {
+            "Штатное цевьё",
+            "Облегчённое M-LOK (+Эрго / +ADS)",
+            "Тактический Quad-Rail (-Отд. / +Стаб.)",
+            "Карбон Free-Float (+Точн. / +Эрго)"
+        };
+        public static readonly string[] HandguardNamesEn =
+        {
+            "Stock Handguard",
+            "Lightweight M-LOK (+Ergo / +ADS)",
+            "Tactical Quad-Rail (-Recoil / +Stab)",
+            "Carbon Free-Float (+Acc / +Ergo)"
+        };
+
+        /// <summary>
+        /// Real weapon-class compatibility checks (prevents nonsensical combos like sniper scopes on pistols or grips on handguns).
+        /// </summary>
+        public static bool IsOpticCompatible(WeaponDef w, OpticType optic)
+        {
+            if (w == null || optic == OpticType.Stock) return true;
+            if (w.Pistol)
+            {
+                return optic == OpticType.IronTritium
+                    || optic == OpticType.Trijicon_RMR
+                    || optic == OpticType.MicroT2_RedDot;
+            }
+            if (w.Class == WeaponClass.Shotgun)
+            {
+                return optic != OpticType.Leupold_3_12x && optic != OpticType.Nightforce_4_16x;
+            }
+            return true;
+        }
+
+        public static bool IsMuzzleCompatible(WeaponDef w, MuzzleType muzzle)
+        {
+            if (w == null || muzzle == MuzzleType.Stock) return true;
+            // Integral-suppressor platforms keep their built-in suppressor
+            if (w.Suppressed && !string.IsNullOrEmpty(w.Id) &&
+                (w.Id.IndexOf("val", StringComparison.OrdinalIgnoreCase) >= 0
+                 || w.Id.IndexOf("vss", StringComparison.OrdinalIgnoreCase) >= 0
+                 || w.Id.IndexOf("mp5sd", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return muzzle == MuzzleType.Suppressor_Heavy;
+            }
+            if (w.Pistol && muzzle == MuzzleType.Suppressor_Heavy) return false;
+            return true;
+        }
+
+        public static bool IsGripCompatible(WeaponDef w, GripType grip)
+        {
+            if (w == null || grip == GripType.None) return true;
+            if (w.Pistol) return false;
+            return true;
+        }
+
+        public static bool IsBarrelCompatible(WeaponDef w, BarrelType barrel)
+        {
+            if (w == null || barrel == BarrelType.Stock) return true;
+            if (w.Pistol) return barrel == BarrelType.Fluted_Match;
+            return true;
+        }
+
+        public static bool IsStockCompatible(WeaponDef w, StockType stock)
+        {
+            if (w == null || stock == StockType.Stock) return true;
+            if (w.Pistol) return false;
+            return true;
+        }
+
+        public static bool IsHandguardCompatible(WeaponDef w, HandguardType hg)
+        {
+            if (w == null || hg == HandguardType.Stock) return true;
+            if (w.Pistol) return false;
+            return true;
+        }
     }
 }

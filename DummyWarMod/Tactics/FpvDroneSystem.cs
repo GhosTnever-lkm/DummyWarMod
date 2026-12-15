@@ -34,8 +34,6 @@ namespace DummyWarMod.Tactics
 
         private Mesh meshCube;
         private Material matFrame;
-        private Texture2D hudPixel;
-        private GUIStyle osdStyle;
 
         private void Awake()
         {
@@ -55,7 +53,6 @@ namespace DummyWarMod.Tactics
             ClearAll();
             if (meshCube != null) Destroy(meshCube);
             if (matFrame != null) Destroy(matFrame);
-            if (hudPixel != null) Destroy(hudPixel);
             if (Instance == this) Instance = null;
         }
 
@@ -235,19 +232,9 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !IsPilotingFpv) return;
-            if (hudPixel == null)
-            {
-                hudPixel = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                hudPixel.SetPixel(0, 0, Color.white);
-                hudPixel.Apply();
-            }
-            if (osdStyle == null)
-            {
-                osdStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold };
-                osdStyle.normal.textColor = new Color(0.92f, 0.96f, 0.92f);
-            }
+            if (TestLabConfig.IsHeadless || !IsPilotingFpv || CombatSandbox.Demo.GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
 
+            Texture2D p = UI.TacticalTheme.ImGuiPixel;
             float w = Screen.width;
             float h = Screen.height;
 
@@ -255,14 +242,14 @@ namespace DummyWarMod.Tactics
             if (Telemetry.StaticNoise01 > 0.05f)
             {
                 GUI.color = new Color(0.75f, 0.78f, 0.80f, Telemetry.StaticNoise01 * 0.35f);
-                GUI.DrawTexture(new Rect(0, 0, w, h), hudPixel);
+                GUI.DrawTexture(new Rect(0, 0, w, h), p);
                 GUI.color = Color.white;
             }
 
             // Center diving crosshair
-            GUI.color = new Color(0.9f, 1f, 0.9f, 0.82f);
-            GUI.DrawTexture(new Rect(w * 0.5f - 22f, h * 0.5f - 1f, 44f, 2f), hudPixel);
-            GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 22f, 2f, 44f), hudPixel);
+            GUI.color = UI.TacticalTheme.TextPrimary;
+            GUI.DrawTexture(new Rect(w * 0.5f - 22f, h * 0.5f - 1f, 44f, 2f), p);
+            GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 22f, 2f, 44f), p);
             GUI.color = Color.white;
 
             float now = Time.unscaledTime;
@@ -270,13 +257,19 @@ namespace DummyWarMod.Tactics
             {
                 nextOsdRefreshAt = now + 0.15f;
                 float dist = Vector3.Distance(operatorOrigin, dronePos);
-                cachedOsdBat = $"[FPV OSD] BAT: {Telemetry.BatteryVolts:0.0}V ({Telemetry.BatteryPercent:0}%)";
-                cachedOsdLink = $"RSSI: {Telemetry.RssiPercent:0}% | DIST: {dist:0}m | ALT: {dronePos.y:0.0}m";
-                cachedOsdSpd = $"SPD: {currentSpeed:0} м/с | ЛКМ — ПОДРЫВ | Shift — ФОРСАЖ | [Alt+K]/Esc — ВЫХОД";
+                cachedOsdBat = $"FPV OSD · BAT {Telemetry.BatteryVolts:0.0}V ({Telemetry.BatteryPercent:0}%)";
+                cachedOsdLink = $"RSSI {Telemetry.RssiPercent:0}% · DIST {dist:0}m · ALT {dronePos.y:0.0}m";
+                cachedOsdSpd = $"SPD {currentSpeed:0} м/с · ЛКМ ПОДРЫВ · Shift ФОРСАЖ · [Alt+K]/Esc ВЫХОД";
             }
-            GUI.Label(new Rect(18, 18, 320, 24), cachedOsdBat, osdStyle);
-            GUI.Label(new Rect(18, 42, 320, 24), cachedOsdLink, osdStyle);
-            GUI.Label(new Rect(18, h - 38, 520, 24), cachedOsdSpd, osdStyle);
+
+            UI.TacticalTheme.DrawHudPanel(new Rect(16f, 16f, 300f, 48f), UI.TacticalTheme.AccentOrange, 0.84f);
+            GUIStyle st = UI.TacticalTheme.GetHudStyle(TextAnchor.MiddleLeft, 11, true);
+            st.normal.textColor = UI.TacticalTheme.TextPrimary;
+            GUI.Label(new Rect(26f, 20f, 282f, 20f), cachedOsdBat, st);
+            st.normal.textColor = Telemetry.RssiPercent < 35f ? UI.TacticalTheme.AccentNegative : UI.TacticalTheme.AccentSteel;
+            GUI.Label(new Rect(26f, 40f, 282f, 20f), cachedOsdLink, st);
+
+            UI.TacticalTheme.DrawHudChip(new Rect(16f, h - 42f, 520f, 24f), cachedOsdSpd, UI.TacticalTheme.TextPrimary, UI.TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, 11);
         }
     }
 }

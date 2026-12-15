@@ -27,8 +27,6 @@ namespace DummyWarMod.Tactics
         private float nextBreathSoundAt;
         private bool wasHoldingBreath;
 
-        private Texture2D hudPixel;
-        private GUIStyle labelStyle;
 
         private void Awake()
         {
@@ -45,7 +43,6 @@ namespace DummyWarMod.Tactics
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
-            if (hudPixel != null) Destroy(hudPixel);
             if (heavyBreathClip != null) Destroy(heavyBreathClip);
             if (holdInhaleClip != null) Destroy(holdInhaleClip);
             if (Instance == this) Instance = null;
@@ -157,52 +154,21 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
             if (State.Stamina01 >= 0.98f && !State.IsHoldingBreath && State.BreathHold01 >= 0.98f) return;
             if (FpvDroneSystem.Instance != null && FpvDroneSystem.Instance.IsPilotingFpv) return;
 
-            if (hudPixel == null)
-            {
-                hudPixel = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                hudPixel.SetPixel(0, 0, Color.white);
-                hudPixel.Apply();
-                hudPixel.hideFlags = HideFlags.HideAndDontSave;
-            }
-            if (labelStyle == null)
-            {
-                labelStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 11,
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleLeft
-                };
-            }
+            bool showBreath = State.IsHoldingBreath || State.BreathHold01 < 0.98f;
+            float x = 16f;
+            float boxH = showBreath ? 46f : 34f;
+            float y = Screen.height - 62f - boxH;
+            float w = 224f;
 
-            float x = 18f;
-            float y = Screen.height - 64f;
-            float w = 164f;
+            Color accent = State.IsExhausted
+                ? UI.TacticalTheme.AccentNegative
+                : (State.IsHoldingBreath ? UI.TacticalTheme.AccentSteel : UI.TacticalTheme.AccentPositive);
+            UI.TacticalTheme.DrawHudPanel(new Rect(x, y, w, boxH), accent, 0.84f);
 
-            // Stamina bar
-            GUI.color = new Color(0f, 0f, 0f, 0.58f);
-            GUI.DrawTexture(new Rect(x, y, w, 10f), hudPixel);
-            GUI.color = State.IsExhausted
-                ? new Color(0.92f, 0.26f, 0.22f, 0.92f)
-                : new Color(0.28f, 0.82f, 0.52f, 0.90f);
-            GUI.DrawTexture(new Rect(x + 1f, y + 1f, (w - 2f) * State.Stamina01, 8f), hudPixel);
-
-            // Breath hold bar (when aiming / recovering breath)
-            if (State.IsHoldingBreath || State.BreathHold01 < 0.98f)
-            {
-                GUI.color = new Color(0f, 0f, 0f, 0.58f);
-                GUI.DrawTexture(new Rect(x, y + 13f, w, 7f), hudPixel);
-                GUI.color = State.IsHoldingBreath
-                    ? new Color(0.32f, 0.78f, 1f, 0.95f)
-                    : new Color(0.45f, 0.65f, 0.85f, 0.75f);
-                GUI.DrawTexture(new Rect(x + 1f, y + 14f, (w - 2f) * State.BreathHold01, 5f), hudPixel);
-            }
-
-            GUI.color = Color.white;
-            labelStyle.normal.textColor = State.IsHoldingBreath ? new Color(0.45f, 0.88f, 1f) : new Color(0.88f, 0.92f, 0.90f);
             string tag;
             if (State.IsHoldingBreath)
                 tag = "ЗАДЕРЖКА ДЫХАНИЯ (-78% качка)";
@@ -214,11 +180,27 @@ namespace DummyWarMod.Tactics
                 if (pct != cachedStaminaPct)
                 {
                     cachedStaminaPct = pct;
-                    cachedStaminaTag = $"ВЫНОСЛИВОСТЬ {pct}%";
+                    cachedStaminaTag = $"ВЫНОСЛИВОСТЬ  {pct}%";
                 }
                 tag = cachedStaminaTag;
             }
-            GUI.Label(new Rect(x, y - 16f, 230f, 16f), tag, labelStyle);
+
+            GUIStyle st = UI.TacticalTheme.GetHudStyle(TextAnchor.MiddleLeft, 10, true);
+            st.normal.textColor = State.IsHoldingBreath ? UI.TacticalTheme.AccentSteel : UI.TacticalTheme.TextPrimary;
+            GUI.Label(new Rect(x + 9f, y + 3f, w - 16f, 15f), tag, st);
+
+            UI.TacticalTheme.DrawHudBar(
+                new Rect(x + 9f, y + 21f, w - 18f, 6f),
+                State.Stamina01,
+                State.IsExhausted ? UI.TacticalTheme.AccentNegative : UI.TacticalTheme.AccentPositive);
+
+            if (showBreath)
+            {
+                UI.TacticalTheme.DrawHudBar(
+                    new Rect(x + 9f, y + 31f, w - 18f, 5f),
+                    State.BreathHold01,
+                    UI.TacticalTheme.AccentSteel);
+            }
         }
     }
 }

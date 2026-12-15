@@ -35,8 +35,6 @@ namespace DummyWarMod.Tactics
 
         private AudioSource chirpAudio;
         private AudioClip chirpClip;
-        private Texture2D px;
-        private GUIStyle tagStyle;
 
         private void Awake()
         {
@@ -54,7 +52,6 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (px != null) Destroy(px);
             if (chirpClip != null) Destroy(chirpClip);
             if (Instance == this) Instance = null;
         }
@@ -207,26 +204,11 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || pings.Count == 0 || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || pings.Count == 0 || CombatSandbox.Demo.GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
-            if (px == null)
-            {
-                px = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                px.SetPixel(0, 0, Color.white);
-                px.Apply();
-                px.hideFlags = HideFlags.HideAndDontSave;
-            }
-            if (tagStyle == null)
-            {
-                tagStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 11,
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleCenter
-                };
-            }
+            Texture2D pTex = UI.TacticalTheme.ImGuiPixel;
 
             for (int i = 0; i < pings.Count; i++)
             {
@@ -238,23 +220,23 @@ namespace DummyWarMod.Tactics
                 float sy = Screen.height - sp.y;
                 if (sx < 10f || sx > Screen.width - 10f || sy < 10f || sy > Screen.height - 10f) continue;
 
-                Color col;
+                Color baseCol;
                 switch (p.Kind)
                 {
-                    case TacticalPingKind.EnemyContact: col = new Color(1f, 0.28f, 0.24f, p.Alpha01); break;
-                    case TacticalPingKind.ArmorThreat: col = new Color(1f, 0.62f, 0.14f, p.Alpha01); break;
-                    case TacticalPingKind.MedicNeeded: col = new Color(0.28f, 0.96f, 0.45f, p.Alpha01); break;
-                    default: col = new Color(0.32f, 0.85f, 1f, p.Alpha01); break;
+                    case TacticalPingKind.EnemyContact: baseCol = UI.TacticalTheme.AccentNegative; break;
+                    case TacticalPingKind.ArmorThreat: baseCol = UI.TacticalTheme.AccentOrange; break;
+                    case TacticalPingKind.MedicNeeded: baseCol = UI.TacticalTheme.AccentPositive; break;
+                    default: baseCol = UI.TacticalTheme.AccentSteel; break;
                 }
+                Color col = new Color(baseCol.r, baseCol.g, baseCol.b, p.Alpha01);
 
                 GUI.color = col;
-                GUI.DrawTexture(new Rect(sx - 6f, sy - 6f, 12f, 2f), px);
-                GUI.DrawTexture(new Rect(sx - 6f, sy + 4f, 12f, 2f), px);
-                GUI.DrawTexture(new Rect(sx - 6f, sy - 6f, 2f, 12f), px);
-                GUI.DrawTexture(new Rect(sx + 4f, sy - 6f, 2f, 12f), px);
-
+                GUI.DrawTexture(new Rect(sx - 6f, sy - 6f, 12f, 2f), pTex);
+                GUI.DrawTexture(new Rect(sx - 6f, sy + 4f, 12f, 2f), pTex);
+                GUI.DrawTexture(new Rect(sx - 6f, sy - 6f, 2f, 12f), pTex);
+                GUI.DrawTexture(new Rect(sx + 4f, sy - 6f, 2f, 12f), pTex);
                 GUI.color = Color.white;
-                tagStyle.normal.textColor = col;
+
                 int distInt = Mathf.RoundToInt(Vector3.Distance(cam.transform.position, p.WorldPos));
                 int pKey = (distInt << 4) | ((int)p.Kind & 0xF);
                 string label;
@@ -271,7 +253,7 @@ namespace DummyWarMod.Tactics
                 {
                     label = $"{TacticalPingModel.GetShortTag(p.Kind)} {distInt}м";
                 }
-                GUI.Label(new Rect(sx - 48f, sy - 24f, 96f, 18f), label, tagStyle);
+                UI.TacticalTheme.DrawHudChip(new Rect(sx - 52f, sy - 28f, 104f, 19f), label, col, col, TextAnchor.MiddleCenter, 10);
             }
         }
     }

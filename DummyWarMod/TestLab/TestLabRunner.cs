@@ -2821,7 +2821,43 @@ namespace DummyWarMod.TestLab
                 }
             }
 
-            // 3. Operator Loadout Editor: all 4 tabs + 3D Gunsmith Exploded & ADS modes at 1280x720
+            // 2b. Main Menu -> Settings (Unified TacticalTheme + Optimization+ tab)
+            if (gm != null)
+            {
+                var miOpenSettings = HarmonyLib.AccessTools.Method(typeof(GameMenu), "OpenSettings");
+                if (miOpenSettings != null)
+                {
+                    bool openedSettings = false;
+                    try
+                    {
+                        var prms = miOpenSettings.GetParameters();
+                        object[] invokeArgs = prms.Length == 1 && prms[0].ParameterType == typeof(bool) ? new object[] { false } : (prms.Length == 0 ? null : null);
+                        if (prms.Length == 0 || (prms.Length == 1 && prms[0].ParameterType == typeof(bool)))
+                        {
+                            miOpenSettings.Invoke(gm, invokeArgs);
+                            openedSettings = true;
+                        }
+                    }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.UiQaAudit.OpenSettings", ex); }
+                    if (openedSettings)
+                    {
+                        for (int f = 0; f < 6; f++) yield return null;
+                        yield return CaptureShot("02b_settings_panel.png");
+                        var miCloseSettings = HarmonyLib.AccessTools.Method(typeof(GameMenu), "CloseSettings");
+                        try
+                        {
+                            if (miCloseSettings != null && miCloseSettings.GetParameters().Length == 0)
+                                miCloseSettings.Invoke(gm, null);
+                            else
+                                gm.Resume();
+                        }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.UiQaAudit.CloseSettings", ex); }
+                        for (int f = 0; f < 3; f++) yield return null;
+                    }
+                }
+            }
+
+            // 3. Operator Loadout Editor: all 5 tabs + 3D Gunsmith Popover, Exploded & ADS modes at 1280x720
             DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(0);
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("03_operator_tab1_fighter.png");
@@ -2850,6 +2886,10 @@ namespace DummyWarMod.TestLab
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("06_operator_tab4_gear.png");
 
+            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(4);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("06b_operator_tab5_profiles.png");
+
             // 3b. Mass 39-Weapon Geometric & Piece-Name Audit (writes qa_screens/mass_39_weapon_audit.txt)
             RunMass39WeaponAudit(qaDir);
 
@@ -2876,25 +2916,25 @@ namespace DummyWarMod.TestLab
 
             DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
                 "hk416", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
-                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, slotFocus: 0, orbitYaw: -22f, orbitPitch: 8f, zoomDist: 0.72f);
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, slotFocus: -1, orbitYaw: -14f, orbitPitch: 7f, zoomDist: 1.18f);
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("13_closeup_hk416_eotech_grip.png");
 
             DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
                 "ak12", OpticType.PSO1_4x, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
-                LaserType.Red_PEQ15, FlashlightType.None, slotFocus: 0, orbitYaw: -24f, orbitPitch: 10f, zoomDist: 0.72f);
+                LaserType.Red_PEQ15, FlashlightType.None, slotFocus: -1, orbitYaw: -14f, orbitPitch: 7f, zoomDist: 1.24f);
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("14_closeup_ak12_pso1_socom.png");
 
             DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
                 "awm", OpticType.FLIR_Thermal_2_8x, MuzzleType.Suppressor_Heavy, GripType.Bipod,
-                LaserType.None, FlashlightType.None, slotFocus: 0, orbitYaw: -22f, orbitPitch: 10f, zoomDist: 0.88f);
+                LaserType.None, FlashlightType.None, slotFocus: -1, orbitYaw: -12f, orbitPitch: 7f, zoomDist: 1.48f);
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("15_closeup_awm_flir_heavy.png");
 
             DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
                 "g19", OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
-                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, slotFocus: 0, orbitYaw: -28f, orbitPitch: 12f, zoomDist: 0.44f);
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, slotFocus: -1, orbitYaw: -18f, orbitPitch: 8f, zoomDist: 0.62f);
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("16_closeup_glock19_rmr_socom.png");
 
@@ -2979,18 +3019,21 @@ namespace DummyWarMod.TestLab
                     }
                 }
 
-                // Open [O] ModUI window
-                DummyWarMod.UI.ModUI modUi = FindFirstObjectByType<DummyWarMod.UI.ModUI>();
+                // Open [P] ModUI menu and [O] Field Arsenal / Workbench
+                DummyWarMod.UI.ModUI modUi = DummyWarMod.UI.ModUI.Instance;
                 if (modUi != null)
                 {
-                    var fiShow = HarmonyLib.AccessTools.Field(typeof(DummyWarMod.UI.ModUI), "showMenu");
-                    if (fiShow != null)
-                    {
-                        fiShow.SetValue(modUi, true);
-                        for (int f = 0; f < 5; f++) yield return null;
-                        yield return CaptureShot("09_mod_ui_o_menu.png");
-                        fiShow.SetValue(modUi, false);
-                    }
+                    modUi.OpenModMenuDirect();
+                    for (int f = 0; f < 10; f++) yield return null;
+                    yield return CaptureShot("09_mod_ui_p_menu.png");
+
+                    modUi.OpenWorkbenchFromRadial();
+                    for (int f = 0; f < 10; f++) yield return null;
+                    yield return CaptureShot("09b_mod_ui_o_arsenal.png");
+
+                    var miSetWin = HarmonyLib.AccessTools.Method(typeof(DummyWarMod.UI.ModUI), "SetWindows");
+                    if (miSetWin != null) miSetWin.Invoke(modUi, new object[] { false, false });
+                    for (int f = 0; f < 3; f++) yield return null;
                 }
             }
 

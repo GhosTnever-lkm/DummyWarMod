@@ -48,6 +48,7 @@ namespace DummyWarMod.UI
         {
             public RectTransform Root;
             public Image Bg;
+            public Image Border;
             public Image AccentBar;
             public Text IconText;
             public Text LabelText;
@@ -114,7 +115,7 @@ namespace DummyWarMod.UI
             }
 
             if (GameMenu.Blocking || SandboxEditor.Typing || SandboxEditor.Editing || TreatmentScreen.Active
-                || ModUI.IsAnyWindowOpen || Autopilot.AutopilotManager.IsActive)
+                || ModUI.IsAnyWindowOpen || OperatorLoadoutUI.IsOpen || Autopilot.AutopilotManager.IsActive)
             {
                 if (isOpen) ForceClose(execute: false);
                 keyHeld = false;
@@ -221,11 +222,12 @@ namespace DummyWarMod.UI
                 view.HintText.text = sec.Hint;
 
                 Color acc = AccentColor(sec.Accent);
-                view.AccentBar.color = sec.Enabled ? acc : new Color(0.35f, 0.37f, 0.40f, 0.5f);
-                view.IconText.color = sec.Enabled ? acc : new Color(0.45f, 0.47f, 0.50f, 0.65f);
-                view.LabelText.color = sec.Enabled ? Color.white : new Color(0.55f, 0.57f, 0.60f, 0.65f);
-                view.HintText.color = sec.Enabled ? new Color(0.76f, 0.80f, 0.85f, 0.88f) : new Color(0.45f, 0.47f, 0.50f, 0.55f);
-                view.Bg.color = new Color(0.055f, 0.068f, 0.088f, sec.Enabled ? 0.88f : 0.62f);
+                view.AccentBar.color = sec.Enabled ? acc : TacticalTheme.BorderHairline;
+                view.IconText.color = sec.Enabled ? acc : TacticalTheme.TextMuted;
+                view.LabelText.color = sec.Enabled ? TacticalTheme.TextPrimary : TacticalTheme.TextMuted;
+                view.HintText.color = sec.Enabled ? TacticalTheme.TextSecondary : TacticalTheme.TextMuted;
+                view.Bg.color = sec.Enabled ? TacticalTheme.BgPanel : TacticalTheme.BgPanelSoft;
+                if (view.Border != null) view.Border.color = sec.Enabled ? TacticalTheme.BorderSubtle : TacticalTheme.BorderHairline;
             }
 
             if (wheelContainer != null) wheelContainer.gameObject.SetActive(true);
@@ -339,9 +341,14 @@ namespace DummyWarMod.UI
                 view.Root.localScale = new Vector3(view.CurrentScale, view.CurrentScale, 1f);
 
                 Color wantBg = hot
-                    ? new Color(0.11f, 0.15f, 0.21f, 0.96f)
-                    : new Color(0.055f, 0.068f, 0.088f, activeSectors[i].Enabled ? 0.88f : 0.60f);
+                    ? TacticalTheme.BgSelected
+                    : (activeSectors[i].Enabled ? TacticalTheme.BgPanel : TacticalTheme.BgPanelSoft);
                 view.Bg.color = Color.Lerp(view.Bg.color, wantBg, Mathf.Clamp01(dt * 18f));
+                if (view.Border != null)
+                {
+                    Color wantBorder = hot ? AccentColor(activeSectors[i].Accent) : TacticalTheme.BorderSubtle;
+                    view.Border.color = Color.Lerp(view.Border.color, wantBorder, Mathf.Clamp01(dt * 18f));
+                }
             }
         }
 
@@ -798,64 +805,59 @@ namespace DummyWarMod.UI
             ptrRt.sizeDelta = new Vector2(28f, 28f);
 
             // Center texts
-            centerBadgeText = UIKit.Label(wheelContainer, "ВЗАИМОДЕЙСТВИЕ", 13, UIKit.Accent, TextAnchor.MiddleCenter, true);
-            centerBadgeText.raycastTarget = false;
+            centerBadgeText = TacticalTheme.CreateText(wheelContainer, "ВЗАИМОДЕЙСТВИЕ", 12, TacticalTheme.AccentOrange, TextAnchor.MiddleCenter, true);
             SetCenterRect(centerBadgeText.rectTransform, new Vector2(0f, 34f), new Vector2(210f, 22f));
 
-            centerTargetText = UIKit.Label(wheelContainer, "", 16, Color.white, TextAnchor.MiddleCenter, true);
-            centerTargetText.raycastTarget = false;
+            centerTargetText = TacticalTheme.CreateText(wheelContainer, "", 15, TacticalTheme.TextPrimary, TextAnchor.MiddleCenter, true);
             SetCenterRect(centerTargetText.rectTransform, new Vector2(0f, 6f), new Vector2(220f, 26f));
 
-            centerHintText = UIKit.Label(wheelContainer, "", 12, new Color(0.75f, 0.80f, 0.86f, 0.92f), TextAnchor.MiddleCenter, false);
-            centerHintText.raycastTarget = false;
+            centerHintText = TacticalTheme.CreateText(wheelContainer, "", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleCenter, false, wrap: true);
             SetCenterRect(centerHintText.rectTransform, new Vector2(0f, -26f), new Vector2(216f, 38f));
 
-            // 6 pooled sector cards
+            // 6 pooled sector cards (TacticalTheme matte graphite + 1px hairline border)
             for (int i = 0; i < MaxSectorSlots; i++)
             {
-                Image bg = UIKit.Box(wheelContainer, $"Sector_{i}", new Color(0.055f, 0.068f, 0.088f, 0.88f));
-                bg.raycastTarget = false;
+                Image bg = TacticalTheme.CreatePanel(wheelContainer, $"Sector_{i}", TacticalTheme.BgPanel, null, raycast: false);
                 RectTransform rt = bg.rectTransform;
                 rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
-                rt.sizeDelta = new Vector2(168f, 62f);
+                rt.sizeDelta = new Vector2(174f, 62f);
 
-                Image bar = UIKit.Box(bg.transform, "AccentBar", UIKit.Accent);
-                bar.raycastTarget = false;
+                Image border = TacticalTheme.AddBorder(bg.transform, TacticalTheme.BorderSubtle);
+
+                Image bar = TacticalTheme.CreateHairline(bg.transform, "AccentBar", TacticalTheme.AccentOrange);
                 RectTransform barRt = bar.rectTransform;
                 barRt.anchorMin = new Vector2(0f, 0f);
                 barRt.anchorMax = new Vector2(0f, 1f);
                 barRt.pivot = new Vector2(0f, 0.5f);
                 barRt.anchoredPosition = Vector2.zero;
-                barRt.sizeDelta = new Vector2(4f, 0f);
+                barRt.sizeDelta = new Vector2(2.5f, 0f);
 
-                Text icon = UIKit.Label(bg.transform, ">", 17, UIKit.Accent, TextAnchor.MiddleCenter, true);
-                icon.raycastTarget = false;
+                Text icon = TacticalTheme.CreateText(bg.transform, ">", 16, TacticalTheme.AccentOrange, TextAnchor.MiddleCenter, true);
                 RectTransform iconRt = icon.rectTransform;
                 iconRt.anchorMin = iconRt.anchorMax = new Vector2(0f, 0.5f);
                 iconRt.pivot = new Vector2(0f, 0.5f);
                 iconRt.anchoredPosition = new Vector2(8f, 0f);
-                iconRt.sizeDelta = new Vector2(30f, 44f);
+                iconRt.sizeDelta = new Vector2(28f, 44f);
 
-                Text lbl = UIKit.Label(bg.transform, "Действие", 14, Color.white, TextAnchor.MiddleLeft, true);
-                lbl.raycastTarget = false;
+                Text lbl = TacticalTheme.CreateText(bg.transform, "Действие", 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
                 RectTransform lblRt = lbl.rectTransform;
                 lblRt.anchorMin = lblRt.anchorMax = new Vector2(0f, 1f);
                 lblRt.pivot = new Vector2(0f, 1f);
-                lblRt.anchoredPosition = new Vector2(40f, -7f);
-                lblRt.sizeDelta = new Vector2(122f, 22f);
+                lblRt.anchoredPosition = new Vector2(38f, -7f);
+                lblRt.sizeDelta = new Vector2(128f, 22f);
 
-                Text hnt = UIKit.Label(bg.transform, "", 11, new Color(0.75f, 0.80f, 0.86f, 0.85f), TextAnchor.UpperLeft, false);
-                hnt.raycastTarget = false;
+                Text hnt = TacticalTheme.CreateText(bg.transform, "", 11, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, false, wrap: true);
                 RectTransform hntRt = hnt.rectTransform;
                 hntRt.anchorMin = hntRt.anchorMax = new Vector2(0f, 1f);
                 hntRt.pivot = new Vector2(0f, 1f);
-                hntRt.anchoredPosition = new Vector2(40f, -29f);
-                hntRt.sizeDelta = new Vector2(122f, 28f);
+                hntRt.anchoredPosition = new Vector2(38f, -29f);
+                hntRt.sizeDelta = new Vector2(128f, 28f);
 
                 slotViews[i] = new SectorSlotView
                 {
                     Root = rt,
                     Bg = bg,
+                    Border = border,
                     AccentBar = bar,
                     IconText = icon,
                     LabelText = lbl,
@@ -901,11 +903,11 @@ namespace DummyWarMod.UI
         {
             switch (kind)
             {
-                case RadialAccentKind.Good: return UIKit.Good;
-                case RadialAccentKind.Warn: return new Color(0.98f, 0.76f, 0.24f, 1f);
-                case RadialAccentKind.Danger: return UIKit.Bad;
-                case RadialAccentKind.Info: return UIKit.Accent;
-                default: return new Color(0.76f, 0.82f, 0.90f, 1f);
+                case RadialAccentKind.Good: return TacticalTheme.AccentPositive;
+                case RadialAccentKind.Warn: return TacticalTheme.AccentBrass;
+                case RadialAccentKind.Danger: return TacticalTheme.AccentNegative;
+                case RadialAccentKind.Info: return TacticalTheme.AccentOrange;
+                default: return TacticalTheme.AccentSteel;
             }
         }
 
@@ -936,18 +938,21 @@ namespace DummyWarMod.UI
                         float edgeAlpha = Mathf.Clamp01(outerR + 0.8f - r);
                         if (r >= borderInner)
                         {
-                            // Subtle tactical rim
-                            c = new Color(0.36f, 0.64f, 0.92f, 0.58f * edgeAlpha);
+                            // Crisp matte graphite rim with restrained burnt-orange outer edge
+                            bool outerThread = r >= outerR - 1.1f;
+                            c = outerThread
+                                ? new Color(0.91f, 0.39f, 0.13f, 0.68f * edgeAlpha)
+                                : new Color(0.24f, 0.27f, 0.32f, 0.82f * edgeAlpha);
                         }
                         else
                         {
-                            // Dark glass interior
-                            float vignette = Mathf.Lerp(0.86f, 0.72f, r / outerR);
-                            c = new Color(0.04f, 0.052f, 0.070f, vignette * edgeAlpha);
-                            // Subtle deadzone ring
-                            if (Mathf.Abs(r - deadzoneR) < 1.1f)
+                            // Matte charcoal interior
+                            float vignette = Mathf.Lerp(0.92f, 0.82f, r / outerR);
+                            c = new Color(0.055f, 0.063f, 0.075f, vignette * edgeAlpha);
+                            // Subtle tactical deadzone hairline
+                            if (Mathf.Abs(r - deadzoneR) < 1.0f)
                             {
-                                c = Color.Lerp(c, new Color(0.55f, 0.68f, 0.82f, 0.35f), 0.45f);
+                                c = Color.Lerp(c, new Color(0.32f, 0.36f, 0.42f, 0.55f), 0.55f);
                             }
                         }
                     }

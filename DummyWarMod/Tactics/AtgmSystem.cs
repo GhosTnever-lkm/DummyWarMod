@@ -51,8 +51,6 @@ namespace DummyWarMod.Tactics
         private AudioSource seekerAudio;
         private AudioClip seekerToneClip;
         private float nextToneAt;
-        private Texture2D hudPixel;
-        private GUIStyle hudStyle;
 
         private void Awake()
         {
@@ -72,7 +70,6 @@ namespace DummyWarMod.Tactics
             ClearAll();
             if (meshCyl != null) Destroy(meshCyl);
             if (matMissile != null) Destroy(matMissile);
-            if (hudPixel != null) Destroy(hudPixel);
             if (seekerToneClip != null) Destroy(seekerToneClip);
             if (Instance == this) Instance = null;
         }
@@ -410,54 +407,31 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !IsAtgmEquipped || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || !IsAtgmEquipped || CombatSandbox.Demo.GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
 
-            if (hudPixel == null)
-            {
-                hudPixel = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                hudPixel.SetPixel(0, 0, Color.white);
-                hudPixel.Apply();
-                hudPixel.hideFlags = HideFlags.HideAndDontSave;
-            }
-            if (hudStyle == null)
-            {
-                hudStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 13,
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleCenter
-                };
-            }
-
+            Texture2D p = UI.TacticalTheme.ImGuiPixel;
             float cx = Screen.width * 0.5f;
             float cy = Screen.height * 0.5f;
-            Color reticleCol = LockState.IsLocked ? new Color(1f, 0.35f, 0.18f, 0.92f) : new Color(0.28f, 0.95f, 0.42f, 0.85f);
+            Color reticleCol = LockState.IsLocked ? UI.TacticalTheme.AccentOrange : UI.TacticalTheme.AccentPositive;
 
-            // Subtle CLU thermal tint border
-            GUI.color = new Color(0.05f, 0.18f, 0.08f, 0.14f);
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), hudPixel);
+            // Subtle CLU thermal tint
+            GUI.color = new Color(0.05f, 0.14f, 0.08f, 0.14f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), p);
 
             // Crosshair brackets
             GUI.color = reticleCol;
-            GUI.DrawTexture(new Rect(cx - 56f, cy - 1f, 36f, 2f), hudPixel);
-            GUI.DrawTexture(new Rect(cx + 20f, cy - 1f, 36f, 2f), hudPixel);
-            GUI.DrawTexture(new Rect(cx - 1f, cy - 56f, 2f, 36f), hudPixel);
-            GUI.DrawTexture(new Rect(cx - 1f, cy + 20f, 2f, 36f), hudPixel);
-
-            // Lock progress bar
-            GUI.color = new Color(0f, 0f, 0f, 0.65f);
-            GUI.DrawTexture(new Rect(cx - 90f, cy + 68f, 180f, 10f), hudPixel);
-            GUI.color = reticleCol;
-            GUI.DrawTexture(new Rect(cx - 88f, cy + 70f, 176f * LockState.LockProgress01, 6f), hudPixel);
-
+            GUI.DrawTexture(new Rect(cx - 56f, cy - 1f, 36f, 2f), p);
+            GUI.DrawTexture(new Rect(cx + 20f, cy - 1f, 36f, 2f), p);
+            GUI.DrawTexture(new Rect(cx - 1f, cy - 56f, 2f, 36f), p);
+            GUI.DrawTexture(new Rect(cx - 1f, cy + 20f, 2f, 36f), p);
             GUI.color = Color.white;
-            hudStyle.normal.textColor = reticleCol;
+
             if (cachedHudMode != AttackMode || cachedHudMissiles != MissilesRemaining)
             {
                 cachedHudMode = AttackMode;
                 cachedHudMissiles = MissilesRemaining;
                 string modeStr = AttackMode == AtgmAttackMode.TopAttack ? "TOP-ATTACK (СВЕРХУ)" : "DIRECT (ПРЯМОЙ)";
-                cachedHeaderStr = $"ПТРК «КОРНЕТ-М / JAVELIN» | {modeStr} | РАКЕТ: {MissilesRemaining}";
+                cachedHeaderStr = $"ПТРК «КОРНЕТ-М / JAVELIN» · {modeStr} · РАКЕТ: {MissilesRemaining}";
             }
             int rangeInt = Mathf.RoundToInt(LockState.TargetRangeM);
             int lockPct = Mathf.RoundToInt(LockState.LockProgress01 * 100f);
@@ -466,12 +440,20 @@ namespace DummyWarMod.Tactics
             {
                 cachedStatusKey = statusKey;
                 cachedStatusStr = LockState.IsLocked
-                    ? $"ЗАХВАТ ЦЕЛИ [{rangeInt} м] — ЛКМ ПУСК!"
+                    ? $"ЗАХВАТ ЦЕЛИ [{rangeInt} м] — ЛКМ ПУСК"
                     : (LockState.LockProgress01 > 0.05f ? $"НАВЕДЕНИЕ... {lockPct}% [{rangeInt} м]" : "НАВЕДИТЕ НА ТЕХНИКУ ИЛИ ТОЧКУ");
             }
-            GUI.Label(new Rect(cx - 220f, cy - 102f, 440f, 22f), cachedHeaderStr, hudStyle);
-            GUI.Label(new Rect(cx - 220f, cy + 84f, 440f, 22f), cachedStatusStr, hudStyle);
-            GUI.Label(new Rect(cx - 220f, cy + 106f, 440f, 20f), "[Tab / ПКМ] Режим атаки   [Alt+L / Esc] Убрать", hudStyle);
+
+            UI.TacticalTheme.DrawHudChip(new Rect(cx - 240f, cy - 106f, 480f, 24f), cachedHeaderStr, UI.TacticalTheme.TextPrimary, reticleCol, TextAnchor.MiddleCenter, 11);
+            UI.TacticalTheme.DrawHudPanel(new Rect(cx - 220f, cy + 64f, 440f, 58f), reticleCol, 0.86f);
+            UI.TacticalTheme.DrawHudBar(new Rect(cx - 206f, cy + 72f, 412f, 6f), LockState.LockProgress01, reticleCol);
+
+            GUIStyle st = UI.TacticalTheme.GetHudStyle(TextAnchor.MiddleCenter, 12, true);
+            st.normal.textColor = reticleCol;
+            GUI.Label(new Rect(cx - 210f, cy + 81f, 420f, 20f), cachedStatusStr, st);
+            st.fontSize = 10;
+            st.normal.textColor = UI.TacticalTheme.TextSecondary;
+            GUI.Label(new Rect(cx - 210f, cy + 100f, 420f, 18f), "[Tab / ПКМ] Режим атаки   ·   [Alt+L / Esc] Убрать", st);
         }
     }
 }

@@ -534,11 +534,41 @@ namespace DummyWarMod.Weapons
                 }
             }
 
-            // === B. MUZZLE ===
-            if (cfg.MuzzleEnum != MuzzleType.Stock)
+            // === B0. BARREL ===
+            Vector3 effectiveMuzzlePos = muzzlePos;
+            if (cfg.BarrelEnum != BarrelType.Stock && AttachmentCatalog.IsBarrelCompatible(st.OriginalDef, cfg.BarrelEnum))
             {
-                AttachmentMeshFactory.BuildMuzzle(root.transform, cfg.MuzzleEnum, muzzlePos, modDef.Pistol, out float addLen);
-                modKit.Muzzle = muzzlePos + new Vector3(0f, 0f, addLen);
+                AttachmentMeshFactory.BuildBarrelUnit(root.transform, cfg.BarrelEnum, muzzlePos, modDef.Pistol, out float barrelAddLen);
+                effectiveMuzzlePos = muzzlePos + new Vector3(0f, 0f, barrelAddLen);
+                modKit.Muzzle = effectiveMuzzlePos;
+                switch (cfg.BarrelEnum)
+                {
+                    case BarrelType.Short_CQB:
+                        modDef.MuzzleVelocity *= 0.90f;
+                        modDef.Dispersion *= 1.12f;
+                        modDef.Recoil *= 1.07f;
+                        modDef.Mass = Mathf.Max(0.7f, modDef.Mass - 0.32f);
+                        break;
+                    case BarrelType.Heavy_Long:
+                        modDef.MuzzleVelocity *= 1.09f;
+                        modDef.Dispersion *= 0.85f;
+                        modDef.Recoil *= 0.90f;
+                        modDef.Mass += 0.48f;
+                        break;
+                    case BarrelType.Fluted_Match:
+                        modDef.MuzzleVelocity *= 1.04f;
+                        modDef.Dispersion *= 0.89f;
+                        modDef.Recoil *= 0.94f;
+                        modDef.Mass = Mathf.Max(0.75f, modDef.Mass - 0.08f);
+                        break;
+                }
+            }
+
+            // === B. MUZZLE ===
+            if (cfg.MuzzleEnum != MuzzleType.Stock && AttachmentCatalog.IsMuzzleCompatible(st.OriginalDef, cfg.MuzzleEnum))
+            {
+                AttachmentMeshFactory.BuildMuzzle(root.transform, cfg.MuzzleEnum, effectiveMuzzlePos, modDef.Pistol, out float addLen);
+                modKit.Muzzle = effectiveMuzzlePos + new Vector3(0f, 0f, addLen);
 
                 switch (cfg.MuzzleEnum)
                 {
@@ -656,6 +686,51 @@ namespace DummyWarMod.Weapons
                     modDef.Recoil *= 0.78f;
                     modDef.Flash *= 0.4f;
                     break;
+            }
+
+            // === F. STOCK & HANDGUARD ===
+            if (cfg.StockEnum != StockType.Stock && AttachmentCatalog.IsStockCompatible(st.OriginalDef, cfg.StockEnum))
+            {
+                Vector3 stockAnchor = new Vector3(0f, topRailPos.y - 0.048f, topRailPos.z - 0.21f);
+                AttachmentMeshFactory.BuildStockUnit(root.transform, cfg.StockEnum, stockAnchor);
+                switch (cfg.StockEnum)
+                {
+                    case StockType.Skeleton_Folded:
+                        modDef.Recoil *= 1.08f;
+                        modDef.Mass = Mathf.Max(0.9f, modDef.Mass - 0.24f);
+                        break;
+                    case StockType.Tactical_Buffer:
+                        modDef.Recoil *= 0.86f;
+                        modDef.Mass += 0.14f;
+                        break;
+                    case StockType.Sniper_CheekRest:
+                        modDef.Recoil *= 0.89f;
+                        modDef.Dispersion *= 0.88f;
+                        modDef.Mass += 0.28f;
+                        break;
+                }
+            }
+
+            if (cfg.HandguardEnum != HandguardType.Stock && AttachmentCatalog.IsHandguardCompatible(st.OriginalDef, cfg.HandguardEnum))
+            {
+                Vector3 hgAnchor = new Vector3(0f, (topRailPos.y + underPos.y) * 0.5f, underPos.z);
+                AttachmentMeshFactory.BuildHandguardUnit(root.transform, cfg.HandguardEnum, hgAnchor);
+                switch (cfg.HandguardEnum)
+                {
+                    case HandguardType.Lightweight_MLOK:
+                        modDef.Recoil *= 0.97f;
+                        modDef.Mass = Mathf.Max(0.9f, modDef.Mass - 0.18f);
+                        break;
+                    case HandguardType.Tactical_QuadRail:
+                        modDef.Recoil *= 0.91f;
+                        modDef.Mass += 0.22f;
+                        break;
+                    case HandguardType.Carbon_FreeFloat:
+                        modDef.Dispersion *= 0.91f;
+                        modDef.Recoil *= 0.95f;
+                        modDef.Mass = Mathf.Max(0.9f, modDef.Mass - 0.14f);
+                        break;
+                }
             }
 
             // Commit cloned Def & Kit onto this CarriedRifle instance ONLY

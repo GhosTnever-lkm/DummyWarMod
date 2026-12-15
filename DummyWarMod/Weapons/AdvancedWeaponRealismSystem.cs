@@ -31,7 +31,6 @@ namespace DummyWarMod.Weapons
         private float jamCooldownSec;
         private AudioSource clickSource;
         private AudioClip dryClickClip;
-        private GUIStyle dopeStyle;
 
         private void Awake()
         {
@@ -159,19 +158,12 @@ namespace DummyWarMod.Weapons
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
             if (FpvDroneSystem.Instance != null && FpvDroneSystem.Instance.IsPilotingFpv) return;
             if (TacticalEquipmentSystem.Instance == null || !TacticalEquipmentSystem.Instance.BinocularsActive)
             {
-                // Show compact ballistic status only if heat/zeroing/non-FMJ active
                 if (CurrentZeroMeters <= 100.5f && CurrentAmmoKind == LiveAmmoKind.FMJ && BarrelHeat01 < 0.55f)
                     return;
-            }
-
-            if (dopeStyle == null)
-            {
-                dopeStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold };
-                dopeStyle.normal.textColor = new Color(0.92f, 0.94f, 0.82f);
             }
 
             float now = Time.unscaledTime;
@@ -179,10 +171,18 @@ namespace DummyWarMod.Weapons
             {
                 nextDopeRefreshAt = now + 0.20f;
                 float drift100 = AdvancedBallisticsModel.ComputeCrosswindDriftMeters(100f, 820f, CurrentWind.SpeedMps);
-                string mirage = AdvancedBallisticsModel.ComputeBarrelMirageIntensity(BarrelHeat01) > 0.05f ? " | МАРЕВО!" : string.Empty;
-                cachedDopeLine = $"[БК: {AdvancedBallisticsModel.GetAmmoLabel(CurrentAmmoKind)} | Zero: {CurrentZeroMeters:0}м | Ветер: {CurrentWind.SpeedMps:0.0} м/с ({drift100 * 100f:0.0} см/100м){mirage}]";
+                string mirage = AdvancedBallisticsModel.ComputeBarrelMirageIntensity(BarrelHeat01) > 0.05f ? " | МАРЕВО" : string.Empty;
+                cachedDopeLine = $"БК: {AdvancedBallisticsModel.GetAmmoLabel(CurrentAmmoKind)} · Zero {CurrentZeroMeters:0}м · Ветер {CurrentWind.SpeedMps:0.0} м/с ({drift100 * 100f:0.0} см/100м){mirage}";
             }
-            GUI.Label(new Rect(14, Screen.height - 60, 560, 22), cachedDopeLine, dopeStyle);
+
+            Color acc = BarrelHeat01 >= 0.72f ? UI.TacticalTheme.AccentOrange : UI.TacticalTheme.AccentBrass;
+            UI.TacticalTheme.DrawHudChip(
+                new Rect(16f, Screen.height - 54f, 480f, 24f),
+                cachedDopeLine,
+                UI.TacticalTheme.TextPrimary,
+                acc,
+                TextAnchor.MiddleLeft,
+                11);
         }
     }
 }

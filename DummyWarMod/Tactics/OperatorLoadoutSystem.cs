@@ -437,6 +437,9 @@ namespace DummyWarMod.Tactics
                             Flashlight = p.Flashlight,
                             Grip = p.Grip,
                             MagAmmo = p.MagAmmo,
+                            Barrel = p.Barrel,
+                            Stock = p.Stock,
+                            Handguard = p.Handguard,
                             LaserOn = p.LaserOn,
                             FlashlightOn = p.FlashlightOn,
                             ThermalPalette = p.ThermalPalette

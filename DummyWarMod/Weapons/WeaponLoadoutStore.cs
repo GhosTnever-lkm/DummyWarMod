@@ -203,6 +203,9 @@ namespace DummyWarMod.Weapons
             cfg.Flashlight = Mathf.Clamp(cfg.Flashlight, 0, AttachmentCatalog.FlashlightNamesRu.Length - 1);
             cfg.Grip = Mathf.Clamp(cfg.Grip, 0, AttachmentCatalog.GripNamesRu.Length - 1);
             cfg.MagAmmo = Mathf.Clamp(cfg.MagAmmo, 0, AttachmentCatalog.MagAmmoNamesRu.Length - 1);
+            cfg.Barrel = Mathf.Clamp(cfg.Barrel, 0, AttachmentCatalog.BarrelNamesRu.Length - 1);
+            cfg.Stock = Mathf.Clamp(cfg.Stock, 0, AttachmentCatalog.StockNamesRu.Length - 1);
+            cfg.Handguard = Mathf.Clamp(cfg.Handguard, 0, AttachmentCatalog.HandguardNamesRu.Length - 1);
             cfg.ThermalPalette = Mathf.Clamp(cfg.ThermalPalette, 0, 2);
         }
 

@@ -1047,5 +1047,163 @@ namespace DummyWarMod.Weapons
 
             return root;
         }
+
+        public static GameObject BuildBarrelUnit(Transform parent, BarrelType type, Vector3 muzzlePos, bool isPistol, out float addedLength)
+        {
+            EnsureAssets();
+            addedLength = 0f;
+            if (type == BarrelType.Stock) return null;
+
+            GameObject root = new GameObject("ModBarrel_" + type);
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = muzzlePos;
+            root.transform.localRotation = Quaternion.identity;
+
+            var b = new PartBuilder(root.transform);
+            float sc = isPistol ? 0.65f : 1.0f;
+
+            switch (type)
+            {
+                case BarrelType.Short_CQB:
+                    // Compact CQB gas block + short fluted shroud right at muzzle collar
+                    b.TubeZ("CqbCollar", new Vector3(0f, 0f, -0.035f * sc), 0.025f * sc, 0.068f * sc, matGunmetal);
+                    b.Box("GasBlock", new Vector3(0f, 0.011f * sc, -0.045f * sc), new Vector3(0.018f * sc, 0.020f * sc, 0.026f * sc), matAnodizedBlack);
+                    b.TubeZ("ThreadProtector", new Vector3(0f, 0f, 0.004f * sc), 0.020f * sc, 0.014f * sc, matSteel);
+                    break;
+
+                case BarrelType.Heavy_Long:
+                    addedLength = 0.092f * sc;
+                    b.TubeZ("HeavyCollar", new Vector3(0f, 0f, -0.020f * sc), 0.024f * sc, 0.045f * sc, matAnodizedBlack);
+                    b.TubeZ("LongTube", new Vector3(0f, 0f, addedLength * 0.48f), 0.0215f * sc, addedLength + 0.015f * sc, matGunmetal);
+                    b.TubeZ("HarmonicRing", new Vector3(0f, 0f, addedLength * 0.72f), 0.0245f * sc, 0.012f * sc, matSteel);
+                    b.TubeZ("Crown", new Vector3(0f, 0f, addedLength), 0.0195f * sc, 0.010f * sc, matSteel);
+                    break;
+
+                case BarrelType.Fluted_Match:
+                    addedLength = 0.048f * sc;
+                    b.TubeZ("MatchBase", new Vector3(0f, 0f, -0.022f * sc), 0.022f * sc, 0.055f * sc, matSteel);
+                    b.TubeZ("MatchExt", new Vector3(0f, 0f, addedLength * 0.50f), 0.0195f * sc, addedLength + 0.010f * sc, matSteel);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float ang = i * 90f * 0.017453292f;
+                        b.Box("FluteRib" + i, new Vector3(Mathf.Cos(ang) * 0.0095f * sc, Mathf.Sin(ang) * 0.0095f * sc, addedLength * 0.35f),
+                            new Vector3(0.003f * sc, 0.003f * sc, (addedLength + 0.02f) * 0.85f), matAnodizedBlack);
+                    }
+                    break;
+            }
+
+            return root;
+        }
+
+        public static GameObject BuildStockUnit(Transform parent, StockType type, Vector3 stockAnchor)
+        {
+            EnsureAssets();
+            if (type == StockType.Stock) return null;
+
+            GameObject root = new GameObject("ModStock_" + type);
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = stockAnchor;
+            root.transform.localRotation = Quaternion.identity;
+
+            var b = new PartBuilder(root.transform);
+            switch (type)
+            {
+                case StockType.Skeleton_Folded:
+                    b.Box("HingeBlock", new Vector3(0f, 0.005f, 0.02f), new Vector3(0.036f, 0.044f, 0.024f), matGunmetal);
+                    b.Box("TopStrut", new Vector3(0f, 0.020f, -0.055f), new Vector3(0.016f, 0.014f, 0.145f), matAnodizedBlack);
+                    b.Box("BotStrut", new Vector3(0f, -0.024f, -0.058f), new Vector3(0.014f, 0.012f, 0.140f), matAnodizedBlack, new Vector3(-8f, 0f, 0f));
+                    b.Box("MinimalButtpad", new Vector3(0f, -0.004f, -0.128f), new Vector3(0.026f, 0.088f, 0.016f), matGunmetal);
+                    break;
+
+                case StockType.Tactical_Buffer:
+                    b.TubeZ("BufferTube", new Vector3(0f, 0.012f, -0.045f), 0.032f, 0.145f, matGunmetal);
+                    b.Box("StockBody", new Vector3(0f, -0.005f, -0.072f), new Vector3(0.040f, 0.072f, 0.115f), matFdeTan);
+                    b.Box("CheekSaddle", new Vector3(0f, 0.030f, -0.068f), new Vector3(0.044f, 0.016f, 0.095f), matAnodizedBlack);
+                    b.Box("RecoilPad", new Vector3(0f, -0.008f, -0.132f), new Vector3(0.042f, 0.112f, 0.022f), matAnodizedBlack);
+                    break;
+
+                case StockType.Sniper_CheekRest:
+                    b.Box("PrecisionFrame", new Vector3(0f, -0.006f, -0.065f), new Vector3(0.040f, 0.084f, 0.142f), matOlive);
+                    b.Box("CheekRiser", new Vector3(0f, 0.044f, -0.052f), new Vector3(0.044f, 0.026f, 0.092f), matAnodizedBlack);
+                    b.TubeY("RiserDial", new Vector3(0.022f, 0.016f, -0.052f), 0.016f, 0.012f, matSteel);
+                    b.TubeY("MonoPod", new Vector3(0f, -0.058f, -0.105f), 0.016f, 0.036f, matSteel);
+                    b.Box("HeavyPad", new Vector3(0f, -0.006f, -0.140f), new Vector3(0.044f, 0.120f, 0.026f), matAnodizedBlack);
+                    break;
+            }
+
+            return root;
+        }
+
+        public static GameObject BuildHandguardUnit(Transform parent, HandguardType type, Vector3 handguardCenter)
+        {
+            EnsureAssets();
+            if (type == HandguardType.Stock) return null;
+
+            GameObject root = new GameObject("ModHandguard_" + type);
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = handguardCenter;
+            root.transform.localRotation = Quaternion.identity;
+
+            var b = new PartBuilder(root.transform);
+            switch (type)
+            {
+                case HandguardType.Lightweight_MLOK:
+                    b.Box("MLokShellL", new Vector3(-0.024f, 0f, 0f), new Vector3(0.006f, 0.036f, 0.165f), matAnodizedBlack);
+                    b.Box("MLokShellR", new Vector3(0.024f, 0f, 0f), new Vector3(0.006f, 0.036f, 0.165f), matAnodizedBlack);
+                    b.Box("TopRail", new Vector3(0f, 0.022f, 0f), new Vector3(0.022f, 0.007f, 0.168f), matGunmetal);
+                    for (int i = -2; i <= 2; i++)
+                    {
+                        b.Box("SlotL" + i, new Vector3(-0.0275f, 0f, i * 0.030f), new Vector3(0.002f, 0.008f, 0.018f), matSteel);
+                        b.Box("SlotR" + i, new Vector3(0.0275f, 0f, i * 0.030f), new Vector3(0.002f, 0.008f, 0.018f), matSteel);
+                    }
+                    break;
+
+                case HandguardType.Tactical_QuadRail:
+                    b.Box("RailTop", new Vector3(0f, 0.024f, 0f), new Vector3(0.024f, 0.009f, 0.178f), matFdeTan);
+                    b.Box("RailBot", new Vector3(0f, -0.024f, 0f), new Vector3(0.024f, 0.009f, 0.178f), matFdeTan);
+                    b.Box("RailL", new Vector3(-0.026f, 0f, 0f), new Vector3(0.009f, 0.026f, 0.178f), matFdeTan);
+                    b.Box("RailR", new Vector3(0.026f, 0f, 0f), new Vector3(0.009f, 0.026f, 0.178f), matFdeTan);
+                    b.Box("ClampRing", new Vector3(0f, 0f, -0.082f), new Vector3(0.056f, 0.052f, 0.018f), matAnodizedBlack);
+                    break;
+
+                case HandguardType.Carbon_FreeFloat:
+                    b.TubeZ("CarbonTube", new Vector3(0f, 0f, 0.010f), 0.048f, 0.188f, matGunmetal);
+                    b.TubeZ("RearLock", new Vector3(0f, 0f, -0.082f), 0.052f, 0.020f, matSteel);
+                    b.Box("TopMiniRail", new Vector3(0f, 0.025f, 0.055f), new Vector3(0.020f, 0.006f, 0.072f), matAnodizedBlack);
+                    break;
+            }
+
+            return root;
+        }
+
+        /// <summary>
+        /// Standalone 3D magazine/ammo box mesh used for Gunsmith 3D thumbnail previews.
+        /// </summary>
+        public static GameObject BuildMagazinePreviewMesh(Transform parent, MagAmmoType type)
+        {
+            EnsureAssets();
+            GameObject root = new GameObject("PreviewMag_" + type);
+            root.transform.SetParent(parent, false);
+            var b = new PartBuilder(root.transform);
+
+            Material bodyMat = type == MagAmmoType.ExtendedMag ? matFdeTan
+                : (type == MagAmmoType.Subsonic_Stealth ? matOlive : matAnodizedBlack);
+            float h = type == MagAmmoType.ExtendedMag ? 0.165f : 0.118f;
+            b.Box("MagBody", new Vector3(0f, 0f, 0f), new Vector3(0.026f, h, 0.062f), bodyMat, new Vector3(10f, 0f, 0f));
+            b.Box("FloorPlate", new Vector3(0f, -h * 0.52f, -0.010f), new Vector3(0.030f, 0.012f, 0.068f), matGunmetal, new Vector3(10f, 0f, 0f));
+            b.Box("FeedLips", new Vector3(0f, h * 0.50f, 0.008f), new Vector3(0.022f, 0.014f, 0.056f), matSteel);
+
+            if (type == MagAmmoType.Tracers_Red || type == MagAmmoType.Tracers_Green)
+            {
+                Material tipMat = type == MagAmmoType.Tracers_Red ? matGlowRed : matGlowGreen;
+                b.Box("TracerBand", new Vector3(0f, -h * 0.18f, 0f), new Vector3(0.029f, 0.014f, 0.065f), tipMat, new Vector3(10f, 0f, 0f));
+            }
+            else if (type == MagAmmoType.Subsonic_Stealth)
+            {
+                b.Box("SubsonicBand", new Vector3(0f, -h * 0.18f, 0f), new Vector3(0.029f, 0.012f, 0.065f), matSteel, new Vector3(10f, 0f, 0f));
+            }
+
+            return root;
+        }
     }
 }

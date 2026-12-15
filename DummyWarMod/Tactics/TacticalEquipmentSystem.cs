@@ -60,8 +60,6 @@ namespace DummyWarMod.Tactics
         private Material matCrateGreen;
         private Material matMedWhite;
         private Material matEwBlue;
-        private Texture2D hudPixelTex;
-        private GUIStyle binocStyle;
 
         private void Awake()
         {
@@ -86,7 +84,6 @@ namespace DummyWarMod.Tactics
             if (matCrateGreen != null) Destroy(matCrateGreen);
             if (matMedWhite != null) Destroy(matMedWhite);
             if (matEwBlue != null) Destroy(matEwBlue);
-            if (hudPixelTex != null) Destroy(hudPixelTex);
             if (Instance == this) Instance = null;
         }
 
@@ -516,38 +513,28 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
             if (FpvDroneSystem.Instance != null && FpvDroneSystem.Instance.IsPilotingFpv) return;
             if (!BinocularsActive && string.IsNullOrEmpty(RadarStatusText)) return;
 
-            if (hudPixelTex == null)
-            {
-                hudPixelTex = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                hudPixelTex.SetPixel(0, 0, Color.white);
-                hudPixelTex.Apply();
-            }
-            if (binocStyle == null)
-            {
-                binocStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-                binocStyle.normal.textColor = new Color(0.45f, 1.0f, 0.55f);
-            }
+            Texture2D p = UI.TacticalTheme.ImGuiPixel;
 
             if (BinocularsActive)
             {
                 float w = Screen.width;
                 float h = Screen.height;
-                GUI.color = new Color(0f, 0.04f, 0.02f, 0.42f);
-                GUI.DrawTexture(new Rect(0, 0, w, 46), hudPixelTex);
-                GUI.DrawTexture(new Rect(0, h - 46, w, 46), hudPixelTex);
-                GUI.color = new Color(0.4f, 1f, 0.5f, 0.75f);
-                GUI.DrawTexture(new Rect(w * 0.5f - 28f, h * 0.5f - 1f, 56f, 2f), hudPixelTex);
-                GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 28f, 2f, 56f), hudPixelTex);
+                GUI.color = new Color(0.043f, 0.051f, 0.063f, 0.72f);
+                GUI.DrawTexture(new Rect(0, 0, w, 40), p);
+                GUI.DrawTexture(new Rect(0, h - 46, w, 46), p);
+                GUI.color = UI.TacticalTheme.AccentPositive;
+                GUI.DrawTexture(new Rect(w * 0.5f - 28f, h * 0.5f - 1f, 56f, 2f), p);
+                GUI.DrawTexture(new Rect(w * 0.5f - 1f, h * 0.5f - 28f, 2f, 56f), p);
                 GUI.color = Color.white;
 
                 string txt;
                 if (!HasRangeLock)
                 {
-                    txt = "[БИНОКЛЬ / ЛЦУ] Наведите на цель (ЛКМ — миномётный налёт, [B] — выход)";
+                    txt = "БИНОКЛЬ / ЛЦУ · Наведите на цель (ЛКМ — миномётный налёт · [B] — выход)";
                 }
                 else
                 {
@@ -555,16 +542,16 @@ namespace DummyWarMod.Tactics
                     if (now >= nextBinocTextAt || string.IsNullOrEmpty(cachedBinocText))
                     {
                         nextBinocTextAt = now + 0.15f;
-                        cachedBinocText = $"[БИНОКЛЬ / ЛЦУ] Дист: {LastRangeSolution.DistanceMeters:0.0} м | Угол: {LastRangeSolution.ElevationDeg:+0.0;-0.0}° | Поправка: {LastRangeSolution.ElevationMrad:+0.00;-0.00} MRAD ({LastRangeSolution.ElevationMoa:+0.0;-0.0} MOA) | ЛКМ — налёт";
+                        cachedBinocText = $"БИНОКЛЬ / ЛЦУ · Дист: {LastRangeSolution.DistanceMeters:0.0} м · Угол: {LastRangeSolution.ElevationDeg:+0.0;-0.0}° · Поправка: {LastRangeSolution.ElevationMrad:+0.00;-0.00} MRAD ({LastRangeSolution.ElevationMoa:+0.0;-0.0} MOA) · ЛКМ — налёт";
                     }
                     txt = cachedBinocText;
                 }
-                GUI.Label(new Rect(0, h - 42, w, 34), txt, binocStyle);
+                UI.TacticalTheme.DrawHudChip(new Rect(w * 0.5f - 410f, h - 38f, 820f, 26f), txt, UI.TacticalTheme.AccentPositive, UI.TacticalTheme.AccentPositive, TextAnchor.MiddleCenter, 12);
             }
 
             if (!string.IsNullOrEmpty(RadarStatusText))
             {
-                GUI.Label(new Rect(14, Screen.height - 84, 380, 24), RadarStatusText, binocStyle);
+                UI.TacticalTheme.DrawHudChip(new Rect(16f, Screen.height - 84f, 380f, 24f), RadarStatusText, UI.TacticalTheme.AccentPositive, UI.TacticalTheme.AccentPositive, TextAnchor.MiddleLeft, 11);
             }
         }
     }

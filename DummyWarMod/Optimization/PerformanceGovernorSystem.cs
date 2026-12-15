@@ -24,7 +24,6 @@ namespace DummyWarMod.Optimization
         private float nextGovEvalTime;
         private float nextSleepPassTime;
         private float ramCleanupCooldown;
-        private GUIStyle perfStyle;
 
         private void Awake()
         {
@@ -112,12 +111,7 @@ namespace DummyWarMod.Optimization
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !ShowPerfHud || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen) return;
-            if (perfStyle == null)
-            {
-                perfStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold };
-                perfStyle.normal.textColor = new Color(0.58f, 0.96f, 0.72f);
-            }
+            if (TestLabConfig.IsHeadless || !ShowPerfHud || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
 
             float now = Time.unscaledTime;
             if (now >= nextPerfLineAt || string.IsNullOrEmpty(cachedPerfLine))
@@ -129,10 +123,16 @@ namespace DummyWarMod.Optimization
                 float memMb = GC.GetTotalMemory(false) / (1024f * 1024f);
                 if (cachedRustLabel == null)
                     cachedRustLabel = NativeRustBridge.IsAvailable ? $"Rust v{NativeRustBridge.NativeVersion}" : "C#";
-                cachedPerfLine = $"[PERF F7] FPS: {EmaFps:0.0} | Tier: {CurrentDecision.Tier} | Heap: {memMb:0}MB | Bots:{bots} Veh:{vehs} Eq:{equip} | {cachedRustLabel}";
+                cachedPerfLine = $"PERF F7 · FPS {EmaFps:0.0} · Tier {CurrentDecision.Tier} · Heap {memMb:0}MB · Bots {bots} Veh {vehs} Eq {equip} · {cachedRustLabel}";
             }
 
-            GUI.Label(new Rect(14, 34, 620, 22), cachedPerfLine, perfStyle);
+            UI.TacticalTheme.DrawHudChip(
+                new Rect(16f, 34f, 590f, 24f),
+                cachedPerfLine,
+                UI.TacticalTheme.AccentPositive,
+                UI.TacticalTheme.AccentPositive,
+                TextAnchor.MiddleLeft,
+                11);
         }
     }
 }

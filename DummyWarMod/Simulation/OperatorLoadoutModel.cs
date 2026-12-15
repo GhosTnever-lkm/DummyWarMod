@@ -28,6 +28,9 @@ namespace DummyWarMod.Simulation
         public int Flashlight = 0;           // None
         public int Grip = 1;                 // Vertical_Grip
         public int MagAmmo = 1;              // ExtendedMag
+        public int Barrel = 0;               // Stock
+        public int Stock = 0;                // Stock
+        public int Handguard = 0;            // Stock
         public bool LaserOn = true;
         public bool FlashlightOn = false;
         public int ThermalPalette = 0;       // WhiteHot
@@ -66,6 +69,9 @@ namespace DummyWarMod.Simulation
             Flashlight = ClampInt(Flashlight, 0, 2);
             Grip = ClampInt(Grip, 0, 3);
             MagAmmo = ClampInt(MagAmmo, 0, 4);
+            Barrel = ClampInt(Barrel, 0, 3);
+            Stock = ClampInt(Stock, 0, 3);
+            Handguard = ClampInt(Handguard, 0, 3);
             ThermalPalette = ClampInt(ThermalPalette, 0, 2);
             GrenadeCount = ClampInt(GrenadeCount, 0, 6);
         }
@@ -88,15 +94,33 @@ namespace DummyWarMod.Simulation
     public readonly struct OperatorStatSummary
     {
         public readonly float Firepower;      // 0..100
-        public readonly float RecoilControl;  // 0..100
+        public readonly float RecoilControl;  // 0..100 (combined)
         public readonly float Accuracy;       // 0..100
         public readonly float Stealth;        // 0..100
         public readonly float Ergonomics;     // 0..100
 
-        public readonly float RecoilDelta;    // +/- points from attachments
+        // Detailed Tarkov/ABI Gunsmith telemetry (8 primary bars + real physical values)
+        public readonly float VerticalRecoilControl;    // 0..100
+        public readonly float HorizontalRecoilControl;  // 0..100
+        public readonly float WeaponStability;          // 0..100
+        public readonly float AdsSpeed;                 // 0..100
+        public readonly float AdsTimeMs;                // real ms (e.g. 160..480 ms)
+        public readonly float EffectiveRangeM;          // real meters (e.g. 35..950 m)
+        public readonly float MuzzleVelocityMs;         // real m/s (e.g. 295..1020 m/s)
+        public readonly float TotalMassKg;              // real weapon mass with attachments
+        public readonly int ReferencePriceRub;          // build reference cost (₽)
+
+        // Deltas relative to stock weapon
+        public readonly float RecoilDelta;
         public readonly float AccuracyDelta;
         public readonly float StealthDelta;
         public readonly float ErgoDelta;
+        public readonly float VRecoilDelta;
+        public readonly float HRecoilDelta;
+        public readonly float StabilityDelta;
+        public readonly float AdsDelta;
+        public readonly float RangeDeltaM;
+        public readonly float VelocityDeltaMs;
 
         public readonly float EffectiveMaxHp;
         public readonly float MoveSpeedMult;
@@ -113,16 +137,68 @@ namespace DummyWarMod.Simulation
             float ergoDelta,
             float effectiveMaxHp,
             float moveSpeedMult)
+            : this(
+                firepower, recoilControl, accuracy, stealth, ergonomics,
+                recoilControl, recoilControl, (recoilControl + accuracy) * 0.5f, ergonomics,
+                260f, 300f, 780f, 3.6f, 65000,
+                recoilDelta, accuracyDelta, stealthDelta, ergoDelta,
+                recoilDelta, recoilDelta, recoilDelta * 0.5f, ergoDelta, 0f, 0f,
+                effectiveMaxHp, moveSpeedMult)
+        {
+        }
+
+        public OperatorStatSummary(
+            float firepower,
+            float recoilControl,
+            float accuracy,
+            float stealth,
+            float ergonomics,
+            float verticalRecoilControl,
+            float horizontalRecoilControl,
+            float weaponStability,
+            float adsSpeed,
+            float adsTimeMs,
+            float effectiveRangeM,
+            float muzzleVelocityMs,
+            float totalMassKg,
+            int referencePriceRub,
+            float recoilDelta,
+            float accuracyDelta,
+            float stealthDelta,
+            float ergoDelta,
+            float vRecoilDelta,
+            float hRecoilDelta,
+            float stabilityDelta,
+            float adsDelta,
+            float rangeDeltaM,
+            float velocityDeltaMs,
+            float effectiveMaxHp,
+            float moveSpeedMult)
         {
             Firepower = firepower;
             RecoilControl = recoilControl;
             Accuracy = accuracy;
             Stealth = stealth;
             Ergonomics = ergonomics;
+            VerticalRecoilControl = verticalRecoilControl;
+            HorizontalRecoilControl = horizontalRecoilControl;
+            WeaponStability = weaponStability;
+            AdsSpeed = adsSpeed;
+            AdsTimeMs = adsTimeMs;
+            EffectiveRangeM = effectiveRangeM;
+            MuzzleVelocityMs = muzzleVelocityMs;
+            TotalMassKg = totalMassKg;
+            ReferencePriceRub = referencePriceRub;
             RecoilDelta = recoilDelta;
             AccuracyDelta = accuracyDelta;
             StealthDelta = stealthDelta;
             ErgoDelta = ergoDelta;
+            VRecoilDelta = vRecoilDelta;
+            HRecoilDelta = hRecoilDelta;
+            StabilityDelta = stabilityDelta;
+            AdsDelta = adsDelta;
+            RangeDeltaM = rangeDeltaM;
+            VelocityDeltaMs = velocityDeltaMs;
             EffectiveMaxHp = effectiveMaxHp;
             MoveSpeedMult = moveSpeedMult;
         }
@@ -136,13 +212,48 @@ namespace DummyWarMod.Simulation
         public readonly float StealthDiff;
         public readonly float ErgoDiff;
 
+        public readonly float VRecoilDiff;
+        public readonly float HRecoilDiff;
+        public readonly float StabilityDiff;
+        public readonly float AdsDiff;
+        public readonly float RangeDiffM;
+        public readonly float VelocityDiffMs;
+        public readonly float MassDiffKg;
+        public readonly int PriceDiffRub;
+
         public OperatorStatDiff(float firepower, float recoil, float accuracy, float stealth, float ergo)
+            : this(firepower, recoil, accuracy, stealth, ergo, recoil, recoil, 0f, ergo, 0f, 0f, 0f, 0)
+        {
+        }
+
+        public OperatorStatDiff(
+            float firepower,
+            float recoil,
+            float accuracy,
+            float stealth,
+            float ergo,
+            float vRecoil,
+            float hRecoil,
+            float stability,
+            float ads,
+            float rangeM,
+            float velocityMs,
+            float massKg,
+            int priceRub)
         {
             FirepowerDiff = firepower;
             RecoilDiff = recoil;
             AccuracyDiff = accuracy;
             StealthDiff = stealth;
             ErgoDiff = ergo;
+            VRecoilDiff = vRecoil;
+            HRecoilDiff = hRecoil;
+            StabilityDiff = stability;
+            AdsDiff = ads;
+            RangeDiffM = rangeM;
+            VelocityDiffMs = velocityMs;
+            MassDiffKg = massKg;
+            PriceDiffRub = priceRub;
         }
 
         public bool HasAnyChange =>
@@ -150,7 +261,13 @@ namespace DummyWarMod.Simulation
             Math.Abs(RecoilDiff) >= 0.5f ||
             Math.Abs(AccuracyDiff) >= 0.5f ||
             Math.Abs(StealthDiff) >= 0.5f ||
-            Math.Abs(ErgoDiff) >= 0.5f;
+            Math.Abs(ErgoDiff) >= 0.5f ||
+            Math.Abs(VRecoilDiff) >= 0.5f ||
+            Math.Abs(HRecoilDiff) >= 0.5f ||
+            Math.Abs(StabilityDiff) >= 0.5f ||
+            Math.Abs(AdsDiff) >= 0.5f ||
+            Math.Abs(RangeDiffM) >= 1.0f ||
+            Math.Abs(VelocityDiffMs) >= 1.0f;
     }
 
     public sealed class OperatorPresetStoreData
@@ -254,6 +371,47 @@ namespace DummyWarMod.Simulation
             "Beretta M9 (9×19)"
         };
 
+        // Real tactical equipment prices (₽) per slot index
+        public static readonly int[] OpticPricesRub = { 0, 4200, 26500, 34000, 21000, 19500, 46000, 68000, 32000, 74000, 96000, 245000, 118000 };
+        public static readonly int[] MuzzlePricesRub = { 0, 38000, 62000, 16500, 7500 };
+        public static readonly int[] LaserPricesRub = { 0, 18500, 22000, 31000 };
+        public static readonly int[] FlashlightPricesRub = { 0, 11500, 18000 };
+        public static readonly int[] GripPricesRub = { 0, 14500, 16000, 24000 };
+        public static readonly int[] MagAmmoPricesRub = { 0, 14000, 8500, 8500, 16500 };
+        public static readonly int[] BarrelPricesRub = { 0, 24000, 36000, 42000 };
+        public static readonly int[] StockPricesRub = { 0, 17500, 28500, 34000 };
+        public static readonly int[] HandguardPricesRub = { 0, 19000, 23500, 38500 };
+        public static readonly int[] FinishPricesRub = { 0, 6000, 8500, 8500, 11000, 9500 };
+
+        public static int GetAttachmentPriceRub(int slotIndex, int optionIndex)
+        {
+            switch (slotIndex)
+            {
+                case 0: return SafePrice(OpticPricesRub, optionIndex);
+                case 1: return SafePrice(MuzzlePricesRub, optionIndex);
+                case 2: return SafePrice(GripPricesRub, optionIndex);
+                case 3: return SafePrice(LaserPricesRub, optionIndex);
+                case 4: return SafePrice(FlashlightPricesRub, optionIndex);
+                case 5: return SafePrice(MagAmmoPricesRub, optionIndex);
+                case 6: return SafePrice(FinishPricesRub, optionIndex);
+                case 7: return SafePrice(BarrelPricesRub, optionIndex);
+                case 8: return SafePrice(StockPricesRub, optionIndex);
+                case 9: return SafePrice(HandguardPricesRub, optionIndex);
+                default: return 0;
+            }
+        }
+
+        private static int SafePrice(int[] arr, int idx)
+        {
+            if (arr == null || idx < 0 || idx >= arr.Length) return 0;
+            return arr[idx];
+        }
+
+        public static string FormatPriceRub(int price)
+        {
+            return price.ToString("N0", CultureInfo.InvariantCulture).Replace(',', ' ') + " ₽";
+        }
+
         public static OperatorProfile[] CreateDefaultPresets()
         {
             return new[]
@@ -275,6 +433,9 @@ namespace DummyWarMod.Simulation
                     Flashlight = 1, // SureFire
                     Grip = 1,       // Vertical
                     MagAmmo = 1,    // Extended
+                    Barrel = 0,
+                    Stock = 2,      // Tactical Buffer
+                    Handguard = 1,  // Lightweight M-LOK
                     LaserOn = true,
                     FlashlightOn = false,
                     GrenadeCount = 3,
@@ -298,6 +459,9 @@ namespace DummyWarMod.Simulation
                     Flashlight = 0,
                     Grip = 2,       // Angled AFG
                     MagAmmo = 4,    // Subsonic
+                    Barrel = 0,
+                    Stock = 1,      // Skeleton Folding
+                    Handguard = 3,  // Carbon Free-Float
                     LaserOn = true,
                     FlashlightOn = false,
                     GrenadeCount = 2,
@@ -320,6 +484,9 @@ namespace DummyWarMod.Simulation
                     Flashlight = 0,
                     Grip = 3,       // Bipod
                     MagAmmo = 0,
+                    Barrel = 2,     // Heavy Extended
+                    Stock = 3,      // Sniper CheekRest
+                    Handguard = 3,  // Carbon Free-Float
                     LaserOn = false,
                     FlashlightOn = false,
                     GrenadeCount = 2,
@@ -343,6 +510,9 @@ namespace DummyWarMod.Simulation
                     Flashlight = 1,
                     Grip = 3,       // Bipod
                     MagAmmo = 1,    // Extended
+                    Barrel = 2,     // Heavy Long
+                    Stock = 2,      // Tactical Buffer
+                    Handguard = 2,  // Quad-Rail
                     LaserOn = true,
                     FlashlightOn = false,
                     GrenadeCount = 4,
@@ -365,6 +535,9 @@ namespace DummyWarMod.Simulation
                     Flashlight = 2, // Flood
                     Grip = 1,
                     MagAmmo = 1,
+                    Barrel = 1,     // Short CQB
+                    Stock = 1,      // Skeleton
+                    Handguard = 1,  // M-LOK
                     LaserOn = true,
                     FlashlightOn = true,
                     GrenadeCount = 4,
@@ -385,50 +558,129 @@ namespace DummyWarMod.Simulation
             if (p == null) p = new OperatorProfile();
 
             float baseFirepower = ClampF((baseMuzzleVelocity / 950f) * 75f + (baseRecoil > 1.2f ? 15f : 5f), 20f, 95f);
-            float baseRecoilCtrl = ClampF(82f - baseRecoil * 28f, 15f, 92f);
+            float baseVRecoil = ClampF(82f - baseRecoil * 28f, 15f, 92f);
+            float baseHRecoil = ClampF(86f - baseRecoil * 24f, 18f, 94f);
             float baseAccuracy = ClampF(90f - baseDispersion * 16f, 18f, 95f);
             float baseStealth = baseSuppressed ? 82f : 26f;
             float baseErgo = ClampF(88f - baseMass * 7.5f, 18f, 94f);
+            float baseStability = ClampF(46f + baseMass * 5.2f - baseRecoil * 9f, 18f, 88f);
+            float baseAds = ClampF(92f - baseMass * 8.2f, 18f, 96f);
+            float baseRangeM = ClampF(baseMuzzleVelocity * 0.44f - baseDispersion * 22f, 35f, 850f);
 
-            float recoilDelta = 0f;
+            float vRecoilDelta = 0f;
+            float hRecoilDelta = 0f;
             float accDelta = 0f;
             float stealthDelta = 0f;
             float ergoDelta = 0f;
+            float stabDelta = 0f;
+            float adsDelta = 0f;
+            float rangeDeltaM = 0f;
+            float velMult = 1.0f;
+            float massDelta = 0f;
 
-            // Optic effects
-            if (p.Optic >= 2 && p.Optic <= 5) { accDelta += 8f; ergoDelta += 4f; }
-            else if (p.Optic >= 6 && p.Optic <= 8) { accDelta += 14f; ergoDelta -= 4f; }
-            else if (p.Optic >= 9) { accDelta += 20f; ergoDelta -= 9f; }
+            // Optic effects (real zoom/eye-relief/weight)
+            if (p.Optic == 1) { accDelta += 3f; ergoDelta += 2f; adsDelta += 2f; massDelta += 0.04f; }
+            else if (p.Optic >= 2 && p.Optic <= 5) { accDelta += 8f; ergoDelta += 4f; adsDelta += 5f; rangeDeltaM += 20f; massDelta += 0.16f; }
+            else if (p.Optic >= 6 && p.Optic <= 8) { accDelta += 14f; ergoDelta -= 4f; adsDelta -= 6f; stabDelta += 4f; rangeDeltaM += 95f; massDelta += 0.44f; }
+            else if (p.Optic >= 9) { accDelta += 20f; ergoDelta -= 9f; adsDelta -= 12f; stabDelta += 6f; rangeDeltaM += 185f; massDelta += 0.68f; }
 
-            // Muzzle effects
+            // Muzzle effects (matches WeaponModSystem multipliers!)
             switch (p.Muzzle)
             {
-                case 1: recoilDelta += 10f; stealthDelta += 42f; ergoDelta -= 4f; break;
-                case 2: recoilDelta += 14f; stealthDelta += 56f; ergoDelta -= 8f; break;
-                case 3: recoilDelta += 22f; accDelta += 5f; stealthDelta -= 10f; break;
-                case 4: recoilDelta += 6f; stealthDelta += 12f; break;
+                case 1: // SOCOM
+                    vRecoilDelta += 10f; hRecoilDelta += 10f; stealthDelta += 42f; ergoDelta -= 4f; adsDelta -= 4f;
+                    stabDelta += 3f; rangeDeltaM += 15f; massDelta += 0.35f;
+                    break;
+                case 2: // Heavy Suppressor
+                    vRecoilDelta += 15f; hRecoilDelta += 13f; accDelta += 4f; stealthDelta += 56f; ergoDelta -= 8f; adsDelta -= 8f;
+                    stabDelta += 5f; velMult *= 1.05f; rangeDeltaM += 35f; massDelta += 0.55f;
+                    break;
+                case 3: // DTK Compensator
+                    vRecoilDelta += 24f; hRecoilDelta += 20f; accDelta += 5f; stealthDelta -= 10f; adsDelta -= 1f;
+                    stabDelta += 8f; massDelta += 0.12f;
+                    break;
+                case 4: // Flash Hider
+                    vRecoilDelta += 6f; hRecoilDelta += 6f; accDelta += 2f; stealthDelta += 12f; massDelta += 0.08f;
+                    break;
             }
 
             // Laser & Flashlight
-            if (p.Laser > 0) { accDelta += 7f; ergoDelta -= 2f; }
-            if (p.Flashlight > 0) { ergoDelta -= 2f; }
+            if (p.Laser > 0) { accDelta += 7f; stabDelta += 6f; ergoDelta -= 2f; adsDelta -= 1f; massDelta += 0.18f; }
+            if (p.Flashlight > 0) { ergoDelta -= 2f; adsDelta -= 2f; massDelta += 0.20f; }
 
-            // Grip effects
+            // Grip / Bipod (matches WeaponModSystem!)
             switch (p.Grip)
             {
-                case 1: recoilDelta += 16f; ergoDelta += 3f; break;
-                case 2: recoilDelta += 6f; ergoDelta += 12f; break;
-                case 3: recoilDelta += 20f; accDelta += 10f; ergoDelta -= 7f; break;
+                case 1: // Vertical
+                    vRecoilDelta += 18f; hRecoilDelta += 14f; accDelta += 3f; ergoDelta += 3f; stabDelta += 10f; massDelta += 0.14f;
+                    break;
+                case 2: // Angled AFG
+                    vRecoilDelta += 6f; hRecoilDelta += 8f; ergoDelta += 12f; adsDelta += 14f; stabDelta += 5f; massDelta += 0.09f;
+                    break;
+                case 3: // Bipod
+                    vRecoilDelta += 22f; hRecoilDelta += 18f; accDelta += 10f; ergoDelta -= 7f; adsDelta -= 8f;
+                    stabDelta += 18f; rangeDeltaM += 40f; massDelta += 0.45f;
+                    break;
             }
 
-            // Mag/Ammo effects
+            // Mag & Ammo
             switch (p.MagAmmo)
             {
-                case 1: ergoDelta -= 6f; break;
-                case 4: stealthDelta += 18f; recoilDelta += 8f; break;
+                case 1: ergoDelta -= 6f; adsDelta -= 6f; stabDelta -= 2f; massDelta += 0.34f; break;
+                case 2:
+                case 3: accDelta += 1f; break;
+                case 4: // Subsonic Stealth
+                    stealthDelta += 18f; vRecoilDelta += 8f; hRecoilDelta += 8f; velMult *= 0.68f; rangeDeltaM -= 75f;
+                    break;
             }
 
-            // Armor tier stats
+            // Barrel (real physical ballistics in WeaponModSystem!)
+            switch (p.Barrel)
+            {
+                case 1: // Short CQB
+                    ergoDelta += 11f; adsDelta += 12f; vRecoilDelta -= 6f; hRecoilDelta -= 5f; accDelta -= 5f;
+                    velMult *= 0.90f; rangeDeltaM -= 45f; massDelta -= 0.32f;
+                    break;
+                case 2: // Heavy Long
+                    velMult *= 1.09f; accDelta += 9f; vRecoilDelta += 8f; hRecoilDelta += 7f; stabDelta += 8f;
+                    ergoDelta -= 8f; adsDelta -= 9f; rangeDeltaM += 70f; massDelta += 0.48f;
+                    break;
+                case 3: // Fluted Match
+                    velMult *= 1.04f; accDelta += 7f; vRecoilDelta += 4f; hRecoilDelta += 5f; stabDelta += 4f;
+                    ergoDelta += 2f; adsDelta += 2f; rangeDeltaM += 35f; massDelta -= 0.08f;
+                    break;
+            }
+
+            // Stock (real physical recoil/stability/ADS in WeaponModSystem!)
+            switch (p.Stock)
+            {
+                case 1: // Skeleton Folding CQB
+                    ergoDelta += 10f; adsDelta += 11f; vRecoilDelta -= 5f; hRecoilDelta -= 6f; stabDelta -= 4f; massDelta -= 0.24f;
+                    break;
+                case 2: // Tactical Buffer
+                    vRecoilDelta += 12f; hRecoilDelta += 13f; stabDelta += 11f; ergoDelta += 2f; adsDelta += 2f; massDelta += 0.14f;
+                    break;
+                case 3: // Sniper CheekRest
+                    accDelta += 8f; vRecoilDelta += 8f; hRecoilDelta += 10f; stabDelta += 16f; ergoDelta -= 5f; adsDelta -= 6f;
+                    rangeDeltaM += 30f; massDelta += 0.28f;
+                    break;
+            }
+
+            // Handguard (real ergonomics/recoil/stability in WeaponModSystem!)
+            switch (p.Handguard)
+            {
+                case 1: // Lightweight M-LOK
+                    ergoDelta += 8f; adsDelta += 7f; hRecoilDelta += 3f; massDelta -= 0.18f;
+                    break;
+                case 2: // Tactical Quad-Rail
+                    vRecoilDelta += 6f; hRecoilDelta += 9f; stabDelta += 9f; ergoDelta -= 3f; adsDelta -= 3f; massDelta += 0.22f;
+                    break;
+                case 3: // Carbon Free-Float
+                    accDelta += 6f; ergoDelta += 6f; adsDelta += 5f; stabDelta += 6f; hRecoilDelta += 5f; rangeDeltaM += 20f; massDelta -= 0.14f;
+                    break;
+            }
+
+            // Armor tier stats (affects operator HP, movement speed, and handling ergonomics)
             float maxHp = 130f;
             float speedMult = 1.0f;
             switch (p.ArmorTier)
@@ -439,18 +691,134 @@ namespace DummyWarMod.Simulation
                 case 3: maxHp = 210f; speedMult = 0.86f; ergoDelta -= 10f; break;
             }
 
+            float recoilDelta = (vRecoilDelta + hRecoilDelta) * 0.5f;
+            float finalVRecoil = ClampF(baseVRecoil + vRecoilDelta, 5f, 100f);
+            float finalHRecoil = ClampF(baseHRecoil + hRecoilDelta, 5f, 100f);
+            float finalRecoilCtrl = (finalVRecoil + finalHRecoil) * 0.5f;
+            float finalAcc = ClampF(baseAccuracy + accDelta, 5f, 100f);
+            float finalStealth = ClampF(baseStealth + stealthDelta, 5f, 100f);
+            float finalErgo = ClampF(baseErgo + ergoDelta, 5f, 100f);
+            float finalStab = ClampF(baseStability + stabDelta, 5f, 100f);
+            float finalAds = ClampF(baseAds + adsDelta + (ergoDelta * 0.25f), 5f, 100f);
+            float adsTimeMs = ClampF(460f - finalAds * 3.1f, 135f, 480f);
+            float finalVel = ClampF(baseMuzzleVelocity * velMult, 210f, 1250f);
+            float velDelta = finalVel - baseMuzzleVelocity;
+            float finalRangeM = ClampF(baseRangeM + rangeDeltaM + (velDelta * 0.25f), 25f, 1200f);
+            float totalMassKg = ClampF(baseMass + massDelta, 0.65f, 15.0f);
+
+            int baseWeaponPrice = (int)ClampF(38000f + baseMuzzleVelocity * 42f + (baseRecoil > 1.25f ? 28000f : 0f), 22000f, 145000f);
+            int refPrice = baseWeaponPrice
+                + SafePrice(OpticPricesRub, p.Optic)
+                + SafePrice(MuzzlePricesRub, p.Muzzle)
+                + SafePrice(LaserPricesRub, p.Laser)
+                + SafePrice(FlashlightPricesRub, p.Flashlight)
+                + SafePrice(GripPricesRub, p.Grip)
+                + SafePrice(MagAmmoPricesRub, p.MagAmmo)
+                + SafePrice(BarrelPricesRub, p.Barrel)
+                + SafePrice(StockPricesRub, p.Stock)
+                + SafePrice(HandguardPricesRub, p.Handguard)
+                + SafePrice(FinishPricesRub, p.WeaponFinishIndex);
+
             return new OperatorStatSummary(
-                ClampF(baseFirepower, 5f, 100f),
-                ClampF(baseRecoilCtrl + recoilDelta, 5f, 100f),
-                ClampF(baseAccuracy + accDelta, 5f, 100f),
-                ClampF(baseStealth + stealthDelta, 5f, 100f),
-                ClampF(baseErgo + ergoDelta, 5f, 100f),
+                ClampF(baseFirepower + (velDelta > 0f ? velDelta * 0.04f : velDelta * 0.025f), 5f, 100f),
+                finalRecoilCtrl,
+                finalAcc,
+                finalStealth,
+                finalErgo,
+                finalVRecoil,
+                finalHRecoil,
+                finalStab,
+                finalAds,
+                adsTimeMs,
+                finalRangeM,
+                finalVel,
+                totalMassKg,
+                refPrice,
                 recoilDelta,
                 accDelta,
                 stealthDelta,
                 ergoDelta,
+                vRecoilDelta,
+                hRecoilDelta,
+                stabDelta,
+                adsDelta,
+                finalRangeM - baseRangeM,
+                velDelta,
                 maxHp,
                 speedMult);
+        }
+
+        /// <summary>
+        /// Compact, shareable Weapon Assembly Build Code (e.g. "AK12-311011-0210").
+        /// Encodes PrimaryWeaponId + all 10 Gunsmith attachment indices cleanly.
+        /// </summary>
+        public static string EncodeBuildCode(OperatorProfile p)
+        {
+            if (p == null) return "AK12-000000-0000";
+            string wid = string.IsNullOrWhiteSpace(p.PrimaryWeaponId) ? "ak12" : p.PrimaryWeaponId.Trim().ToUpperInvariant();
+            char opticCh = ToHexDigit(p.Optic);
+            return $"{wid}-{opticCh}{ToHexDigit(p.Muzzle)}{ToHexDigit(p.Grip)}{ToHexDigit(p.Laser)}{ToHexDigit(p.Flashlight)}{ToHexDigit(p.MagAmmo)}-{ToHexDigit(p.Barrel)}{ToHexDigit(p.Stock)}{ToHexDigit(p.Handguard)}{ToHexDigit(p.WeaponFinishIndex)}";
+        }
+
+        public static bool TryApplyBuildCode(string code, OperatorProfile target, Func<string, bool> weaponValidator = null)
+        {
+            if (string.IsNullOrWhiteSpace(code) || target == null) return false;
+            string[] parts = code.Trim().Split('-');
+            if (parts.Length < 2) return false;
+
+            string wid = parts[0].Trim().ToLowerInvariant();
+            string g1 = parts[1].Trim().ToUpperInvariant();
+            string g2 = parts.Length >= 3 ? parts[2].Trim().ToUpperInvariant() : "0000";
+
+            if (string.IsNullOrEmpty(wid) || g1.Length < 6) return false;
+            if (weaponValidator != null && !weaponValidator(wid)) return false;
+
+            if (!TryFromHexDigit(g1[0], out int optic)
+                || !TryFromHexDigit(g1[1], out int muzzle)
+                || !TryFromHexDigit(g1[2], out int grip)
+                || !TryFromHexDigit(g1[3], out int laser)
+                || !TryFromHexDigit(g1[4], out int flash)
+                || !TryFromHexDigit(g1[5], out int mag))
+            {
+                return false;
+            }
+
+            int barrel = 0, stock = 0, handguard = 0, finish = 0;
+            if (g2.Length >= 1) TryFromHexDigit(g2[0], out barrel);
+            if (g2.Length >= 2) TryFromHexDigit(g2[1], out stock);
+            if (g2.Length >= 3) TryFromHexDigit(g2[2], out handguard);
+            if (g2.Length >= 4) TryFromHexDigit(g2[3], out finish);
+
+            target.PrimaryWeaponId = wid;
+            target.Optic = optic;
+            target.Muzzle = muzzle;
+            target.Grip = grip;
+            target.Laser = laser;
+            target.Flashlight = flash;
+            target.MagAmmo = mag;
+            target.Barrel = barrel;
+            target.Stock = stock;
+            target.Handguard = handguard;
+            target.WeaponFinishIndex = finish;
+            target.LaserOn = laser > 0;
+            target.FlashlightOn = flash > 0;
+            target.Sanitize();
+            return true;
+        }
+
+        private static char ToHexDigit(int v)
+        {
+            int c = v < 0 ? 0 : (v > 15 ? 15 : v);
+            return c < 10 ? (char)('0' + c) : (char)('A' + (c - 10));
+        }
+
+        private static bool TryFromHexDigit(char c, out int val)
+        {
+            if (c >= '0' && c <= '9') { val = c - '0'; return true; }
+            if (c >= 'A' && c <= 'F') { val = 10 + (c - 'A'); return true; }
+            if (c >= 'a' && c <= 'f') { val = 10 + (c - 'a'); return true; }
+            val = 0;
+            return false;
         }
 
         /// <summary>
@@ -461,8 +829,8 @@ namespace DummyWarMod.Simulation
             if (data == null) data = new OperatorPresetStoreData();
             data.EnsureSlots();
 
-            var sb = new StringBuilder(1024);
-            sb.AppendLine("version=1");
+            var sb = new StringBuilder(1280);
+            sb.AppendLine("version=2");
             sb.Append("active_slot=").AppendLine(data.ActiveSlot.ToString(CultureInfo.InvariantCulture));
             for (int i = 0; i < data.Slots.Length; i++)
             {
@@ -483,6 +851,9 @@ namespace DummyWarMod.Simulation
                 sb.Append("flashlight=").AppendLine(p.Flashlight.ToString(CultureInfo.InvariantCulture));
                 sb.Append("grip=").AppendLine(p.Grip.ToString(CultureInfo.InvariantCulture));
                 sb.Append("mag_ammo=").AppendLine(p.MagAmmo.ToString(CultureInfo.InvariantCulture));
+                sb.Append("barrel=").AppendLine(p.Barrel.ToString(CultureInfo.InvariantCulture));
+                sb.Append("stock=").AppendLine(p.Stock.ToString(CultureInfo.InvariantCulture));
+                sb.Append("handguard=").AppendLine(p.Handguard.ToString(CultureInfo.InvariantCulture));
                 sb.Append("laser_on=").AppendLine(p.LaserOn ? "1" : "0");
                 sb.Append("flashlight_on=").AppendLine(p.FlashlightOn ? "1" : "0");
                 sb.Append("thermal_palette=").AppendLine(p.ThermalPalette.ToString(CultureInfo.InvariantCulture));
@@ -555,6 +926,9 @@ namespace DummyWarMod.Simulation
                     case "flashlight": p.Flashlight = ParseInt(val, p.Flashlight); break;
                     case "grip": p.Grip = ParseInt(val, p.Grip); break;
                     case "mag_ammo": p.MagAmmo = ParseInt(val, p.MagAmmo); break;
+                    case "barrel": p.Barrel = ParseInt(val, p.Barrel); break;
+                    case "stock": p.Stock = ParseInt(val, p.Stock); break;
+                    case "handguard": p.Handguard = ParseInt(val, p.Handguard); break;
                     case "laser_on": p.LaserOn = val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase); break;
                     case "flashlight_on": p.FlashlightOn = val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase); break;
                     case "thermal_palette": p.ThermalPalette = ParseInt(val, p.ThermalPalette); break;
@@ -579,7 +953,15 @@ namespace DummyWarMod.Simulation
                 candidate.RecoilControl - current.RecoilControl,
                 candidate.Accuracy - current.Accuracy,
                 candidate.Stealth - current.Stealth,
-                candidate.Ergonomics - current.Ergonomics);
+                candidate.Ergonomics - current.Ergonomics,
+                candidate.VerticalRecoilControl - current.VerticalRecoilControl,
+                candidate.HorizontalRecoilControl - current.HorizontalRecoilControl,
+                candidate.WeaponStability - current.WeaponStability,
+                candidate.AdsSpeed - current.AdsSpeed,
+                candidate.EffectiveRangeM - current.EffectiveRangeM,
+                candidate.MuzzleVelocityMs - current.MuzzleVelocityMs,
+                candidate.TotalMassKg - current.TotalMassKg,
+                candidate.ReferencePriceRub - current.ReferencePriceRub);
         }
 
         private static string Escape(string s)

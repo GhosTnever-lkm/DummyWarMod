@@ -27,7 +27,6 @@ namespace DummyWarMod.Tactics
         private float nextAiAssistTime;
         private float smokeCasevacCooldown;
         private string lootPromptText = string.Empty;
-        private GUIStyle compassStyle;
 
         private void Awake()
         {
@@ -203,16 +202,10 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !ShowCompass || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || !ShowCompass || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
             if (FpvDroneSystem.Instance != null && FpvDroneSystem.Instance.IsPilotingFpv) return;
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
-
-            if (compassStyle == null)
-            {
-                compassStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-                compassStyle.normal.textColor = new Color(0.92f, 0.96f, 0.92f);
-            }
 
             float now = Time.unscaledTime;
             if (now >= nextCompassRefreshAt || string.IsNullOrEmpty(cachedCompassLine))
@@ -226,14 +219,26 @@ namespace DummyWarMod.Tactics
                     var w = Weapons.AdvancedWeaponRealismSystem.Instance.CurrentWind;
                     windTxt = $" | Ветер {w.SpeedMps:0.0} м/с {SquadTacticsExtModel.FormatCompassHeading(w.AzimuthDeg)}";
                 }
-                cachedCompassLine = $"▲ {heading} | Строй: {GetFormationLabelRu(ActiveFormation)}{windTxt}";
+                cachedCompassLine = $"▲ {heading}  ·  Строй: {GetFormationLabelRu(ActiveFormation)}{windTxt}";
             }
 
-            GUI.Label(new Rect(Screen.width * 0.5f - 210f, 6f, 420f, 22f), cachedCompassLine, compassStyle);
+            UI.TacticalTheme.DrawHudChip(
+                new Rect(Screen.width * 0.5f - 220f, 6f, 440f, 22f),
+                cachedCompassLine,
+                UI.TacticalTheme.TextPrimary,
+                UI.TacticalTheme.AccentOrange,
+                TextAnchor.MiddleCenter,
+                11);
 
             if (!string.IsNullOrEmpty(lootPromptText))
             {
-                GUI.Label(new Rect(Screen.width * 0.5f - 170f, Screen.height * 0.58f, 340f, 22f), lootPromptText, compassStyle);
+                UI.TacticalTheme.DrawHudChip(
+                    new Rect(Screen.width * 0.5f - 180f, Screen.height * 0.58f, 360f, 24f),
+                    lootPromptText,
+                    UI.TacticalTheme.AccentBrass,
+                    UI.TacticalTheme.AccentBrass,
+                    TextAnchor.MiddleCenter,
+                    11);
             }
         }
     }

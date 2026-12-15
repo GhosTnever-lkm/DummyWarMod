@@ -12,19 +12,18 @@ using UnityEngine.UI;
 namespace DummyWarMod.UI
 {
     /// <summary>
-    /// Main menu UX patches:
-    /// 1. Removes promotional popups and clutter cards from the main menu:
-    ///    - "Support the Project" modal popup (SupportPrompt)
-    ///    - "Support the Project" donate banner (DiscordCard.BuildSupport)
-    ///    - "Join our Discord" banner (DiscordCard.Build)
-    ///    - "Alpha 0.0.5 / Early Access" warning box ("Notice")
-    /// 2. Expands the native Main Menu "Миссии" panel with a smooth ScrollRect
-    ///    listing both vanilla/custom missions AND all 10 DummyWarMod Tactical Missions.
+    /// Main menu &amp; native shell UX patches (Unified TacticalTheme):
+    /// 1. Removes promotional popups and clutter cards from the main menu.
+    /// 2. Harmonizes native Main Menu, Pause Menu, Missions Modal, and dynamic Play/Teams panels
+    ///    into the unified Escape from Tarkov / Arena Breakout matte graphite design system.
+    /// 3. Adds sleek native "Оружейная (3D)" and "Мой боец / Склад" entries into Main Menu &amp; Pause Menu.
+    /// 4. Expands the native "Миссии" panel with all 10 DummyWarMod Tactical Missions + vanilla/custom missions.
     /// </summary>
     internal static class MainMenuCleanupPatches
     {
         private static readonly FieldInfo MenuCanvasField = AccessTools.Field(typeof(GameMenu), "menuCanvas");
         private static readonly FieldInfo PauseCanvasField = AccessTools.Field(typeof(GameMenu), "pauseCanvas");
+        private static readonly FieldInfo PauseStatsField = AccessTools.Field(typeof(GameMenu), "pauseStats");
         private static readonly FieldInfo MissionsPanelField = AccessTools.Field(typeof(GameMenu), "missionsPanel");
         private static readonly FieldInfo SceneFlowMapsField = AccessTools.Field(typeof(SceneFlow), "Maps");
         private static readonly MethodInfo GameMenuLeaveMethod = AccessTools.Method(typeof(GameMenu), "Leave");
@@ -64,7 +63,6 @@ namespace DummyWarMod.UI
                 if (__instance == null || LoadingScreen.Busy) return true;
                 try
                 {
-                    // 1. If a DummyWarMod tactical mission is active (or was just played), restart THAT exact mission instead of dumping to empty city sandbox!
                     MissionDirector md = MissionDirector.Instance;
                     if (md != null && md.ActiveDef != null)
                     {
@@ -76,7 +74,6 @@ namespace DummyWarMod.UI
                         return false;
                     }
 
-                    // 2. If a vanilla/custom Sandbox mission was launched from the menu, reload THAT mission cleanly!
                     if (!string.IsNullOrEmpty(LastVanillaMissionSource))
                     {
                         string src = LastVanillaMissionSource;
@@ -86,7 +83,6 @@ namespace DummyWarMod.UI
                         return false;
                     }
 
-                    // 3. If a mod mission was last launched on this map, relaunch it!
                     if (!string.IsNullOrEmpty(LastActiveModMissionId))
                     {
                         string id = LastActiveModMissionId;
@@ -96,8 +92,6 @@ namespace DummyWarMod.UI
                         return false;
                     }
 
-                    // 4. Otherwise in free sandbox, if SandboxEditor has a snapshot/current battle, reload current scene
-                    //    (and ensure MissionDirector doesn't leave stale state)
                     return true;
                 }
                 catch (Exception ex)
@@ -133,6 +127,7 @@ namespace DummyWarMod.UI
                     Transform root = canvas != null ? canvas.transform : __instance.transform;
                     if (root == null) return;
 
+                    // 1. Hide Early Access / Alpha notice box
                     Transform notice = root.Find("Notice");
                     if (notice != null)
                     {
@@ -140,36 +135,131 @@ namespace DummyWarMod.UI
                     }
                     else
                     {
-                        // Fallback in case Notice is nested under a child container
                         Transform[] all = root.GetComponentsInChildren<Transform>(true);
                         for (int i = 0; i < all.Length; i++)
                         {
                             Transform t = all[i];
                             if (t != null && string.Equals(t.name, "Notice", StringComparison.Ordinal))
-                            {
                                 t.gameObject.SetActive(false);
+                        }
+                    }
+
+                    // 2. Harmonize native Main Menu buttons into TacticalTheme & measure column geometry
+                    RectTransform rootRt = root as RectTransform;
+                    float colX = 120f;
+                    float colW = 380f;
+                    float lowestY = -206f;
+                    bool foundColumn = false;
+
+                    Button[] nativeBtns = root.GetComponentsInChildren<Button>(true);
+                    for (int i = 0; i < nativeBtns.Length; i++)
+                    {
+                        Button b = nativeBtns[i];
+                        if (b == null) continue;
+                        string n = b.gameObject.name ?? "";
+                        if (n.StartsWith("DW_", StringComparison.Ordinal)) continue;
+
+                        Text lbl = b.GetComponentInChildren<Text>();
+                        string txt = lbl != null ? (lbl.text ?? "").Trim() : "";
+
+                        bool isPlay = txt.IndexOf("Играть", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.Equals("Play", StringComparison.OrdinalIgnoreCase);
+                        bool isQuit = txt.IndexOf("Выход", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.Equals("Quit", StringComparison.OrdinalIgnoreCase)
+                            || txt.Equals("Exit", StringComparison.OrdinalIgnoreCase);
+
+                        if (isPlay)
+                        {
+                            TacticalTheme.RestyleUIKitButton(b, TacticalButtonStyle.PrimaryOrange);
+                        }
+                        else if (isQuit)
+                        {
+                            TacticalTheme.RestyleUIKitButton(b, TacticalButtonStyle.Danger);
+                        }
+                        else
+                        {
+                            TacticalTheme.RestyleUIKitButton(b, TacticalButtonStyle.Secondary);
+                        }
+
+                        RectTransform brt = b.transform as RectTransform;
+                        if (brt != null && brt.parent == root && brt.sizeDelta.x >= 220f && brt.sizeDelta.y >= 44f)
+                        {
+                            colX = brt.anchoredPosition.x;
+                            colW = brt.sizeDelta.x;
+                            float bottomEdge = brt.anchoredPosition.y - brt.sizeDelta.y * 0.5f;
+                            if (!foundColumn || bottomEdge < lowestY)
+                            {
+                                lowestY = bottomEdge;
+                                foundColumn = true;
                             }
                         }
                     }
 
-                    // Add sleek native "МОЙ БОЕЦ" button right below Quit in Main Menu
-                    RectTransform rootRt = root as RectTransform;
-                    if (rootRt != null && root.Find("DW_OperatorBtn") == null)
+                    // 3. Inject unified "Оружейная (3D)" & "Мой боец / Склад" entries cleanly below the main column
+                    if (rootRt != null && root.Find("DW_GunsmithBtn") == null)
                     {
-                        var opBtn = UIKit.MakeButton(rootRt, "Мой боец", "team", UIKit.Good, () =>
-                        {
-                            OperatorLoadoutUI.Open();
-                        }, 26, big: true);
-                        opBtn.Button.gameObject.name = "DW_OperatorBtn";
-                        UIKit.Place((RectTransform)opBtn.Button.transform, new Vector2(0f, 0.5f), new Vector2(120f, -290f), new Vector2(380f, 66f));
-                        Image bg = opBtn.Button.GetComponent<Image>();
-                        if (bg != null) bg.color = new Color(0.14f, 0.46f, 0.28f, 0.40f);
+                        float sepY = Mathf.Max(lowestY - 14f, -330f);
+                        Image sep = TacticalTheme.CreateHairline(rootRt, "DW_MenuSep", TacticalTheme.BorderSubtle);
+                        sep.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+                        sep.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+                        sep.rectTransform.pivot = new Vector2(0f, 0.5f);
+                        sep.rectTransform.anchoredPosition = new Vector2(colX, sepY);
+                        sep.rectTransform.sizeDelta = new Vector2(colW, 1f);
+
+                        Button gunBtn = TacticalTheme.CreateButton(
+                            rootRt,
+                            "   ОРУЖЕЙНАЯ  ·  3D СБОРКА",
+                            TacticalButtonStyle.Selected,
+                            () => OperatorLoadoutUI.Open(2),
+                            17,
+                            bold: true,
+                            align: TextAnchor.MiddleLeft,
+                            objName: "DW_GunsmithBtn");
+                        RectTransform gRt = (RectTransform)gunBtn.transform;
+                        gRt.anchorMin = new Vector2(0f, 0.5f);
+                        gRt.anchorMax = new Vector2(0f, 0.5f);
+                        gRt.pivot = new Vector2(0f, 0.5f);
+                        gRt.anchoredPosition = new Vector2(colX, sepY - 38f);
+                        gRt.sizeDelta = new Vector2(colW, 54f);
+
+                        Text gunBadge = TacticalTheme.CreateText(gunBtn.transform, "GUNSMITH", 11, TacticalTheme.AccentOrange, TextAnchor.MiddleRight, true);
+                        TacticalTheme.Place(gunBadge.rectTransform, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(102f, 22f));
+
+                        Button opBtn = TacticalTheme.CreateButton(
+                            rootRt,
+                            "   МОЙ БОЕЦ  ·  СКЛАД И СНАРЯЖЕНИЕ",
+                            TacticalButtonStyle.Secondary,
+                            () => OperatorLoadoutUI.Open(0),
+                            15,
+                            bold: true,
+                            align: TextAnchor.MiddleLeft,
+                            objName: "DW_OperatorBtn");
+                        RectTransform oRt = (RectTransform)opBtn.transform;
+                        oRt.anchorMin = new Vector2(0f, 0.5f);
+                        oRt.anchorMax = new Vector2(0f, 0.5f);
+                        oRt.pivot = new Vector2(0f, 0.5f);
+                        oRt.anchoredPosition = new Vector2(colX, sepY - 98f);
+                        oRt.sizeDelta = new Vector2(colW, 50f);
+
+                        Image brassBar = TacticalTheme.CreateHairline(opBtn.transform, "BrassBar", TacticalTheme.AccentBrass);
+                        brassBar.rectTransform.anchorMin = new Vector2(0f, 0f);
+                        brassBar.rectTransform.anchorMax = new Vector2(0f, 1f);
+                        brassBar.rectTransform.pivot = new Vector2(0f, 0.5f);
+                        brassBar.rectTransform.anchoredPosition = Vector2.zero;
+                        brassBar.rectTransform.sizeDelta = new Vector2(2.5f, 0f);
+
                         UIKit.ApplyFont(rootRt);
+                    }
+
+                    // 4. Attach lightweight watcher to restyle dynamic vanilla modals (Play/Maps, Teams, etc.)
+                    if (root.GetComponent<NativeMenuPanelHarmonizer>() == null)
+                    {
+                        root.gameObject.AddComponent<NativeMenuPanelHarmonizer>();
                     }
                 }
                 catch (Exception ex)
                 {
-                    ModDiagnostics.LogCaught("MainMenuCleanup.HideNotice", ex);
+                    ModDiagnostics.LogCaught("MainMenuCleanup.BuildMenu", ex);
                 }
             }
         }
@@ -186,19 +276,72 @@ namespace DummyWarMod.UI
                     Transform root = canvas != null ? canvas.transform : null;
                     if (root == null) return;
 
-                    Transform actions = root.Find("Actions");
-                    RectTransform actionsRt = actions as RectTransform;
-                    if (actionsRt != null && actionsRt.Find("DW_PauseOperatorBtn") == null)
+                    // 1. Harmonize pause side container surface & native buttons
+                    RectTransform side = null;
+                    if (PauseStatsField != null)
                     {
-                        var opBtn = UIKit.MakeButton(actionsRt, "Мой боец / Арсенал [F10]", "team", UIKit.Good, () =>
+                        Text stats = PauseStatsField.GetValue(__instance) as Text;
+                        if (stats != null)
                         {
-                            OperatorLoadoutUI.Open();
-                        }, 16);
-                        opBtn.Button.gameObject.name = "DW_PauseOperatorBtn";
-                        UIKit.Place((RectTransform)opBtn.Button.transform, new Vector2(0.5f, 0f), new Vector2(0f, -54f), new Vector2(390f, 44f));
-                        Image bg = opBtn.Button.GetComponent<Image>();
-                        if (bg != null) bg.color = new Color(0.14f, 0.46f, 0.28f, 0.52f);
-                        UIKit.ApplyFont(actionsRt);
+                            stats.color = TacticalTheme.TextSecondary;
+                            side = stats.transform.parent as RectTransform;
+                        }
+                    }
+
+                    if (side != null)
+                    {
+                        RestyleContainerPanel(side.gameObject);
+                        if (side.sizeDelta.y < 756f)
+                            side.sizeDelta = new Vector2(side.sizeDelta.x, 756f);
+                    }
+
+                    Button[] pauseBtns = root.GetComponentsInChildren<Button>(true);
+                    for (int i = 0; i < pauseBtns.Length; i++)
+                    {
+                        Button b = pauseBtns[i];
+                        if (b == null) continue;
+                        string n = b.gameObject.name ?? "";
+                        if (n.StartsWith("DW_", StringComparison.Ordinal) || n == "ModCleanBattlefieldBtn") continue;
+
+                        Text lbl = b.GetComponentInChildren<Text>();
+                        string txt = lbl != null ? (lbl.text ?? "").Trim() : "";
+
+                        bool isResume = txt.IndexOf("Продолж", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.IndexOf("Resume", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool isQuitGame = txt.IndexOf("Выйти", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.IndexOf("Выход", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.IndexOf("Quit", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.IndexOf("Exit", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                        if (isResume)
+                            TacticalTheme.RestyleUIKitButton(b, TacticalButtonStyle.PrimaryOrange);
+                        else if (isQuitGame)
+                            TacticalTheme.RestyleUIKitButton(b, TacticalButtonStyle.Danger);
+                        else
+                            TacticalTheme.RestyleUIKitButton(b, TacticalButtonStyle.Secondary);
+                    }
+
+                    // Restyle glaring pure-white keycap badges on Pause controls panel into matte charcoal keycaps
+                    RestyleKeycapBadges(root);
+
+                    // 2. Place unified "Оружейная / Боец [Shift+F10]" cleanly above Cleanup button
+                    Transform targetHost = side != null ? (Transform)side : root.Find("Actions");
+                    RectTransform hostRt = targetHost as RectTransform;
+                    if (hostRt != null && hostRt.Find("DW_PauseOperatorBtn") == null)
+                    {
+                        Button opBtn = TacticalTheme.CreateButton(
+                            hostRt,
+                            "Оружейная / Боец  [Shift+F10]",
+                            TacticalButtonStyle.Selected,
+                            () => OperatorLoadoutUI.Open(2),
+                            15,
+                            bold: true,
+                            objName: "DW_PauseOperatorBtn");
+                        if (side != null)
+                            TacticalTheme.Place((RectTransform)opBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, 76f), new Vector2(390f, 44f));
+                        else
+                            TacticalTheme.Place((RectTransform)opBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, -54f), new Vector2(390f, 44f));
+                        UIKit.ApplyFont(hostRt);
                     }
                 }
                 catch (Exception ex)
@@ -252,17 +395,12 @@ namespace DummyWarMod.UI
             int totalCount = vanillaCount + MissionCatalog.All.Length;
 
             RectTransform canvasRt = (RectTransform)menuCanvas.transform;
-            Image panelImg = UIKit.Box(canvasRt, "Missions", new Color(0.06f, 0.07f, 0.08f, 0.92f));
-            UIKit.Glass(panelImg, new Color(0.34f, 0.37f, 0.40f, 1f), true);
-            panelImg.raycastTarget = true;
 
-            RectTransform panel = panelImg.rectTransform;
-            MissionsPanelField.SetValue(menu, panel);
-            panel.anchorMin = new Vector2(0f, 0.5f);
-            panel.anchorMax = new Vector2(0f, 0.5f);
-            panel.pivot = new Vector2(0f, 0.5f);
-            panel.anchoredPosition = new Vector2(520f, 0f);
-            panel.sizeDelta = new Vector2(820f, 760f);
+            // Full-screen dimmed modal backdrop so Missions modal centers cleanly without slicing the logo or 3D soldier
+            Image scrimImg = TacticalTheme.CreatePanel(canvasRt, "Missions", new Color(0.035f, 0.042f, 0.055f, 0.82f), null, raycast: true);
+            TacticalTheme.Fill(scrimImg.rectTransform);
+            scrimImg.gameObject.AddComponent<TacticalCanvasFade>();
+            MissionsPanelField.SetValue(menu, scrimImg.rectTransform);
 
             void ClosePanel()
             {
@@ -274,44 +412,49 @@ namespace DummyWarMod.UI
                 }
             }
 
-            UIKit.Place(
-                UIKit.Label(panel, $"МИССИИ ({totalCount})  •  КОЛЕСО МЫШИ ДЛЯ ПРОКРУТКИ", 20, UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(24f, -18f), new Vector2(680f, 34f));
+            Button scrimClose = scrimImg.gameObject.AddComponent<Button>();
+            scrimClose.transition = Selectable.Transition.None;
+            scrimClose.onClick.AddListener(ClosePanel);
 
-            var closeBtn = UIKit.MakeButton(panel, "", "close", UIKit.Muted, ClosePanel, 16);
-            UIKit.Place((RectTransform)closeBtn.Button.transform, new Vector2(1f, 1f), new Vector2(-18f, -16f), new Vector2(40f, 36f));
+            Image panelImg = TacticalTheme.CreatePanel(scrimImg.transform, "MissionsModal", TacticalTheme.BgPanelOpaque, TacticalTheme.BorderFocus, raycast: true);
+            RectTransform panel = panelImg.rectTransform;
+            panel.anchorMin = new Vector2(0.5f, 0.5f);
+            panel.anchorMax = new Vector2(0.5f, 0.5f);
+            panel.pivot = new Vector2(0.5f, 0.5f);
+            panel.anchoredPosition = Vector2.zero;
+            panel.sizeDelta = new Vector2(852f, 760f);
 
-            // Scrollable viewport inside native Missions panel
-            Image frame = UIKit.Box(panel, "MissionsScrollFrame", new Color(0f, 0f, 0f, 0.18f));
-            UIKit.Place(frame.rectTransform, new Vector2(0f, 1f), new Vector2(20f, -66f), new Vector2(780f, 674f));
-            frame.raycastTarget = true;
-            frame.gameObject.AddComponent<RectMask2D>();
+            // Top signature burnt-orange hairline accent
+            Image topAccent = TacticalTheme.CreateHairline(panel, "TopAccent", TacticalTheme.AccentOrange);
+            topAccent.rectTransform.anchorMin = new Vector2(0f, 1f);
+            topAccent.rectTransform.anchorMax = new Vector2(1f, 1f);
+            topAccent.rectTransform.pivot = new Vector2(0.5f, 1f);
+            topAccent.rectTransform.sizeDelta = new Vector2(0f, 2f);
 
-            RectTransform content = UIKit.Node(frame.transform, "MissionsScrollContent");
-            content.anchorMin = new Vector2(0f, 1f);
-            content.anchorMax = new Vector2(1f, 1f);
-            content.pivot = new Vector2(0.5f, 1f);
-            content.anchoredPosition = Vector2.zero;
+            Text hdr = TacticalTheme.CreateText(panel, $"ОПЕРАЦИИ И МИССИИ ({totalCount})", 18, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+            TacticalTheme.Place(hdr.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -14f), new Vector2(460f, 28f));
 
-            ScrollRect sr = frame.gameObject.AddComponent<ScrollRect>();
-            sr.content = content;
-            sr.viewport = frame.rectTransform;
-            sr.horizontal = false;
-            sr.movementType = ScrollRect.MovementType.Clamped;
-            sr.scrollSensitivity = 48f;
-            sr.inertia = true;
+            Text subHdr = TacticalTheme.CreateText(panel, "КОЛЕСО МЫШИ ИЛИ ПОЛОСА СПРАВА ДЛЯ ПРОКРУТКИ", 12, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, false);
+            TacticalTheme.Place(subHdr.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -40f), new Vector2(520f, 18f));
 
-            Image scrollBg = content.gameObject.AddComponent<Image>();
-            scrollBg.color = new Color(0f, 0f, 0f, 0f);
-            scrollBg.raycastTarget = true;
+            Button closeBtn = TacticalTheme.CreateButton(panel, "✕", TacticalButtonStyle.Ghost, ClosePanel, 15, bold: true);
+            TacticalTheme.Place((RectTransform)closeBtn.transform, new Vector2(1f, 1f), new Vector2(-16f, -14f), new Vector2(36f, 34f));
 
-            float y = -8f;
+            Image hdrSep = TacticalTheme.CreateHairline(panel, "HdrSep", TacticalTheme.BorderHairline);
+            TacticalTheme.Place(hdrSep.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -64f), new Vector2(816f, 1f));
 
-            // 1. All 10 DummyWarMod Tactical Missions (with real objectives & 6 optimized maps)
-            UIKit.Place(
-                UIKit.Label(content, "ТАКТИЧЕСКИЕ МИССИИ С ЦЕЛЯМИ (10) — НОВЫЕ ОПТИМИЗИРОВАННЫЕ КАРТЫ", 13, UIKit.Good, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(740f, 24f));
-            y -= 30f;
+            RectTransform content = TacticalTheme.CreateScrollView(
+                panel,
+                "MissionsScrollFrame",
+                new Vector2(0f, 1f),
+                new Vector2(18f, -74f),
+                new Vector2(816f, 668f),
+                new Color(0.047f, 0.055f, 0.067f, 0.72f));
+
+            float y = -10f;
+
+            // 1. All 10 DummyWarMod Tactical Missions
+            y = TacticalTheme.CreateSectionHeader(content, y, 772f, "ТАКТИЧЕСКИЕ МИССИИ С ЦЕЛЯМИ (10)  ·  ОПТИМИЗИРОВАННЫЕ КАРТЫ", 12f);
 
             for (int i = 0; i < MissionCatalog.All.Length; i++)
             {
@@ -326,11 +469,11 @@ namespace DummyWarMod.UI
                     content,
                     y,
                     "ModMission_" + i,
-                    "star",
-                    UIKit.Good,
+                    TacticalTheme.AccentOrange,
                     m.TitleRu,
                     $"{m.MapNameRu}   ·   {lightRu}   ·   {forcesRu}",
                     $"{m.ObjectiveShortRu}. {m.BriefRu}",
+                    isPrimary: i == 0,
                     () =>
                     {
                         ClosePanel();
@@ -340,14 +483,11 @@ namespace DummyWarMod.UI
                     });
             }
 
-            // 2. Vanilla & player-saved Sandbox missions (e.g., "Северная линия")
+            // 2. Vanilla & player-saved Sandbox missions
             if (vanillaCount > 0)
             {
                 y -= 8f;
-                UIKit.Place(
-                    UIKit.Label(content, "СТАНДАРТНЫЕ И СОХРАНЁННЫЕ МИССИИ ИГРЫ", 13, UIKit.Accent, TextAnchor.MiddleLeft, true).rectTransform,
-                    new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(740f, 24f));
-                y -= 30f;
+                y = TacticalTheme.CreateSectionHeader(content, y, 772f, "СТАНДАРТНЫЕ И СОХРАНЁННЫЕ МИССИИ ИГРЫ", 12f);
 
                 var sceneMaps = SceneFlowMapsField != null
                     ? SceneFlowMapsField.GetValue(null) as (string Scene, string Name, string Blurb)[]
@@ -358,7 +498,7 @@ namespace DummyWarMod.UI
                     var vm = vanillaMissions[i];
                     string source = vm.Source;
                     string mapLabel = ResolveMapName(sceneMaps, vm.Scene);
-                    string tag = vm.IsCustom ? "своя миссия" : "идёт с игрой";
+                    string tag = vm.IsCustom ? "своя миссия" : "базовая";
                     string title = SafeLoc(vm.Name);
                     string brief = SafeLoc(vm.Brief).Replace('\n', ' ').Replace("\r", "");
 
@@ -366,11 +506,11 @@ namespace DummyWarMod.UI
                         content,
                         y,
                         "VanillaMission_" + i,
-                        vm.IsCustom ? "map" : "star",
-                        UIKit.Accent,
+                        TacticalTheme.AccentBrass,
                         title,
                         $"{mapLabel}   ·   {tag}",
                         brief,
+                        isPrimary: false,
                         () =>
                         {
                             ClosePanel();
@@ -388,38 +528,88 @@ namespace DummyWarMod.UI
             RectTransform parent,
             float y,
             string objName,
-            string iconName,
-            Color iconColor,
+            Color accentColor,
             string title,
             string subtitle,
             string desc,
+            bool isPrimary,
             Action onPlay)
         {
-            Image card = UIKit.Box(parent, objName, new Color(1f, 1f, 1f, 0.055f));
-            UIKit.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(760f, 88f));
+            Image card = TacticalTheme.CreatePanel(parent, objName, TacticalTheme.BgCard, TacticalTheme.BorderHairline, raycast: false);
+            TacticalTheme.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(10f, y), new Vector2(776f, 88f));
 
-            UIKit.Place(
-                UIKit.IconImage(card.transform, iconName, iconColor, 20f).rectTransform,
-                new Vector2(0f, 1f), new Vector2(14f, -14f), new Vector2(20f, 20f));
+            Image leftStripe = TacticalTheme.CreateHairline(card.transform, "Stripe", accentColor);
+            leftStripe.rectTransform.anchorMin = new Vector2(0f, 0f);
+            leftStripe.rectTransform.anchorMax = new Vector2(0f, 1f);
+            leftStripe.rectTransform.pivot = new Vector2(0f, 0.5f);
+            leftStripe.rectTransform.anchoredPosition = Vector2.zero;
+            leftStripe.rectTransform.sizeDelta = new Vector2(2.5f, 0f);
 
-            UIKit.Place(
-                UIKit.Label(card.transform, title, 16, UIKit.Text, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(44f, -10f), new Vector2(548f, 24f));
+            Text titleLbl = TacticalTheme.CreateText(card.transform, title, 15, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+            TacticalTheme.Place(titleLbl.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -9f), new Vector2(586f, 22f));
 
-            UIKit.Place(
-                UIKit.Label(card.transform, subtitle, 12, UIKit.Accent, TextAnchor.MiddleLeft, false).rectTransform,
-                new Vector2(0f, 1f), new Vector2(44f, -34f), new Vector2(548f, 18f));
+            Text subLbl = TacticalTheme.CreateText(card.transform, subtitle, 12, accentColor, TextAnchor.MiddleLeft, false);
+            TacticalTheme.Place(subLbl.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -32f), new Vector2(586f, 18f));
 
             string trimmedDesc = desc ?? "";
-            if (trimmedDesc.Length > 135) trimmedDesc = trimmedDesc.Substring(0, 132) + "...";
-            Text descLbl = UIKit.Label(card.transform, trimmedDesc, 12, UIKit.Muted, TextAnchor.UpperLeft, false);
-            descLbl.horizontalOverflow = HorizontalWrapMode.Wrap;
-            UIKit.Place(descLbl.rectTransform, new Vector2(0f, 1f), new Vector2(44f, -54f), new Vector2(548f, 30f));
+            if (trimmedDesc.Length > 108) trimmedDesc = trimmedDesc.Substring(0, 105).TrimEnd() + "…";
+            Text descLbl = TacticalTheme.CreateText(card.transform, trimmedDesc, 12, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, false, wrap: true);
+            TacticalTheme.Place(descLbl.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -52f), new Vector2(586f, 32f));
 
-            var playBtn = UIKit.MakeButton(card.transform, "Играть", "play", UIKit.Good, onPlay, 16);
-            UIKit.Place((RectTransform)playBtn.Button.transform, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(140f, 46f));
+            Button playBtn = TacticalTheme.CreateButton(
+                card.transform,
+                "ИГРАТЬ",
+                isPrimary ? TacticalButtonStyle.PrimaryOrange : TacticalButtonStyle.Secondary,
+                onPlay,
+                14,
+                bold: true);
+            TacticalTheme.Place((RectTransform)playBtn.transform, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(138f, 42f));
 
             return y - 96f;
+        }
+
+        internal static void RestyleKeycapBadges(Transform root)
+        {
+            if (root == null) return;
+            Image[] imgs = root.GetComponentsInChildren<Image>(true);
+            for (int i = 0; i < imgs.Length; i++)
+            {
+                Image img = imgs[i];
+                if (img == null || img.GetComponent<Button>() != null || img.GetComponentInParent<Button>() != null) continue;
+                Color c = img.color;
+                // Vanilla keycap pills are bright off-white boxes with short dark key labels inside (W/A/S/D, F1, Shift, etc.)
+                if (c.r > 0.78f && c.g > 0.78f && c.b > 0.78f && c.a > 0.75f)
+                {
+                    RectTransform rt = img.rectTransform;
+                    if (rt != null && rt.sizeDelta.x >= 18f && rt.sizeDelta.x <= 140f && rt.sizeDelta.y >= 16f && rt.sizeDelta.y <= 40f)
+                    {
+                        Text innerTxt = img.GetComponentInChildren<Text>();
+                        if (innerTxt != null && !string.IsNullOrWhiteSpace(innerTxt.text))
+                        {
+                            img.sprite = TacticalTheme.WhiteSprite;
+                            img.color = new Color(0.135f, 0.155f, 0.188f, 0.96f);
+                            if (img.transform.Find("Border") == null)
+                                TacticalTheme.AddBorder(img.transform, TacticalTheme.BorderFocus);
+                            innerTxt.color = TacticalTheme.TextPrimary;
+                        }
+                    }
+                }
+            }
+        }
+
+        internal static void RestyleContainerPanel(GameObject panelGo)
+        {
+            if (panelGo == null) return;
+            Image bg = panelGo.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.sprite = TacticalTheme.WhiteSprite;
+                bg.color = TacticalTheme.BgPanel;
+            }
+            if (panelGo.transform.Find("Border") == null)
+            {
+                TacticalTheme.AddBorder(panelGo.transform, TacticalTheme.BorderSubtle);
+            }
         }
 
         private static string ResolveMapName((string Scene, string Name, string Blurb)[] maps, string sceneId)
@@ -440,6 +630,72 @@ namespace DummyWarMod.UI
             if (string.IsNullOrEmpty(raw)) return "";
             try { return Loc.T(raw); }
             catch { return raw; }
+        }
+
+        /// <summary>
+        /// Harmonizes dynamically spawned native GameMenu modals (Play/Maps, Teams, etc.) on menuCanvas
+        /// with zero per-frame allocation (triggers only when direct child count changes).
+        /// </summary>
+        private sealed class NativeMenuPanelHarmonizer : MonoBehaviour
+        {
+            private int lastChildCount = -1;
+            private readonly HashSet<int> styledIds = new HashSet<int>();
+
+            private void LateUpdate()
+            {
+                int cc = transform.childCount;
+                if (cc == lastChildCount) return;
+                lastChildCount = cc;
+
+                for (int i = 0; i < cc; i++)
+                {
+                    Transform child = transform.GetChild(i);
+                    if (child == null) continue;
+                    int id = child.gameObject.GetInstanceID();
+                    if (!styledIds.Add(id)) continue;
+
+                    string n = child.name ?? "";
+                    if (n == "Missions" || n.StartsWith("DW_", StringComparison.Ordinal) || n == "Notice")
+                        continue;
+
+                    // Only touch modal-sized panels (>= 320px wide and >= 240px tall) so title logos/buttons stay intact
+                    RectTransform rt = child as RectTransform;
+                    Image bg = child.GetComponent<Image>();
+                    if (rt == null || bg == null) continue;
+                    if (rt.rect.width < 320f && rt.sizeDelta.x < 320f) continue;
+                    if (rt.rect.height < 240f && rt.sizeDelta.y < 240f) continue;
+
+                    // Preserve full-screen dimming backdrops (alpha < 0.72 covering screen)
+                    if (rt.anchorMin == Vector2.zero && rt.anchorMax == Vector2.one) continue;
+
+                    bg.sprite = TacticalTheme.WhiteSprite;
+                    bg.color = TacticalTheme.BgPanel;
+                    if (child.Find("Border") == null)
+                        TacticalTheme.AddBorder(child, TacticalTheme.BorderSubtle);
+
+                    Button[] btns = child.GetComponentsInChildren<Button>(true);
+                    for (int b = 0; b < btns.Length; b++)
+                    {
+                        Button btn = btns[b];
+                        if (btn == null || btn.GetComponent<TacticalHoverFX>() != null) continue;
+                        if (btn.GetComponentInParent<Slider>() != null) continue;
+                        RectTransform brt = btn.transform as RectTransform;
+                        if (brt == null || brt.sizeDelta.x < 60f || brt.sizeDelta.y < 26f) continue;
+
+                        Text t = btn.GetComponentInChildren<Text>();
+                        string txt = t != null ? (t.text ?? "") : "";
+                        bool isLaunch = txt.IndexOf("Играть", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.IndexOf("Начать", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.IndexOf("Запуск", StringComparison.OrdinalIgnoreCase) >= 0
+                            || txt.Equals("Play", StringComparison.OrdinalIgnoreCase)
+                            || txt.Equals("Start", StringComparison.OrdinalIgnoreCase);
+
+                        TacticalTheme.RestyleUIKitButton(
+                            btn,
+                            isLaunch ? TacticalButtonStyle.PrimaryOrange : TacticalButtonStyle.Secondary);
+                    }
+                }
+            }
         }
     }
 }

@@ -23,8 +23,6 @@ namespace DummyWarMod.Tactics
 
         private Light irLight;
         private float pendingFlash01;
-        private Texture2D px;
-        private GUIStyle hudStyle;
 
         private void Awake()
         {
@@ -43,7 +41,6 @@ namespace DummyWarMod.Tactics
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
             if (irLight != null) Destroy(irLight.gameObject);
-            if (px != null) Destroy(px);
             if (Instance == this) Instance = null;
         }
 
@@ -135,26 +132,10 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !IsNvgActive || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || !IsNvgActive || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
             if (FpvDroneSystem.Instance != null && FpvDroneSystem.Instance.IsPilotingFpv) return;
 
-            if (px == null)
-            {
-                px = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                px.SetPixel(0, 0, Color.white);
-                px.Apply();
-                px.hideFlags = HideFlags.HideAndDontSave;
-            }
-            if (hudStyle == null)
-            {
-                hudStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 11,
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleCenter
-                };
-            }
-
+            Texture2D p = UI.TacticalTheme.ImGuiPixel;
             bool wp = State.Mode == NvgTubeMode.WhitePhosphor;
             Color tint = wp
                 ? new Color(0.42f, 0.68f, 0.88f, 0.19f + State.AutoGateBloom01 * 0.42f)
@@ -162,28 +143,28 @@ namespace DummyWarMod.Tactics
 
             // Phosphor screen wash
             GUI.color = tint;
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), px);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), p);
 
             // Subtle binocular edge frame
             float sideW = Screen.width * 0.06f;
             float topH = Screen.height * 0.05f;
-            GUI.color = new Color(0f, 0f, 0f, 0.62f);
-            GUI.DrawTexture(new Rect(0f, 0f, sideW, Screen.height), px);
-            GUI.DrawTexture(new Rect(Screen.width - sideW, 0f, sideW, Screen.height), px);
-            GUI.DrawTexture(new Rect(sideW, 0f, Screen.width - sideW * 2f, topH), px);
-            GUI.DrawTexture(new Rect(sideW, Screen.height - topH, Screen.width - sideW * 2f, topH), px);
-
+            GUI.color = new Color(0.03f, 0.035f, 0.042f, 0.64f);
+            GUI.DrawTexture(new Rect(0f, 0f, sideW, Screen.height), p);
+            GUI.DrawTexture(new Rect(Screen.width - sideW, 0f, sideW, Screen.height), p);
+            GUI.DrawTexture(new Rect(sideW, 0f, Screen.width - sideW * 2f, topH), p);
+            GUI.DrawTexture(new Rect(sideW, Screen.height - topH, Screen.width - sideW * 2f, topH), p);
             GUI.color = Color.white;
-            hudStyle.normal.textColor = wp ? new Color(0.75f, 0.92f, 1f) : new Color(0.45f, 1f, 0.55f);
+
             int batPct = Mathf.RoundToInt(State.Battery01 * 100f);
             int nvgKey = (batPct << 1) | (wp ? 1 : 0);
             if (nvgKey != cachedNvgKey)
             {
                 cachedNvgKey = nvgKey;
                 string modeLabel = wp ? "NVG GEN-3 WP45" : "NVG GEN-3 P43";
-                cachedNvgLabel = $"{modeLabel} | BAT {batPct}% | [F4] режим";
+                cachedNvgLabel = $"{modeLabel} · BAT {batPct}% · [F4]";
             }
-            GUI.Label(new Rect(Screen.width * 0.5f - 140f, 30f, 280f, 18f), cachedNvgLabel, hudStyle);
+            Color chipCol = wp ? UI.TacticalTheme.AccentSteel : UI.TacticalTheme.AccentPositive;
+            UI.TacticalTheme.DrawHudChip(new Rect(Screen.width * 0.5f - 140f, 32f, 280f, 22f), cachedNvgLabel, chipCol, chipCol, TextAnchor.MiddleCenter, 11);
         }
     }
 }

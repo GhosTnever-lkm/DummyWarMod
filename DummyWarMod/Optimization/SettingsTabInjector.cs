@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.UI;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
@@ -11,7 +12,7 @@ namespace DummyWarMod.Optimization
 {
     /// <summary>
     /// Injects a native "Optimization+" tab directly inside DummyWar's built-in GameMenu Settings screen
-    /// using DummyWar's own UIKit styling, plus ScrollRect for rich optimization controls.
+    /// and harmonizes the entire Settings modal + sidebar into the unified TacticalTheme design system.
     /// </summary>
     [HarmonyPatch(typeof(GameMenu), "BuildSettings")]
     public static class SettingsTabInjector
@@ -43,6 +44,57 @@ namespace DummyWarMod.Optimization
                 Transform tabsBox = panel.Find("Tabs");
                 if (tabsBox == null) return;
 
+                // Fullscreen dimmed modal backdrop behind Settings (child of panel so it automatically toggles/destroys with Settings!)
+                if (panel.Find("DW_SettingsBackdrop") == null)
+                {
+                    Image scrim = TacticalTheme.CreatePanel(panel, "DW_SettingsBackdrop", new Color(0.032f, 0.038f, 0.048f, 0.84f), null, raycast: true);
+                    RectTransform srt = scrim.rectTransform;
+                    srt.anchorMin = new Vector2(0.5f, 0.5f);
+                    srt.anchorMax = new Vector2(0.5f, 0.5f);
+                    srt.pivot = new Vector2(0.5f, 0.5f);
+                    srt.anchoredPosition = Vector2.zero;
+                    srt.sizeDelta = new Vector2(4000f, 2400f);
+                    scrim.transform.SetAsFirstSibling();
+                }
+
+                // Harmonize native Settings shell & sidebar surface into opaque TacticalTheme (zero bleed-through!)
+                MainMenuCleanupPatches.RestyleContainerPanel(panel.gameObject);
+                Image panelBg = panel.GetComponent<Image>();
+                if (panelBg != null) panelBg.color = TacticalTheme.BgPanelOpaque;
+                Image tabsBg = tabsBox.GetComponent<Image>();
+                if (tabsBg != null)
+                {
+                    tabsBg.sprite = TacticalTheme.WhiteSprite;
+                    tabsBg.color = TacticalTheme.BgDock;
+                    if (tabsBox.Find("Border") == null)
+                        TacticalTheme.AddBorder(tabsBox, TacticalTheme.BorderHairline);
+                }
+
+                // Restyle bottom-right "Готово / Done" CTA into unified burnt-orange dark-ink button (removes legacy green bar!)
+                Button[] panelBtns = panel.GetComponentsInChildren<Button>(true);
+                for (int bi = 0; bi < panelBtns.Length; bi++)
+                {
+                    Button b = panelBtns[bi];
+                    if (b == null || b.transform.IsChildOf(tabsBox)) continue;
+                    Text bt = b.GetComponentInChildren<Text>();
+                    string btxt = bt != null ? (bt.text ?? "").Trim() : "";
+                    if (btxt.IndexOf("Готово", StringComparison.OrdinalIgnoreCase) >= 0
+                        || btxt.IndexOf("Done", StringComparison.OrdinalIgnoreCase) >= 0
+                        || btxt.IndexOf("Применить", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        TacticalTheme.RestyleUIKitButton(b, TacticalButtonStyle.PrimaryOrange);
+                    }
+                }
+
+                if (panel.Find("DW_SettingsTopAccent") == null)
+                {
+                    Image topAccent = TacticalTheme.CreateHairline(panel, "DW_SettingsTopAccent", TacticalTheme.AccentOrange);
+                    topAccent.rectTransform.anchorMin = new Vector2(0f, 1f);
+                    topAccent.rectTransform.anchorMax = new Vector2(1f, 1f);
+                    topAccent.rectTransform.pivot = new Vector2(0.5f, 1f);
+                    topAccent.rectTransform.sizeDelta = new Vector2(0f, 2f);
+                }
+
                 int tabIndex = pages.Count;
                 bool ru = !Loc.English;
 
@@ -52,14 +104,13 @@ namespace DummyWarMod.Optimization
                 Transform oldBtn = tabsBox.Find("Button OptimizationPlus");
                 if (oldBtn != null) UnityEngine.Object.DestroyImmediate(oldBtn.gameObject);
 
-                // Make sure tab button fits nicely inside Tabs box (10 buttons x 58px)
                 RectTransform tabsRt = (RectTransform)tabsBox;
                 if (tabsRt.sizeDelta.y < 650f) tabsRt.sizeDelta = new Vector2(tabsRt.sizeDelta.x, 650f);
 
-                UIKit.ButtonParts btn = UIKit.MakeButton(tabsBox, ru ? "Оптимизация+" : "Optimization+", "gear", UIKit.Good, () =>
+                UIKit.ButtonParts btn = UIKit.MakeButton(tabsBox, ru ? "Оптимизация+" : "Optimization+", "gear", TacticalTheme.AccentOrange, () =>
                 {
                     miShowTab?.Invoke(__instance, new object[] { tabIndex, true });
-                }, 18);
+                }, 17);
                 btn.Button.gameObject.name = "Button OptimizationPlus";
                 RectTransform btnRt = (RectTransform)btn.Button.transform;
                 btnRt.anchorMin = btnRt.anchorMax = btnRt.pivot = new Vector2(0.5f, 1f);
@@ -67,63 +118,59 @@ namespace DummyWarMod.Optimization
                 btnRt.sizeDelta = new Vector2(244f, 54f);
                 tabBtns.Add(btn);
 
-                // Create page
+                // Harmonize all sidebar tab buttons cleanly (preserve vanilla ShowSettingsTab tinting via Border only)
+                for (int i = 0; i < tabBtns.Count; i++)
+                {
+                    Button tb = tabBtns[i].Button;
+                    if (tb == null) continue;
+                    if (tb.transform.Find("Border") == null)
+                        TacticalTheme.AddBorder(tb.transform, TacticalTheme.BorderHairline);
+                }
+
+                // Create unified TacticalTheme Optimization+ page
                 RectTransform page = UIKit.Node(panel, "Page OptimizationPlus");
                 page.anchorMin = page.anchorMax = page.pivot = new Vector2(0f, 1f);
                 page.anchoredPosition = new Vector2(316f, -100f);
                 page.sizeDelta = new Vector2(1150f, 660f);
                 pages.Add(page);
 
-                Text title = UIKit.Label(page, ru ? "РАСШИРЕННАЯ ОПТИМИЗАЦИЯ И РЕНДЕР 3D (ЧЁТКИЙ UI)" : "ADVANCED OPTIMIZATION & 3D RENDER SCALE (CRISP UI)", 22, UIKit.Good, TextAnchor.MiddleLeft, true);
-                PlaceDirect(title.rectTransform, new Vector2(0f, 1f), new Vector2(4f, 0f), new Vector2(900f, 30f));
+                Text title = TacticalTheme.CreateText(page,
+                    ru ? "РАСШИРЕННАЯ ОПТИМИЗАЦИЯ И РЕНДЕР 3D (ЧЁТКИЙ UI)" : "ADVANCED OPTIMIZATION & 3D RENDER SCALE (CRISP UI)",
+                    20, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+                PlaceDirect(title.rectTransform, new Vector2(0f, 1f), new Vector2(4f, 0f), new Vector2(960f, 28f));
 
-                Text blurb = UIKit.Label(page,
-                    ru ? $"Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими! (Быстрое меню в бою: {ModConfig.MenuKey.Value})"
-                       : $"Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution! (In-game quick menu: {ModConfig.MenuKey.Value})",
-                    14, UIKit.Muted);
-                PlaceDirect(blurb.rectTransform, new Vector2(0f, 1f), new Vector2(4f, -30f), new Vector2(1120f, 22f));
+                Text blurb = TacticalTheme.CreateText(page,
+                    ru ? $"Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими. Быстрое меню в бою: {ModConfig.MenuKey.Value}"
+                       : $"Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution. In-game quick menu: {ModConfig.MenuKey.Value}",
+                    13, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false);
+                PlaceDirect(blurb.rectTransform, new Vector2(0f, 1f), new Vector2(4f, -29f), new Vector2(1120f, 20f));
 
-                // 1-Click Preset bar
+                // 1-Click Preset bar (matte tactical buttons)
                 float px = 4f;
                 string[] presetNames = ru
                     ? new[] { "Ваниль", "Баланс (Красиво+FPS)", "480p Чёткий UI", "Ультра FPS" }
                     : new[] { "Vanilla", "Balanced (Nice+FPS)", "480p Crisp UI", "Ultra FPS" };
-                Color[] presetColors = { UIKit.Muted, UIKit.Accent, UIKit.Good, new Color(0.35f, 0.85f, 1f) };
                 for (int p = 0; p < 4; p++)
                 {
                     int idx = p;
-                    var pb = UIKit.MakeButton(page, presetNames[p], "", presetColors[p], () =>
+                    TacticalButtonStyle st = p == 2 ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary;
+                    Button pb = TacticalTheme.CreateButton(page, presetNames[p], st, () =>
                     {
                         ModConfig.ApplyPreset(idx);
                         miRebuild?.Invoke(__instance, null);
-                    }, 15);
-                    PlaceDirect((RectTransform)pb.Button.transform, new Vector2(0f, 1f), new Vector2(px, -58f), new Vector2(272f, 38f));
+                    }, 14, bold: p == 2);
+                    PlaceDirect((RectTransform)pb.transform, new Vector2(0f, 1f), new Vector2(px, -56f), new Vector2(272f, 36f));
                     px += 284f;
                 }
 
                 // Scrollable container
-                Image frame = UIKit.Box(page, "OptScrollFrame", new Color(0f, 0f, 0f, 0.16f));
-                PlaceDirect(frame.rectTransform, new Vector2(0f, 1f), new Vector2(0f, -104f), new Vector2(1150f, 556f));
-                frame.raycastTarget = true;
-                frame.gameObject.AddComponent<RectMask2D>();
-
-                RectTransform content = UIKit.Node(frame.transform, "OptScrollContent");
-                content.anchorMin = new Vector2(0f, 1f);
-                content.anchorMax = new Vector2(1f, 1f);
-                content.pivot = new Vector2(0.5f, 1f);
-                content.anchoredPosition = Vector2.zero;
-
-                ScrollRect scroll = frame.gameObject.AddComponent<ScrollRect>();
-                scroll.content = content;
-                scroll.viewport = frame.rectTransform;
-                scroll.horizontal = false;
-                scroll.movementType = ScrollRect.MovementType.Clamped;
-                scroll.scrollSensitivity = 48f;
-                scroll.inertia = true;
-
-                Image contentBg = content.gameObject.AddComponent<Image>();
-                contentBg.color = new Color(0f, 0f, 0f, 0f);
-                contentBg.raycastTarget = true;
+                RectTransform content = TacticalTheme.CreateScrollView(
+                    page,
+                    "OptScrollFrame",
+                    new Vector2(0f, 1f),
+                    new Vector2(0f, -102f),
+                    new Vector2(1150f, 558f),
+                    new Color(0.047f, 0.055f, 0.067f, 0.65f));
 
                 float y = -8f;
                 const float rowH = 54f;
@@ -131,10 +178,10 @@ namespace DummyWarMod.Optimization
 
                 RectTransform MakeRow(string label, string desc)
                 {
-                    Image r = UIKit.Box(content, "Row_" + label, new Color(1f, 1f, 1f, 0.035f));
+                    Image r = TacticalTheme.CreatePanel(content, "Row_" + label, TacticalTheme.BgCard, TacticalTheme.BorderHairline, raycast: false);
                     PlaceDirect(r.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(1130f, rowH));
-                    PlaceDirect(UIKit.Label(r.transform, label, 17, UIKit.Text).rectTransform, new Vector2(0f, 1f), new Vector2(16f, -4f), new Vector2(680f, 24f));
-                    PlaceDirect(UIKit.Label(r.transform, desc, 12, UIKit.Muted).rectTransform, new Vector2(0f, 0f), new Vector2(16f, 5f), new Vector2(720f, 18f));
+                    PlaceDirect(TacticalTheme.CreateText(r.transform, label, 15, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true).rectTransform, new Vector2(0f, 1f), new Vector2(16f, -5f), new Vector2(680f, 22f));
+                    PlaceDirect(TacticalTheme.CreateText(r.transform, desc, 12, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false).rectTransform, new Vector2(0f, 0f), new Vector2(16f, 5f), new Vector2(720f, 18f));
                     y -= rowStep;
                     return r.rectTransform;
                 }
@@ -143,8 +190,8 @@ namespace DummyWarMod.Optimization
                 {
                     float lastApplied = quantize != null ? quantize(val) : val;
                     RectTransform row = MakeRow(label, desc);
-                    Text vt = UIKit.Label(row, fmt(lastApplied), 15, UIKit.Accent, TextAnchor.MiddleRight, true);
-                    PlaceDirect(vt.rectTransform, new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(110f, 28f));
+                    Text vt = TacticalTheme.CreateText(row, fmt(lastApplied), 14, TacticalTheme.AccentOrange, TextAnchor.MiddleRight, true);
+                    PlaceDirect(vt.rectTransform, new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(116f, 26f));
                     Slider s = UIKit.MakeSlider(row, min, max, val, f =>
                     {
                         float q = quantize != null ? quantize(f) : f;
@@ -153,8 +200,8 @@ namespace DummyWarMod.Optimization
                         setter(q);
                         vt.text = fmt(q);
                         ModConfig.NotifyOptimizationChanged();
-                    }, UIKit.Good);
-                    PlaceDirect((RectTransform)s.transform, new Vector2(1f, 0.5f), new Vector2(-132f, 0f), new Vector2(280f, 28f));
+                    }, TacticalTheme.AccentOrange);
+                    PlaceDirect((RectTransform)s.transform, new Vector2(1f, 0.5f), new Vector2(-138f, 0f), new Vector2(276f, 26f));
                 }
 
                 void AddSwitch(string label, string desc, bool val, Action<bool> setter)
@@ -164,8 +211,8 @@ namespace DummyWarMod.Optimization
                     {
                         setter(b);
                         ModConfig.NotifyOptimizationChanged();
-                    }, UIKit.Good);
-                    PlaceDirect((RectTransform)sw.transform, new Vector2(1f, 0.5f), new Vector2(-18f, 0f), new Vector2(54f, 28f));
+                    }, TacticalTheme.AccentPositive);
+                    PlaceDirect((RectTransform)sw.transform, new Vector2(1f, 0.5f), new Vector2(-18f, 0f), new Vector2(54f, 26f));
                 }
 
                 void AddSelect(string label, string desc, string[] opts, int idx, Action<int> setter)
@@ -391,8 +438,9 @@ namespace DummyWarMod.Optimization
                     b => ModConfig.ShowPerfHud.Value = b);
 
                 content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 16f);
+                UIKit.ApplyFont(page);
                 page.gameObject.SetActive(false);
-                Plugin.Log?.LogInfo($"[SettingsTab] Injected native Optimization+ tab (#{tabIndex + 1}) into GameMenu");
+                Plugin.Log?.LogInfo($"[SettingsTab] Injected unified TacticalTheme Optimization+ tab (#{tabIndex + 1}) into GameMenu");
             }
             catch (Exception ex)
             {

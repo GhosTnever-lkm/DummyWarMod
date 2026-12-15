@@ -26,8 +26,6 @@ namespace DummyWarMod.Tactics
         private Mesh meshCube;
         private Material matSteel;
         private Material matGlass;
-        private Texture2D px;
-        private GUIStyle hudStyle;
 
         private void Awake()
         {
@@ -48,7 +46,6 @@ namespace DummyWarMod.Tactics
             if (meshCube != null) Destroy(meshCube);
             if (matSteel != null) Destroy(matSteel);
             if (matGlass != null) Destroy(matGlass);
-            if (px != null) Destroy(px);
             if (Instance == this) Instance = null;
         }
 
@@ -203,57 +200,42 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !State.Deployed || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen) return;
+            if (TestLabConfig.IsHeadless || !State.Deployed || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
 
-            if (px == null)
-            {
-                px = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                px.SetPixel(0, 0, Color.white);
-                px.Apply();
-                px.hideFlags = HideFlags.HideAndDontSave;
-            }
-            if (hudStyle == null)
-            {
-                hudStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 11,
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleCenter
-                };
-            }
+            Texture2D p = UI.TacticalTheme.ImGuiPixel;
 
             // Armored viewport bezel overlay
             float sideW = Screen.width * 0.12f;
             float topH = Screen.height * 0.14f;
             float botH = Screen.height * 0.22f;
-            GUI.color = new Color(0.06f, 0.07f, 0.08f, 0.86f);
-            GUI.DrawTexture(new Rect(0f, 0f, sideW, Screen.height), px);
-            GUI.DrawTexture(new Rect(Screen.width - sideW, 0f, sideW, Screen.height), px);
-            GUI.DrawTexture(new Rect(sideW, 0f, Screen.width - sideW * 2f, topH), px);
-            GUI.DrawTexture(new Rect(sideW, Screen.height - botH, Screen.width - sideW * 2f, botH), px);
+            GUI.color = new Color(0.045f, 0.052f, 0.064f, 0.88f);
+            GUI.DrawTexture(new Rect(0f, 0f, sideW, Screen.height), p);
+            GUI.DrawTexture(new Rect(Screen.width - sideW, 0f, sideW, Screen.height), p);
+            GUI.DrawTexture(new Rect(sideW, 0f, Screen.width - sideW * 2f, topH), p);
+            GUI.DrawTexture(new Rect(sideW, Screen.height - botH, Screen.width - sideW * 2f, botH), p);
 
             // Slight armored glass tint
-            GUI.color = new Color(0.22f, 0.36f, 0.38f, 0.08f + (int)State.CrackTier * 0.05f);
-            GUI.DrawTexture(new Rect(sideW, topH, Screen.width - sideW * 2f, Screen.height - topH - botH), px);
+            GUI.color = new Color(0.22f, 0.34f, 0.38f, 0.08f + (int)State.CrackTier * 0.05f);
+            GUI.DrawTexture(new Rect(sideW, topH, Screen.width - sideW * 2f, Screen.height - topH - botH), p);
+            GUI.color = Color.white;
 
-            // Shield durability HUD
+            // Unified TacticalTheme shield durability panel
             float cx = Screen.width * 0.5f;
             float y = Screen.height - botH + 14f;
-            GUI.color = new Color(0f, 0f, 0f, 0.65f);
-            GUI.DrawTexture(new Rect(cx - 100f, y, 200f, 10f), px);
-            GUI.color = State.Durability01 > 0.4f ? new Color(0.32f, 0.85f, 0.55f, 0.95f) : new Color(0.95f, 0.35f, 0.20f, 0.95f);
-            GUI.DrawTexture(new Rect(cx - 98f, y + 2f, 196f * State.Durability01, 6f), px);
+            Color barCol = State.Durability01 > 0.4f ? UI.TacticalTheme.AccentPositive : UI.TacticalTheme.AccentNegative;
+            UI.TacticalTheme.DrawHudPanel(new Rect(cx - 196f, y, 392f, 40f), barCol, 0.88f);
+            UI.TacticalTheme.DrawHudBar(new Rect(cx - 184f, y + 8f, 368f, 6f), State.Durability01, barCol);
 
-            GUI.color = Color.white;
-            hudStyle.normal.textColor = new Color(0.85f, 0.94f, 0.92f);
             int durPct = Mathf.RoundToInt(State.Durability01 * 100f);
             int key = (durPct << 1) | (State.StrobeActive ? 1 : 0);
             if (key != cachedShieldKey)
             {
                 cachedShieldKey = key;
-                cachedShieldHud = $"ЩИТ «ВАНТ-ВМ» БР-5: {durPct}% | СТРОБ: {(State.StrobeActive ? "ВКЛ" : "ВЫКЛ")} [X] | [F3] убрать";
+                cachedShieldHud = $"ЩИТ «ВАНТ-ВМ» БР-5: {durPct}% · СТРОБ: {(State.StrobeActive ? "ВКЛ" : "ВЫКЛ")} [X] · [F3] убрать";
             }
-            GUI.Label(new Rect(cx - 180f, y + 14f, 360f, 18f), cachedShieldHud, hudStyle);
+            GUIStyle st = UI.TacticalTheme.GetHudStyle(TextAnchor.MiddleCenter, 11, true);
+            st.normal.textColor = UI.TacticalTheme.TextPrimary;
+            GUI.Label(new Rect(cx - 188f, y + 18f, 376f, 18f), cachedShieldHud, st);
         }
     }
 }

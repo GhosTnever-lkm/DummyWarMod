@@ -253,13 +253,13 @@ namespace DummyWarMod.Audio
             headlessCounts["CivilianPlead_c"] = 2;
             headlessCounts["CivilianPlead_e"] = 2;
             headlessCounts["PowDemandSurrender"] = 4;
-            headlessCounts["PowCmdFollow"] = 2;
-            headlessCounts["PowCmdKneel"] = 1;
-            headlessCounts["PowCmdProne"] = 1;
-            headlessCounts["PowCmdDisarm"] = 1;
+            headlessCounts["PowCmdFollow"] = 3;
+            headlessCounts["PowCmdKneel"] = 3;
+            headlessCounts["PowCmdProne"] = 3;
+            headlessCounts["PowCmdDisarm"] = 2;
             headlessCounts["PowCmdRear"] = 2;
-            headlessCounts["PowCmdRelease"] = 1;
-            LoadedClipCount = 178;
+            headlessCounts["PowCmdRelease"] = 2;
+            LoadedClipCount = 185;
             audioReady = true;
         }
 

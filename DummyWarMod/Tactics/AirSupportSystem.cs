@@ -72,8 +72,6 @@ namespace DummyWarMod.Tactics
         private AudioSource seekerSource;
         private AudioClip seekerBeepClip;
         private float nextBeepTime;
-        private Texture2D hudPixel;
-        private GUIStyle manpadsStyle;
 
         private void Awake()
         {
@@ -108,7 +106,6 @@ namespace DummyWarMod.Tactics
             if (matFlare != null) Destroy(matFlare);
             if (matMissile != null) Destroy(matMissile);
             if (seekerBeepClip != null) Destroy(seekerBeepClip);
-            if (hudPixel != null) Destroy(hudPixel);
             if (Instance == this) Instance = null;
         }
 
@@ -521,35 +518,25 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !ManpadsEquipped) return;
-            if (hudPixel == null)
-            {
-                hudPixel = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-                hudPixel.SetPixel(0, 0, Color.white);
-                hudPixel.Apply();
-            }
-            if (manpadsStyle == null)
-            {
-                manpadsStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            }
+            if (TestLabConfig.IsHeadless || !ManpadsEquipped || CombatSandbox.Demo.GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
 
+            Texture2D p = UI.TacticalTheme.ImGuiPixel;
             float w = Screen.width;
             float h = Screen.height;
-            Color c = LockState.IsLocked ? new Color(1f, 0.25f, 0.2f, 0.9f) : new Color(0.35f, 1f, 0.45f, 0.8f);
-            manpadsStyle.normal.textColor = c;
+            Color c = LockState.IsLocked ? UI.TacticalTheme.AccentNegative : UI.TacticalTheme.AccentPositive;
 
             GUI.color = c;
             float sz = 44f;
-            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f - sz, sz * 2f, 2f), hudPixel);
-            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f + sz, sz * 2f, 2f), hudPixel);
-            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f - sz, 2f, sz * 2f), hudPixel);
-            GUI.DrawTexture(new Rect(w * 0.5f + sz, h * 0.5f - sz, 2f, sz * 2f), hudPixel);
+            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f - sz, sz * 2f, 2f), p);
+            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f + sz, sz * 2f, 2f), p);
+            GUI.DrawTexture(new Rect(w * 0.5f - sz, h * 0.5f - sz, 2f, sz * 2f), p);
+            GUI.DrawTexture(new Rect(w * 0.5f + sz, h * 0.5f - sz, 2f, sz * 2f), p);
             GUI.color = Color.white;
 
             string status;
             if (LockState.IsLocked)
             {
-                status = "[ПЗРК ИГЛА-С] ЗАХВАТ ЦЕЛИ (100%) — ЛКМ ПУСК!";
+                status = "ПЗРК ИГЛА-С · ЗАХВАТ ЦЕЛИ (100%) — ЛКМ ПУСК";
             }
             else
             {
@@ -557,11 +544,11 @@ namespace DummyWarMod.Tactics
                 if (pct != cachedManpadsPct)
                 {
                     cachedManpadsPct = pct;
-                    cachedManpadsStatus = $"[ПЗРК ИГЛА-С] Поиск ИК-цели... {pct}% ([Alt+J] — убрать)";
+                    cachedManpadsStatus = $"ПЗРК ИГЛА-С · Поиск ИК-цели... {pct}% ([Alt+J] убрать)";
                 }
                 status = cachedManpadsStatus;
             }
-            GUI.Label(new Rect(0, h * 0.5f + sz + 10f, w, 24f), status, manpadsStyle);
+            UI.TacticalTheme.DrawHudChip(new Rect(w * 0.5f - 230f, h * 0.5f + sz + 12f, 460f, 26f), status, c, c, TextAnchor.MiddleCenter, 12);
         }
     }
 }
