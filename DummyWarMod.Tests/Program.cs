@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -156,6 +156,7 @@ namespace DummyWarMod.Tests
             Run("Sim Symmetry: multi-seed 100v100 has zero turn-order skew (both Alpha & Bravo win fairly)", TestSymmetricBattleBalanceNo75v0Skew);
             Run("Endurance 30-min Sim (1800s): continuous wave combat, medics, morale & zero drift", Test30MinuteEnduranceSimulation);
             Run("v2.5.1 Overhaul: Operator Editor persistence/stats, 180s corpse tangibility, realistic dismemberment & 3D .dwmesh packs", TestUserRequestedOverhaul);
+            Run("Voice Perception & Realism: actual-throw G-key guard, live grenade FOV/LOS warnings, call-and-response & silence gates", TestVoicePerceptionAndRealismGates);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

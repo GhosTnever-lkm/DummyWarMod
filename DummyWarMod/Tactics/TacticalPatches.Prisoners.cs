@@ -73,10 +73,40 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch(typeof(CombatBrain), nameof(CombatBrain.ThrowGrenade))]
         private static class Patch_CombatBrain_ThrowGrenade
         {
-            private static void Postfix(CombatBrain __instance, Vector3 aim)
+            private struct ThrowGrenadePreState
+            {
+                public int PreGrenades;
+                public bool PreThrowing;
+            }
+
+            private static void Prefix(CombatBrain __instance, out ThrowGrenadePreState __state)
+            {
+                __state = default;
+                if (__instance == null) return;
+                __state.PreGrenades = __instance.Grenades;
+                __state.PreThrowing = __instance.Body != null && __instance.Body.Throwing;
+            }
+
+            private static void Postfix(CombatBrain __instance, Vector3 aim, ThrowGrenadePreState __state)
             {
                 if (__instance == null) return;
+                // Only trigger grenade voice/cooldown when a grenade was ACTUALLY consumed / throw animation ACTUALLY began!
+                // Prevents pressing G with 0 grenades (or while switching/downed) from shouting "Граната пошла!"
+                bool actuallyStarted = __instance.Grenades < __state.PreGrenades
+                    || (!__state.PreThrowing && __instance.Body != null && __instance.Body.Throwing);
+                if (!actuallyStarted) return;
+
                 TacticalCombatManager.Instance?.RecordGrenadeThrown(__instance, aim);
+            }
+        }
+
+        [HarmonyPatch(typeof(HandGrenade), nameof(HandGrenade.Throw))]
+        private static class Patch_HandGrenade_Throw
+        {
+            private static void Postfix(HandGrenade __result, ArenaTarget thrower)
+            {
+                if (__result == null) return;
+                TacticalCombatManager.Instance?.RegisterLiveGrenade(__result, thrower);
             }
         }
 
@@ -229,22 +259,44 @@ namespace DummyWarMod.Tactics
                 var decision = PrisonerModel.EvaluateSurrender(in sIn);
                 if (decision.ShouldSurrender)
                 {
-                    // Nearby AI captor realistically shouts "Бросай оружие!" when forcing an enemy to surrender
-                    if (nearestEnemyBrain != null && !nearestEnemyBrain.PlayerControlled && nearestEnemy <= 15f)
+                    // Nearby AI captor realistically shouts "Бросай оружие!" ONLY when facing & seeing the surrendering enemy!
+                    float replyDelay = 0f;
+                    if (TryPlayAiCaptorDemandShout(mgr, nearestEnemyBrain, headPos, nearestEnemy))
                     {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(nearestEnemyBrain, VoiceCategory.PowDemandSurrender);
+                        replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.68f, UnityEngine.Random.value);
                     }
-                    mgr.CompleteSurrenderTransition(__instance, st, nearestEnemyBrain, playerTriggered: false);
+                    mgr.CompleteSurrenderTransition(__instance, st, nearestEnemyBrain, playerTriggered: false, voiceDelaySec: replyDelay);
                 }
                 else if (PrisonerModel.ShouldEnterSurrenderHesitation(in sIn, in decision) && st.SurrenderStage == SurrenderPhase.None)
                 {
-                    if (nearestEnemyBrain != null && !nearestEnemyBrain.PlayerControlled && nearestEnemy <= 15f)
+                    float replyDelay = 0f;
+                    if (TryPlayAiCaptorDemandShout(mgr, nearestEnemyBrain, headPos, nearestEnemy))
                     {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(nearestEnemyBrain, VoiceCategory.PowDemandSurrender);
+                        replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.65f, UnityEngine.Random.value);
                     }
-                    mgr.BeginSurrenderHesitation(__instance, st, nearestEnemyBrain);
+                    mgr.BeginSurrenderHesitation(__instance, st, nearestEnemyBrain, voiceDelaySec: replyDelay);
                 }
                 return false;
+            }
+
+            private static bool TryPlayAiCaptorDemandShout(TacticalCombatManager mgr, CombatBrain captor, Vector3 targetHeadPos, float dist)
+            {
+                if (captor == null || captor.PlayerControlled || dist > 15f) return false;
+                if (!TacticalCombatManager.IsSoldierConscious(captor, 0.35f) || mgr.IsSoldierBlinded(captor)) return false;
+                if (captor.Body == null || !captor.Body.Armed) return false;
+
+                TacticalCombatManager.GetObserverEyeAndForward(captor, out Vector3 capEye, out Vector3 capFwd);
+                Vector3 toTarget = targetHeadPos - capEye;
+                float d = toTarget.magnitude;
+                if (d < 0.1f || d > 16f) return false;
+                float ang = Vector3.Angle(capFwd, toTarget / d);
+                if (!VoicePerceptionModel.CanVisuallySpotTarget(
+                    captor.Alive, true, false, ang, d, 68f, 16f,
+                    TacticalCombatManager.HasClearThreatLineOfSight(capEye, targetHeadPos), closeProximityOverrideM: 0f))
+                    return false;
+
+                return VoiceSoundManager.Instance != null
+                    && VoiceSoundManager.Instance.TryPlaySoldierVoice(captor, VoiceCategory.PowDemandSurrender);
             }
         }
 
@@ -270,12 +322,15 @@ namespace DummyWarMod.Tactics
                 if (__instance != null && __instance.Captive == CombatBrain.Captivity.Surrendered)
                 {
                     TacticalTelemetry.SurrenderEvents++;
+                    float pleadDelay = 0f;
                     TacticalCombatManager mgr = TacticalCombatManager.Instance;
                     if (mgr != null)
                     {
                         SoldierTacticalState st = mgr.GetState(__instance);
                         if (st != null)
                         {
+                            pleadDelay = st.PendingSurrenderVoiceDelaySec;
+                            st.PendingSurrenderVoiceDelaySec = 0f;
                             st.SurrenderedAt = Time.time;
                             st.LastCombatShotBeforeSurrenderAt = __instance.Body != null ? __instance.Body.LastAttackTime : -100f;
                             // Track who caused this surrender immediately so if that enemy dies, prisoner liberates cleanly!
@@ -293,7 +348,7 @@ namespace DummyWarMod.Tactics
                         mgr.EvaluatePerfidyOnSurrender(__instance);
                         mgr.HandleAllyWitnessedSurrender(__instance);
                     }
-                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, VoiceCategory.PleadMercy);
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, VoiceCategory.PleadMercy, pleadDelay);
                 }
             }
         }

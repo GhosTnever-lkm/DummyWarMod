@@ -64,8 +64,124 @@ namespace DummyWarMod.Simulation
         public bool MouthDamaged;        // Jaw / Mouth -> blocks ALL articulate words; transmutes pain/pleas to MouthMuffledGroan!
         public bool LungDamaged;         // Punctured lung -> blocks loud shouting, halves volume/range, transmutes screams to LungWheezeCough!
         public bool WindKnockedOut;      // Ribs / Diaphragm -> blocks loud shouting for ~4.8s!
+        public bool BypassGlobalCooldown;// Explicit player self-actions (e.g. actual grenade throw) never get muted by an unrelated NPC's recent shout
         public int VariantCount;
         public int Seed;
+    }
+
+    public struct GrenadePerceptionInput
+    {
+        public bool ObserverAlive;
+        public bool ObserverConscious;
+        public bool ObserverCaptive;
+        public bool ObserverBlinded;
+        public bool ObserverIsPlayer;
+        public bool IsSameTeamGrenade;
+        public bool IsOwnThrownGrenade;
+        public float GrenadeAgeSec;
+        public float DistanceMeters;
+        public float GrenadeSpeedMps;
+        public float ViewAngleDeg;
+        public bool HasClearLineOfSight;
+    }
+
+    /// <summary>
+    /// Pure simulation perception & timing gates for battlefield voice triggers.
+    /// Prevents telepathic 360-degree / through-wall warnings, involuntary player shouts,
+    /// and simultaneous 0ms call-and-response voice collisions.
+    /// </summary>
+    public static class VoicePerceptionModel
+    {
+        public const float MinGrenadeReactionSec = 0.32f;
+        public const float PlayerGrenadeReactionSec = 0.45f;
+        public const float NpcGrenadeVisualRangeM = 13.5f;
+        public const float NpcGrenadeVisualFovHalfDeg = 72f;
+        public const float NpcGrenadeClinkRangeM = 4.2f;
+        public const float NpcGrenadeClinkMinAgeSec = 0.65f;
+        public const float NpcGrenadeClinkMaxSpeedMps = 6.5f;
+        public const float PlayerGrenadeVisualRangeM = 9.5f;
+        public const float PlayerGrenadeVisualFovHalfDeg = 48f;
+
+        public static bool CanPerceiveGrenadeWarning(in GrenadePerceptionInput inp)
+        {
+            if (!inp.ObserverAlive || !inp.ObserverConscious || inp.ObserverCaptive || inp.ObserverBlinded)
+                return false;
+            if (inp.IsOwnThrownGrenade)
+                return false;
+            if (float.IsNaN(inp.GrenadeAgeSec) || float.IsInfinity(inp.GrenadeAgeSec)
+                || float.IsNaN(inp.DistanceMeters) || float.IsInfinity(inp.DistanceMeters)
+                || float.IsNaN(inp.ViewAngleDeg) || float.IsInfinity(inp.ViewAngleDeg)
+                || float.IsNaN(inp.GrenadeSpeedMps) || float.IsInfinity(inp.GrenadeSpeedMps))
+                return false;
+            if (inp.DistanceMeters < 0f || inp.GrenadeAgeSec < MinGrenadeReactionSec)
+                return false;
+            if (!inp.HasClearLineOfSight)
+                return false;
+
+            float absAngle = Math.Abs(inp.ViewAngleDeg);
+
+            if (inp.ObserverIsPlayer)
+            {
+                // Player avatar NEVER yells at grenades behind their back, behind walls, or thrown by own team.
+                if (inp.IsSameTeamGrenade) return false;
+                if (inp.GrenadeAgeSec < PlayerGrenadeReactionSec) return false;
+                return inp.DistanceMeters <= PlayerGrenadeVisualRangeM
+                    && absAngle <= PlayerGrenadeVisualFovHalfDeg;
+            }
+
+            if (inp.IsSameTeamGrenade)
+            {
+                // Friendly grenade: only panic if a live friendly grenade literally lands right in front of an ally!
+                return inp.GrenadeAgeSec >= NpcGrenadeClinkMinAgeSec
+                    && inp.DistanceMeters <= NpcGrenadeClinkRangeM
+                    && absAngle <= 62f;
+            }
+
+            // Enemy grenade seen inside NPC's forward visual cone with clear LOS
+            if (inp.DistanceMeters <= NpcGrenadeVisualRangeM && absAngle <= NpcGrenadeVisualFovHalfDeg)
+                return true;
+
+            // Audible metallic bounce/clink right at NPC's boots (same room / clear LOS, already slowed/landed)
+            if (inp.DistanceMeters <= NpcGrenadeClinkRangeM
+                && inp.GrenadeAgeSec >= NpcGrenadeClinkMinAgeSec
+                && inp.GrenadeSpeedMps <= NpcGrenadeClinkMaxSpeedMps)
+                return true;
+
+            return false;
+        }
+
+        public static bool CanVisuallySpotTarget(
+            bool observerAlive,
+            bool observerConscious,
+            bool observerBlinded,
+            float viewAngleDeg,
+            float distanceMeters,
+            float maxFovHalfAngleDeg,
+            float maxRangeMeters,
+            bool hasClearLos,
+            float closeProximityOverrideM = 0f)
+        {
+            if (!observerAlive || !observerConscious || observerBlinded || !hasClearLos)
+                return false;
+            if (float.IsNaN(viewAngleDeg) || float.IsInfinity(viewAngleDeg)
+                || float.IsNaN(distanceMeters) || float.IsInfinity(distanceMeters))
+                return false;
+            if (distanceMeters < 0f || distanceMeters > maxRangeMeters)
+                return false;
+
+            if (Math.Abs(viewAngleDeg) <= maxFovHalfAngleDeg)
+                return true;
+
+            // Very close footsteps / peripheral awareness within the same unobstructed space
+            return closeProximityOverrideM > 0f && distanceMeters <= closeProximityOverrideM;
+        }
+
+        public static float ComputeResponseDelaySec(float baseDelaySec, float jitter01)
+        {
+            float b = SimMath.Sanitize(baseDelaySec);
+            float j = SimMath.Clamp01(SimMath.Sanitize(jitter01));
+            return SimMath.Clamp(b + (j - 0.5f) * 0.24f, 0.15f, 1.50f);
+        }
     }
 
     public struct VoicePlayDecision
@@ -659,7 +775,7 @@ namespace DummyWarMod.Simulation
             if (dist > maxDist)
                 return Reject("too_far");
 
-            if (globalCategoryNextAt.TryGetValue(effCat, out float globNext) && req.NowSec < globNext)
+            if (!req.BypassGlobalCooldown && globalCategoryNextAt.TryGetValue(effCat, out float globNext) && req.NowSec < globNext)
                 return Reject("global_category_cooldown");
 
             PruneExpiredSpeakers(req.NowSec);

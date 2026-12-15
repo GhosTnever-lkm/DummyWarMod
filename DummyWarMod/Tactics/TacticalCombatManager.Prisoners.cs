@@ -187,11 +187,23 @@ namespace DummyWarMod.Tactics
                 float dist = Vector3.Distance(allyPos, deathPos);
                 if (dist > 55f) continue;
 
-                // Direct line of sight up to 55m, OR audible gunfire/screams of prisoner execution within 20m
-                bool directSight = !Physics.Linecast(allyPos + Vector3.up * 1.45f, deathPos + Vector3.up * 1.0f, ~((1 << 8) | (1 << 2)), QueryTriggerInteraction.Ignore);
-                if (!directSight && dist > 20f) continue;
-
                 SoldierTacticalState ast = GetState(ally);
+                if (ast == null) continue;
+                bool allyConscious = IsSoldierConscious(ally, 0.30f);
+                bool allyBlinded = Time.time < ast.BlindedUntil;
+
+                // Direct visual sight requires forward FOV (<=78 deg, or <=7.5m close) + clear LOS + not blinded!
+                // Close audible execution (<12m while conscious) can still shake trust, but NEVER claims "saw" from 50m behind their back!
+                GetObserverEyeAndForward(ally, out Vector3 allyEye, out Vector3 allyFwd);
+                Vector3 toDeath = (deathPos + Vector3.up * 1.0f) - allyEye;
+                float deathDist = toDeath.magnitude;
+                float viewAng = deathDist > 0.1f ? Vector3.Angle(allyFwd, toDeath / deathDist) : 0f;
+                bool clearLos = HasClearThreatLineOfSight(allyEye, deathPos + Vector3.up * 1.0f);
+                bool directSight = VoicePerceptionModel.CanVisuallySpotTarget(
+                    ally.Alive, allyConscious, allyBlinded, viewAng, deathDist, 78f, 55f, clearLos, closeProximityOverrideM: 7.5f);
+                bool heardClose = allyConscious && dist <= 12f;
+                if (!directSight && !heardClose) continue;
+
                 bool wasAlreadyWitness = ast.Memory.WitnessedPowExecution;
                 ast.Memory.RecordPowExecutionWitnessed(directSight, Time.time);
                 ast.Morale.OnObjectiveCaptured(); // Rage overrides paralysis — turns into fierce resolve!
@@ -200,7 +212,7 @@ namespace DummyWarMod.Tactics
                 {
                     witnessedCount++;
                     TacticalTelemetry.PowExecutionsWitnessed++;
-                    if (firstWitnessName == null)
+                    if (firstWitnessName == null && (directSight || dist <= 10f))
                     {
                         firstWitnessName = ally.name;
                         VoiceSoundManager.Instance?.TryPlaySoldierVoice(ally, VoiceCategory.WitnessExecutionRage);
@@ -275,14 +287,17 @@ namespace DummyWarMod.Tactics
                 float dist = Vector3.Distance(allyPos, deserterPos);
                 if (dist > 24f || dist < 0.6f) continue;
 
-                Vector3 allyEye = (ally.Body.Body != null && ally.Body.Body.Head != null && ally.Body.Body.Head.Body != null)
-                    ? ally.Body.Body.Head.Body.position
-                    : (allyPos + Vector3.up * 1.45f);
-                if (!HasClearThreatLineOfSight(allyEye, deserterChest))
-                    continue;
-
                 SoldierTacticalState ast = GetState(ally);
                 if (ast == null) continue;
+                bool allyBlinded = Time.time < ast.BlindedUntil;
+                GetObserverEyeAndForward(ally, out Vector3 allyEye, out Vector3 allyFwd);
+                Vector3 toDeserter = deserterChest - allyEye;
+                float dEye = toDeserter.magnitude;
+                float viewAng = dEye > 0.1f ? Vector3.Angle(allyFwd, toDeserter / dEye) : 0f;
+                if (!VoicePerceptionModel.CanVisuallySpotTarget(
+                    ally.Alive, IsSoldierConscious(ally, 0.30f), allyBlinded, viewAng, dEye, 80f, 24f,
+                    HasClearThreatLineOfSight(allyEye, deserterChest), closeProximityOverrideM: 4.5f))
+                    continue;
                 bool armedWithAmmo = ally.Body.Armed && ally.Body.Rifle != null && !ally.Body.Rifle.Empty && !ally.Body.Rifle.Launcher;
 
                 var dec = PrisonerModel.EvaluateAllySurrenderReaction(new AllySurrenderReactionInput
@@ -582,7 +597,9 @@ namespace DummyWarMod.Tactics
             Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, cmdCat);
             if (actionId >= 1 && actionId <= 4)
             {
-                Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PleadMercy);
+                // Natural human call-and-response delay so prisoner pleads AFTER player finishes shouting the order!
+                float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.72f, UnityEngine.Random.value);
+                Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PleadMercy, replyDelay);
             }
 
             switch (actionId)
@@ -719,6 +736,7 @@ namespace DummyWarMod.Tactics
                 if (dist > 25f || dist < 0.4f) continue;
                 float ang = Vector3.Angle(camFwd, toC / dist);
                 if (ang > 36f) continue;
+                if (!HasClearThreatLineOfSight(camPos, cPos + Vector3.up * 0.55f)) continue;
                 float sc = dist + ang * 0.4f;
                 if (sc < bestScore) { bestScore = sc; bestTarget = c; }
             }
@@ -804,7 +822,8 @@ namespace DummyWarMod.Tactics
                 // If target was ALREADY hesitating with lowered weapon, a second Y shout breaks them cleanly!
                 if (cst.SurrenderStage == SurrenderPhase.Hesitating)
                 {
-                    CompleteSurrenderTransition(cand, cst, player, playerTriggered: true);
+                    float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.72f, UnityEngine.Random.value);
+                    CompleteSurrenderTransition(cand, cst, player, playerTriggered: true, voiceDelaySec: replyDelay);
                     surrenderedGroupCount++;
                     if (primaryCaptured == null || isPrimary) primaryCaptured = cand;
                     continue;
@@ -879,13 +898,15 @@ namespace DummyWarMod.Tactics
                 var decision = PrisonerModel.EvaluateSurrender(in sIn);
                 if (decision.ShouldSurrender)
                 {
-                    CompleteSurrenderTransition(cand, cst, player, playerTriggered: true);
+                    float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.72f, UnityEngine.Random.value);
+                    CompleteSurrenderTransition(cand, cst, player, playerTriggered: true, voiceDelaySec: replyDelay);
                     surrenderedGroupCount++;
                     if (primaryCaptured == null || isPrimary) primaryCaptured = cand;
                 }
                 else if (PrisonerModel.ShouldEnterSurrenderHesitation(in sIn, in decision))
                 {
-                    BeginSurrenderHesitation(cand, cst, player);
+                    float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.68f, UnityEngine.Random.value);
+                    BeginSurrenderHesitation(cand, cst, player, voiceDelaySec: replyDelay);
                     hesitatingGroupCount++;
                 }
             }
@@ -912,7 +933,7 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        public void BeginSurrenderHesitation(CombatBrain b, SoldierTacticalState st, CombatBrain confronter)
+        public void BeginSurrenderHesitation(CombatBrain b, SoldierTacticalState st, CombatBrain confronter, float voiceDelaySec = 0f)
         {
             if (b == null || st == null || !b.Alive || b.Captive != CombatBrain.Captivity.None) return;
             if (st.SurrenderStage == SurrenderPhase.Hesitating) return;
@@ -921,7 +942,7 @@ namespace DummyWarMod.Tactics
             st.HesitationStartedAt = Time.time;
             st.HesitationConfronter = confronter;
             st.CurrentEmotion = BotEmotion.Fear;
-            VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.DefensiveCowerPlead);
+            VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.DefensiveCowerPlead, voiceDelaySec);
         }
 
         private void StepSurrenderHesitation(CombatBrain b, SoldierTacticalState st, Vector3 pos)
@@ -960,7 +981,7 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        public void CompleteSurrenderTransition(CombatBrain target, SoldierTacticalState st, CombatBrain captor, bool playerTriggered)
+        public void CompleteSurrenderTransition(CombatBrain target, SoldierTacticalState st, CombatBrain captor, bool playerTriggered, float voiceDelaySec = 0f)
         {
             if (target == null || st == null || !target.Alive) return;
             if (st.IsCommissarDeterred) return;
@@ -971,6 +992,7 @@ namespace DummyWarMod.Tactics
             st.LastCombatShotBeforeSurrenderAt = target.Body != null ? target.Body.LastAttackTime : -100f;
             st.SurrenderGraceUntil = Time.time + 1.85f;
             st.NextPowPleadVoiceAt = Time.time + UnityEngine.Random.Range(4.0f, 7.0f);
+            st.PendingSurrenderVoiceDelaySec = Mathf.Max(0f, voiceDelaySec);
 
             // Realistically toss primary rifle forward-side onto the ground BEFORE hands rise!
             Transform chest = (target.Body != null && target.Body.Body != null && target.Body.Body.Chest != null)
@@ -1017,7 +1039,9 @@ namespace DummyWarMod.Tactics
 
             if (!calledSurrender)
             {
-                VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PleadMercy);
+                float dSec = st.PendingSurrenderVoiceDelaySec;
+                st.PendingSurrenderVoiceDelaySec = 0f;
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PleadMercy, dSec);
                 HandleAllyWitnessedSurrender(target);
             }
         }

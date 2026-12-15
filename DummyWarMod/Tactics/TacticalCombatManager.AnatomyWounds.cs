@@ -205,6 +205,16 @@ namespace DummyWarMod.Tactics
                     return;
                 }
 
+                // Trachea / Carotid throat hit -> highest vocal priority! Check BEFORE jaw/mouth so a simultaneous hit
+                // never burns MouthMuffledGroan's cooldown only to immediately interrupt it!
+                if ((organs & (AnatomicalOrgan.Trachea | AnatomicalOrgan.CarotidArtery)) != 0)
+                {
+                    VoiceSoundManager.Instance?.InterruptSpeaker(target.Brain.GetInstanceID());
+                    TriggerNeckWound(target, zone, worldPoint, outwardNormal, dir, energy);
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, VoiceCategory.ThroatChoke);
+                    return;
+                }
+
                 // Jaw / Mouth shattered -> cut off clear speech immediately, visually drop lower jaw, emit muffled bloody groan!
                 if (outcome.JawMouthHitNow)
                 {
@@ -218,15 +228,6 @@ namespace DummyWarMod.Tactics
                         sl.Mouth.localScale = new Vector3(0.044f, 0.022f, 0.012f);
                     }
                     VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, VoiceCategory.MouthMuffledGroan);
-                }
-
-                // Trachea / Carotid throat hit -> cut off clear speech immediately, clutch throat & choke/wheeze!
-                if ((organs & (AnatomicalOrgan.Trachea | AnatomicalOrgan.CarotidArtery)) != 0)
-                {
-                    VoiceSoundManager.Instance?.InterruptSpeaker(target.Brain.GetInstanceID());
-                    TriggerNeckWound(target, zone, worldPoint, outwardNormal, dir, energy);
-                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, VoiceCategory.ThroatChoke);
-                    return;
                 }
 
                 // SPINAL CORD INJURY: drops IMMEDIATELY paralyzed, does NOT die instantly!
@@ -543,7 +544,7 @@ namespace DummyWarMod.Tactics
             {
                 VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.BoneShatterScream);
             }
-            if (poseOut.RequestCowerPleadVoice)
+            if (poseOut.RequestCowerPleadVoice && (!flashBlindedShield || st.EnemyApproachingClose || st.EnemyAimingAtMe))
             {
                 VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.DefensiveCowerPlead);
             }

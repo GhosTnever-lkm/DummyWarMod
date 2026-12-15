@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -1343,6 +1343,131 @@ namespace DummyWarMod.Tests
                     Assert(!m.Success, $"Forbidden stripped RenderSettings API `{m.Value}` at {Path.GetFileName(allCs[i])}:{ln + 1}");
                 }
             }
+        }
+
+        private static void TestVoicePerceptionAndRealismGates()
+        {
+            // 1. Grenade warning perception: NEVER instant at throw-time, NEVER behind back or behind walls!
+            var baseGren = new GrenadePerceptionInput
+            {
+                ObserverAlive = true,
+                ObserverConscious = true,
+                ObserverCaptive = false,
+                ObserverBlinded = false,
+                ObserverIsPlayer = false,
+                IsSameTeamGrenade = false,
+                IsOwnThrownGrenade = false,
+                GrenadeAgeSec = 0.55f,
+                DistanceMeters = 8.5f,
+                GrenadeSpeedMps = 9.0f,
+                ViewAngleDeg = 32f,
+                HasClearLineOfSight = true
+            };
+            Assert(VoicePerceptionModel.CanPerceiveGrenadeWarning(in baseGren),
+                "NPC seeing live enemy grenade in front (32 deg, 8.5m, LOS, age 0.55s) must react");
+
+            var instant = baseGren; instant.GrenadeAgeSec = 0.05f;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in instant),
+                "GrenadeWarning must NEVER fire instantaneously on throw (age 0.05s)");
+
+            var behindNpc = baseGren; behindNpc.ViewAngleDeg = 145f;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in behindNpc),
+                "NPC facing away (145 deg) at 8.5m must NOT telepathically see grenade behind back");
+
+            var behindWall = baseGren; behindWall.HasClearLineOfSight = false; behindWall.DistanceMeters = 3.0f; behindWall.GrenadeSpeedMps = 1.0f;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in behindWall),
+                "NPC behind solid wall (LOS=false) must NOT shout grenade warning through wall");
+
+            var blindedNpc = baseGren; blindedNpc.ObserverBlinded = true;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in blindedNpc),
+                "Flash-blinded NPC must NOT visually spot incoming grenade");
+
+            var ownThrow = baseGren; ownThrow.IsOwnThrownGrenade = true;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in ownThrow),
+                "Thrower must NEVER panic-warn about their own grenade");
+
+            var clinkAtBoots = baseGren; clinkAtBoots.ViewAngleDeg = 155f; clinkAtBoots.DistanceMeters = 3.1f; clinkAtBoots.GrenadeAgeSec = 0.80f; clinkAtBoots.GrenadeSpeedMps = 2.0f;
+            Assert(VoicePerceptionModel.CanPerceiveGrenadeWarning(in clinkAtBoots),
+                "NPC with clear LOS should hear metallic bounce right at boots (3.1m, 2 m/s, age 0.8s)");
+
+            var flyingBehindBoots = clinkAtBoots; flyingBehindBoots.GrenadeSpeedMps = 12.0f;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in flyingBehindBoots),
+                "High-speed grenade silently flying overhead behind NPC must NOT trigger boot-clink warning");
+
+            // Player grenade warning: strictly central forward view only, NEVER behind back or own team!
+            var playerBehind = baseGren; playerBehind.ObserverIsPlayer = true; playerBehind.ViewAngleDeg = 120f; playerBehind.DistanceMeters = 3.0f; playerBehind.GrenadeSpeedMps = 1.5f; playerBehind.GrenadeAgeSec = 0.9f;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in playerBehind),
+                "Player avatar must NEVER shout GrenadeWarning for unseen grenade behind back");
+
+            var playerPeripheral = baseGren; playerPeripheral.ObserverIsPlayer = true; playerPeripheral.ViewAngleDeg = 68f; playerPeripheral.DistanceMeters = 6.0f;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in playerPeripheral),
+                "Player avatar must NOT shout for grenade outside central forward FOV (68 deg > 48 deg)");
+
+            var playerDirect = baseGren; playerDirect.ObserverIsPlayer = true; playerDirect.ViewAngleDeg = 22f; playerDirect.DistanceMeters = 6.5f; playerDirect.GrenadeAgeSec = 0.55f;
+            Assert(VoicePerceptionModel.CanPerceiveGrenadeWarning(in playerDirect),
+                "Player looking directly at live enemy grenade (22 deg, 6.5m, LOS) may react");
+
+            var playerFriendly = playerDirect; playerFriendly.IsSameTeamGrenade = true;
+            Assert(!VoicePerceptionModel.CanPerceiveGrenadeWarning(in playerFriendly),
+                "Player avatar must NOT shout enemy grenade warning for own team's grenade");
+
+            // 2. Visual spotting gate (SquadContactCallout / Wounded Cower / Witness / Captor Demand)
+            Assert(!VoicePerceptionModel.CanVisuallySpotTarget(true, true, false, 135f, 14f, 72f, 100f, true),
+                "Spotter must NOT spot enemy 135 deg behind back");
+            Assert(!VoicePerceptionModel.CanVisuallySpotTarget(true, true, false, 20f, 14f, 72f, 100f, false),
+                "Spotter must NOT spot enemy through solid wall");
+            Assert(!VoicePerceptionModel.CanVisuallySpotTarget(true, true, true, 10f, 5f, 72f, 100f, true, 3.2f),
+                "Blinded soldier must NOT visually spot threat");
+            Assert(VoicePerceptionModel.CanVisuallySpotTarget(true, true, false, 150f, 2.8f, 95f, 19f, true, 3.2f),
+                "Close footsteps (<3.2m) in clear space should allow close proximity awareness");
+
+            // 3. Player BypassGlobalCooldown & natural call-and-response delay
+            var vd = new VoiceDirectorModel();
+            var npcGren = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 801, Category = VoiceCategory.GrenadeThrow, DistanceToListener = 12f, NowSec = 10f, VariantCount = 5, Seed = 1
+            });
+            Assert(npcGren.Approved, "NPC grenade throw shout should be approved");
+
+            var playerGrenBlockedIfNoBypass = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 802, Category = VoiceCategory.GrenadeThrow, DistanceToListener = 1f, NowSec = 10.5f, VariantCount = 5, Seed = 2, BypassGlobalCooldown = false
+            });
+            Assert(!playerGrenBlockedIfNoBypass.Approved, "Non-bypass second grenade shout within global cooldown must throttle");
+
+            var playerGrenBypass = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 802, Category = VoiceCategory.GrenadeThrow, DistanceToListener = 1f, NowSec = 10.5f, VariantCount = 5, Seed = 2, BypassGlobalCooldown = true
+            });
+            Assert(playerGrenBypass.Approved, "Player real grenade throw must bypass unrelated NPC global cooldown");
+
+            var playerSpamSelf = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 802, Category = VoiceCategory.GrenadeThrow, DistanceToListener = 1f, NowSec = 11.2f, VariantCount = 5, Seed = 3, BypassGlobalCooldown = true
+            });
+            Assert(!playerSpamSelf.Approved, "Player self-voice must STILL obey per-speaker cooldown (no spam!)");
+
+            var playerThroatBlocked = vd.TryRequest(new VoiceRequest
+            {
+                SpeakerId = 803, Category = VoiceCategory.GrenadeThrow, DistanceToListener = 1f, NowSec = 12f, ThroatDamaged = true, VariantCount = 5, Seed = 4, BypassGlobalCooldown = true
+            });
+            Assert(!playerThroatBlocked.Approved, "BypassGlobalCooldown must NEVER bypass throat-wound physiology gate");
+
+            float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.72f, 0.5f);
+            Assert(replyDelay >= 0.55f && replyDelay <= 0.90f,
+                $"Call-and-response delay must sit in natural 0.55..0.90s window (got {replyDelay:0.00})");
+
+            // 4. Source-invariant shield: ThrowGrenade MUST verify actual throw started (no fake G-key shouts at 0 grenades!)
+            string modDir = FindModSourceDirectory();
+            string prPatch = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalPatches.Prisoners.cs"));
+            string sqCoord = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalCombatManager.SquadCoord.cs"));
+            string prMgr = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalCombatManager.Prisoners.cs"));
+            Assert(prPatch.Contains("PreGrenades") && prPatch.Contains("PreThrowing") && prPatch.Contains("Patch_HandGrenade_Throw"),
+                "Patch_CombatBrain_ThrowGrenade must verify real grenade consumption/throw start and track live HandGrenade.Throw");
+            Assert(sqCoord.Contains("StepLiveGrenadeWarnings") && sqCoord.Contains("CanPerceiveGrenadeWarning") && sqCoord.Contains("if (recipients > 0)"),
+                "SquadCoord must drive grenade warnings from live perception and gate SquadContactCallout on FOV/LOS + recipients > 0");
+            Assert(prMgr.Contains("HasClearThreatLineOfSight(camPos, cPos") && prMgr.Contains("ComputeResponseDelaySec"),
+                "Prisoners must require LOS for Y-key targeting and natural call-and-response delay for POW pleas");
         }
 
     }

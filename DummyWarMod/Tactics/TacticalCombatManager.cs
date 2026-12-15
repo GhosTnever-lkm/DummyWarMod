@@ -83,6 +83,7 @@ namespace DummyWarMod.Tactics
         public int DirectDemandCount;
         public float LastDirectDemandAt = -100f;
         public float NextPowPleadVoiceAt;
+        public float PendingSurrenderVoiceDelaySec;
         public float SurrenderGraceUntil = -100f;
         public float LastCombatShotBeforeSurrenderAt = -100f;
         public PrisonerPosturePlan LastPowPosture;
@@ -233,6 +234,19 @@ namespace DummyWarMod.Tactics
         private readonly float[] lastTeamDeserterExecAt = new float[2] { -100f, -100f };
         private struct GrenadeZoneRecord { public int Team; public Vector3 Target; public float Time; }
         private readonly List<GrenadeZoneRecord> recentGrenadeZones = new List<GrenadeZoneRecord>(16);
+
+        private struct ActiveGrenadeAlert
+        {
+            public HandGrenade Grenade;
+            public Rigidbody Rb;
+            public CombatBrain Thrower;
+            public int ThrowerTeam;
+            public float ThrownAt;
+            public bool WarnedEnemyTeam;
+            public bool WarnedFriendlyTeam;
+        }
+        private readonly List<ActiveGrenadeAlert> activeGrenadeAlerts = new List<ActiveGrenadeAlert>(16);
+        private readonly List<CombatBrain> grenadeAlertScratch = new List<CombatBrain>(24);
         public float BattleStartedAt { get; private set; }
         public float MatchElapsedSeconds => Mathf.Max(0f, Time.time - BattleStartedAt);
         private bool wasEditingLastFrame;
@@ -278,6 +292,7 @@ namespace DummyWarMod.Tactics
             lastTeamGrenadeAt[0] = lastTeamGrenadeAt[1] = -100f;
             lastTeamDeserterExecAt[0] = lastTeamDeserterExecAt[1] = -100f;
             recentGrenadeZones.Clear();
+            activeGrenadeAlerts.Clear();
             BattleStartedAt = Time.time;
             lastCoverCount = -1;
             nextGridRebuild = 0f;
@@ -332,6 +347,52 @@ namespace DummyWarMod.Tactics
             if (b.Body != null && b.Body.Body != null && b.Body.Body.Pelvis != null && b.Body.Body.Pelvis.Body != null)
                 return b.Body.Body.Pelvis.Body.position;
             return b.transform.position;
+        }
+
+        public static void GetObserverEyeAndForward(CombatBrain b, out Vector3 eyePos, out Vector3 forward)
+        {
+            if (b != null && b.PlayerControlled)
+            {
+                BattleDirector dir = BattleDirector.Instance;
+                Camera cam = (dir != null && dir.View != null) ? dir.View : ModCameraUtil.GetActiveCamera();
+                if (cam != null)
+                {
+                    eyePos = cam.transform.position;
+                    forward = cam.transform.forward;
+                    if (forward.sqrMagnitude > 1e-4f) { forward.Normalize(); return; }
+                }
+            }
+
+            if (b != null && b.Body != null && b.Body.Body != null && b.Body.Body.Head != null)
+            {
+                HitZone head = b.Body.Body.Head;
+                eyePos = head.Body != null ? head.Body.position : head.transform.position;
+                Vector3 hf = head.transform.forward;
+                if (b.Body.Body.Chest != null)
+                {
+                    Vector3 cf = b.Body.Body.Chest.transform.forward;
+                    Vector3 blended = hf * 0.65f + cf * 0.35f;
+                    if (blended.sqrMagnitude > 1e-4f) { forward = blended.normalized; return; }
+                }
+                if (hf.sqrMagnitude > 1e-4f) { forward = hf.normalized; return; }
+            }
+
+            eyePos = SafePos(b) + Vector3.up * 1.45f;
+            forward = (b != null && b.transform.forward.sqrMagnitude > 1e-4f) ? b.transform.forward.normalized : Vector3.forward;
+        }
+
+        public static bool IsSoldierConscious(CombatBrain b, float minConsciousness = 0.28f)
+        {
+            if (b == null || !b.Alive) return false;
+            if (b.Body != null && b.Body.Body != null && b.Body.Body.Dead) return false;
+            if (b.Body != null && b.Body.Vitals != null && b.Body.Vitals.Consciousness < minConsciousness) return false;
+            return true;
+        }
+
+        public bool IsSoldierBlinded(CombatBrain b)
+        {
+            if (b == null) return false;
+            return states.TryGetValue(b.GetInstanceID(), out SoldierTacticalState st) && Time.time < st.BlindedUntil;
         }
 
         public static int GetLimbSide(RagdollBody rag, HitZone zone)
@@ -413,6 +474,7 @@ namespace DummyWarMod.Tactics
                 lastTeamGrenadeAt[0] = lastTeamGrenadeAt[1] = -100f;
                 lastTeamDeserterExecAt[0] = lastTeamDeserterExecAt[1] = -100f;
                 recentGrenadeZones.Clear();
+                activeGrenadeAlerts.Clear();
             }
             wasEditingLastFrame = editing;
 
@@ -501,8 +563,11 @@ namespace DummyWarMod.Tactics
             if (all.Count == 0)
             {
                 if (states.Count > 0) states.Clear();
+                if (activeGrenadeAlerts.Count > 0) activeGrenadeAlerts.Clear();
                 return;
             }
+
+            StepLiveGrenadeWarnings();
 
             // Compute active commanders per team
             Array.Clear(teamCmdPosScratch, 0, 2);
@@ -690,7 +755,8 @@ namespace DummyWarMod.Tactics
                     ? b.Body.Body.Chest.Body.position : (pos + Vector3.up * 0.9f);
 
                 bool canCower = false;
-                if (!b.PlayerControlled && b.Body != null)
+                bool soldierBlindedNow = Time.time < st.BlindedUntil;
+                if (!b.PlayerControlled && b.Body != null && !soldierBlindedNow)
                 {
                     bool isDownOrKneeling = b.Body.Phase != ActiveRagdollPhase.Walking || b.Body.KneelingHeld || b.Body.Prone;
                     canCower = isDownOrKneeling || b.Severity >= 0.14f
@@ -709,7 +775,11 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                // Check Player camera/rifle aim first so wounded bots cower & shield face when the player aims at or walks up to them!
+                Vector3 myEyePos = pos + Vector3.up * 1.35f;
+                Vector3 myLookFwd = b.transform.forward;
+                if (canCower) GetObserverEyeAndForward(b, out myEyePos, out myLookFwd);
+
+                // Check Player camera/rifle aim first so wounded bots cower & shield face ONLY when they actually see or hear the player approaching!
                 BattleDirector bd = BattleDirector.Instance;
                 if (canCower && bd != null && bd.Mode == BattleDirector.ViewMode.Possessed && bd.Possessed != null && bd.Possessed.Alive && bd.Possessed.Team != t)
                 {
@@ -720,7 +790,8 @@ namespace DummyWarMod.Tactics
                     if (pDist < 19.5f && pDist > 0.25f)
                     {
                         bool los = HasClearThreatLineOfSight(pEye, myChestPos);
-                        if (los)
+                        float myViewAngle = Vector3.Angle(myLookFwd, (pEye - myEyePos));
+                        if (VoicePerceptionModel.CanVisuallySpotTarget(true, IsSoldierConscious(b), false, myViewAngle, pDist, 95f, 19.5f, los, closeProximityOverrideM: 3.2f))
                         {
                             nearestThreat = pDist;
                             threatAimSrc = pEye;
@@ -777,11 +848,16 @@ namespace DummyWarMod.Tactics
                             Vector3 oEye = (o.Body.Body != null && o.Body.Body.Head != null) ? o.Body.Body.Head.Body.position : (oPos + Vector3.up * 1.45f);
                             Vector3 toMe = myChestPos - oEye;
                             bool aimedByAi = o.Enemy == b || (o.Body.Rifle != null && Vector3.Angle(o.Body.Rifle.transform.forward, toMe) < 18f);
-                            if ((d < 7.8f || aimedByAi) && HasClearThreatLineOfSight(oEye, myChestPos))
+                            if (d < 7.8f || aimedByAi)
                             {
-                                if (d < nearestThreat) { nearestThreat = d; threatAimSrc = oEye; }
-                                if (d <= 7.8f) enemyClose = true;
-                                if (aimedByAi) enemyAiming = true;
+                                bool los = HasClearThreatLineOfSight(oEye, myChestPos);
+                                float myViewAngle = Vector3.Angle(myLookFwd, (oEye - myEyePos));
+                                if (VoicePerceptionModel.CanVisuallySpotTarget(true, IsSoldierConscious(b), false, myViewAngle, d, 95f, 19.0f, los, closeProximityOverrideM: 3.2f))
+                                {
+                                    if (d < nearestThreat) { nearestThreat = d; threatAimSrc = oEye; }
+                                    if (d <= 7.8f) enemyClose = true;
+                                    if (aimedByAi) enemyAiming = true;
+                                }
                             }
                         }
                     }
@@ -862,7 +938,14 @@ namespace DummyWarMod.Tactics
                         SetVanillaSuppression(b, st.LastSuppression.Level);
                     }
                     bool isPinned = st.LastSuppression.Posture == SuppressionPosture.PinnedProne;
-                    if (isPinned && !st.WasPinned) TacticalTelemetry.SuppressionPinEvents++;
+                    if (isPinned && !st.WasPinned)
+                    {
+                        TacticalTelemetry.SuppressionPinEvents++;
+                        if (!b.PlayerControlled && b.Captive == CombatBrain.Captivity.None && !soldierBlindedNow && nearbyAllies > 0)
+                        {
+                            VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.SuppressionPinned);
+                        }
+                    }
                     st.WasPinned = isPinned;
                 }
 

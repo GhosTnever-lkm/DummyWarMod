@@ -65,6 +65,7 @@ namespace DummyWarMod.Audio
         private float nextListenerCheckAt;
         private float nextOcclusionAt;
         private bool audioReady;
+        private bool wasPaused;
         public int LoadedClipCount { get; private set; }
 
         private void Awake()
@@ -381,11 +382,12 @@ namespace DummyWarMod.Audio
             }
         }
 
-        public bool TryPlaySoldierVoice(CombatBrain brain, VoiceCategory category)
+        public bool TryPlaySoldierVoice(CombatBrain brain, VoiceCategory category, float delaySec = 0f)
         {
             if (!ModConfig.EnableVoiceOverhaul.Value || !audioReady || brain == null) return false;
 
             int id = brain.GetInstanceID();
+            bool isSelf = brain.PlayerControlled;
             bool dead = !brain.Alive || (brain.Body != null && brain.Body.Body != null && brain.Body.Body.Dead);
             bool unconscious = brain.Body != null && brain.Body.Vitals != null && brain.Body.Vitals.Consciousness < 0.24f;
 
@@ -401,7 +403,8 @@ namespace DummyWarMod.Audio
             Vector3 pos = headTf.position;
 
             return TryPlayInternal(id, brain, null, headTf, pos, category, SpeakerGenderAge.AdultMale,
-                dead, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut, isPlayerSelfVoice: false);
+                dead, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut,
+                isPlayerSelfVoice: isSelf, extraDelaySec: delaySec);
         }
 
         public bool TryPlayCivilianVoice(int civId, Transform headTf, Vector3 pos, VoiceCategory category, CivilianKind kind, bool alive, bool throatDamaged = false, bool mouthDamaged = false, bool lungDamaged = false)
@@ -417,7 +420,7 @@ namespace DummyWarMod.Audio
             bool windOut = civAgent != null && civAgent.Anatomy != null && civAgent.Anatomy.WindKnockedOutSec > 0f;
 
             return TryPlayInternal(civId, null, civAgent, headTf, pos, category, sga,
-                !alive, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut, isPlayerSelfVoice: false);
+                !alive, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut, isPlayerSelfVoice: false, extraDelaySec: 0f);
         }
 
         public bool TryPlayPlayerCommandVoice(CombatBrain player, VoiceCategory category)
@@ -452,7 +455,7 @@ namespace DummyWarMod.Audio
                 : (DummyWarMod.TestLab.TestLabConfig.IsHeadless ? Vector3.zero : GetAndSyncListenerPos());
 
             return TryPlayInternal(speakerId, player, null, headTf, worldPos, category, SpeakerGenderAge.AdultMale,
-                dead, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut, isPlayerSelfVoice: true);
+                dead, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut, isPlayerSelfVoice: true, extraDelaySec: 0f);
         }
 
         private bool TryPlayInternal(
@@ -469,8 +472,14 @@ namespace DummyWarMod.Audio
             bool mouthDamaged,
             bool lungDamaged,
             bool windKnockedOut,
-            bool isPlayerSelfVoice)
+            bool isPlayerSelfVoice,
+            float extraDelaySec)
         {
+            bool isHeadless = DummyWarMod.TestLab.TestLabConfig.IsHeadless;
+            // Suppress stray AI combat chatter during Sandbox unit-placement editor or pause menu!
+            if (!isHeadless && !isPlayerSelfVoice && (SandboxEditor.Editing || GameMenu.Blocking))
+                return false;
+
             // Preview physiology resolution first so we pass the exact variant count of the effective bank!
             var preReq = new VoiceRequest
             {
@@ -488,7 +497,6 @@ namespace DummyWarMod.Audio
             int varCount = GetVariantCount(bankKey);
             if (varCount <= 0) return false;
 
-            bool isHeadless = DummyWarMod.TestLab.TestLabConfig.IsHeadless;
             Vector3 ear = isHeadless ? Vector3.zero : GetAndSyncListenerPos();
             float dist = isHeadless ? (isPlayerSelfVoice ? 1.0f : 12f) : Vector3.Distance(ear, worldPos);
 
@@ -523,6 +531,7 @@ namespace DummyWarMod.Audio
                 MouthDamaged = mouthDamaged,
                 LungDamaged = lungDamaged,
                 WindKnockedOut = windKnockedOut,
+                BypassGlobalCooldown = isPlayerSelfVoice,
                 VariantCount = varCount,
                 Seed = speakerId ^ UnityEngine.Random.Range(1, 0x7FFFFFFF)
             });
@@ -593,7 +602,7 @@ namespace DummyWarMod.Audio
             }
 
             float realClipDur = clip.length / Mathf.Max(0.25f, pitch);
-            float propDelay = isPlayerSelfVoice ? 0f : ac.PropagationDelaySec;
+            float propDelay = (isPlayerSelfVoice ? 0f : ac.PropagationDelaySec) + Mathf.Clamp(extraDelaySec, 0f, 1.5f);
             slot.EndsAt = Time.time + propDelay + realClipDur + 0.08f;
             director.UpdateChannelEndTime(slot.SlotIndex, speakerId, slot.EndsAt);
 
@@ -744,6 +753,27 @@ namespace DummyWarMod.Audio
         private void Update()
         {
             if (DummyWarMod.TestLab.TestLabConfig.IsHeadless || pool.Count == 0) return;
+
+            bool pausedNow = Time.timeScale <= 0.01f || GameMenu.Blocking || SandboxEditor.Editing;
+            if (pausedNow)
+            {
+                if (!wasPaused)
+                {
+                    wasPaused = true;
+                    // AudioSource.Pause/UnPause are stripped in Unity 2022.3.22f1: stop/clear cleanly so voices never bleed over pause/editor menus!
+                    for (int i = 0; i < pool.Count; i++)
+                    {
+                        var s = pool[i];
+                        if (s.OwnerId != 0)
+                        {
+                            director.ReleaseChannel(s.SlotIndex, s.OwnerId);
+                            ClearSlot(s, stopSource: true);
+                        }
+                    }
+                }
+                return;
+            }
+            wasPaused = false;
 
             Vector3 ear = GetAndSyncListenerPos();
             bool checkWall = Time.time >= nextOcclusionAt;

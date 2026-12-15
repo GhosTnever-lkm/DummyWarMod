@@ -34,7 +34,7 @@
 | `Application.logMessageReceived` | `BepInEx.Logging.Logger.Listeners` + Harmony на `Debug.LogError/LogException` |
 | `UnityEngine.Random.InitState` | Harmony-подмена `UnityEngine.Random` через `TestLabConfig.SeededRng` |
 | `WaitForFixedUpdate()` | Ожидание смены `Time.fixedTime` в корутине |
-| `AudioSource.PlayDelayed` / `bypassListenerEffects` | Собственный таймер `PendingPlayAt` в `Update` |
+| `AudioSource.PlayDelayed` / `Pause` / `UnPause` / `bypassListenerEffects` | Собственный таймер `PendingPlayAt` в `Update`; на паузе/меню — `Stop()` + освобождение слота |
 | `AudioLowPassFilter.get_cutoffFrequency` | Хранить последнее заданное значение в поле |
 | `Material.GetVector` | Пересчитывать вектор и вызывать `SetVector` |
 | `RenderTexture.format` (геттер) | Создавать `new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)` |

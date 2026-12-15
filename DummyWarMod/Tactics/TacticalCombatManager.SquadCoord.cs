@@ -105,7 +105,7 @@ namespace DummyWarMod.Tactics
 
         public void RecordGrenadeThrown(CombatBrain thrower, Vector3 targetPos)
         {
-            if (thrower == null) return;
+            if (thrower == null || !thrower.Alive) return;
             int team = Mathf.Clamp(thrower.Team, 0, 1);
             float now = Time.time;
             lastTeamGrenadeAt[team] = now;
@@ -114,18 +114,138 @@ namespace DummyWarMod.Tactics
             if (st != null) st.LastSituationalGrenadeAt = now;
             TacticalTelemetry.GrenadesApproved++;
 
-            // Thrower shouts "Граната пошла!", and one enemy near the landing spot yells "ГРАНАТА! Ложись!"
+            // Thrower shouts "Граната пошла!" ONLY when a real throw actually started.
+            // Incoming "ГРАНАТА!" warnings are NEVER fired telepathically at throw-time —
+            // they are driven by StepLiveGrenadeWarnings() once an observer actually SEES or hears the live grenade!
             VoiceSoundManager.Instance?.TryPlaySoldierVoice(thrower, VoiceCategory.GrenadeThrow);
-            SoldierGrid.QueryRadius(targetPos.x, targetPos.z, 14f, queryScratch);
-            for (int i = 0; i < queryScratch.Count; i++)
+        }
+
+        public void RegisterLiveGrenade(HandGrenade grenade, ArenaTarget thrower)
+        {
+            if (grenade == null) return;
+            CombatBrain throwerBrain = thrower != null ? thrower.Brain : null;
+            int team = throwerBrain != null ? Mathf.Clamp(throwerBrain.Team, 0, 1) : -1;
+            if (activeGrenadeAlerts.Count >= 16) activeGrenadeAlerts.RemoveAt(0);
+            activeGrenadeAlerts.Add(new ActiveGrenadeAlert
             {
-                CombatBrain enemy = queryScratch[i];
-                if (enemy != null && enemy.Alive && enemy.Team != thrower.Team && enemy.Captive == CombatBrain.Captivity.None)
+                Grenade = grenade,
+                Rb = grenade.GetComponent<Rigidbody>(),
+                Thrower = throwerBrain,
+                ThrowerTeam = team,
+                ThrownAt = Time.time,
+                WarnedEnemyTeam = false,
+                WarnedFriendlyTeam = false
+            });
+        }
+
+        private void StepLiveGrenadeWarnings()
+        {
+            if (activeGrenadeAlerts.Count == 0) return;
+            float now = Time.time;
+
+            for (int i = activeGrenadeAlerts.Count - 1; i >= 0; i--)
+            {
+                ActiveGrenadeAlert alert = activeGrenadeAlerts[i];
+                if (alert.Grenade == null || (now - alert.ThrownAt) > 7.5f || (alert.WarnedEnemyTeam && alert.WarnedFriendlyTeam))
                 {
-                    if (VoiceSoundManager.Instance != null && VoiceSoundManager.Instance.TryPlaySoldierVoice(enemy, VoiceCategory.GrenadeWarning))
-                        break;
+                    activeGrenadeAlerts.RemoveAt(i);
+                    continue;
+                }
+
+                float age = now - alert.ThrownAt;
+                if (age < VoicePerceptionModel.MinGrenadeReactionSec) continue;
+
+                Vector3 gPos = alert.Grenade.transform.position;
+                Vector3 gLosTarget = gPos + Vector3.up * 0.14f;
+                float gSpeed = alert.Rb != null ? alert.Rb.velocity.magnitude : 0f;
+
+                SoldierGrid.QueryRadius(gPos.x, gPos.z, 14f, grenadeAlertScratch);
+                if (grenadeAlertScratch.Count == 0) continue;
+
+                // Evaluate AI observers FIRST (prefer AI squadmate warning over player self-shout!)
+                CombatBrain playerCandidate = null;
+                for (int k = 0; k < grenadeAlertScratch.Count; k++)
+                {
+                    CombatBrain obs = grenadeAlertScratch[k];
+                    if (obs == null || !obs.Alive || obs == alert.Thrower) continue;
+                    if (obs.Captive != CombatBrain.Captivity.None) continue;
+
+                    bool sameTeam = alert.ThrowerTeam >= 0 && obs.Team == alert.ThrowerTeam;
+                    if (sameTeam && alert.WarnedFriendlyTeam) continue;
+                    if (!sameTeam && alert.WarnedEnemyTeam) continue;
+
+                    if (obs.PlayerControlled)
+                    {
+                        playerCandidate = obs;
+                        continue;
+                    }
+
+                    if (TryEmitPerceivedGrenadeWarning(obs, in alert, gPos, gLosTarget, age, gSpeed, sameTeam))
+                    {
+                        if (sameTeam) alert.WarnedFriendlyTeam = true;
+                        else alert.WarnedEnemyTeam = true;
+                        activeGrenadeAlerts[i] = alert;
+                        if (alert.WarnedEnemyTeam && alert.WarnedFriendlyTeam) break;
+                    }
+                }
+
+                // Only evaluate player-controlled avatar if no AI teammate already warned AND player is looking directly at the live enemy grenade!
+                if (playerCandidate != null && !alert.WarnedEnemyTeam && (alert.ThrowerTeam < 0 || playerCandidate.Team != alert.ThrowerTeam))
+                {
+                    if (TryEmitPerceivedGrenadeWarning(playerCandidate, in alert, gPos, gLosTarget, age, gSpeed, sameTeam: false))
+                    {
+                        alert.WarnedEnemyTeam = true;
+                        activeGrenadeAlerts[i] = alert;
+                    }
                 }
             }
+        }
+
+        private bool TryEmitPerceivedGrenadeWarning(
+            CombatBrain obs,
+            in ActiveGrenadeAlert alert,
+            Vector3 gPos,
+            Vector3 gLosTarget,
+            float age,
+            float gSpeed,
+            bool sameTeam)
+        {
+            bool conscious = IsSoldierConscious(obs, 0.30f);
+            bool blinded = IsSoldierBlinded(obs);
+            if (!conscious || blinded) return false;
+
+            GetObserverEyeAndForward(obs, out Vector3 eye, out Vector3 fwd);
+            Vector3 toGren = gLosTarget - eye;
+            float dist = toGren.magnitude;
+            if (dist > 14f || dist < 0.1f) return false;
+            float angle = Vector3.Angle(fwd, toGren / dist);
+
+            // Fast pre-reject before physics raycast
+            var preInput = new GrenadePerceptionInput
+            {
+                ObserverAlive = obs.Alive,
+                ObserverConscious = conscious,
+                ObserverCaptive = obs.Captive != CombatBrain.Captivity.None,
+                ObserverBlinded = blinded,
+                ObserverIsPlayer = obs.PlayerControlled,
+                IsSameTeamGrenade = sameTeam,
+                IsOwnThrownGrenade = obs == alert.Thrower,
+                GrenadeAgeSec = age,
+                DistanceMeters = dist,
+                GrenadeSpeedMps = gSpeed,
+                ViewAngleDeg = angle,
+                HasClearLineOfSight = true
+            };
+            if (!VoicePerceptionModel.CanPerceiveGrenadeWarning(in preInput))
+                return false;
+
+            bool los = HasClearThreatLineOfSight(eye, gLosTarget);
+            preInput.HasClearLineOfSight = los;
+            if (!VoicePerceptionModel.CanPerceiveGrenadeWarning(in preInput))
+                return false;
+
+            return VoiceSoundManager.Instance != null
+                && VoiceSoundManager.Instance.TryPlaySoldierVoice(obs, VoiceCategory.GrenadeWarning);
         }
 
         public void TriggerCommanderRallyAura(CombatBrain commander, Vector3 pos)
@@ -616,7 +736,8 @@ namespace DummyWarMod.Tactics
                 VoiceCategory ackCat = kind == PlayerSquadOrderKind.HoldSector
                     ? VoiceCategory.CommanderNoSurrender
                     : VoiceCategory.CommanderFlankAttack;
-                VoiceSoundManager.Instance?.TryPlaySoldierVoice(voiceSpeaker, ackCat);
+                float ackDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.30f, UnityEngine.Random.value);
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(voiceSpeaker, ackCat, ackDelay);
             }
 
             dir.Notice?.Invoke($"Отряд ({assigned} бойцов): {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}");
@@ -714,73 +835,98 @@ namespace DummyWarMod.Tactics
                 st.Role = TacticalCoordinatorModel.AssignRole(i, count, isMedic, isHeavy);
 
                 // Realistic vocal Squad Intel sharing ("Контакт! Вижу противника / группу в том секторе!")
-                // Replaces telepathic GPS Reveal(): passes fuzzy estimated sector that decays in 8-13s and forgets on distraction!
-                if (b.Enemy != null && b.Enemy.Alive && b.EnemyVisible && b.Enemy.Captive == CombatBrain.Captivity.None)
+                // Replaces telepathic GPS Reveal(): requires actual forward FOV + LOS (never behind back!),
+                // skips player avatar/blinded/captive bots, and only shouts when there are real nearby allies to warn!
+                if (!b.PlayerControlled && b.Captive == CombatBrain.Captivity.None
+                    && b.Enemy != null && b.Enemy.Alive && b.EnemyVisible && b.Enemy.Captive == CombatBrain.Captivity.None
+                    && Time.time >= st.BlindedUntil)
                 {
                     Vector3 spotterPos = SafePos(b);
                     Vector3 enemyPos = SafePos(b.Enemy);
-                    bool conscious = b.Body == null || b.Body.Vitals == null || b.Body.Vitals.Consciousness >= 0.35f;
+                    bool conscious = IsSoldierConscious(b, 0.35f);
 
-                    int groupCount = 1;
-                    SoldierGrid.QueryRadius(enemyPos.x, enemyPos.z, 11f, queryScratch);
-                    for (int g = 0; g < queryScratch.Count; g++)
-                    {
-                        CombatBrain eo = queryScratch[g];
-                        if (eo != null && eo != b.Enemy && eo.Alive && eo.Team != team && eo.Captive == CombatBrain.Captivity.None)
-                            groupCount++;
-                    }
+                    GetObserverEyeAndForward(b, out Vector3 spotEye, out Vector3 spotFwd);
+                    Vector3 enemyChest = (b.Enemy.Body != null && b.Enemy.Body.Body != null && b.Enemy.Body.Body.Chest != null && b.Enemy.Body.Body.Chest.Body != null)
+                        ? b.Enemy.Body.Body.Chest.Body.position
+                        : (enemyPos + Vector3.up * 1.0f);
+                    Vector3 toEnemy = enemyChest - spotEye;
+                    float enemyDist = toEnemy.magnitude;
+                    float viewAng = enemyDist > 0.1f ? Vector3.Angle(spotFwd, toEnemy / enemyDist) : 0f;
+                    bool spotHasFovAndLos = VoicePerceptionModel.CanVisuallySpotTarget(
+                        b.Alive, conscious, false, viewAng, enemyDist, 72f, 120f,
+                        HasClearThreatLineOfSight(spotEye, enemyChest), closeProximityOverrideM: 0f);
 
-                    if (st.SquadIntel.TryEmitSpotCallout(new SpotCalloutInput
+                    if (spotHasFovAndLos)
                     {
-                        SpotterId = st.InstanceId,
-                        SpotterPos = ToSim(spotterPos),
-                        EnemyActualPos = ToSim(enemyPos),
-                        NearbyEnemiesAtTarget = groupCount,
-                        NowSec = Time.time,
-                        SpotterAlive = b.Alive,
-                        SpotterConscious = conscious,
-                        EnemyCurrentlyVisible = true,
-                        ThroatDamaged = st.Anatomy.ThroatDamaged || st.NeckWound.Active,
-                        MouthJawDamaged = st.Anatomy.MouthJawDamaged,
-                        LungDamaged = st.Anatomy.LungDamaged,
-                        WindKnockedOut = st.Anatomy.WindKnockedOutSec > 0f,
-                        SpotterStress01 = Mathf.Clamp01(b.Suppression)
-                    }, out float vocalRangeM))
-                    {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.SquadContactCallout);
-                        int recipients = 0;
-                        float rangeSq = vocalRangeM * vocalRangeM;
-                        for (int m = 0; m < count; m++)
+                        int groupCount = 1;
+                        SoldierGrid.QueryRadius(enemyPos.x, enemyPos.z, 11f, queryScratch);
+                        for (int g = 0; g < queryScratch.Count; g++)
                         {
-                            CombatBrain mate = squad[m];
-                            if (mate == null || mate == b || !mate.Alive) continue;
-                            if (mate.Enemy != null && mate.EnemyVisible) continue; // Already fighting own visible target!
-
-                            Vector3 matePos = SafePos(mate);
-                            if ((matePos - spotterPos).sqrMagnitude > rangeSq) continue;
-
-                            SoldierTacticalState mst = GetState(mate);
-                            if (mst.LastPose.WinningState >= ExclusivePoseState.DefensiveHandShield) continue;
-
-                            mst.SquadIntel.ReceiveSquadCallout(
-                                st.InstanceId,
-                                ToSim(matePos),
-                                ToSim(enemyPos),
-                                groupCount,
-                                Mathf.Clamp01(mate.Suppression),
-                                (mst.Traits.Courage + mst.Traits.Discipline) * 0.5f,
-                                Time.time,
-                                UnityEngine.Random.Range(1, int.MaxValue));
-                            mst.LastSquadReport = mst.SquadIntel.CurrentReport;
-
-                            Vector3 fuzzyWorld = ToUnity(mst.LastSquadReport.EstimatedPos);
-                            if (TacticalReflectionCache.BrainHeardAtRef != null) TacticalReflectionCache.BrainHeardAtRef(mate) = fuzzyWorld;
-                            if (TacticalReflectionCache.BrainHeardTimeRef != null) TacticalReflectionCache.BrainHeardTimeRef(mate) = Time.time;
-                            recipients++;
+                            CombatBrain eo = queryScratch[g];
+                            if (eo != null && eo != b.Enemy && eo.Alive && eo.Team != team && eo.Captive == CombatBrain.Captivity.None)
+                                groupCount++;
                         }
-                        if (recipients > 0)
+
+                        if (st.SquadIntel.TryEmitSpotCallout(new SpotCalloutInput
                         {
-                            TacticalTelemetry.SquadIntelCalloutsShared++;
+                            SpotterId = st.InstanceId,
+                            SpotterPos = ToSim(spotterPos),
+                            EnemyActualPos = ToSim(enemyPos),
+                            NearbyEnemiesAtTarget = groupCount,
+                            NowSec = Time.time,
+                            SpotterAlive = b.Alive,
+                            SpotterConscious = conscious,
+                            EnemyCurrentlyVisible = true,
+                            ThroatDamaged = st.Anatomy.ThroatDamaged || st.NeckWound.Active,
+                            MouthJawDamaged = st.Anatomy.MouthJawDamaged,
+                            LungDamaged = st.Anatomy.LungDamaged,
+                            WindKnockedOut = st.Anatomy.WindKnockedOutSec > 0f,
+                            SpotterStress01 = Mathf.Clamp01(b.Suppression)
+                        }, out float vocalRangeM))
+                        {
+                            int recipients = 0;
+                            float rangeSq = vocalRangeM * vocalRangeM;
+                            for (int m = 0; m < count; m++)
+                            {
+                                CombatBrain mate = squad[m];
+                                if (mate == null || mate == b || !mate.Alive || mate.Captive != CombatBrain.Captivity.None) continue;
+
+                                Vector3 matePos = SafePos(mate);
+                                if ((matePos - spotterPos).sqrMagnitude > rangeSq) continue;
+
+                                // Always count an alive player teammate within hearing range as a valid listener
+                                if (mate.PlayerControlled)
+                                {
+                                    recipients++;
+                                    continue;
+                                }
+
+                                if (mate.Enemy != null && mate.EnemyVisible) continue; // Already fighting own visible target!
+
+                                SoldierTacticalState mst = GetState(mate);
+                                if (mst.LastPose.WinningState >= ExclusivePoseState.DefensiveHandShield) continue;
+
+                                mst.SquadIntel.ReceiveSquadCallout(
+                                    st.InstanceId,
+                                    ToSim(matePos),
+                                    ToSim(enemyPos),
+                                    groupCount,
+                                    Mathf.Clamp01(mate.Suppression),
+                                    (mst.Traits.Courage + mst.Traits.Discipline) * 0.5f,
+                                    Time.time,
+                                    UnityEngine.Random.Range(1, int.MaxValue));
+                                mst.LastSquadReport = mst.SquadIntel.CurrentReport;
+
+                                Vector3 fuzzyWorld = ToUnity(mst.LastSquadReport.EstimatedPos);
+                                if (TacticalReflectionCache.BrainHeardAtRef != null) TacticalReflectionCache.BrainHeardAtRef(mate) = fuzzyWorld;
+                                if (TacticalReflectionCache.BrainHeardTimeRef != null) TacticalReflectionCache.BrainHeardTimeRef(mate) = Time.time;
+                                recipients++;
+                            }
+                            if (recipients > 0)
+                            {
+                                VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.SquadContactCallout);
+                                TacticalTelemetry.SquadIntelCalloutsShared++;
+                            }
                         }
                     }
                 }

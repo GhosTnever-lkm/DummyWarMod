@@ -402,13 +402,27 @@ namespace DummyWarMod.Civilians
                         Vector3 toCiv = pos - sp; toCiv.y = 0f;
                         if (fwd.sqrMagnitude > 0.01f && toCiv.sqrMagnitude > 0.01f && Vector3.Angle(fwd, toCiv) < 35f)
                         {
-                            soldierAimingClose = true;
-                            nearestSoldierPos = sp;
-                            hasNearestSoldier = true;
-                            if (Target != null && !IsChildKinematics && Target.Health < 88f)
+                            Vector3 sEye = s.Body.Body.Head != null && s.Body.Body.Head.Body != null
+                                ? s.Body.Body.Head.Body.position : (sp + Vector3.up * 1.45f);
+                            Vector3 civEye = (Ragdoll != null && Ragdoll.Head != null && Ragdoll.Head.Body != null)
+                                ? Ragdoll.Head.Body.position : (pos + Vector3.up * 1.35f);
+                            Vector3 civFwd = (Ragdoll != null && Ragdoll.Head != null)
+                                ? Ragdoll.Head.transform.forward : transform.forward;
+                            civFwd.y = 0f;
+                            float civAng = civFwd.sqrMagnitude > 0.01f ? Vector3.Angle(civFwd, -toCiv) : 0f;
+                            bool civPerceives = VoicePerceptionModel.CanVisuallySpotTarget(
+                                Alive, true, false, civAng, d, 100f, 10f,
+                                TacticalCombatManager.HasClearThreatLineOfSight(sEye, civEye), closeProximityOverrideM: 3.5f);
+                            if (civPerceives)
                             {
-                                Target.FearFrom = sp;
-                                Target.FearUntil = Time.time + 1.4f;
+                                soldierAimingClose = true;
+                                nearestSoldierPos = sp;
+                                hasNearestSoldier = true;
+                                if (Target != null && !IsChildKinematics && Target.Health < 88f)
+                                {
+                                    Target.FearFrom = sp;
+                                    Target.FearUntil = Time.time + 1.4f;
+                                }
                             }
                         }
                     }
