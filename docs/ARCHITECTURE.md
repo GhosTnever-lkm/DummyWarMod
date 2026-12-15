@@ -26,7 +26,7 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 │   ├── verify.ps1                    # Удобная обёртка из src\ -> run_tests.ps1
 │   ├── docs\                         # Модульная документация (загружать только по задаче)
 │   ├── DummyWarMod\                  # Исходники мода (173 .cs файла)
-│   ├── DummyWarMod.Tests\            # Автономные тесты .NET 8 (Program.cs + 11 Tests.*.cs = 139 тестов)
+│   ├── DummyWarMod.Tests\            # Автономные тесты .NET 8 (Program.cs + 12 Tests.*.cs = 143 теста)
 │   ├── DummyWarNative\               # Rust cdylib (src/lib.rs -> dummywar_native.dll)
 │   └── TestReports\                  # Генерируемые отчёты локальной проверки (gitignored)
 ├── qa_screens\                       # Скриншоты визуального аудита (ui_qa_audit)
@@ -82,10 +82,11 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 
 ---
 
-## 5. Тестовый проект (`DummyWarMod.Tests/`, 139 тестов)
+## 5. Тестовый проект (`DummyWarMod.Tests/`, 143 теста)
 
 - **`Program.cs`** — движок запуска и полный реестр `Run(...)`.
-- **Тематические файлы** (11 файлов `Tests.*.cs`):
+- **Тематические файлы** (12 файлов `Tests.*.cs`):
+  - `Tests.RadialPowVoiceV2.cs` — радиальное меню `Y` v2 (LOS-скоринг, 7 контекстов, стр. 1/2, RU/EN, дверь, пинг, флик, hold-confirm), диалог сдачи и ценность пленного (допрос/связывание/перевязка/`PowAction`), расширение озвучки (16 категорий, 3-уровневая эскалация, цепочка банков, ±7% тон, ленивая загрузка)
   - `Tests.AiVoiceWarmupQuickBattle.cs` — Utility AI/Softmax, гистерезис намерений, эволюция характера и навыки, планы отряда/перекаты/задержка приказов, рация «Свой/Враг» и 5 боевых реплик, бюджеты предпрогрева, Конструктор быстрого боя и JSON-пресеты
   - `Tests.BallisticsTactics.cs` — баллистика, пробитие, координация, сетка, LOD
   - `Tests.BonesIntel.cs` — переломы костей, разведданные отряда, наведение

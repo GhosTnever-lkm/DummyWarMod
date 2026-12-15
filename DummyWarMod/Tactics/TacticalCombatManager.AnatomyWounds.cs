@@ -364,11 +364,12 @@ namespace DummyWarMod.Tactics
                     }
                     else if ((organs & (AnatomicalOrgan.StomachGut | AnatomicalOrgan.Liver | AnatomicalOrgan.Spleen | AnatomicalOrgan.Kidneys | AnatomicalOrgan.PelvisBone)) != 0)
                     {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, UnityEngine.Random.value < 0.55f ? VoiceCategory.WoundAgonyGroan : VoiceCategory.PainHit);
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, UnityEngine.Random.value < 0.55f ? VoiceCategory.WoundAgonyGroan : VoiceCategory.PainHit, 0f, WoundSeverityTier.Heavy);
                     }
                     else
                     {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, VoiceCategory.PainHit);
+                        WoundSeverityTier tier = energy >= 1.65f ? WoundSeverityTier.Heavy : (energy <= 0.75f ? WoundSeverityTier.Graze : WoundSeverityTier.Normal);
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, VoiceCategory.PainHit, 0f, tier);
                     }
                     return;
                 }
@@ -378,7 +379,8 @@ namespace DummyWarMod.Tactics
             TriggerWoundAnimation(target, zone, worldPoint, outwardNormal, dir, energy, helmetStopped);
             if (!helmetStopped)
             {
-                VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, VoiceCategory.PainHit);
+                WoundSeverityTier fbTier = energy >= 1.85f ? WoundSeverityTier.Heavy : (energy <= 0.80f ? WoundSeverityTier.Graze : WoundSeverityTier.Normal);
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(target.Brain, VoiceCategory.PainHit, 0f, fbTier);
             }
         }
 

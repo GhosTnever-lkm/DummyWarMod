@@ -509,17 +509,42 @@ namespace DummyWarMod.Tactics
                     VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance, VoiceCategory.PleadMercy);
                 }
 
-                // Subtle behavioral tell for observant players: a faking prisoner lowers right hand nervously toward holster/hip!
-                if (st.Perfidy == PerfidyState.FakingSurrender && body != null && body.Body != null && body.Body.Pelvis != null)
+                // Bound wrists hold hands firmly restrained (never slipping to holster)
+                if (st.HandsBound)
+                {
+                    orders.HandsUp = false;
+                    orders.HandsBehindHead = true;
+                }
+                // Subtle behavioral tell for observant players: a faking prisoner doesn't raise hands all the way
+                // and nervously glances toward their concealed holster / nearest dropped weapon!
+                else if (st.Perfidy == PerfidyState.FakingSurrender && body != null && body.Body != null && body.Body.Pelvis != null)
                 {
                     orders.HandsBehindHead = false;
                     orders.HandsUp = true;
-                    orders.Hunch = Mathf.Max(orders.Hunch, 0.22f);
-                    if (body.Body.Hands != null && body.Body.Hands.Length >= 2 && body.Body.Hands[1] != null && body.Body.Hands[1].Body != null && !body.Body.Hands[1].Body.isKinematic)
+                    orders.Hunch = Mathf.Max(orders.Hunch, 0.26f);
+                    if (body.Body.Hands != null && body.Body.Hands.Length >= 2)
                     {
-                        Vector3 holsterPos = body.Body.Pelvis.Body.position + body.Body.Pelvis.transform.right * 0.20f + Vector3.up * 0.08f;
-                        Vector3 pull = Vector3.ClampMagnitude((holsterPos - body.Body.Hands[1].Body.position) * 18f, 10f);
-                        body.Body.Hands[1].Body.AddForce(pull, ForceMode.Acceleration);
+                        // Right hand drifts down toward hip/holster; left hand rises slightly lower than compliant POW
+                        if (body.Body.Hands[1] != null && body.Body.Hands[1].Body != null && !body.Body.Hands[1].Body.isKinematic)
+                        {
+                            Vector3 holsterPos = body.Body.Pelvis.Body.position + body.Body.Pelvis.transform.right * 0.22f + Vector3.up * 0.06f;
+                            Vector3 pull = Vector3.ClampMagnitude((holsterPos - body.Body.Hands[1].Body.position) * 20f, 11f);
+                            body.Body.Hands[1].Body.AddForce(pull, ForceMode.Acceleration);
+                        }
+                        if (body.Body.Hands[0] != null && body.Body.Hands[0].Body != null && !body.Body.Hands[0].Body.isKinematic)
+                        {
+                            body.Body.Hands[0].Body.AddForce(Vector3.down * 3.2f, ForceMode.Acceleration);
+                        }
+                    }
+                    // Subtle periodic glance toward nearby dropped weapon (visible tell for observant players!)
+                    if (((int)(Time.time * 0.65f) & 1) == 1)
+                    {
+                        CarriedRifle nearGun = Weapons.WeaponDropPickupSystem.FindNearestLooseWeapon(here, 4.8f);
+                        if (nearGun != null)
+                        {
+                            orders.Face = true;
+                            orders.FaceTo = Vector3.Lerp(capPos, nearGun.transform.position, 0.55f);
+                        }
                     }
                 }
 
@@ -539,7 +564,8 @@ namespace DummyWarMod.Tactics
             private static bool Prefix(Keys.Act a, ref bool __result)
             {
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
-                if (mgr != null && mgr.IsPowMenuOpen)
+                bool blockHotkeys = (mgr != null && (mgr.IsPowMenuOpen || mgr.IsSquadMenuOpen)) || UI.ContextualRadialMenu.IsOpen;
+                if (blockHotkeys)
                 {
                     if (a == Keys.Act.Weapon1 || a == Keys.Act.Weapon2 || a == Keys.Act.Weapon3
                         || a == Keys.Act.Bandage || a == Keys.Act.Inject || a == Keys.Act.CallMedic)

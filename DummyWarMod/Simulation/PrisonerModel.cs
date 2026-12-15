@@ -13,6 +13,58 @@ namespace DummyWarMod.Simulation
         Released = 6
     }
 
+    public enum PowAction
+    {
+        None = 0,
+        Follow = 1,
+        Kneel = 2,
+        Prone = 3,
+        Disarm = 4,
+        ToRear = 5,
+        Release = 6,
+        Interrogate = 7,
+        BindHands = 8,
+        BandagePrisoner = 9,
+        GroupAllKneel = 10,
+        GroupAllFollow = 11
+    }
+
+    public enum SurrenderDemandKind
+    {
+        Standard = 0,     // "Сдавайся!" (pressure +1)
+        DropWeapon = 1,   // "Брось оружие!" (faster vs aiming armed enemy, carries snap-fire risk)
+        WarningShot = 2,  // Warning shot in air (high pressure + suppression, loud 52m noise)
+        PromiseMercy = 3  // "Обещаю не стрелять" (raises mercy trust, cuts perfidy risk)
+    }
+
+    public enum SurrenderFeedbackKind
+    {
+        None = 0,
+        Refused = 1,
+        Hesitating = 2,
+        RaisingHands = 3
+    }
+
+    public struct SurrenderDemandEffect
+    {
+        public float DemandWeight;
+        public float SuppressionShock;
+        public float ScoreBonus;
+        public float SnapFireRisk01;
+        public float MercyTrustBonus;
+        public float PerfidyChanceReduction01;
+        public float NoiseAlertRadiusM;
+        public int EscalationLevel; // 1 = Soft, 2 = Firm, 3 = Harsh
+    }
+
+    public struct InterrogationResult
+    {
+        public bool Succeeded;
+        public int MaxEnemiesRevealed;
+        public float RevealDurationSec;
+        public string Reason;
+    }
+
     public enum PerfidyState
     {
         None = 0,             // Genuine compliant prisoner
@@ -81,6 +133,8 @@ namespace DummyWarMod.Simulation
         public bool DroppedWeaponWithin5m;
         public bool CompletelyDisarmed;
         public PrisonerCommand CurrentPosture; // Kneeling/prone makes sudden draw significantly harder!
+        public bool HandsBound;
+        public bool TreatedByCaptor;
     }
 
     public struct SurrenderInput
@@ -129,6 +183,8 @@ namespace DummyWarMod.Simulation
         public bool HasConcealedWeapon;           // Unconfiscated sidearm or grenade
         public float InjurySeverity;              // 0..1 (>= 0.85 prevents active breakout)
         public bool WitnessedPowExecution;        // Witnessed POW execution -> Vengeful breakout resolve
+        public bool HandsBound;                   // Bound wrists -> CANNOT break free or grab weapons!
+        public bool TreatedByCaptor;              // Bandaged by captor -> lower urge to flee/break out
     }
 
     public struct PrisonerLiberationDecision
@@ -451,13 +507,155 @@ namespace DummyWarMod.Simulation
         }
 
         /// <summary>
+        /// Evaluates tactical surrender dialogue options on Y:
+        /// Standard ("Сдавайся!"), DropWeapon ("Брось оружие!"), WarningShot, and PromiseMercy ("Обещаю не стрелять").
+        /// </summary>
+        public static SurrenderDemandEffect EvaluateDemandDialogue(
+            SurrenderDemandKind kind,
+            bool targetArmed,
+            bool targetAimingAtPlayer,
+            in BotTraits traits,
+            int nextDemandCount)
+        {
+            int count = Math.Max(1, nextDemandCount);
+            int esc = count <= 1 ? 1 : (count == 2 ? 2 : 3);
+
+            switch (kind)
+            {
+                case SurrenderDemandKind.DropWeapon:
+                {
+                    bool armedRisk = targetArmed && targetAimingAtPlayer;
+                    float snapRisk = 0f;
+                    if (armedRisk)
+                    {
+                        switch (traits.Archetype)
+                        {
+                            case BotArchetype.Fanatic:
+                            case BotArchetype.Vengeful: snapRisk = 0.36f; break;
+                            case BotArchetype.Aggressive:
+                            case BotArchetype.Stoic: snapRisk = 0.24f; break;
+                            case BotArchetype.Disciplined:
+                            case BotArchetype.Deceiver: snapRisk = 0.14f; break;
+                            default: snapRisk = 0.06f; break;
+                        }
+                    }
+                    return new SurrenderDemandEffect
+                    {
+                        DemandWeight = targetArmed ? 1.65f : 1.15f,
+                        SuppressionShock = targetArmed ? 0.36f : 0.20f,
+                        ScoreBonus = targetArmed ? 0.24f : 0.08f,
+                        SnapFireRisk01 = snapRisk,
+                        MercyTrustBonus = 0f,
+                        PerfidyChanceReduction01 = 0f,
+                        NoiseAlertRadiusM = 20f,
+                        EscalationLevel = Math.Max(esc, 2)
+                    };
+                }
+
+                case SurrenderDemandKind.WarningShot:
+                    return new SurrenderDemandEffect
+                    {
+                        DemandWeight = 2.05f,
+                        SuppressionShock = 0.58f,
+                        ScoreBonus = 0.36f,
+                        SnapFireRisk01 = traits.Archetype == BotArchetype.Fanatic ? 0.16f : 0.05f,
+                        MercyTrustBonus = 0f,
+                        PerfidyChanceReduction01 = 0.10f,
+                        NoiseAlertRadiusM = 54f,
+                        EscalationLevel = 3
+                    };
+
+                case SurrenderDemandKind.PromiseMercy:
+                {
+                    float archBonus = (traits.Archetype == BotArchetype.Cautious || traits.Archetype == BotArchetype.Rookie
+                        || traits.Archetype == BotArchetype.Coward || traits.Archetype == BotArchetype.MedicHeart)
+                        ? 0.22f
+                        : (traits.Archetype == BotArchetype.Fanatic ? 0.04f : 0.14f);
+                    return new SurrenderDemandEffect
+                    {
+                        DemandWeight = 1.05f,
+                        SuppressionShock = 0.14f,
+                        ScoreBonus = archBonus,
+                        SnapFireRisk01 = 0f,
+                        MercyTrustBonus = 0.18f,
+                        PerfidyChanceReduction01 = 0.45f,
+                        NoiseAlertRadiusM = 14f,
+                        EscalationLevel = 1
+                    };
+                }
+
+                default: // Standard
+                    return new SurrenderDemandEffect
+                    {
+                        DemandWeight = 1.35f,
+                        SuppressionShock = 0.30f,
+                        ScoreBonus = 0f,
+                        SnapFireRisk01 = 0f,
+                        MercyTrustBonus = 0f,
+                        PerfidyChanceReduction01 = 0f,
+                        NoiseAlertRadiusM = 18f,
+                        EscalationLevel = esc
+                    };
+            }
+        }
+
+        /// <summary>
+        /// Evaluates prisoner interrogation value:
+        /// - Bound / disarmed / bandaged prisoners give much higher quality enemy intel for ATAK minimap &amp; SquadIntel!
+        /// - Unbound fanatics can refuse to talk until restrained or treated.
+        /// </summary>
+        public static InterrogationResult EvaluateInterrogation(
+            bool targetWounded,
+            bool treatedByCaptor,
+            bool handsBound,
+            bool completelyDisarmed,
+            BotArchetype archetype,
+            float mercyTrustBonus)
+        {
+            float trust = SimMath.Clamp(SimMath.Sanitize(mercyTrustBonus), 0f, 0.45f);
+            bool hostileRefusal = (archetype == BotArchetype.Fanatic || archetype == BotArchetype.Vengeful)
+                && !handsBound && !treatedByCaptor && trust < 0.15f;
+            if (hostileRefusal)
+            {
+                return new InterrogationResult
+                {
+                    Succeeded = false,
+                    MaxEnemiesRevealed = 0,
+                    RevealDurationSec = 0f,
+                    Reason = "fanatic_refuses_unbind"
+                };
+            }
+
+            int revealed = 3;
+            float dur = 24f;
+            if (treatedByCaptor) { revealed += 3; dur += 14f; }
+            else if (targetWounded) { revealed += 1; dur += 4f; }
+            if (handsBound) { revealed += 1; dur += 5f; }
+            if (completelyDisarmed) { dur += 3f; }
+            if (trust >= 0.15f) { revealed += 1; dur += 4f; }
+            if (archetype == BotArchetype.Rookie || archetype == BotArchetype.Coward) { revealed += 1; }
+            else if (archetype == BotArchetype.Stoic || archetype == BotArchetype.Fanatic) { revealed = Math.Max(2, revealed - 1); }
+
+            return new InterrogationResult
+            {
+                Succeeded = true,
+                MaxEnemiesRevealed = SimMath.Clamp(revealed, 2, 8),
+                RevealDurationSec = SimMath.Clamp(dur, 18f, 45f),
+                Reason = treatedByCaptor ? "grateful_full_intel" : (handsBound ? "restrained_intel" : "basic_intel")
+            };
+        }
+
+        /// <summary>
         /// Evaluates whether a faking prisoner sees their opening to betray the captor and grab a weapon!
         /// </summary>
         public static bool ShouldTriggerFakeSurrenderAmbush(in PerfidyAmbushInput input)
         {
+            if (input.HandsBound) return false; // Bound wrists completely prevent fake-surrender ambush!
+
             float minWait = input.CurrentPosture == PrisonerCommand.LieProne
                 ? 4.4f
                 : (input.CurrentPosture == PrisonerCommand.KneelDown ? 3.0f : 1.8f);
+            if (input.TreatedByCaptor) minWait += 4.0f;
             if (float.IsNaN(input.FakeDurationSec) || float.IsInfinity(input.FakeDurationSec) || input.FakeDurationSec < minWait)
                 return false; // Wait until captor relaxes (kneeling/prone makes pulling a weapon much slower!)
 
@@ -533,6 +731,16 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static PrisonerLiberationDecision EvaluatePrisonerLiberation(in PrisonerLiberationInput input)
         {
+            // Bound wrists strictly prevent self-liberation or grabbing weapons!
+            if (input.HandsBound)
+            {
+                return new PrisonerLiberationDecision
+                {
+                    ShouldLiberate = false,
+                    Reason = "hands_bound"
+                };
+            }
+
             // Player mercy release NEVER turns hostile!
             if (input.PowCommand == PrisonerCommand.Released)
             {
@@ -542,6 +750,9 @@ namespace DummyWarMod.Simulation
                     Reason = "mercy_released"
                 };
             }
+
+            // Treated by captor slows escape urge significantly (requires longer unguarded window)
+            float effectiveUnguarded = input.TreatedByCaptor ? (input.UnguardedSeconds * 0.45f) : input.UnguardedSeconds;
 
             if (float.IsNaN(input.InjurySeverity) || float.IsInfinity(input.InjurySeverity) || input.InjurySeverity >= 0.85f)
             {
@@ -566,7 +777,7 @@ namespace DummyWarMod.Simulation
             // (captor dead/gone and 0 close enemies), ANY captive (even Coward/Rookie!) immediately drops hands and rejoins!
             if (input.NearbyArmedAlliesWithin24m >= 1 && !captorGuarding && input.ActiveGuardsWithin10mWithLos == 0 && input.CloseEnemiesWithin16m == 0)
             {
-                if (input.UnguardedSeconds >= 0.35f)
+                if (effectiveUnguarded >= 0.35f)
                 {
                     return new PrisonerLiberationDecision
                     {
@@ -673,7 +884,7 @@ namespace DummyWarMod.Simulation
                     }
 
                     if (weaponReady) reqSec = Math.Max(0.70f, reqSec - 0.12f);
-                    if (input.UnguardedSeconds < reqSec)
+                    if (effectiveUnguarded < reqSec)
                     {
                         return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "waiting_breakout_window" };
                     }
@@ -710,7 +921,7 @@ namespace DummyWarMod.Simulation
                         ? (input.NearbyArmedAlliesWithin24m >= 1 ? 1.35f : 1.75f)
                         : (input.NearbyArmedAlliesWithin24m >= 1 ? 1.65f : 2.15f);
 
-                    if (input.UnguardedSeconds < reqSec)
+                    if (effectiveUnguarded < reqSec)
                     {
                         return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "assessing_rejoin" };
                     }
@@ -737,7 +948,7 @@ namespace DummyWarMod.Simulation
                         ? (input.NearbyArmedAlliesWithin24m > 0 ? 2.10f : 2.80f)
                         : (input.NearbyArmedAlliesWithin24m > 0 ? 2.50f : 3.30f);
 
-                    if (input.UnguardedSeconds < reqSec)
+                    if (effectiveUnguarded < reqSec)
                     {
                         return new PrisonerLiberationDecision { ShouldLiberate = false, Reason = "hesitating_cautious_rejoin" };
                     }

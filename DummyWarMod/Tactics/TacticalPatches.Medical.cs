@@ -210,6 +210,11 @@ namespace DummyWarMod.Tactics
                 }
                 TacticalTelemetry.WoundedTreatedCount++;
                 TacticalTelemetry.OrdersCompleted++;
+                if (!p.PlayerControlled && p.Alive)
+                {
+                    float thanksDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.85f, UnityEngine.Random.value);
+                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(p, VoiceCategory.MedicThanks, thanksDelay);
+                }
             }
         }
 
@@ -414,7 +419,7 @@ namespace DummyWarMod.Tactics
                     }
                     if (__instance.Brain != null && energy >= 2.2f)
                     {
-                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance.Brain, VoiceCategory.PainHit);
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance.Brain, VoiceCategory.PainHit, 0f, WoundSeverityTier.Graze);
                     }
                     BallisticPenetrationPipeline.NotifyArmorStopped(__instance);
                     __result = ArenaTarget.Protection.Plate;
@@ -432,7 +437,7 @@ namespace DummyWarMod.Tactics
                         }
                         TacticalCombatManager.Instance?.TriggerWoundAnimation(__instance, zone, point, -direction.normalized, direction, energy, helmetStopped: true);
                         if (__instance.Brain != null)
-                            VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance.Brain, VoiceCategory.PainHit);
+                            VoiceSoundManager.Instance?.TryPlaySoldierVoice(__instance.Brain, VoiceCategory.PainHit, 0f, WoundSeverityTier.Graze);
                     }
                     BallisticPenetrationPipeline.NotifyArmorStopped(__instance);
                     __result = ArenaTarget.Protection.Helmet;

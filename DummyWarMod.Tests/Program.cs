@@ -164,6 +164,10 @@ namespace DummyWarMod.Tests
             Run("Friend/Foe Radio & Combat Action Voices: PTT squelch/narrowband filter, raw 3D enemies & 5 action callouts", TestFriendFoeRadioAcousticsAndActionCallouts);
             Run("Frame Warmup Budgets: multi-frame pool prewarm chunks & Intel UHD staggered spawn batches", TestFrameWarmupModelBudgets);
             Run("Quick Battle Constructor: 9 maps, 4 presets, clamping & UTF-8 JSON round-trip", TestQuickBattleCatalogPresetsAndJsonRoundTrip);
+            Run("Radial Y v2: LOS angle scoring, 7 contexts/pages, RU/EN, Door, Ping, Flick & Hold-Confirm", TestRadialInteractionV2ContextsPagesLocalizationAndFlick);
+            Run("Prisoner v2: PowAction enum, 4-line Surrender Dialogue, Interrogation intel & HandsBound lock", TestPrisonerDialogueInterrogationAndBindingV2);
+            Run("Voice v2: 16 new categories, 3-tier Y escalation, variant lookup chains & ±7% speaker pitch", TestVoiceExpansionEscalationLookupAndPitchV2);
+            Run("Runtime Wiring v2: Radial LOS/Scroll/1-6, ATAK Interrogation, Unit Orders & Voice Lazy-Load", TestRadialAndVoiceRuntimeWiringInvariants);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

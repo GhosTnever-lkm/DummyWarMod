@@ -36,7 +36,30 @@ namespace DummyWarMod.Simulation
         MagEmpty = 28,           // Magazine dry / out of ammo ("Пустой!")
         WeaponJammed = 29,       // Weapon malfunction / jam ("Клин!")
         MedicEvacDrag = 30,      // Medic/ally dragging wounded to cover ("Держись, тащу!")
-        MedicTreating = 31       // Medic applying tourniquet/bandage ("Жгут пошёл!")
+        MedicTreating = 31,      // Medic applying tourniquet/bandage ("Жгут пошёл!")
+        PowDemandSurrenderSoft = 32,  // 1st Y surrender demand: calm/firm ("Бросай оружие! Руки вверх!")
+        PowDemandSurrenderFirm = 33,  // 2nd Y surrender demand: firmer ("Я сказал, бросай оружие!")
+        PowDemandSurrenderHarsh = 34, // 3rd+ Y / warning shot: fierce shout ("На землю! Живо!")
+        KillConfirm = 35,             // Enemy eliminated ("Попал! / Готов! / Цель уничтожена!")
+        AllyDownCall = 36,            // Teammate killed ("Потеряли бойца! / Санитар!")
+        CqbRoomClear = 37,            // CQB room/sector cleared ("Чисто! / Комната чиста!")
+        SquadOrderAck = 38,           // Ally acknowledging player squad order ("Принял! / Выполняю!") [IDEA-001D]
+        FlashbangOut = 39,            // Throwing flashbang warning ("Флэш!")
+        ThreatSniper = 40,            // Spotting sniper threat ("Снайпер!")
+        ThreatDrone = 41,             // Spotting FPV drone threat ("Дрон!")
+        ThreatMortar = 42,            // Incoming mortar/artillery warning ("Миномёт!")
+        LowAmmo = 43,                 // Running low on magazines ("Мало патронов!")
+        CoveringRetreat = 44,         // Falling back under fire ("Прикрой, отхожу!")
+        MedicThanks = 45,             // Thanking medic after treatment ("Спасибо!")
+        PowInterrogated = 46,         // Prisoner giving up intel during interrogation
+        PowBoundReaction = 47         // Prisoner reacting while wrists are being bound
+    }
+
+    public enum WoundSeverityTier
+    {
+        Normal = 0,
+        Graze = 1,
+        Heavy = 2
     }
 
     public enum VoiceTeamRelation
@@ -282,6 +305,9 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WitnessExecutionRage: return 90;
                 case VoiceCategory.PerfidyAmbush: return 88;
                 case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowDemandSurrenderSoft:
+                case VoiceCategory.PowDemandSurrenderFirm:
+                case VoiceCategory.PowDemandSurrenderHarsh:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
                 case VoiceCategory.PowCmdProne:
@@ -289,6 +315,20 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.PowCmdRear:
                 case VoiceCategory.PowCmdRelease:
                     return 88;
+                case VoiceCategory.ThreatMortar: return 92;
+                case VoiceCategory.ThreatDrone: return 89;
+                case VoiceCategory.ThreatSniper: return 86;
+                case VoiceCategory.FlashbangOut: return 84;
+                case VoiceCategory.AllyDownCall: return 81;
+                case VoiceCategory.SquadOrderAck: return 77;
+                case VoiceCategory.CoveringRetreat: return 75;
+                case VoiceCategory.PowInterrogated:
+                case VoiceCategory.PowBoundReaction:
+                    return 76;
+                case VoiceCategory.KillConfirm: return 70;
+                case VoiceCategory.LowAmmo: return 68;
+                case VoiceCategory.CqbRoomClear: return 67;
+                case VoiceCategory.MedicThanks: return 64;
                 case VoiceCategory.SpinalShock: return 87;
                 case VoiceCategory.DefensiveCowerPlead: return 85;
                 case VoiceCategory.PleadMercy: return 84;
@@ -329,6 +369,9 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WitnessExecutionRage:
                     return 1.65f; // Full-lung battle shout/scream
                 case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowDemandSurrenderSoft:
+                case VoiceCategory.PowDemandSurrenderFirm:
+                case VoiceCategory.PowDemandSurrenderHarsh:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
                 case VoiceCategory.PowCmdProne:
@@ -349,19 +392,32 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.CommanderNoSurrender:
                 case VoiceCategory.GrenadeWarning:
                 case VoiceCategory.WitnessExecutionRage:
+                case VoiceCategory.ThreatMortar:
+                case VoiceCategory.ThreatSniper:
+                case VoiceCategory.ThreatDrone:
                     return 58f;
                 case VoiceCategory.CommanderFlankAttack:
                 case VoiceCategory.SquadContactCallout:
                 case VoiceCategory.GrenadeThrow:
+                case VoiceCategory.FlashbangOut:
                 case VoiceCategory.PerfidyAmbush:
                 case VoiceCategory.MedicHelpCall:
+                case VoiceCategory.AllyDownCall:
                 case VoiceCategory.CivilianPanic:
                 case VoiceCategory.ReloadingCoverMe:
                 case VoiceCategory.MagEmpty:
+                case VoiceCategory.LowAmmo:
+                case VoiceCategory.CoveringRetreat:
                 case VoiceCategory.WeaponJammed:
                 case VoiceCategory.MedicEvacDrag:
+                case VoiceCategory.SquadOrderAck:
+                case VoiceCategory.KillConfirm:
+                case VoiceCategory.CqbRoomClear:
                     return 46f;
                 case VoiceCategory.MedicTreating:
+                case VoiceCategory.MedicThanks:
+                case VoiceCategory.PowInterrogated:
+                case VoiceCategory.PowBoundReaction:
                     return 34f;
                 case VoiceCategory.ThroatChoke:
                 case VoiceCategory.MouthMuffledGroan:
@@ -371,6 +427,9 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.DefensiveCowerPlead:
                     return 30f;
                 case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowDemandSurrenderSoft:
+                case VoiceCategory.PowDemandSurrenderFirm:
+                case VoiceCategory.PowDemandSurrenderHarsh:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
                 case VoiceCategory.PowCmdProne:
@@ -487,7 +546,23 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WeaponJammed: return 3.2f;
                 case VoiceCategory.MedicEvacDrag: return 4.0f;
                 case VoiceCategory.MedicTreating: return 4.2f;
+                case VoiceCategory.KillConfirm: return 3.2f;
+                case VoiceCategory.AllyDownCall: return 4.8f;
+                case VoiceCategory.CqbRoomClear: return 5.5f;
+                case VoiceCategory.SquadOrderAck: return 0.9f;
+                case VoiceCategory.FlashbangOut: return 1.8f;
+                case VoiceCategory.ThreatSniper: return 5.0f;
+                case VoiceCategory.ThreatDrone: return 4.5f;
+                case VoiceCategory.ThreatMortar: return 5.5f;
+                case VoiceCategory.LowAmmo: return 4.5f;
+                case VoiceCategory.CoveringRetreat: return 4.2f;
+                case VoiceCategory.MedicThanks: return 3.0f;
+                case VoiceCategory.PowInterrogated: return 1.2f;
+                case VoiceCategory.PowBoundReaction: return 1.2f;
                 case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowDemandSurrenderSoft:
+                case VoiceCategory.PowDemandSurrenderFirm:
+                case VoiceCategory.PowDemandSurrenderHarsh:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
                 case VoiceCategory.PowCmdProne:
@@ -527,7 +602,23 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WeaponJammed: return 6.5f;
                 case VoiceCategory.MedicEvacDrag: return 8.0f;
                 case VoiceCategory.MedicTreating: return 8.0f;
+                case VoiceCategory.KillConfirm: return 6.5f;
+                case VoiceCategory.AllyDownCall: return 8.0f;
+                case VoiceCategory.CqbRoomClear: return 9.0f;
+                case VoiceCategory.SquadOrderAck: return 1.8f;
+                case VoiceCategory.FlashbangOut: return 3.2f;
+                case VoiceCategory.ThreatSniper: return 8.5f;
+                case VoiceCategory.ThreatDrone: return 7.5f;
+                case VoiceCategory.ThreatMortar: return 8.0f;
+                case VoiceCategory.LowAmmo: return 9.0f;
+                case VoiceCategory.CoveringRetreat: return 7.5f;
+                case VoiceCategory.MedicThanks: return 6.0f;
+                case VoiceCategory.PowInterrogated: return 3.5f;
+                case VoiceCategory.PowBoundReaction: return 3.5f;
                 case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowDemandSurrenderSoft:
+                case VoiceCategory.PowDemandSurrenderFirm:
+                case VoiceCategory.PowDemandSurrenderHarsh:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
                 case VoiceCategory.PowCmdProne:
@@ -561,6 +652,9 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.LungWheezeCough: return 2.2f;
                 case VoiceCategory.WoundAgonyGroan: return 2.1f;
                 case VoiceCategory.PowDemandSurrender:
+                case VoiceCategory.PowDemandSurrenderSoft:
+                case VoiceCategory.PowDemandSurrenderFirm:
+                case VoiceCategory.PowDemandSurrenderHarsh:
                 case VoiceCategory.PowCmdFollow:
                 case VoiceCategory.PowCmdKneel:
                 case VoiceCategory.PowCmdProne:
@@ -568,13 +662,26 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.PowCmdRear:
                 case VoiceCategory.PowCmdRelease:
                     return 1.5f;
+                case VoiceCategory.SquadOrderAck:
+                case VoiceCategory.FlashbangOut:
+                case VoiceCategory.KillConfirm:
+                case VoiceCategory.MedicThanks:
+                    return 1.2f;
                 default: return 2.0f;
             }
         }
 
         public static bool IsPlayerCommandCategory(VoiceCategory c)
         {
-            return c >= VoiceCategory.PowDemandSurrender && c <= VoiceCategory.PowCmdRelease;
+            return (c >= VoiceCategory.PowDemandSurrender && c <= VoiceCategory.PowCmdRelease)
+                || (c >= VoiceCategory.PowDemandSurrenderSoft && c <= VoiceCategory.PowDemandSurrenderHarsh);
+        }
+
+        public static VoiceCategory ResolveSurrenderDemandCategory(int escalationLevel)
+        {
+            if (escalationLevel >= 3) return VoiceCategory.PowDemandSurrenderHarsh;
+            if (escalationLevel == 2) return VoiceCategory.PowDemandSurrenderFirm;
+            return VoiceCategory.PowDemandSurrenderSoft;
         }
 
         public static bool IsFriendlyRadioEligible(VoiceCategory c)
@@ -593,6 +700,17 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.WeaponJammed:
                 case VoiceCategory.MedicEvacDrag:
                 case VoiceCategory.MedicTreating:
+                case VoiceCategory.KillConfirm:
+                case VoiceCategory.AllyDownCall:
+                case VoiceCategory.CqbRoomClear:
+                case VoiceCategory.SquadOrderAck:
+                case VoiceCategory.FlashbangOut:
+                case VoiceCategory.ThreatSniper:
+                case VoiceCategory.ThreatDrone:
+                case VoiceCategory.ThreatMortar:
+                case VoiceCategory.LowAmmo:
+                case VoiceCategory.CoveringRetreat:
+                case VoiceCategory.MedicThanks:
                     return true;
                 default:
                     return false;
@@ -601,7 +719,118 @@ namespace DummyWarMod.Simulation
 
         public static bool IsCombatActionCalloutCategory(VoiceCategory c)
         {
-            return c >= VoiceCategory.ReloadingCoverMe && c <= VoiceCategory.MedicTreating;
+            return (c >= VoiceCategory.ReloadingCoverMe && c <= VoiceCategory.MedicTreating)
+                || (c >= VoiceCategory.KillConfirm && c <= VoiceCategory.PowBoundReaction);
+        }
+
+        /// <summary>
+        /// Computes an individual recognizable voice pitch/speed factor per speakerId (±7% spread + subtle archetype &amp; team timbre)
+        /// so 12 base clips sound like 30+ distinct soldiers without extra RAM!
+        /// </summary>
+        public static float ComputeSpeakerVoicePitch(
+            int speakerId,
+            SpeakerGenderAge kind,
+            BotArchetype archetype,
+            VoiceTeamRelation relation)
+        {
+            uint h = (uint)(speakerId * 2654435761u);
+            h ^= h >> 15;
+            float u = (h & 0xFFFFu) / 65535f;
+
+            float basePitch;
+            if (kind == SpeakerGenderAge.Child) basePitch = SimMath.Lerp(0.95f, 1.07f, u);
+            else if (kind == SpeakerGenderAge.Elderly) basePitch = SimMath.Lerp(0.91f, 1.01f, u);
+            else basePitch = SimMath.Lerp(0.93f, 1.07f, u); // full ±7% natural pitch & cadence spread!
+
+            // Archetype cadence nuance
+            float archMod = 1.0f;
+            if (kind == SpeakerGenderAge.AdultMale)
+            {
+                switch (archetype)
+                {
+                    case BotArchetype.Rookie: archMod = 1.025f; break;
+                    case BotArchetype.Coward: archMod = 1.035f; break;
+                    case BotArchetype.Stoic: archMod = 0.965f; break;
+                    case BotArchetype.Fanatic: archMod = 1.015f; break;
+                }
+            }
+
+            float teamMod = relation == VoiceTeamRelation.Friendly ? 1.02f
+                : (relation == VoiceTeamRelation.Enemy ? 0.93f : 1.0f);
+
+            return SimMath.Clamp(basePitch * archMod * teamMod, 0.83f, 1.15f);
+        }
+
+        /// <summary>
+        /// Builds prioritized WAV bank lookup keys from most specific to generic fallback:
+        /// e.g. PainHit_bravo_rookie_heavy -> PainHit_rookie_heavy -> PainHit_heavy -> PainHit_bravo -> PainHit.
+        /// Drop-in WAV files with _alpha/_bravo, _rookie/_stoic/_fanatic/_coward, _graze/_heavy, or _L1/_L2/_L3
+        /// are automatically selected without code changes!
+        /// </summary>
+        public static void BuildVariantLookupChain(
+            VoiceCategory category,
+            SpeakerGenderAge kind,
+            BotArchetype archetype,
+            int teamId,
+            WoundSeverityTier woundTier,
+            List<string> outKeys)
+        {
+            if (outKeys == null) return;
+            outKeys.Clear();
+
+            if (category == VoiceCategory.CivilianPanic || category == VoiceCategory.CivilianPlead)
+            {
+                string suffix = kind == SpeakerGenderAge.AdultFemale ? "_f"
+                    : (kind == SpeakerGenderAge.Child ? "_c"
+                    : (kind == SpeakerGenderAge.Elderly ? "_e" : "_m"));
+                outKeys.Add(category.ToString() + suffix);
+                outKeys.Add(category.ToString() + "_m");
+                return;
+            }
+
+            // 3-tier Y surrender escalation maps cleanly to dedicated banks first, falling back to PowDemandSurrender!
+            if (category == VoiceCategory.PowDemandSurrenderSoft
+                || category == VoiceCategory.PowDemandSurrenderFirm
+                || category == VoiceCategory.PowDemandSurrenderHarsh)
+            {
+                string lvl = category == VoiceCategory.PowDemandSurrenderHarsh ? "_L3"
+                    : (category == VoiceCategory.PowDemandSurrenderFirm ? "_L2" : "_L1");
+                outKeys.Add(category.ToString());
+                outKeys.Add("PowDemandSurrender" + lvl);
+                outKeys.Add("PowDemandSurrender");
+                return;
+            }
+
+            string baseKey = category.ToString();
+            string teamTag = teamId == 0 ? "_alpha" : (teamId == 1 ? "_bravo" : "");
+            string archTag = "";
+            switch (archetype)
+            {
+                case BotArchetype.Rookie: archTag = "_rookie"; break;
+                case BotArchetype.Stoic: archTag = "_stoic"; break;
+                case BotArchetype.Fanatic:
+                case BotArchetype.Vengeful: archTag = "_fanatic"; break;
+                case BotArchetype.Coward: archTag = "_coward"; break;
+            }
+            string woundTag = (category == VoiceCategory.PainHit && woundTier != WoundSeverityTier.Normal)
+                ? (woundTier == WoundSeverityTier.Heavy ? "_heavy" : "_graze")
+                : "";
+
+            if (teamTag.Length > 0 && archTag.Length > 0 && woundTag.Length > 0)
+                outKeys.Add(baseKey + teamTag + archTag + woundTag);
+            if (archTag.Length > 0 && woundTag.Length > 0)
+                outKeys.Add(baseKey + archTag + woundTag);
+            if (teamTag.Length > 0 && woundTag.Length > 0)
+                outKeys.Add(baseKey + teamTag + woundTag);
+            if (woundTag.Length > 0)
+                outKeys.Add(baseKey + woundTag);
+            if (teamTag.Length > 0 && archTag.Length > 0)
+                outKeys.Add(baseKey + teamTag + archTag);
+            if (archTag.Length > 0)
+                outKeys.Add(baseKey + archTag);
+            if (teamTag.Length > 0)
+                outKeys.Add(baseKey + teamTag);
+            outKeys.Add(baseKey);
         }
 
         /// <summary>

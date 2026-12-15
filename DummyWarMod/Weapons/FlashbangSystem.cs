@@ -197,7 +197,7 @@ namespace DummyWarMod.Weapons
                 if (!infinite) PlayerFlashbangs = Mathf.Max(0, PlayerFlashbangs - 1);
 
                 WeaponAudioManager.PlayDryFireJamClick(spawnPos, 0.72f);
-                VoiceSoundManager.Instance?.TryPlaySoldierVoice(player, VoiceCategory.GrenadeThrow);
+                VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, VoiceCategory.FlashbangOut);
                 string rem = infinite ? "∞" : PlayerFlashbangs.ToString();
                 dir.Notice?.Invoke($"Брошена светошумовая «Заря-2» (осталось: {rem})");
                 return true;

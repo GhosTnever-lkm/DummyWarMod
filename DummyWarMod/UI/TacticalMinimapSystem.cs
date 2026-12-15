@@ -30,7 +30,8 @@ namespace DummyWarMod.UI
             VehicleFriendly = 2,
             VehicleEnemy = 3,
             Airdrop = 4,
-            Ping = 5
+            Ping = 5,
+            IntelEnemy = 6
         }
 
         private struct CachedBlip
@@ -40,8 +41,18 @@ namespace DummyWarMod.UI
             public BlipKind Kind;
         }
 
+        private struct InterrogationBlip
+        {
+            public float WorldX;
+            public float WorldZ;
+            public float ExpiresAt;
+        }
+
         private const int MaxBlips = 96;
+        private const int MaxIntelBlips = 16;
         private readonly CachedBlip[] blips = new CachedBlip[MaxBlips];
+        private readonly InterrogationBlip[] intelBlips = new InterrogationBlip[MaxIntelBlips];
+        private int intelBlipCount;
         private int blipCount;
         private float nextScanAt;
 
@@ -67,6 +78,36 @@ namespace DummyWarMod.UI
         public void ClearAll()
         {
             blipCount = 0;
+            intelBlipCount = 0;
+        }
+
+        /// <summary>
+        /// Injects enemy positions extracted from prisoner interrogation directly onto the ATAK minimap
+        /// (visible even through fog of war until duration expires!).
+        /// </summary>
+        public void AddInterrogationIntel(System.Collections.Generic.IList<Vector3> enemyPositions, float durationSec)
+        {
+            if (enemyPositions == null || enemyPositions.Count == 0) return;
+            float exp = Time.time + Mathf.Clamp(durationSec, 10f, 60f);
+            for (int i = 0; i < enemyPositions.Count; i++)
+            {
+                Vector3 pos = enemyPositions[i];
+                if (intelBlipCount < MaxIntelBlips)
+                {
+                    intelBlips[intelBlipCount++] = new InterrogationBlip { WorldX = pos.x, WorldZ = pos.z, ExpiresAt = exp };
+                }
+                else
+                {
+                    // Replace oldest
+                    for (int k = 1; k < MaxIntelBlips; k++) intelBlips[k - 1] = intelBlips[k];
+                    intelBlips[MaxIntelBlips - 1] = new InterrogationBlip { WorldX = pos.x, WorldZ = pos.z, ExpiresAt = exp };
+                }
+            }
+            if (DisplayMode == MinimapDisplayMode.Off && !TestLabConfig.IsHeadless)
+            {
+                DisplayMode = MinimapDisplayMode.Compact;
+            }
+            nextScanAt = 0f;
         }
 
         public void CycleMinimapMode()
@@ -186,6 +227,27 @@ namespace DummyWarMod.UI
                     };
                 }
             }
+
+            // 5. Prisoner Interrogation Intel Blips (fog-of-war bypass!)
+            float now = Time.time;
+            for (int i = intelBlipCount - 1; i >= 0; i--)
+            {
+                if (now >= intelBlips[i].ExpiresAt)
+                {
+                    intelBlips[i] = intelBlips[intelBlipCount - 1];
+                    intelBlipCount--;
+                    continue;
+                }
+                if (blipCount < MaxBlips)
+                {
+                    blips[blipCount++] = new CachedBlip
+                    {
+                        WorldX = intelBlips[i].WorldX,
+                        WorldZ = intelBlips[i].WorldZ,
+                        Kind = BlipKind.IntelEnemy
+                    };
+                }
+            }
         }
 
         private readonly Vector3[] dropScratch = new Vector3[6];
@@ -252,6 +314,13 @@ namespace DummyWarMod.UI
                         GUI.color = TacticalTheme.AccentBrass;
                         dot = 7f;
                         break;
+                    case BlipKind.IntelEnemy:
+                    {
+                        float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * 6.5f);
+                        GUI.color = new Color(1.0f, 0.25f, 0.20f, pulse);
+                        dot = 8f;
+                        break;
+                    }
                     default:
                         GUI.color = TacticalTheme.AccentPositive;
                         dot = 7f;

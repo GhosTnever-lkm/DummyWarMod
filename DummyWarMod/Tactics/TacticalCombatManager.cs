@@ -37,7 +37,9 @@ namespace DummyWarMod.Tactics
         public float ReactionReadyAt = -100f;
         public bool WasReloading;
         public bool WasMagEmpty;
+        public bool WasLowAmmo;
         public bool WasWeaponJammed;
+        public float LastRoomClearCallAt = -100f;
         public NeckWoundModel NeckWound = new NeckWoundModel();
         public WoundAnimationModel WoundAnim = new WoundAnimationModel();
         public AnatomyModel Anatomy = new AnatomyModel();
@@ -109,6 +111,11 @@ namespace DummyWarMod.Tactics
         public float UnguardedSeconds;
         public bool WasCaptiveBeforeDeath;
         public bool CompletelyDisarmed;
+        public bool HandsBound;
+        public bool Interrogated;
+        public bool TreatedByCaptor;
+        public SurrenderFeedbackKind LastSurrenderFeedback = SurrenderFeedbackKind.None;
+        public float SurrenderFeedbackUntil = -100f;
 
         // Friendly deserter / commissar response state
         public CombatBrain DeserterExecutionTarget;
@@ -658,6 +665,11 @@ namespace DummyWarMod.Tactics
                         {
                             SoldierTacticalState kst = GetState(killer);
                             if (kst != null) kst.Memory.RecordConfirmedKill();
+                            if (!killer.PlayerControlled)
+                            {
+                                float kcDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.45f, UnityEngine.Random.value);
+                                VoiceSoundManager.Instance?.TryPlaySoldierVoice(killer, VoiceCategory.KillConfirm, kcDelay);
+                            }
                         }
                     }
 
@@ -678,6 +690,7 @@ namespace DummyWarMod.Tactics
                     {
                         bool wasCmd = b.Duty == CombatBrain.Role.Commander;
                         SoldierGrid.QueryRadius(pos.x, pos.z, wasCmd ? 80f : 35f, helperQueryScratch);
+                        bool allyDownCalled = false;
                         for (int k = 0; k < helperQueryScratch.Count; k++)
                         {
                             CombatBrain ally = helperQueryScratch[k];
@@ -687,6 +700,12 @@ namespace DummyWarMod.Tactics
                                 SoldierTacticalState ast = GetState(ally);
                                 ast.Morale.OnAllyKilledNearby(d, wasCmd);
                                 ast.Memory.RecordAllyDeath();
+                                if (!allyDownCalled && !ally.PlayerControlled && d <= 18f)
+                                {
+                                    allyDownCalled = true;
+                                    float adDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.55f, UnityEngine.Random.value);
+                                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(ally, VoiceCategory.AllyDownCall, adDelay);
+                                }
                             }
                         }
                     }
@@ -1023,9 +1042,12 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                // Combat action voice callouts: reloading ("Перезаряжаюсь, прикрой!") and mag dry ("Пустой!")
+                // Combat action voice callouts: reloading, mag dry, low ammo, threat sniper, CQB room clear
                 bool reloadingNow = b.Reloading;
-                bool magDryNow = b.Body != null && b.Body.Rifle != null && !b.Body.Rifle.Launcher && b.Body.Rifle.Empty;
+                CarriedRifle activeRifle = (b.Body != null && b.Body.Rifle != null && !b.Body.Rifle.Launcher) ? b.Body.Rifle : null;
+                bool magDryNow = activeRifle != null && activeRifle.Empty;
+                int capMag = activeRifle != null && activeRifle.Def != null ? Math.Max(8, activeRifle.Def.Magazine) : 30;
+                bool lowAmmoNow = activeRifle != null && activeRifle.SpareRounds <= capMag && (activeRifle.Rounds + activeRifle.SpareRounds) > 0;
                 if (!b.PlayerControlled && b.Captive == CombatBrain.Captivity.None && nearbyAllies > 0)
                 {
                     if (reloadingNow && !st.WasReloading && (b.Enemy != null || b.Suppression > 0.14f))
@@ -1036,9 +1058,25 @@ namespace DummyWarMod.Tactics
                     {
                         VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.MagEmpty);
                     }
+                    else if (lowAmmoNow && !st.WasLowAmmo && b.Enemy != null)
+                    {
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.LowAmmo);
+                    }
+                    else if (b.Enemy != null && b.Enemy.Alive && b.Enemy.Duty == CombatBrain.Role.Sniper && st.LastSpottedEnemyId == b.Enemy.GetInstanceID() && (Time.time - st.ReactionReadyAt) >= 0f && (Time.time - st.ReactionReadyAt) < 0.35f)
+                    {
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ThreatSniper);
+                    }
+                    else if (inCover && b.Enemy == null && nearbyEnemies == 0 && b.Body != null
+                        && (Time.time - b.Body.LastAttackTime) >= 2.8f && (Time.time - b.Body.LastAttackTime) <= 5.2f
+                        && (Time.time - st.LastRoomClearCallAt) > 16f)
+                    {
+                        st.LastRoomClearCallAt = Time.time;
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.CqbRoomClear);
+                    }
                 }
                 st.WasReloading = reloadingNow;
                 st.WasMagEmpty = magDryNow;
+                st.WasLowAmmo = lowAmmoNow;
 
                 // 3. Morale step
                 if (morOn && !b.PlayerControlled && b.Captive == CombatBrain.Captivity.None)
@@ -1145,6 +1183,10 @@ namespace DummyWarMod.Tactics
                                 st.WithdrawGoal = wGoal;
                                 st.HasWithdrawGoal = true;
                                 st.WithdrawGoalUntil = Time.time + 2.8f;
+                                if (nearbyAllies > 0 && b.Enemy != null)
+                                {
+                                    VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.CoveringRetreat);
+                                }
                             }
                             else
                             {
@@ -1288,7 +1330,9 @@ namespace DummyWarMod.Tactics
                             HasLooseWeaponWithin10m = nearLoose != null,
                             HasConcealedWeapon = hasConcealed,
                             InjurySeverity = b.Severity,
-                            WitnessedPowExecution = st.Memory.WitnessedPowExecution
+                            WitnessedPowExecution = st.Memory.WitnessedPowExecution,
+                            HandsBound = st.HandsBound,
+                            TreatedByCaptor = st.TreatedByCaptor
                         });
 
                         if (libDec.ShouldLiberate)

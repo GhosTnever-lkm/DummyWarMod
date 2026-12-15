@@ -90,7 +90,9 @@ namespace DummyWarMod.Tactics
                 HasConcealedWeapon = hasConcealed,
                 DroppedWeaponWithin5m = looseGun != null,
                 CompletelyDisarmed = st.CompletelyDisarmed,
-                CurrentPosture = st.PowCommand
+                CurrentPosture = st.PowCommand,
+                HandsBound = st.HandsBound,
+                TreatedByCaptor = st.TreatedByCaptor
             });
 
             if (trigger)
@@ -561,11 +563,18 @@ namespace DummyWarMod.Tactics
         }
 
         /// <summary>
-        /// Executes an explicit player prisoner command:
-        /// 1 = Follow Escort, 2 = Kneel Down, 3 = Lie Prone, 4 = Drop ALL Weapons & Grenades,
-        /// 5 = Send to Rear POW Point, 6 = Release Prisoner (Mercy)
+        /// Backwards-compatible int wrapper delegating cleanly to strongly-typed PowAction enum.
         /// </summary>
         public void ExecutePowAction(CombatBrain target, int actionId)
+        {
+            ExecutePowAction(target, (PowAction)actionId);
+        }
+
+        /// <summary>
+        /// Executes an explicit player prisoner command using the strongly-typed PowAction enum:
+        /// Follow, Kneel, Prone, Disarm, ToRear, Release, Interrogate, BindHands, BandagePrisoner, GroupAllKneel, GroupAllFollow.
+        /// </summary>
+        public void ExecutePowAction(CombatBrain target, PowAction action)
         {
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || target == null || !target.Alive) { ClosePowMenu(); return; }
@@ -575,6 +584,13 @@ namespace DummyWarMod.Tactics
 
             if (target.Captive == CombatBrain.Captivity.None)
             {
+                ClosePowMenu();
+                return;
+            }
+
+            if (action == PowAction.GroupAllKneel || action == PowAction.GroupAllFollow)
+            {
+                ExecuteGroupPowCommand(player, playerPos, action == PowAction.GroupAllFollow);
                 ClosePowMenu();
                 return;
             }
@@ -589,31 +605,44 @@ namespace DummyWarMod.Tactics
                 st.CaptorNeutralizedAt = -100f;
             }
 
-            VoiceCategory cmdCat = actionId == 1 ? VoiceCategory.PowCmdFollow
-                : (actionId == 2 ? VoiceCategory.PowCmdKneel
-                : (actionId == 3 ? VoiceCategory.PowCmdProne
-                : (actionId == 4 ? VoiceCategory.PowCmdDisarm
-                : (actionId == 5 ? VoiceCategory.PowCmdRear : VoiceCategory.PowCmdRelease))));
-            Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, cmdCat);
-            if (actionId >= 1 && actionId <= 4)
+            VoiceCategory cmdCat = action == PowAction.Follow ? VoiceCategory.PowCmdFollow
+                : (action == PowAction.Kneel ? VoiceCategory.PowCmdKneel
+                : (action == PowAction.Prone ? VoiceCategory.PowCmdProne
+                : (action == PowAction.Disarm ? VoiceCategory.PowCmdDisarm
+                : (action == PowAction.ToRear ? VoiceCategory.PowCmdRear
+                : (action == PowAction.Release ? VoiceCategory.PowCmdRelease : VoiceCategory.PowCmdKneel)))));
+            if (action != PowAction.BandagePrisoner)
             {
-                // Natural human call-and-response delay so prisoner pleads AFTER player finishes shouting the order!
+                Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, cmdCat);
+            }
+            if (action == PowAction.Follow || action == PowAction.Kneel || action == PowAction.Prone || action == PowAction.Disarm)
+            {
                 float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.72f, UnityEngine.Random.value);
                 Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PleadMercy, replyDelay);
             }
 
-            switch (actionId)
+            switch (action)
             {
-                case 1: // Follow Me!
+                case PowAction.Follow:
                     st.PowCommand = PrisonerCommand.FollowEscort;
                     target.Body?.HoldKneel(false, default(Vector3));
                     target.Captive = CombatBrain.Captivity.Escorted;
                     target.PrisonPoint = playerPos;
                     TacticalTelemetry.EscortEvents++;
-                    dir.Notice?.Invoke($"Пленный {target.name}: ИДЁТ ЗА ВАМИ (Конвой)");
+                    if (!st.CompletelyDisarmed && !st.HandsBound)
+                    {
+                        string riskWarn = st.Perfidy == PerfidyState.FakingSurrender
+                            ? $"⚠ ВНИМАНИЕ: {target.name} НЕ ОБЫСКАН и нервно тянется к поясу! Сначала обыщите или свяжите!"
+                            : $"⚠ Осторожно: {target.name} НЕ ОБЫСКАН и не связан — может скрывать оружие!";
+                        dir.Notice?.Invoke(riskWarn);
+                    }
+                    else
+                    {
+                        dir.Notice?.Invoke($"Пленный {target.name}: ИДЁТ ЗА ВАМИ (Конвой)");
+                    }
                     break;
 
-                case 2: // Kneel Down!
+                case PowAction.Kneel:
                     st.PowCommand = PrisonerCommand.KneelDown;
                     target.Captive = CombatBrain.Captivity.Held;
                     st.PowHoldPosition = SafePos(target);
@@ -621,7 +650,7 @@ namespace DummyWarMod.Tactics
                     dir.Notice?.Invoke($"Пленный {target.name}: НА КОЛЕНИ! (Руки за голову)");
                     break;
 
-                case 3: // Lie Prone!
+                case PowAction.Prone:
                     st.PowCommand = PrisonerCommand.LieProne;
                     target.Body?.HoldKneel(false, default(Vector3));
                     target.Captive = CombatBrain.Captivity.Held;
@@ -634,7 +663,7 @@ namespace DummyWarMod.Tactics
                     dir.Notice?.Invoke($"Пленный {target.name}: ЛЁГ НА ЗЕМЛЮ!");
                     break;
 
-                case 4: // Search & Drop ALL weapons, pistol, RPG, grenades (foils fake surrender + kneels prisoner + scavenges compatible rounds!)
+                case PowAction.Disarm:
                     st.PowCommand = PrisonerCommand.KneelDown;
                     target.Captive = CombatBrain.Captivity.Held;
                     st.PowHoldPosition = SafePos(target);
@@ -658,7 +687,44 @@ namespace DummyWarMod.Tactics
                     }
                     break;
 
-                case 5: // Send to Rear POW point
+                case PowAction.Interrogate:
+                    ExecutePowInterrogation(player, target, st, dir);
+                    break;
+
+                case PowAction.BindHands:
+                    st.PowCommand = PrisonerCommand.KneelDown;
+                    target.Captive = CombatBrain.Captivity.Held;
+                    st.PowHoldPosition = SafePos(target);
+                    target.PrisonPoint = st.PowHoldPosition;
+                    st.HandsBound = true;
+                    if (st.Perfidy == PerfidyState.FakingSurrender)
+                    {
+                        st.Perfidy = PerfidyState.FoiledByDisarm;
+                    }
+                    Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PowBoundReaction, 0.35f);
+                    dir.Notice?.Invoke($"СВЯЗАН: Руки {target.name} стянуты за спиной — побег и ложная сдача невозможны!");
+                    break;
+
+                case PowAction.BandagePrisoner:
+                {
+                    st.Medical.ApplyBandage();
+                    st.NeckWound.Stabilize();
+                    st.WoundAnim.Stabilize();
+                    try
+                    {
+                        if (player != null) player.MedBandage(target, null);
+                        else target.MedBandage(target, null);
+                    }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.PowBandage", ex); }
+                    st.TreatedByCaptor = true;
+                    st.Memory.RecordEnemyMercy();
+                    NotifyEnemyMercy(target.Team, SafePos(target));
+                    Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.MedicThanks, 0.55f);
+                    dir.Notice?.Invoke($"МЕДПОМОЩЬ: Вы перевязали пленного {target.name} — доверие выросло, на допросе даст больше разведданных!");
+                    break;
+                }
+
+                case PowAction.ToRear:
                     st.PowCommand = PrisonerCommand.MarchToRearPowPoint;
                     target.Body?.HoldKneel(false, default(Vector3));
                     target.Captive = CombatBrain.Captivity.Escorted;
@@ -669,8 +735,9 @@ namespace DummyWarMod.Tactics
                     dir.Notice?.Invoke($"Пленный {target.name}: ОТПРАВЛЕН В ТЫЛ");
                     break;
 
-                case 6: // Release (Mercy!)
+                case PowAction.Release:
                     st.PowCommand = PrisonerCommand.Released;
+                    st.HandsBound = false;
                     target.Body?.HoldKneel(false, default(Vector3));
                     DisarmCompletely(target);
                     target.Captor = null;
@@ -688,6 +755,200 @@ namespace DummyWarMod.Tactics
             ClosePowMenu();
         }
 
+        private void ExecuteGroupPowCommand(CombatBrain player, Vector3 playerPos, bool follow)
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            int count = 0;
+            int unsearched = 0;
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain c = all[i];
+                if (c == null || !c.Alive || c.Captive == CombatBrain.Captivity.None) continue;
+                if (player != null && c.Team == player.Team) continue;
+                if (Vector3.Distance(SafePos(c), playerPos) > 16f) continue;
+
+                SoldierTacticalState cst = GetState(c);
+                if (cst == null) continue;
+                c.CaptivityDecided = true;
+                if (player != null)
+                {
+                    c.Captor = player;
+                    cst.PlayerCaptor = player;
+                    cst.OriginalCaptor = player;
+                    cst.CaptorWasAlive = true;
+                }
+                if (follow)
+                {
+                    cst.PowCommand = PrisonerCommand.FollowEscort;
+                    c.Body?.HoldKneel(false, default(Vector3));
+                    c.Captive = CombatBrain.Captivity.Escorted;
+                    c.PrisonPoint = playerPos;
+                    if (!cst.CompletelyDisarmed && !cst.HandsBound) unsearched++;
+                }
+                else
+                {
+                    cst.PowCommand = PrisonerCommand.KneelDown;
+                    c.Captive = CombatBrain.Captivity.Held;
+                    cst.PowHoldPosition = SafePos(c);
+                    c.PrisonPoint = cst.PowHoldPosition;
+                }
+                count++;
+            }
+
+            Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, follow ? VoiceCategory.PowCmdFollow : VoiceCategory.PowCmdKneel);
+            if (follow)
+            {
+                string warn = unsearched > 0 ? $" (⚠ {unsearched} не обысканы!)" : "";
+                dir?.Notice?.Invoke($"ГРУППА ПЛЕННЫХ ({count}): ВСЕМ ЗА МНОЙ!{warn}");
+            }
+            else
+            {
+                dir?.Notice?.Invoke($"ГРУППА ПЛЕННЫХ ({count}): ВСЕМ НА КОЛЕНИ!");
+            }
+        }
+
+        private void ExecutePowInterrogation(CombatBrain player, CombatBrain target, SoldierTacticalState st, BattleDirector dir)
+        {
+            if (st.Interrogated)
+            {
+                dir.Notice?.Invoke($"Пленный {target.name} уже допрошен — новых сведений нет.");
+                return;
+            }
+
+            var res = PrisonerModel.EvaluateInterrogation(
+                targetWounded: target.Severity > 0.12f,
+                treatedByCaptor: st.TreatedByCaptor,
+                handsBound: st.HandsBound,
+                completelyDisarmed: st.CompletelyDisarmed,
+                archetype: st.Traits.Archetype,
+                mercyTrustBonus: st.Memory.ComputeMercyTrustBonus());
+
+            if (!res.Succeeded)
+            {
+                Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.WitnessExecutionRage, 0.35f);
+                dir.Notice?.Invoke($"ДОПРОС: {target.name} плюёт под ноги и отказывается говорить! (Свяжите руки или окажите помощь)");
+                return;
+            }
+
+            st.Interrogated = true;
+            Vector3 origin = SafePos(target);
+            int enemyTeam = target.Team;
+            int playerTeam = player != null ? player.Team : (1 - enemyTeam);
+
+            // Collect closest active enemies belonging to the prisoner's faction
+            var revealedPositions = new System.Collections.Generic.List<Vector3>(res.MaxEnemiesRevealed);
+            var candidates = new System.Collections.Generic.List<(float dist, CombatBrain b)>(32);
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain e = all[i];
+                if (e == null || !e.Alive || e.Team != enemyTeam || e.Captive != CombatBrain.Captivity.None) continue;
+                float d = Vector3.Distance(origin, SafePos(e));
+                if (d <= 140f) candidates.Add((d, e));
+            }
+            candidates.Sort((a, b) => a.dist.CompareTo(b.dist));
+
+            int take = Math.Min(res.MaxEnemiesRevealed, candidates.Count);
+            float now = Time.time;
+            for (int i = 0; i < take; i++)
+            {
+                Vector3 ep = SafePos(candidates[i].b);
+                revealedPositions.Add(ep);
+
+                // Share directly into SquadIntelModel of nearby friendly soldiers!
+                if (player != null)
+                {
+                    SoldierGrid.QueryRadius(origin.x, origin.z, 35f, helperQueryScratch);
+                    for (int a = 0; a < helperQueryScratch.Count; a++)
+                    {
+                        CombatBrain ally = helperQueryScratch[a];
+                        if (ally == null || !ally.Alive || ally.Team != playerTeam) continue;
+                        SoldierTacticalState ast = GetState(ally);
+                        ast?.SquadIntel.ReceiveSquadCallout(
+                            target.GetInstanceID(),
+                            ToSim(SafePos(ally)),
+                            ToSim(ep),
+                            Math.Max(1, take),
+                            ast.Suppression != null ? ast.Suppression.Level : 0.1f,
+                            ast.Traits.Discipline,
+                            now,
+                            ally.GetInstanceID() ^ i);
+                    }
+                }
+
+                // Mark 2 nearest threats with 3D tactical pings
+                if (i < 2)
+                {
+                    TacticalPingSystem.Instance?.PlacePingAtWorld(
+                        ep + Vector3.up * 1.4f, TacticalPingKind.EnemyContact,
+                        "ДОПРОС", durationSec: Math.Min(25f, res.RevealDurationSec), playSound: i == 0);
+                }
+            }
+
+            UI.TacticalMinimapSystem.Instance?.AddInterrogationIntel(revealedPositions, res.RevealDurationSec);
+            Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PowInterrogated, 0.40f);
+            Audio.CombatImmersionSystem.Instance?.PushRadioSitrep($"[РАЗВЕДКА] Допрос {target.name}: раскрыто {take} позиций врага на {res.RevealDurationSec:0}с!");
+            dir.Notice?.Invoke(take > 0
+                ? $"ДОПРОС УСПЕШЕН: {target.name} выдал позиции {take} врагов на карте ATAK ({res.RevealDurationSec:0}с)!"
+                : $"ДОПРОС: {target.name} подтвердил, что рядом врагов нет.");
+        }
+
+        /// <summary>
+        /// Blind tactical shout ("Сдавайтесь!") when no enemy is directly in line of sight (e.g. behind a wall/door).
+        /// Does NOT target or highlight enemies through walls — carries acoustically to listening hostiles within 14m ahead!
+        /// </summary>
+        public void TryBlindShoutSurrenderFromPlayer()
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
+                return;
+
+            CombatBrain player = dir.Possessed;
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
+            Vector3 playerPos = SafePos(player);
+            Vector3 fwd = cam != null ? cam.transform.forward : player.transform.forward;
+            fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+            fwd.Normalize();
+
+            Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, VoiceCategory.PowDemandSurrenderSoft);
+
+            int shaken = 0;
+            int surrendered = 0;
+            SoldierGrid.QueryRadius(playerPos.x, playerPos.z, 14.5f, helperQueryScratch);
+            for (int i = 0; i < helperQueryScratch.Count; i++)
+            {
+                CombatBrain cand = helperQueryScratch[i];
+                if (cand == null || !cand.Alive || cand.Team == player.Team || cand.Captive != CombatBrain.Captivity.None)
+                    continue;
+                Vector3 toC = SafePos(cand) - playerPos;
+                toC.y = 0f;
+                float dist = toC.magnitude;
+                if (dist > 14.5f || dist < 0.5f) continue;
+                if (Vector3.Angle(fwd, toC / dist) > 75f) continue;
+
+                SoldierTacticalState cst = GetState(cand);
+                if (cst == null) continue;
+                cst.Morale.OnSurrenderDemand(0.70f); // Acoustic pressure through door/wall (weaker than direct gunpoint)
+                cst.Suppression.AddCombatShock(0.14f);
+                shaken++;
+
+                bool broken = cst.Morale.Morale < 22f && (cand.Body == null || !cand.Body.Armed || (cand.Body.Rifle != null && cand.Body.Rifle.Empty));
+                if (broken && !cst.Memory.WitnessedPowExecution && cst.Traits.Archetype != BotArchetype.Fanatic)
+                {
+                    float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.75f, UnityEngine.Random.value);
+                    CompleteSurrenderTransition(cand, cst, player, playerTriggered: true, voiceDelaySec: replyDelay);
+                    surrendered++;
+                }
+            }
+
+            if (surrendered > 0)
+                dir.Notice?.Invoke($"Крик в сектор: {surrendered} противник(ов) сложили оружие!");
+            else
+                dir.Notice?.Invoke("Вы прокричали «Сдавайтесь!» в сторону укрытия" + (shaken > 0 ? " (слышно замешательство)" : ""));
+        }
+
         private void HandlePlayerPrisonerInput()
         {
             if (!ModConfig.EnablePrisonerOverhaul.Value) return;
@@ -697,18 +958,18 @@ namespace DummyWarMod.Tactics
             if (IsPowMenuOpen)
             {
                 if (Input.GetKeyDown(KeyCode.Escape)) { DummyWarMod.UI.ModUI.ConsumeEscapeThisFrame(); ClosePowMenu(); return; }
-                if (Input.GetKeyDown(KeyCode.Alpha1)) { ExecutePowAction(ActivePowMenuTarget, 1); return; }
-                if (Input.GetKeyDown(KeyCode.Alpha2)) { ExecutePowAction(ActivePowMenuTarget, 2); return; }
-                if (Input.GetKeyDown(KeyCode.Alpha3)) { ExecutePowAction(ActivePowMenuTarget, 3); return; }
-                if (Input.GetKeyDown(KeyCode.Alpha4)) { ExecutePowAction(ActivePowMenuTarget, 4); return; }
-                if (Input.GetKeyDown(KeyCode.Alpha5)) { ExecutePowAction(ActivePowMenuTarget, 5); return; }
-                if (Input.GetKeyDown(KeyCode.Alpha6)) { ExecutePowAction(ActivePowMenuTarget, 6); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha1)) { ExecutePowAction(ActivePowMenuTarget, PowAction.Follow); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha2)) { ExecutePowAction(ActivePowMenuTarget, PowAction.Kneel); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha3)) { ExecutePowAction(ActivePowMenuTarget, PowAction.Prone); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha4)) { ExecutePowAction(ActivePowMenuTarget, PowAction.Disarm); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha5)) { ExecutePowAction(ActivePowMenuTarget, PowAction.ToRear); return; }
+                if (Input.GetKeyDown(KeyCode.Alpha6)) { ExecutePowAction(ActivePowMenuTarget, PowAction.Release); return; }
             }
 
-                if (ModConfig.EnableContextualRadialMenu != null && ModConfig.EnableContextualRadialMenu.Value)
-                    return;
+            if (ModConfig.EnableContextualRadialMenu != null && ModConfig.EnableContextualRadialMenu.Value)
+                return;
 
-                if (!Input.GetKeyDown(ModConfig.PrisonerCommandKey.Value)) return;
+            if (!Input.GetKeyDown(ModConfig.PrisonerCommandKey.Value)) return;
 
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
@@ -767,7 +1028,7 @@ namespace DummyWarMod.Tactics
             TryDemandSurrenderFromPlayer(bestTarget);
         }
 
-        public void TryDemandSurrenderFromPlayer(CombatBrain bestTarget)
+        public void TryDemandSurrenderFromPlayer(CombatBrain bestTarget, SurrenderDemandKind demandKind = SurrenderDemandKind.Standard)
         {
             if (bestTarget == null || !bestTarget.Alive) return;
             BattleDirector dir = BattleDirector.Instance;
@@ -783,11 +1044,37 @@ namespace DummyWarMod.Tactics
             SoldierTacticalState st = GetState(bestTarget);
             if (st == null) return;
 
-            // Demand surrender from active enemy — shout carries to ALL visible enemies in a 38-deg cone up to 16m (group CQB compliance!)
-            Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, VoiceCategory.PowDemandSurrender);
+            int previewNextCount = (Time.time - st.LastDirectDemandAt <= 8.5f) ? (st.DirectDemandCount + 1) : 1;
+            bool primaryArmed = bestTarget.Body != null && bestTarget.Body.Armed && bestTarget.Body.Rifle != null && !bestTarget.Body.Rifle.Empty;
+            bool primaryAiming = primaryArmed && bestTarget.Enemy == player;
+            SurrenderDemandEffect dlg = PrisonerModel.EvaluateDemandDialogue(demandKind, primaryArmed, primaryAiming, in st.Traits, previewNextCount);
+
+            // Warning shot consumes 1 live round, plays real gunshot & alerts nearby enemies within 54m!
+            if (demandKind == SurrenderDemandKind.WarningShot && player.Body != null && player.Body.Rifle != null && !player.Body.Rifle.Empty)
+            {
+                CarriedRifle r = player.Body.Rifle;
+                r.Rounds = Math.Max(0, r.Rounds - 1);
+                Vector3 muzzle = r.transform.position + Vector3.up * 0.45f;
+                try
+                {
+                    Acoustics ac = Acoustics.Instance;
+                    AudioClip shotClip = r.Def != null ? WeaponSounds.ShotOf(r.Def, 0, false) : null;
+                    if (ac != null && shotClip != null) ac.Foley(muzzle, shotClip, 1.15f, 80f);
+                }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.WarningShotAudio", ex); }
+
+                // Alert nearby enemies via DummyWar's native gunshot hearing broadcast!
+                try { CombatBrain.HearShot(playerPos, player.Body); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TacticalMgr.WarningShotHear", ex); }
+            }
+
+            // Play 3-tier escalating player surrender shout (Soft -> Firm -> Harsh)!
+            VoiceCategory demandVoice = VoiceDirectorModel.ResolveSurrenderDemandCategory(dlg.EscalationLevel);
+            Audio.VoiceSoundManager.Instance?.TryPlayPlayerCommandVoice(player, demandVoice);
 
             int surrenderedGroupCount = 0;
             int hesitatingGroupCount = 0;
+            bool primarySnapFired = false;
             CombatBrain primaryCaptured = null;
 
             SoldierGrid.QueryRadius(playerPos.x, playerPos.z, 25f, helperQueryScratch);
@@ -810,20 +1097,43 @@ namespace DummyWarMod.Tactics
                 SoldierTacticalState cst = GetState(cand);
                 if (cst == null) continue;
 
-                // Track repeated escalating Y demands within 8s window
+                // Track repeated escalating Y demands within 8.5s window
                 if (Time.time - cst.LastDirectDemandAt <= 8.5f) cst.DirectDemandCount++;
                 else cst.DirectDemandCount = 1;
                 cst.LastDirectDemandAt = Time.time;
 
-                float demandWeight = isPrimary ? 1.35f : 0.90f;
-                cst.Morale.OnSurrenderDemand(demandWeight);
-                cst.Suppression.AddCombatShock(isPrimary ? 0.30f : 0.18f);
+                if (demandKind == SurrenderDemandKind.PromiseMercy)
+                {
+                    cst.Memory.RecordEnemyMercy();
+                }
 
-                // If target was ALREADY hesitating with lowered weapon, a second Y shout breaks them cleanly!
+                float demandWeight = isPrimary ? dlg.DemandWeight : (dlg.DemandWeight * 0.68f);
+                cst.Morale.OnSurrenderDemand(demandWeight);
+                cst.Suppression.AddCombatShock(isPrimary ? dlg.SuppressionShock : (dlg.SuppressionShock * 0.60f));
+
+                // DropWeapon aggressive shout carries real snap-fire risk against bold armed enemies!
+                if (isPrimary && dlg.SnapFireRisk01 > 0.01f && cst.SurrenderStage != SurrenderPhase.Hesitating
+                    && UnityEngine.Random.value < dlg.SnapFireRisk01)
+                {
+                    primarySnapFired = true;
+                    cst.LastSurrenderFeedback = SurrenderFeedbackKind.Refused;
+                    cst.SurrenderFeedbackUntil = Time.time + 5.0f;
+                    cand.Reveal(player);
+                    Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(cand, VoiceCategory.PerfidyAmbush, 0.35f);
+                    continue;
+                }
+
+                // If target was ALREADY hesitating with lowered weapon, a follow-up Y shout breaks them cleanly!
                 if (cst.SurrenderStage == SurrenderPhase.Hesitating)
                 {
                     float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.72f, UnityEngine.Random.value);
                     CompleteSurrenderTransition(cand, cst, player, playerTriggered: true, voiceDelaySec: replyDelay);
+                    if (demandKind == SurrenderDemandKind.PromiseMercy && cst.Perfidy == PerfidyState.FakingSurrender && UnityEngine.Random.value < dlg.PerfidyChanceReduction01)
+                    {
+                        cst.Perfidy = PerfidyState.None;
+                    }
+                    cst.LastSurrenderFeedback = SurrenderFeedbackKind.RaisingHands;
+                    cst.SurrenderFeedbackUntil = Time.time + 5.2f;
                     surrenderedGroupCount++;
                     if (primaryCaptured == null || isPrimary) primaryCaptured = cand;
                     continue;
@@ -879,11 +1189,11 @@ namespace DummyWarMod.Tactics
                     NearbyVisibleEnemies = visibleEnemies,
                     NearestEnemyDist = nearestEnemy,
                     DirectDemandShouted = true,
-                    DirectDemandCount = cst.DirectDemandCount,
+                    DirectDemandCount = cst.DirectDemandCount + (demandKind == SurrenderDemandKind.WarningShot ? 1 : 0),
                     AimedAtByEnemy = isPrimary || distToPlayer < 11f,
                     WitnessedPowExecution = cst.Memory.WitnessedPowExecution,
                     DistrustPenalty = cst.Memory.ComputeSurrenderDistrust(),
-                    MercyTrustBonus = cst.Memory.ComputeMercyTrustBonus(),
+                    MercyTrustBonus = cst.Memory.ComputeMercyTrustBonus() + dlg.MercyTrustBonus,
                     MatchElapsedSec = MatchElapsedSeconds,
                     CommanderRallyActive = cst.IsRallySteeled,
                     CommissarDeterrenceActive = cst.IsCommissarDeterred,
@@ -896,10 +1206,22 @@ namespace DummyWarMod.Tactics
                     PersonalSurrenderChance = PrisonerModel.ComputePersonalSurrenderChance(in cst.Traits)
                 };
                 var decision = PrisonerModel.EvaluateSurrender(in sIn);
+                if (!decision.ShouldSurrender && dlg.ScoreBonus > 0f && decision.SurrenderScore + dlg.ScoreBonus >= 1.0f)
+                {
+                    decision.ShouldSurrender = true;
+                    decision.SurrenderScore += dlg.ScoreBonus;
+                }
+
                 if (decision.ShouldSurrender)
                 {
                     float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.72f, UnityEngine.Random.value);
                     CompleteSurrenderTransition(cand, cst, player, playerTriggered: true, voiceDelaySec: replyDelay);
+                    if (demandKind == SurrenderDemandKind.PromiseMercy && cst.Perfidy == PerfidyState.FakingSurrender && UnityEngine.Random.value < dlg.PerfidyChanceReduction01)
+                    {
+                        cst.Perfidy = PerfidyState.None;
+                    }
+                    cst.LastSurrenderFeedback = SurrenderFeedbackKind.RaisingHands;
+                    cst.SurrenderFeedbackUntil = Time.time + 5.2f;
                     surrenderedGroupCount++;
                     if (primaryCaptured == null || isPrimary) primaryCaptured = cand;
                 }
@@ -907,7 +1229,19 @@ namespace DummyWarMod.Tactics
                 {
                     float replyDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.68f, UnityEngine.Random.value);
                     BeginSurrenderHesitation(cand, cst, player, voiceDelaySec: replyDelay);
+                    cst.LastSurrenderFeedback = SurrenderFeedbackKind.Hesitating;
+                    cst.SurrenderFeedbackUntil = Time.time + 5.2f;
                     hesitatingGroupCount++;
+                }
+                else
+                {
+                    cst.LastSurrenderFeedback = SurrenderFeedbackKind.Refused;
+                    cst.SurrenderFeedbackUntil = Time.time + 4.5f;
+                    if (isPrimary)
+                    {
+                        float refDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.62f, UnityEngine.Random.value);
+                        Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(cand, VoiceCategory.CommanderNoSurrender, refDelay);
+                    }
                 }
             }
 
@@ -917,19 +1251,23 @@ namespace DummyWarMod.Tactics
                 PowMenuExpiresAt = Time.unscaledTime + 7.5f;
                 string extra = surrenderedGroupCount > 1 ? $" (+ ещё {surrenderedGroupCount - 1} рядом!)" : "";
                 string hesNote = hesitatingGroupCount > 0 ? $" | Колеблются: {hesitatingGroupCount}" : "";
-                dir.Notice?.Invoke($"{primaryCaptured.name} БРОСИЛ ОРУЖИЕ И СДАЛСЯ!{extra}{hesNote} [4] Обыскать, [1-6] Приказы!");
+                dir.Notice?.Invoke($"{primaryCaptured.name} ПОДНИМАЕТ РУКИ И СДАЁТСЯ!{extra}{hesNote} (Y -> Обыскать / Допрос / Связать)");
+            }
+            else if (primarySnapFired)
+            {
+                dir.Notice?.Invoke($"{bestTarget.name} ОГРЫЗНУЛСЯ ОГНЁМ В ОТВЕТ на жёсткое требование!");
             }
             else if (hesitatingGroupCount > 0)
             {
                 dir.Notice?.Invoke(hesitatingGroupCount == 1
-                    ? $"{bestTarget.name} КОЛЕБЛЕТСЯ (опустил ствол)! Нажмите Y ещё раз или держите на прицеле!"
-                    : $"{hesitatingGroupCount} бойцов КОЛЕБЛЮТСЯ (опустили стволы)! Повторите Y чтобы дожать!");
+                    ? $"{bestTarget.name} КОЛЕБЛЕТСЯ (опустил ствол)! Повторите Y или сделайте предупредительный выстрел!"
+                    : $"{hesitatingGroupCount} бойцов КОЛЕБЛЮТСЯ! Дожмите повторным Y!");
             }
             else
             {
                 string arch = BotPersonalityModel.ArchetypeNameRu(st.LastDecision.EffectiveArchetype);
                 string distrustNote = st.Memory.WitnessedPowExecution ? ", недоверие из-за гибели пленного" : "";
-                dir.Notice?.Invoke($"{bestTarget.name} [{arch}] отказывается сдаться (мораль {st.Morale.Morale:0}%{distrustNote} — подавите огнём или флешкой!)");
+                dir.Notice?.Invoke($"{bestTarget.name} [{arch}] ОТКАЗЫВАЕТСЯ сдаться (мораль {st.Morale.Morale:0}%{distrustNote})");
             }
         }
 

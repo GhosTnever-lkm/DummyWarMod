@@ -56,9 +56,13 @@ namespace DummyWarMod.Audio
 
         private readonly VoiceDirectorModel director = new VoiceDirectorModel();
         private readonly Dictionary<string, List<AudioClip>> clipBank = new Dictionary<string, List<AudioClip>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>> clipFileIndex = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<string> lookupKeysScratch = new List<string>(10);
         private readonly List<VoiceChannelSlot> pool = new List<VoiceChannelSlot>(VoiceDirectorModel.MaxChannels);
         private readonly Dictionary<int, float> speakerPitchCache = new Dictionary<int, float>(256);
         private readonly RaycastHit[] occHits = new RaycastHit[1];
+        private long decodedAudioBytesApprox;
+        private const long MaxDecodedAudioBytesBudget = 160L * 1024L * 1024L;
 
         private AudioListener cachedListener;
         private Camera cachedCam;
@@ -340,9 +344,48 @@ namespace DummyWarMod.Audio
                     return v == 0 ? "[РАЦИЯ] Медик: Жгут пошёл! Терпи, брат!"
                         : (v == 1 ? "[РАЦИЯ] Медик: Останавливаю кровотечение, держись!"
                         : "[РАЦИЯ] Медик: Перевязываю раненого!");
+                case VoiceCategory.KillConfirm:
+                    return v == 0 ? "[РАЦИЯ] Союзник: Готов! Цель уничтожена!"
+                        : (v == 1 ? "[РАЦИЯ] Союзник: Есть попадание, минус один!"
+                        : "[РАЦИЯ] Союзник: Попал! Противник выведен!");
+                case VoiceCategory.AllyDownCall:
+                    return v == 0 ? "[РАЦИЯ] Союзник: Потеряли бойца! Санитар!"
+                        : (v == 1 ? "[РАЦИЯ] Союзник: Двухсотый! Прикройте сектор!"
+                        : "[РАЦИЯ] Союзник: Боец упал, нужен медик!");
+                case VoiceCategory.CqbRoomClear:
+                    return v == 0 ? "[РАЦИЯ] Союзник: Комната чиста!"
+                        : (v == 1 ? "[РАЦИЯ] Союзник: Сектор чист, двигаемся!"
+                        : "[РАЦИЯ] Союзник: Чисто!");
+                case VoiceCategory.SquadOrderAck:
+                    return v == 0 ? "[РАЦИЯ] Союзник: Принял! Выполняю!"
+                        : (v == 1 ? "[РАЦИЯ] Союзник: Так точно, иду на точку!"
+                        : "[РАЦИЯ] Союзник: Есть, работаю!");
+                case VoiceCategory.FlashbangOut:
+                    return "[РАЦИЯ] Союзник: Флэш пошла! Отвернитесь!";
+                case VoiceCategory.ThreatSniper:
+                    return "[РАЦИЯ] Союзник: Снайпер! Всем в укрытие!";
+                case VoiceCategory.ThreatDrone:
+                    return "[РАЦИЯ] Союзник: Дрон в воздухе! Рассредоточиться!";
+                case VoiceCategory.ThreatMortar:
+                    return "[РАЦИЯ] Союзник: Миномёт! Ложись!";
+                case VoiceCategory.LowAmmo:
+                    return "[РАЦИЯ] Союзник: Мало патронов, последний магазин!";
+                case VoiceCategory.CoveringRetreat:
+                    return "[РАЦИЯ] Союзник: Прикрой, отхожу!";
+                case VoiceCategory.MedicThanks:
+                    return "[РАЦИЯ] Союзник: Спасибо, док, я в строю!";
                 default:
                     return "";
             }
+        }
+
+        private static bool IsHotPreloadBank(string key)
+        {
+            return string.Equals(key, "PainHit", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "SquadContactCallout", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "GrenadeWarning", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "PleadMercy", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(key, "PowDemandSurrender", StringComparison.OrdinalIgnoreCase);
         }
 
         private void LoadVoiceClips()
@@ -353,7 +396,10 @@ namespace DummyWarMod.Audio
                 return;
             }
 
-            int loaded = 0;
+            clipFileIndex.Clear();
+            int indexed = 0;
+            int preloaded = 0;
+            bool lazyMode = ModConfig.VoiceLazyLoad != null && ModConfig.VoiceLazyLoad.Value;
             try
             {
                 string[] files = Directory.GetFiles(VoicesDir, "*.wav");
@@ -367,16 +413,21 @@ namespace DummyWarMod.Audio
                     if (lastUs <= 0) continue;
                     string key = name.Substring(0, lastUs);
 
-                    AudioClip clip = WavLoader.LoadFromFile(f, name);
-                    if (clip == null) continue;
-
-                    if (!clipBank.TryGetValue(key, out List<AudioClip> list))
+                    if (!clipFileIndex.TryGetValue(key, out List<string> paths))
                     {
-                        list = new List<AudioClip>(12);
-                        clipBank[key] = list;
+                        paths = new List<string>(8);
+                        clipFileIndex[key] = paths;
                     }
-                    list.Add(clip);
-                    loaded++;
+                    paths.Add(f);
+                    indexed++;
+                }
+
+                foreach (var kv in clipFileIndex)
+                {
+                    if (!lazyMode || IsHotPreloadBank(kv.Key))
+                    {
+                        preloaded += EnsureBankDecoded(kv.Key);
+                    }
                 }
             }
             catch (Exception ex)
@@ -384,9 +435,60 @@ namespace DummyWarMod.Audio
                 Plugin.Log?.LogWarning($"[Voice] Load error: {ex.Message}");
             }
 
-            LoadedClipCount = loaded;
-            audioReady = loaded > 0;
-            Plugin.Log?.LogInfo($"[Voice] Loaded {loaded} real human combat & physiological WAV clips across {clipBank.Count} banks!");
+            LoadedClipCount = indexed;
+            audioReady = indexed > 0;
+            Plugin.Log?.LogInfo($"[Voice] Indexed {indexed} WAV clips across {clipFileIndex.Count} banks (preloaded={preloaded}, lazy={lazyMode}, ~{decodedAudioBytesApprox / (1024 * 1024)} MB decoded).");
+        }
+
+        private int EnsureBankDecoded(string bankKey)
+        {
+            if (string.IsNullOrEmpty(bankKey)) return 0;
+            if (clipBank.TryGetValue(bankKey, out List<AudioClip> existing) && existing.Count > 0)
+                return existing.Count;
+            if (!clipFileIndex.TryGetValue(bankKey, out List<string> paths) || paths.Count == 0)
+                return 0;
+
+            // Respect 8 GB RAM budget if user drops 400+ custom WAV files: trim coldest non-hot bank before decoding more
+            if (decodedAudioBytesApprox > MaxDecodedAudioBytesBudget && clipBank.Count > 12)
+            {
+                string victimKey = null;
+                foreach (var kv in clipBank)
+                {
+                    if (IsHotPreloadBank(kv.Key) || string.Equals(kv.Key, bankKey, StringComparison.OrdinalIgnoreCase)) continue;
+                    bool inUse = false;
+                    for (int s = 0; s < pool.Count; s++)
+                    {
+                        if (pool[s].Source != null && pool[s].Source.isPlaying && pool[s].Source.clip != null && kv.Value.Contains(pool[s].Source.clip))
+                        { inUse = true; break; }
+                    }
+                    if (!inUse) { victimKey = kv.Key; break; }
+                }
+                if (victimKey != null && clipBank.TryGetValue(victimKey, out List<AudioClip> oldClips))
+                {
+                    for (int i = 0; i < oldClips.Count; i++)
+                    {
+                        if (oldClips[i] != null)
+                        {
+                            decodedAudioBytesApprox = Math.Max(0L, decodedAudioBytesApprox - (long)oldClips[i].samples * oldClips[i].channels * 4L);
+                            Destroy(oldClips[i]);
+                        }
+                    }
+                    clipBank.Remove(victimKey);
+                }
+            }
+
+            var list = new List<AudioClip>(paths.Count);
+            for (int i = 0; i < paths.Count; i++)
+            {
+                string f = paths[i];
+                string name = Path.GetFileNameWithoutExtension(f);
+                AudioClip clip = WavLoader.LoadFromFile(f, name);
+                if (clip == null) continue;
+                list.Add(clip);
+                decodedAudioBytesApprox += (long)clip.samples * clip.channels * 4L;
+            }
+            if (list.Count > 0) clipBank[bankKey] = list;
+            return list.Count;
         }
 
         private readonly Dictionary<string, int> headlessCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -431,46 +533,64 @@ namespace DummyWarMod.Audio
             headlessCounts["WeaponJammed"] = 3;
             headlessCounts["MedicEvacDrag"] = 3;
             headlessCounts["MedicTreating"] = 3;
-            LoadedClipCount = 200;
+            headlessCounts["PowDemandSurrenderSoft"] = 4;
+            headlessCounts["PowDemandSurrenderFirm"] = 4;
+            headlessCounts["PowDemandSurrenderHarsh"] = 4;
+            headlessCounts["KillConfirm"] = 3;
+            headlessCounts["AllyDownCall"] = 3;
+            headlessCounts["CqbRoomClear"] = 3;
+            headlessCounts["SquadOrderAck"] = 3;
+            headlessCounts["FlashbangOut"] = 3;
+            headlessCounts["ThreatSniper"] = 3;
+            headlessCounts["ThreatDrone"] = 3;
+            headlessCounts["ThreatMortar"] = 3;
+            headlessCounts["LowAmmo"] = 3;
+            headlessCounts["CoveringRetreat"] = 3;
+            headlessCounts["MedicThanks"] = 3;
+            headlessCounts["PowInterrogated"] = 3;
+            headlessCounts["PowBoundReaction"] = 3;
+            LoadedClipCount = 248;
             audioReady = true;
         }
 
-        private string ResolveBankKey(VoiceCategory cat, SpeakerGenderAge kind)
+        private string ResolveBankKey(VoiceCategory cat, SpeakerGenderAge kind, BotArchetype arch = BotArchetype.Disciplined, int teamId = -1, WoundSeverityTier woundTier = WoundSeverityTier.Normal)
         {
-            if (cat == VoiceCategory.CivilianPanic || cat == VoiceCategory.CivilianPlead)
+            VoiceDirectorModel.BuildVariantLookupChain(cat, kind, arch, teamId, woundTier, lookupKeysScratch);
+            for (int i = 0; i < lookupKeysScratch.Count; i++)
             {
-                string suffix = kind == SpeakerGenderAge.AdultFemale ? "_f"
-                    : (kind == SpeakerGenderAge.Child ? "_c"
-                    : (kind == SpeakerGenderAge.Elderly ? "_e" : "_m"));
-                string specific = cat.ToString() + suffix;
-                if (GetVariantCount(specific) > 0) return specific;
-                return cat.ToString() + "_m";
+                string key = lookupKeysScratch[i];
+                if (GetDirectFileOrHeadlessCount(key) > 0) return key;
             }
-            return cat.ToString();
+            return lookupKeysScratch.Count > 0 ? lookupKeysScratch[lookupKeysScratch.Count - 1] : cat.ToString();
         }
 
-        private int GetVariantCount(string bankKey)
+        private int GetDirectFileOrHeadlessCount(string bankKey)
         {
             if (DummyWarMod.TestLab.TestLabConfig.IsHeadless)
                 return headlessCounts.TryGetValue(bankKey, out int c) ? c : 0;
+            if (clipFileIndex.TryGetValue(bankKey, out var paths) && paths.Count > 0)
+                return paths.Count;
             if (clipBank.TryGetValue(bankKey, out var list) && list.Count > 0)
                 return list.Count;
-            if (bankKey == "ReloadingCoverMe" || bankKey == "MagEmpty" || bankKey == "WeaponJammed"
-                || bankKey == "MedicEvacDrag" || bankKey == "MedicTreating")
+            return 0;
+        }
+
+        private int GetVariantCount(string bankKey, VoiceCategory category)
+        {
+            int direct = GetDirectFileOrHeadlessCount(bankKey);
+            if (direct > 0) return direct;
+            if (VoiceDirectorModel.IsCombatActionCalloutCategory(category))
                 return 3;
             return 0;
         }
 
-        private float GetPersistentSpeakerPitch(int speakerId, SpeakerGenderAge kind)
+        private float GetPersistentSpeakerPitch(int speakerId, SpeakerGenderAge kind, BotArchetype arch, VoiceTeamRelation rel)
         {
-            if (speakerPitchCache.TryGetValue(speakerId, out float p)) return p;
+            int key = speakerId ^ ((int)arch << 20) ^ ((int)rel << 24);
+            if (speakerPitchCache.TryGetValue(key, out float p)) return p;
             if (speakerPitchCache.Count > 512) speakerPitchCache.Clear();
-            uint h = (uint)(speakerId * 2654435761u);
-            float u = ((h >> 16) & 0xFFFFu) / 65535f;
-            float pitch = kind == SpeakerGenderAge.Child
-                ? Mathf.Lerp(0.96f, 1.06f, u)
-                : (kind == SpeakerGenderAge.Elderly ? Mathf.Lerp(0.93f, 1.01f, u) : Mathf.Lerp(0.93f, 1.07f, u));
-            speakerPitchCache[speakerId] = pitch;
+            float pitch = VoiceDirectorModel.ComputeSpeakerVoicePitch(speakerId, kind, arch, rel);
+            speakerPitchCache[key] = pitch;
             return pitch;
         }
 
@@ -558,7 +678,7 @@ namespace DummyWarMod.Audio
             }
         }
 
-        public bool TryPlaySoldierVoice(CombatBrain brain, VoiceCategory category, float delaySec = 0f)
+        public bool TryPlaySoldierVoice(CombatBrain brain, VoiceCategory category, float delaySec = 0f, WoundSeverityTier woundTier = WoundSeverityTier.Normal)
         {
             if (!ModConfig.EnableVoiceOverhaul.Value || !audioReady || brain == null) return false;
 
@@ -572,6 +692,8 @@ namespace DummyWarMod.Audio
             bool mouthDamaged = st != null && st.Anatomy.MouthJawDamaged;
             bool lungDamaged = st != null && st.Anatomy.LungDamaged;
             bool windOut = st != null && st.Anatomy.WindKnockedOutSec > 0f;
+            BotArchetype arch = st != null ? st.Traits.Archetype : BotArchetype.Disciplined;
+            int teamId = Mathf.Clamp(brain.Team, 0, 1);
 
             Transform headTf = (brain.Body != null && brain.Body.Body != null && brain.Body.Body.Head != null)
                 ? brain.Body.Body.Head.transform
@@ -579,6 +701,7 @@ namespace DummyWarMod.Audio
             Vector3 pos = headTf.position;
 
             return TryPlayInternal(id, brain, null, headTf, pos, category, SpeakerGenderAge.AdultMale,
+                arch, teamId, woundTier,
                 dead, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut,
                 isPlayerSelfVoice: isSelf, extraDelaySec: delaySec);
         }
@@ -596,6 +719,7 @@ namespace DummyWarMod.Audio
             bool windOut = civAgent != null && civAgent.Anatomy != null && civAgent.Anatomy.WindKnockedOutSec > 0f;
 
             return TryPlayInternal(civId, null, civAgent, headTf, pos, category, sga,
+                BotArchetype.Cautious, -1, WoundSeverityTier.Normal,
                 !alive, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut, isPlayerSelfVoice: false, extraDelaySec: 0f);
         }
 
@@ -631,6 +755,7 @@ namespace DummyWarMod.Audio
                 : (DummyWarMod.TestLab.TestLabConfig.IsHeadless ? Vector3.zero : GetAndSyncListenerPos());
 
             return TryPlayInternal(speakerId, player, null, headTf, worldPos, category, SpeakerGenderAge.AdultMale,
+                BotArchetype.Disciplined, player != null ? Mathf.Clamp(player.Team, 0, 1) : 0, WoundSeverityTier.Normal,
                 dead, unconscious, throatDamaged, mouthDamaged, lungDamaged, windOut, isPlayerSelfVoice: true, extraDelaySec: 0f);
         }
 
@@ -642,6 +767,9 @@ namespace DummyWarMod.Audio
             Vector3 worldPos,
             VoiceCategory requestedCategory,
             SpeakerGenderAge speakerKind,
+            BotArchetype archetype,
+            int teamId,
+            WoundSeverityTier woundTier,
             bool isDead,
             bool isUnconscious,
             bool throatDamaged,
@@ -669,8 +797,8 @@ namespace DummyWarMod.Audio
             };
             bool physOk = VoiceDirectorModel.ResolvePhysiology(in preReq, out VoiceCategory previewCat, out float previewVolMult, out float previewRangeMult, out _);
 
-            string bankKey = ResolveBankKey(previewCat, speakerKind);
-            int varCount = GetVariantCount(bankKey);
+            string bankKey = ResolveBankKey(previewCat, speakerKind, archetype, teamId, woundTier);
+            int varCount = GetVariantCount(bankKey, previewCat);
             if (varCount <= 0) return false;
 
             Vector3 ear = isHeadless ? Vector3.zero : GetAndSyncListenerPos();
@@ -733,13 +861,14 @@ namespace DummyWarMod.Audio
             }
 
             VoiceCategory finalCat = dec.EffectiveCategory;
-            string finalKey = ResolveBankKey(finalCat, speakerKind);
+            string finalKey = ResolveBankKey(finalCat, speakerKind, archetype, teamId, woundTier);
+            EnsureBankDecoded(finalKey);
             VoiceTeamAcousticProfile teamProf = VoiceDirectorModel.ComputeTeamAcousticProfile(
                 finalCat, teamRel, dist, isPlayerSelfVoice);
 
             if (!clipBank.TryGetValue(finalKey, out List<AudioClip> list) || list.Count == 0)
             {
-                // Graceful zero-neuroslop combat action fallback (when drop-in WAVs for the 5 action banks are not on disk yet):
+                // Graceful zero-neuroslop combat action fallback (when drop-in WAVs for new action banks are not on disk yet):
                 // Friendly: crisp tactical radio PTT squelch + authentic mechanical/medic Foley + radio sitrep feed!
                 // Enemy: subtle 3D physical mechanical click/reload Foley only (no radio bleed).
                 if (VoiceDirectorModel.IsCombatActionCalloutCategory(finalCat))
@@ -754,6 +883,13 @@ namespace DummyWarMod.Audio
             }
 
             int clipIdx = Mathf.Clamp(dec.VariantIndex, 0, list.Count - 1);
+            // If 3-tier Y escalation fell back to shared PowDemandSurrender bank, map Soft/Firm/Harsh across distinct clips!
+            if (string.Equals(finalKey, "PowDemandSurrender", StringComparison.OrdinalIgnoreCase) && list.Count >= 3)
+            {
+                if (finalCat == VoiceCategory.PowDemandSurrenderSoft) clipIdx = clipIdx % 2;
+                else if (finalCat == VoiceCategory.PowDemandSurrenderFirm) clipIdx = Math.Min(list.Count - 1, 1 + (clipIdx % 2));
+                else if (finalCat == VoiceCategory.PowDemandSurrenderHarsh) clipIdx = list.Count - 1;
+            }
             AudioClip clip = list[clipIdx];
             if (clip == null)
             {
@@ -778,7 +914,9 @@ namespace DummyWarMod.Audio
             slot.PendingRadioSquelchStart = teamProf.PlayRadioSquelch;
             slot.FollowTransform = followTf;
             slot.Category = finalCat;
-            slot.BaseGain = ModConfig.VoiceVolume.Value * Mathf.Clamp01(GameSettings.EffectsVolume) * GetCategoryGain(finalCat);
+            float escGain = finalCat == VoiceCategory.PowDemandSurrenderHarsh ? 1.12f
+                : (finalCat == VoiceCategory.PowDemandSurrenderSoft ? 0.92f : 1.0f);
+            slot.BaseGain = ModConfig.VoiceVolume.Value * Mathf.Clamp01(GameSettings.EffectsVolume) * GetCategoryGain(finalCat) * escGain;
             slot.VolumeMult = dec.VolumeMultiplier;
             slot.RangeMult = dec.RangeMultiplier;
             slot.Occluded = preOccluded;
@@ -787,9 +925,10 @@ namespace DummyWarMod.Audio
             slot.Source.Stop();
             slot.Source.clip = clip;
             float pitch = isPlayerSelfVoice
-                ? (brain != null ? GetPersistentSpeakerPitch(speakerId, speakerKind) : 1.0f)
-                : GetPersistentSpeakerPitch(speakerId, speakerKind) * teamProf.TeamPitchMultiplier * UnityEngine.Random.Range(0.985f, 1.015f);
-            pitch = Mathf.Clamp(pitch, 0.82f, 1.14f);
+                ? (brain != null ? GetPersistentSpeakerPitch(speakerId, speakerKind, archetype, VoiceTeamRelation.Unknown) : 1.0f)
+                : GetPersistentSpeakerPitch(speakerId, speakerKind, archetype, teamRel) * UnityEngine.Random.Range(0.985f, 1.015f);
+            if (finalCat == VoiceCategory.PowDemandSurrenderHarsh) pitch *= 1.04f;
+            pitch = Mathf.Clamp(pitch, 0.82f, 1.15f);
             slot.Source.pitch = pitch;
             slot.Source.priority = Mathf.Clamp(128 - dec.Priority, 24, 128);
 

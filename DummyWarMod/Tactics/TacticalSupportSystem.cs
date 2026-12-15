@@ -118,6 +118,21 @@ namespace DummyWarMod.Tactics
                 : kind == RadioSupportKind.IlluminationFlare
                     ? "Запущена осветительная ракета!"
                     : "Дымовая завеса запрошена — прилёт через 3 сек";
+            if (kind == RadioSupportKind.MortarStrike)
+            {
+                // Warn nearest soldier near target zone who hears incoming mortar whistle
+                var all = CombatBrain.All;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    CombatBrain b = all[i];
+                    if (b == null || !b.Alive || b.PlayerControlled || b.Captive != CombatBrain.Captivity.None) continue;
+                    if (Vector3.Distance(TacticalCombatManager.SafePos(b), targetPos) <= 24f)
+                    {
+                        Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ThreatMortar, 1.4f);
+                        break;
+                    }
+                }
+            }
             BattleDirector.Instance?.Notice?.Invoke("[Рация] " + label);
             return true;
         }

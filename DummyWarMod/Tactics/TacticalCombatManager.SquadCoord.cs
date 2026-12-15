@@ -740,14 +740,111 @@ namespace DummyWarMod.Tactics
 
             if (voiceSpeaker != null)
             {
-                VoiceCategory ackCat = kind == PlayerSquadOrderKind.HoldSector
-                    ? VoiceCategory.CommanderNoSurrender
-                    : VoiceCategory.CommanderFlankAttack;
-                float ackDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.30f, UnityEngine.Random.value);
-                VoiceSoundManager.Instance?.TryPlaySoldierVoice(voiceSpeaker, ackCat, ackDelay);
+                float ackDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.28f, UnityEngine.Random.value);
+                VoiceSoundManager.Instance?.TryPlaySoldierVoice(voiceSpeaker, VoiceCategory.SquadOrderAck, ackDelay);
+            }
+
+            if (kind != PlayerSquadOrderKind.FollowMe && kind != PlayerSquadOrderKind.FreeRoam)
+            {
+                TacticalPingKind pk = kind == PlayerSquadOrderKind.SuppressPoint ? TacticalPingKind.EnemyContact : TacticalPingKind.MoveRally;
+                TacticalPingSystem.Instance?.PlacePingAtWorld(
+                    targetPos + Vector3.up * 0.8f, pk,
+                    $"ОТРЯД: {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}",
+                    durationSec: 16f, playSound: false);
             }
 
             dir.Notice?.Invoke($"Отряд ({assigned} бойцов): {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}");
+        }
+
+        /// <summary>
+        /// Issues a precision tactical order directly to ONE specific allied soldier (or their 2-man fireteam),
+        /// without cancelling orders on the rest of the squad! Includes SquadOrderAck voice confirmation ("Принял!")
+        /// and a 3D destination marker in the world.
+        /// </summary>
+        public void IssuePlayerUnitOrder(
+            CombatBrain specificAlly,
+            PlayerSquadOrderKind kind,
+            Vector3? explicitAimPoint = null,
+            bool includeFireteam = false)
+        {
+            BattleDirector dir = BattleDirector.Instance;
+            if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
+                return;
+            if (specificAlly == null || !specificAlly.Alive || specificAlly.Team != dir.Possessed.Team || specificAlly.PlayerControlled)
+                return;
+
+            CombatBrain player = dir.Possessed;
+            Vector3 playerPos = SafePos(player);
+            float now = Time.time;
+
+            Vector3 targetPos = explicitAimPoint ?? playerPos;
+            if (!explicitAimPoint.HasValue && kind != PlayerSquadOrderKind.FollowMe)
+            {
+                Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
+                if (cam != null)
+                {
+                    Vector3 camPos = cam.transform.position;
+                    Vector3 camFwd = cam.transform.forward;
+                    if (Physics.Raycast(camPos + camFwd * 0.4f, camFwd, out RaycastHit hit, 95f, -5, QueryTriggerInteraction.Ignore))
+                        targetPos = hit.point;
+                    else
+                        targetPos = playerPos + new Vector3(camFwd.x, 0f, camFwd.z).normalized * 16f;
+                }
+            }
+
+            PlayerSquadOrder order = TacticalCoordinatorModel.CreatePlayerSquadOrder(
+                kind, ToSim(playerPos), ToSim(targetPos), now);
+
+            Vector3 goal = kind == PlayerSquadOrderKind.FollowMe ? playerPos : targetPos;
+            if (kind != PlayerSquadOrderKind.SuppressPoint && NavMesh.SamplePosition(goal, out NavMeshHit navHit, 4.5f, -1))
+            {
+                goal = navHit.position;
+            }
+
+            int ordered = 0;
+            void AssignSingle(CombatBrain u, Vector3 uGoal)
+            {
+                SoldierTacticalState ust = GetState(u);
+                if (ust == null) return;
+                ust.ActivePlayerOrderKind = kind;
+                ust.PlayerOrderGoal = uGoal;
+                ust.PlayerOrderAimPoint = targetPos;
+                ust.PlayerOrderExpiresAt = order.ExpiresAtSec;
+                ClearDestination(u);
+                ordered++;
+            }
+
+            AssignSingle(specificAlly, goal);
+
+            if (includeFireteam)
+            {
+                Vector3 aPos = SafePos(specificAlly);
+                SoldierGrid.QueryRadius(aPos.x, aPos.z, 10f, helperQueryScratch);
+                for (int i = 0; i < helperQueryScratch.Count && ordered < 2; i++)
+                {
+                    CombatBrain mate = helperQueryScratch[i];
+                    if (mate == null || mate == specificAlly || mate == player || !mate.Alive || mate.Team != player.Team) continue;
+                    if (mate.Captive != CombatBrain.Captivity.None || mate.Treating || mate.Dragging != null) continue;
+                    Vector3 mGoal = goal + new Vector3(1.8f, 0f, 1.2f);
+                    if (NavMesh.SamplePosition(mGoal, out NavMeshHit mh, 4f, -1)) mGoal = mh.position;
+                    AssignSingle(mate, mGoal);
+                }
+            }
+
+            float ackDelay = VoicePerceptionModel.ComputeResponseDelaySec(0.26f, UnityEngine.Random.value);
+            VoiceSoundManager.Instance?.TryPlaySoldierVoice(specificAlly, VoiceCategory.SquadOrderAck, ackDelay);
+
+            if (kind != PlayerSquadOrderKind.FollowMe && kind != PlayerSquadOrderKind.FreeRoam)
+            {
+                TacticalPingKind pk = kind == PlayerSquadOrderKind.SuppressPoint ? TacticalPingKind.EnemyContact : TacticalPingKind.MoveRally;
+                TacticalPingSystem.Instance?.PlacePingAtWorld(
+                    targetPos + Vector3.up * 0.85f, pk,
+                    $"{specificAlly.name}: {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}",
+                    durationSec: 18f, playSound: true);
+            }
+
+            string unitLabel = ordered > 1 ? $"{specificAlly.name} (+звено)" : specificAlly.name;
+            dir.Notice?.Invoke($"{unitLabel}: «Принял!» — {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}");
         }
 
         private void RefreshActivePlayerSquadOrder()

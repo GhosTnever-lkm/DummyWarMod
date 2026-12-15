@@ -222,7 +222,26 @@ namespace DummyWarMod.Tactics
 
             activeDroneGo.transform.position = dronePos;
             activeDroneGo.transform.rotation = rot;
+
+            // Nearby soldiers hearing the buzzing FPV overhead shout "Дрон!"
+            if (Time.time >= nextDroneShoutAt)
+            {
+                nextDroneShoutAt = Time.time + 1.2f;
+                var brains = CombatBrain.All;
+                for (int i = 0; i < brains.Count; i++)
+                {
+                    CombatBrain b = brains[i];
+                    if (b == null || !b.Alive || b.PlayerControlled || b.Captive != CombatBrain.Captivity.None) continue;
+                    if (Vector3.Distance(TacticalCombatManager.SafePos(b), dronePos) <= 26f)
+                    {
+                        VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ThreatDrone);
+                        break;
+                    }
+                }
+            }
         }
+
+        private float nextDroneShoutAt;
 
         private float nextOsdRefreshAt;
         private string cachedOsdBat = string.Empty;

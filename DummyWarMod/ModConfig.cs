@@ -47,13 +47,21 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnableMaterialImpactVfx;
         public static ConfigEntry<bool> EnableVoiceOverhaul;
         public static ConfigEntry<float> VoiceVolume;
+        public static ConfigEntry<bool> VoiceLazyLoad;
 
         // --- Camera, Weapons & Civilians ---
         public static ConfigEntry<bool> EnableGunCamera;
         public static ConfigEntry<int> GunCameraMount; // 0 = Top Rail, 1 = Side Barrel, 2 = Under Barrel
         public static ConfigEntry<bool> EnableWeaponDropPickup;
         public static ConfigEntry<bool> EnableContextualRadialMenu;
+        public static ConfigEntry<bool> EnableRadialSlowMo;
         public static ConfigEntry<float> RadialSlowMoScale;
+        public static ConfigEntry<string> UiLanguage;
+        public static ConfigEntry<string> RadialQuickTapEnemy;
+        public static ConfigEntry<string> RadialQuickTapPrisoner;
+        public static ConfigEntry<string> RadialQuickTapAlly;
+        public static ConfigEntry<string> RadialQuickTapDoor;
+        public static ConfigEntry<string> RadialQuickTapEnvironment;
         public static ConfigEntry<int> MapOptimizationLevel; // 0 = Off, 1 = Balanced (No Far Smoke), 2 = Aggressive (Max FPS)
         public static ConfigEntry<int> LightingMode;         // 0 = Day, 1 = Dusk/Twilight, 2 = Night
 
@@ -200,12 +208,20 @@ namespace DummyWarMod
             EnableMaterialImpactVfx = cfg.Bind("BloodAndVFX", "EnableMaterialImpactVfx", true, "Lightweight pooled surface impact puffs/clods/sparks/splinters by material (dirt, concrete, metal, wood, glass)");
             EnableVoiceOverhaul = cfg.Bind("Audio", "EnableVoiceOverhaul", true, "Realistic Russian battlefield voices & organic physiological audio (throat choking, lung coughing, spinal shock, pleas, medic calls, commander shouts) with strict anti-spam");
             VoiceVolume = cfg.Bind("Audio", "VoiceVolume", 0.92f, new ConfigDescription("Master volume multiplier for mod combat voices & physiological sounds", new AcceptableValueRange<float>(0f, 1.5f)));
+            VoiceLazyLoad = cfg.Bind("Audio", "VoiceLazyLoad", true, "Decode rare/optional voice banks on demand (keeps RAM low on 8GB machines even with 500+ WAV files)");
 
             EnableGunCamera = cfg.Bind("Features", "EnableGunCamera", true, "Add Weapon-Mounted Gun Cam mode to the V camera cycle");
             GunCameraMount = cfg.Bind("Features", "GunCameraMount", 0, new ConfigDescription("Gun Cam mount position: 0 = Receiver Rail, 1 = Side Barrel, 2 = Under Barrel", new AcceptableValueRange<int>(0, 2)));
             EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (E)");
-            EnableContextualRadialMenu = cfg.Bind("Features", "EnableContextualRadialMenu", true, "Contextual Radial Interaction Menu (Hold Y) for prisoners, enemies, allies, vehicles, weapons & tactics with smart slow-motion");
+            EnableContextualRadialMenu = cfg.Bind("Features", "EnableContextualRadialMenu", true, "Contextual Radial Interaction Menu (Hold Y) for prisoners, enemies, allies, doors, vehicles, weapons & tactics");
+            EnableRadialSlowMo = cfg.Bind("Features", "EnableRadialSlowMo", true, "Enable tactical slow-motion while the Y radial menu is open (disable for fast real-time combat)");
             RadialSlowMoScale = cfg.Bind("Features", "RadialSlowMoScale", 0.10f, new ConfigDescription("Tactical slow-motion time scale while holding Y radial menu (0.05 = ultra slow-mo, 0.10 = deep slow-mo, 1.0 = off)", new AcceptableValueRange<float>(0.05f, 1.0f)));
+            UiLanguage = cfg.Bind("Features", "UiLanguage", "ru", "Radial interaction menu language: 'ru' or 'en'");
+            RadialQuickTapEnemy = cfg.Bind("RadialQuickTap", "ArmedEnemy", "Default", "Quick-tap Y action on ArmedEnemy (Default, EnemyDemandSurrender, SurrenderDropWeapon, SurrenderWarningShot, SurrenderPromiseMercy, EnemyThrowFlash, CommonPingTarget)");
+            RadialQuickTapPrisoner = cfg.Bind("RadialQuickTap", "Prisoner", "Default", "Quick-tap Y action on Prisoner (Default, PowFollow, PowKneel, PowDisarm, PowInterrogate, PowBindHands, PowBandage)");
+            RadialQuickTapAlly = cfg.Bind("RadialQuickTap", "Ally", "Default", "Quick-tap Y action on Ally (Default, AllyUnitFollow, AllyUnitHold, AllyTreat, AllyDragBody, AllyFollow)");
+            RadialQuickTapDoor = cfg.Bind("RadialQuickTap", "Door", "Default", "Quick-tap Y action on Door (Default, DoorOpenToggle, DoorBreachKick, DoorPeekCheck, EnemyThrowFlash)");
+            RadialQuickTapEnvironment = cfg.Bind("RadialQuickTap", "Environment", "Default", "Quick-tap Y action on Environment (Default, EnvBlindShoutSurrender, CommonPingTarget, EnvSquadFollow, EnvSquadHold, EnvSelfBandage)");
             // Smoothly upgrade legacy 0.25f default to deeper 0.10f slow-mo so players have plenty of time to choose on Hold Y
             if (Mathf.Abs(RadialSlowMoScale.Value - 0.25f) < 0.005f)
             {

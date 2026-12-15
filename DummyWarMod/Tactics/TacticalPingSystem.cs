@@ -26,9 +26,10 @@ namespace DummyWarMod.Tactics
             public TacticalPingKind Kind;
             public float RemainingSec;
             public float Alpha01;
+            public string CustomLabel;
         }
 
-        private const int MaxPings = 4;
+        private const int MaxPings = 8;
         private readonly List<ActivePing> pings = new List<ActivePing>(MaxPings);
         private readonly int[] cachedPingKey = new int[MaxPings];
         private readonly string[] cachedPingLabel = new string[MaxPings];
@@ -88,6 +89,31 @@ namespace DummyWarMod.Tactics
             }
             chirpClip = AudioClip.Create("DW_PingChirp", samples, 1, rate, false);
             chirpClip.SetData(data, 0);
+        }
+
+        public void PlacePingAtWorld(Vector3 worldPos, TacticalPingKind kind, string customLabel = null, float durationSec = -1f, bool playSound = true)
+        {
+            if (TestLabConfig.IsHeadless) return;
+            if (pings.Count >= MaxPings) pings.RemoveAt(0);
+            float dur = durationSec > 0.5f ? durationSec : TacticalPingModel.DefaultLifetimeSec;
+            pings.Add(new ActivePing
+            {
+                WorldPos = worldPos,
+                Kind = kind,
+                RemainingSec = dur,
+                Alpha01 = 1f,
+                CustomLabel = customLabel
+            });
+
+            if (playSound)
+            {
+                EnsureAudio();
+                if (chirpAudio != null && chirpClip != null)
+                {
+                    chirpAudio.pitch = kind == TacticalPingKind.ArmorThreat ? 0.85f : (kind == TacticalPingKind.EnemyContact ? 1.18f : 1.0f);
+                    chirpAudio.PlayOneShot(chirpClip, 0.50f);
+                }
+            }
         }
 
         public bool PlacePingAtAim()
@@ -240,7 +266,11 @@ namespace DummyWarMod.Tactics
                 int distInt = Mathf.RoundToInt(Vector3.Distance(cam.transform.position, p.WorldPos));
                 int pKey = (distInt << 4) | ((int)p.Kind & 0xF);
                 string label;
-                if (i < MaxPings)
+                if (!string.IsNullOrEmpty(p.CustomLabel))
+                {
+                    label = $"{p.CustomLabel} {distInt}м";
+                }
+                else if (i < MaxPings)
                 {
                     if (cachedPingKey[i] != pKey || string.IsNullOrEmpty(cachedPingLabel[i]))
                     {
