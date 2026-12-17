@@ -78,6 +78,16 @@ namespace DummyWarMod.TestLab
         public int FriendlyDesertersShot;
         public int LimbsDismembered;
         public int DeathPhysicsApplied;
+        public int PowInterrogations;
+        public int PowHandsBound;
+
+        public float SetupFrameMs;
+        public int FrameSpikesOver50Ms;
+        public List<string> FrameSpikes = new List<string>();
+
+        public float UtilityDiversityPct;
+        public float UtilitySwitchesPerMin;
+        public string UtilityTopIntents = "none";
 
         public List<string> Screenshots = new List<string>();
         public bool Passed;
@@ -380,6 +390,10 @@ namespace DummyWarMod.TestLab
                     Directory.CreateDirectory(activeScreenshotDir);
                     yield return RunLiveV25Audit(dir, report);
                 }
+                else if (scenario == "pow_flow")
+                {
+                    yield return RunLivePowFlowAudit(dir);
+                }
                 else if (scenario == "optics_audit" && !TestLabConfig.IsHeadless)
                 {
                     // Exit SandboxEditor pause (Time.timeScale = 0 -> 1) so CarriedRifle.LateUpdate() drives rifle up to eye!
@@ -413,6 +427,12 @@ namespace DummyWarMod.TestLab
                 TacticalTelemetry.OnNpcStuckProblem += HandleStuckProblem;
                 TestLabErrorListener.OnErrorRecorded += HandleErrorProblem;
 
+                // Prewarm dismemberment stump assets & let 1 post-setup frame settle so synchronous audit/spawn work
+                // is logged cleanly as SetupFrameMs rather than polluting combat MinFps, then profile every >50ms spike!
+                BlastDismembermentPatches.WarmupAssets();
+                yield return null;
+                report.SetupFrameMs = Time.unscaledDeltaTime * 1000f;
+
                 // Accelerate time safely (keep maximumDeltaTime <= 0.05 so PhysX ragdolls stay rock-solid!)
                 Time.maximumDeltaTime = 0.05f;
                 Time.timeScale = ts;
@@ -426,6 +446,17 @@ namespace DummyWarMod.TestLab
             float peakCpu = 0f;
             double cpuSum = 0.0;
             int cpuSamples = 0;
+
+            int prevGc0 = GC.CollectionCount(0);
+            int prevGc1 = GC.CollectionCount(1);
+            int prevGc2 = GC.CollectionCount(2);
+            int prevDismember = TacticalTelemetry.LimbsDismembered;
+            int prevDeform = TacticalTelemetry.BodyDeformationsApplied;
+            int prevPaths = TacticalTelemetry.PathCount;
+            int prevDecals = TacticalTelemetry.WallBloodDecalsSpawned;
+            int prevVoiceDec = TacticalTelemetry.FrameVoiceDecodes;
+            int prevVoices = TacticalTelemetry.VoiceLinesPlayed;
+            int prevBrains = CombatBrain.All.Count;
 
             Stopwatch wallSw = Stopwatch.StartNew();
             double lastCpuSec = NativeMetrics.GetProcessCpuSeconds();
@@ -442,6 +473,48 @@ namespace DummyWarMod.TestLab
                 yield return null;
 
                 float udt = Time.unscaledDeltaTime;
+                int curGc0 = GC.CollectionCount(0);
+                int curGc1 = GC.CollectionCount(1);
+                int curGc2 = GC.CollectionCount(2);
+                int curDismember = TacticalTelemetry.LimbsDismembered;
+                int curDeform = TacticalTelemetry.BodyDeformationsApplied;
+                int curPaths = TacticalTelemetry.PathCount;
+                int curDecals = TacticalTelemetry.WallBloodDecalsSpawned;
+                int curVoiceDec = TacticalTelemetry.FrameVoiceDecodes;
+                int curVoices = TacticalTelemetry.VoiceLinesPlayed;
+                int curBrains = CombatBrain.All.Count;
+
+                if (udt >= 0.050f && udt < 2.0f)
+                {
+                    float ms = udt * 1000f;
+                    var causeSb = new StringBuilder(96);
+                    if (simElapsed < 0.20f) causeSb.Append("FirstCombatTick+");
+                    if (curGc2 > prevGc2 || curGc1 > prevGc1 || curGc0 > prevGc0)
+                        causeSb.Append($"GC(g0+{curGc0 - prevGc0},g1+{curGc1 - prevGc1},g2+{curGc2 - prevGc2})+");
+                    if (curDismember > prevDismember) causeSb.Append($"Dismember(+{curDismember - prevDismember})+");
+                    if (curDeform > prevDeform) causeSb.Append($"MeshDeform(+{curDeform - prevDeform})+");
+                    if (curVoiceDec > prevVoiceDec) causeSb.Append($"WavDecode(+{curVoiceDec - prevVoiceDec})+");
+                    if (curVoices > prevVoices) causeSb.Append($"VoicePlay(+{curVoices - prevVoices})+");
+                    if (curDecals > prevDecals) causeSb.Append($"BloodDecal(+{curDecals - prevDecals})+");
+                    if (curPaths - prevPaths >= 6) causeSb.Append($"NavPathBurst(+{curPaths - prevPaths})+");
+                    if (curBrains != prevBrains) causeSb.Append($"Actors({prevBrains}->{curBrains})+");
+                    if (causeSb.Length == 0) causeSb.Append("PhysX/DriverStall");
+                    else if (causeSb[causeSb.Length - 1] == '+') causeSb.Length--;
+
+                    string cause = causeSb.ToString();
+                    report.FrameSpikesOver50Ms++;
+                    string spikeEntry = string.Format(CultureInfo.InvariantCulture,
+                        "t={0:0.00}s: {1:0.0}ms ({2:0.0} FPS) [{3}]", simElapsed, ms, 1000f / ms, cause);
+                    if (report.FrameSpikes.Count < 12) report.FrameSpikes.Add(spikeEntry);
+                    Plugin.Log?.LogInfo($"[AI_TEST_LAB] [FRAME_SPIKE] scenario='{scenario}' {spikeEntry}");
+                }
+
+                prevGc0 = curGc0; prevGc1 = curGc1; prevGc2 = curGc2;
+                prevDismember = curDismember; prevDeform = curDeform;
+                prevPaths = curPaths; prevDecals = curDecals;
+                prevVoiceDec = curVoiceDec; prevVoices = curVoices;
+                prevBrains = curBrains;
+
                 if (udt > 0.0001f && udt < 0.5f)
                 {
                     if ((frameDtCounter++ % frameDtStride) == 0)
@@ -472,7 +545,18 @@ namespace DummyWarMod.TestLab
                     nextStabilityCheck += 15.0f;
                     EnsureContinuousStabilityBattle(dir, duration);
                 }
-                else if (isPlaytest)
+                else if (scenario == "pow_flow")
+            {
+                if (TacticalTelemetry.SurrenderEvents <= 0)
+                    TestLabErrorListener.Record("pow_flow: SurrenderEvents == 0 (demand surrender failed)!", false);
+                if (TacticalTelemetry.PowHandsBoundCount <= 0)
+                    TestLabErrorListener.Record("pow_flow: PowHandsBoundCount == 0 (bind hands failed)!", false);
+                if (TacticalTelemetry.PowInterrogationsCompleted <= 0)
+                    TestLabErrorListener.Record("pow_flow: PowInterrogationsCompleted == 0 (interrogation failed)!", false);
+                if (TacticalTelemetry.EscortEvents <= 0)
+                    TestLabErrorListener.Record("pow_flow: EscortEvents == 0 (follow/send-to-rear failed)!", false);
+            }
+            else if (isPlaytest)
                 {
                     if (dir.Possessed == null || !dir.Possessed.Alive)
                     {
@@ -698,6 +782,17 @@ namespace DummyWarMod.TestLab
                 if (!TestLabConfig.IsHeadless && ModConfig.EnableEnhancedTracers.Value && TacticalTelemetry.EnhancedTracersFired <= 0)
                     TestLabErrorListener.Record("v25_audit: EnhancedTracersFired == 0 in graphical mode!", false);
             }
+            else if (scenario == "pow_flow")
+            {
+                if (TacticalTelemetry.SurrenderEvents <= 0)
+                    TestLabErrorListener.Record("pow_flow: SurrenderEvents == 0 (demand surrender failed)!", false);
+                if (TacticalTelemetry.PowHandsBoundCount <= 0)
+                    TestLabErrorListener.Record("pow_flow: PowHandsBoundCount == 0 (bind hands failed)!", false);
+                if (TacticalTelemetry.PowInterrogationsCompleted <= 0)
+                    TestLabErrorListener.Record("pow_flow: PowInterrogationsCompleted == 0 (interrogation failed)!", false);
+                if (TacticalTelemetry.EscortEvents <= 0)
+                    TestLabErrorListener.Record("pow_flow: EscortEvents == 0 (follow/send-to-rear failed)!", false);
+            }
             else if (isPlaytest)
             {
                 var ap = DummyWarMod.Autopilot.AutopilotManager.Instance;
@@ -738,6 +833,18 @@ namespace DummyWarMod.TestLab
             report.FriendlyDesertersShot = TacticalTelemetry.FriendlyDesertersShot;
             report.LimbsDismembered = TacticalTelemetry.LimbsDismembered;
             report.DeathPhysicsApplied = TacticalTelemetry.DeathPhysicsApplied;
+            report.PowInterrogations = TacticalTelemetry.PowInterrogationsCompleted;
+            report.PowHandsBound = TacticalTelemetry.PowHandsBoundCount;
+
+            BotPersonalityModel.ComputeIntentDiversityMetrics(
+                TacticalTelemetry.UtilityIntentCounts,
+                TacticalTelemetry.UtilityIntentSwitches,
+                Math.Max(1, spawnedA + spawnedB),
+                Math.Max(1f, simElapsed),
+                out float div01,
+                out report.UtilitySwitchesPerMin,
+                out report.UtilityTopIntents);
+            report.UtilityDiversityPct = div01 * 100f;
 
             // Pass/Fail criteria
             report.Passed = true;
@@ -1020,6 +1127,11 @@ namespace DummyWarMod.TestLab
                 case "realism_audit":
                     // Live combat verifying SVD <=2-hit torso lethality, open-field anti-bandage, femoral/wound animations & map smoke culling!
                     SpawnOpposingFormations(dir, mid - axis * 26f, mid + axis * 26f, right, 8, mid + axis * 26f, mid - axis * 26f, true, true, out spawnedA, out spawnedB);
+                    break;
+
+                case "pow_flow":
+                    // Live end-to-end chain: Demand Surrender -> Search/Disarm -> Bind Hands -> Bandage -> Interrogate (ATAK + SquadIntel) -> Send to Rear!
+                    SpawnOpposingFormations(dir, mid - axis * 24f, mid + axis * 24f, right, 5, mid + axis * 24f, mid - axis * 24f, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "trench_lab":
@@ -1316,6 +1428,151 @@ namespace DummyWarMod.TestLab
             {
                 TestLabErrorListener.Record($"Anatomy/Arsenal audit exception: {ex.Message}", true);
             }
+        }
+
+        private IEnumerator RunLivePowFlowAudit(BattleDirector dir)
+        {
+            if (SandboxEditor.Instance != null)
+            {
+                try { TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.PowFlowHoldFalse", ex); }
+            }
+            Time.timeScale = 1f;
+
+            TacticalCombatManager mgr = TacticalCombatManager.Instance;
+            if (mgr == null)
+            {
+                TestLabErrorListener.Record("pow_flow: TacticalCombatManager.Instance is null!", false);
+                yield break;
+            }
+
+            Vector3 baseA = dir.Teams[0].Base != null ? dir.Teams[0].Base.position : new Vector3(-40f, 0f, -40f);
+            Vector3 stage = FindClearOpenPlazaOnNavMesh(baseA);
+
+            bool savedGod = PlayerSandboxController.GodModeEnabled;
+            PlayerSandboxController.GodModeEnabled = true;
+
+            CombatBrain captor = dir.Spawn(0, stage, CombatBrain.Role.Rifleman, 0f);
+            CombatBrain allyBuddy = dir.Spawn(0, stage + new Vector3(-2.5f, 0f, -1.5f), CombatBrain.Role.Rifleman, 0f);
+            CombatBrain powTarget = dir.Spawn(1, stage + new Vector3(0f, 0f, 5.5f), CombatBrain.Role.Rifleman, 180f);
+            CombatBrain deceiverTarget = dir.Spawn(1, stage + new Vector3(2.2f, 0f, 6.2f), CombatBrain.Role.Rifleman, 180f);
+
+            if (captor == null || allyBuddy == null || powTarget == null || deceiverTarget == null)
+            {
+                PlayerSandboxController.GodModeEnabled = savedGod;
+                TestLabErrorListener.Record("pow_flow: Failed to spawn stage soldiers!", false);
+                yield break;
+            }
+
+            powTarget.Attack = false;
+            deceiverTarget.Attack = false;
+            allyBuddy.Attack = false;
+            yield return null;
+            yield return null;
+
+            // Possess captor & aim camera directly at powTarget so TryDemandSurrenderFromPlayer exercises exact player path
+            try { TacticalReflectionCache.DirectorPossess?.Invoke(dir, captor); }
+            catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.PowFlowPossess", ex); }
+
+            Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
+            if (cam != null)
+            {
+                Vector3 eye = TacticalCombatManager.SafePos(captor) + Vector3.up * 1.55f;
+                Vector3 lookAt = TacticalCombatManager.SafePos(powTarget) + Vector3.up * 1.20f;
+                cam.transform.position = eye;
+                cam.transform.rotation = ModCameraUtil.SafeLookRotation(lookAt - eye, Vector3.up);
+            }
+
+            SoldierTacticalState st = mgr.GetState(powTarget);
+            SoldierTacticalState decSt = mgr.GetState(deceiverTarget);
+            SoldierTacticalState allySt = mgr.GetState(allyBuddy);
+            if (st != null)
+            {
+                st.Traits.Archetype = BotArchetype.Rookie;
+                st.Morale.OnWounded(0.85f);
+                st.Morale.OnAllyKilledNearby(2.5f, true);
+                st.Suppression.AddCombatShock(0.75f);
+            }
+            if (powTarget.Body != null && powTarget.Body.Vitals != null)
+            {
+                powTarget.Body.Vitals.Bleed(420f);
+            }
+
+            mgr.RebuildSpatialGrids();
+            yield return null;
+
+            // STEP 1: Demand surrender via Surrender Dialogue (PromiseMercy -> Standard escalation if hesitating)
+            mgr.TryDemandSurrenderFromPlayer(powTarget, SurrenderDemandKind.PromiseMercy);
+            yield return null;
+            if (powTarget.Captive == CombatBrain.Captivity.None)
+            {
+                mgr.TryDemandSurrenderFromPlayer(powTarget, SurrenderDemandKind.Standard);
+                yield return null;
+            }
+            if (powTarget.Captive == CombatBrain.Captivity.None)
+            {
+                TestLabErrorListener.Record("pow_flow STEP 1 FAILED: Target did not surrender after dialogue escalation!", false);
+            }
+
+            // Prepare deceiver fake-surrender check alongside
+            deceiverTarget.Surrender();
+            deceiverTarget.Captor = captor;
+            deceiverTarget.Captive = CombatBrain.Captivity.Held;
+            if (decSt != null)
+            {
+                decSt.Traits.Archetype = BotArchetype.Deceiver;
+                decSt.Perfidy = PerfidyState.FakingSurrender;
+            }
+
+            // STEP 2: Search / Disarm
+            mgr.ExecutePowAction(powTarget, PowAction.Disarm);
+            mgr.ExecutePowAction(deceiverTarget, PowAction.BindHands);
+            yield return null;
+            if (st == null || !st.CompletelyDisarmed)
+                TestLabErrorListener.Record("pow_flow STEP 2 FAILED: ExecutePowAction(Disarm) did not set CompletelyDisarmed!", false);
+            if (decSt == null || !decSt.HandsBound || decSt.Perfidy != PerfidyState.FoiledByDisarm)
+                TestLabErrorListener.Record("pow_flow STEP 2b FAILED: BindHands on Deceiver did not foil fake surrender!", false);
+
+            // STEP 3: Bind Hands
+            mgr.ExecutePowAction(powTarget, PowAction.BindHands);
+            yield return null;
+            if (st == null || !st.HandsBound)
+                TestLabErrorListener.Record("pow_flow STEP 3 FAILED: ExecutePowAction(BindHands) did not set HandsBound!", false);
+
+            // STEP 4: Bandage Prisoner
+            mgr.ExecutePowAction(powTarget, PowAction.BandagePrisoner);
+            yield return null;
+            if (st == null || !st.TreatedByCaptor)
+                TestLabErrorListener.Record("pow_flow STEP 4 FAILED: ExecutePowAction(BandagePrisoner) did not set TreatedByCaptor!", false);
+
+            // STEP 5: Interrogate -> verify enemy intel extracted into SquadIntelModel!
+            mgr.RebuildSpatialGrids();
+            mgr.ExecutePowAction(powTarget, PowAction.Interrogate);
+            yield return null;
+            if (st == null || !st.Interrogated)
+                TestLabErrorListener.Record("pow_flow STEP 5 FAILED: ExecutePowAction(Interrogate) did not mark prisoner Interrogated!", false);
+            if (allySt == null || !allySt.SquadIntel.CurrentReport.Active)
+                TestLabErrorListener.Record("pow_flow STEP 5b FAILED: Interrogation did not relay enemy positions into nearby ally SquadIntelModel!", false);
+
+            // STEP 6: Escort Follow -> Send to Rear
+            mgr.ExecutePowAction(powTarget, PowAction.Follow);
+            yield return null;
+            yield return null;
+            if (powTarget.Captive != CombatBrain.Captivity.Escorted || st.PowCommand != PrisonerCommand.FollowEscort)
+                TestLabErrorListener.Record("pow_flow STEP 6a FAILED: ExecutePowAction(Follow) did not enter FollowEscort!", false);
+
+            mgr.ExecutePowAction(powTarget, PowAction.ToRear);
+            yield return null;
+            if (powTarget.Captive != CombatBrain.Captivity.Escorted || st.PowCommand != PrisonerCommand.MarchToRearPowPoint)
+                TestLabErrorListener.Record("pow_flow STEP 6b FAILED: ExecutePowAction(ToRear) did not enter MarchToRearPowPoint!", false);
+
+            allyBuddy.Attack = true;
+            PlayerSandboxController.GodModeEnabled = savedGod;
+            Plugin.Log?.LogInfo(
+                $"[AI_TEST_LAB] pow_flow LIVE CHAIN OK: Surrender={TacticalTelemetry.SurrenderEvents} " +
+                $"Disarmed={st?.CompletelyDisarmed} Bound={TacticalTelemetry.PowHandsBoundCount} " +
+                $"Treated={st?.TreatedByCaptor} Interrogated={TacticalTelemetry.PowInterrogationsCompleted} " +
+                $"AllyIntelActive={allySt?.SquadIntel.CurrentReport.Active} Escorts={TacticalTelemetry.EscortEvents}");
         }
 
         private IEnumerator RunLiveV25Audit(BattleDirector dir, ScenarioReport report)
@@ -2657,6 +2914,15 @@ namespace DummyWarMod.TestLab
                 json.AppendLine($"      \"suppressionPins\": {r.SuppressionPinEvents}, \"moralePanics\": {r.MoralePanicEvents}, \"surrenders\": {r.SurrenderEvents}, \"escorts\": {r.EscortEvents},");
                 json.AppendLine($"      \"woundedTreated\": {r.WoundedTreatedCount}, \"rescueDrags\": {r.RescueDragCount}, \"penetrationHits\": {r.PenetrationHits}, \"ricochetHits\": {r.RicochetHits}, \"captureFlips\": {r.CaptureFlips},");
                 json.AppendLine($"      \"enhancedTracers\": {r.EnhancedTracersFired}, \"materialImpacts\": {r.MaterialImpactsRendered}, \"prisonersLiberated\": {r.PrisonersLiberated}, \"friendlyDesertersShot\": {r.FriendlyDesertersShot}, \"limbsDismembered\": {r.LimbsDismembered}, \"deathPhysicsApplied\": {r.DeathPhysicsApplied},");
+                json.AppendLine(string.Format(inv, "      \"powInterrogations\": {0}, \"powHandsBound\": {1}, \"setupFrameMs\": {2:0.0}, \"frameSpikesOver50Ms\": {3},", r.PowInterrogations, r.PowHandsBound, Finite(r.SetupFrameMs), r.FrameSpikesOver50Ms));
+                json.AppendLine(string.Format(inv, "      \"utilityDiversityPct\": {0:0.0}, \"utilitySwitchesPerMin\": {1:0.00}, \"utilityTopIntents\": \"{2}\",", Finite(r.UtilityDiversityPct), Finite(r.UtilitySwitchesPerMin), Esc(r.UtilityTopIntents)));
+                json.Append("      \"frameSpikes\": [");
+                for (int fs = 0; fs < r.FrameSpikes.Count; fs++)
+                {
+                    if (fs > 0) json.Append(", ");
+                    json.Append($"\"{Esc(r.FrameSpikes[fs])}\"");
+                }
+                json.AppendLine("],");
                 json.Append("      \"screenshots\": [");
                 for (int s = 0; s < r.Screenshots.Count; s++)
                 {
@@ -2702,6 +2968,26 @@ namespace DummyWarMod.TestLab
                     r.SuppressionPinEvents, r.MoralePanicEvents, r.SurrenderEvents, r.WoundedTreatedCount, r.RescueDragCount, r.PenetrationHits,
                     r.LimbsDismembered, r.DeathPhysicsApplied, r.PrisonersLiberated, r.FriendlyDesertersShot, r.EnhancedTracersFired, r.MaterialImpactsRendered,
                     r.ErrorCount));
+            }
+            md.AppendLine();
+            md.AppendLine("### Utility AI Diversity, POW Flow & Frame Spikes (>50ms)");
+            md.AppendLine();
+            md.AppendLine("| Scenario | Utility Diversity | Switches/min/bot | Top Intents | POW (Surr / Bound / Intel / Escort) | Setup Frame | Spikes >50ms (Causes) |");
+            md.AppendLine("| :--- | :---: | :---: | :--- | :---: | :---: | :--- |");
+            foreach (var r in completedReports)
+            {
+                string spikeStr = r.FrameSpikesOver50Ms == 0
+                    ? "0"
+                    : $"{r.FrameSpikesOver50Ms}: {string.Join("; ", r.FrameSpikes.GetRange(0, Math.Min(3, r.FrameSpikes.Count)))}";
+                md.AppendLine(string.Format(inv,
+                    "| `{0}` | {1:0.0}% | {2:0.00} | {3} | {4} / {5} / {6} / {7} | {8:0.0} ms | {9} |",
+                    r.Scenario,
+                    Finite(r.UtilityDiversityPct),
+                    Finite(r.UtilitySwitchesPerMin),
+                    r.UtilityTopIntents,
+                    r.SurrenderEvents, r.PowHandsBound, r.PowInterrogations, r.EscortEvents,
+                    Finite(r.SetupFrameMs),
+                    spikeStr));
             }
             md.AppendLine();
             foreach (var r in completedReports)

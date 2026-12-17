@@ -31,6 +31,7 @@ namespace DummyWarMod.Tactics
 
         private const int MaxPings = 8;
         private readonly List<ActivePing> pings = new List<ActivePing>(MaxPings);
+        public int ActivePingCount => pings.Count;
         private readonly int[] cachedPingKey = new int[MaxPings];
         private readonly string[] cachedPingLabel = new string[MaxPings];
 

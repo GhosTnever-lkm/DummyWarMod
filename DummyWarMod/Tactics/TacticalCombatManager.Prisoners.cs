@@ -702,6 +702,7 @@ namespace DummyWarMod.Tactics
                         st.Perfidy = PerfidyState.FoiledByDisarm;
                     }
                     Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(target, VoiceCategory.PowBoundReaction, 0.35f);
+                    TacticalTelemetry.PowHandsBoundCount++;
                     dir.Notice?.Invoke($"СВЯЗАН: Руки {target.name} стянуты за спиной — побег и ложная сдача невозможны!");
                     break;
 
@@ -832,6 +833,7 @@ namespace DummyWarMod.Tactics
             }
 
             st.Interrogated = true;
+            TacticalTelemetry.PowInterrogationsCompleted++;
             Vector3 origin = SafePos(target);
             int enemyTeam = target.Team;
             int playerTeam = player != null ? player.Team : (1 - enemyTeam);

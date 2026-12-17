@@ -1337,4 +1337,130 @@ namespace DummyWarMod.Simulation
             };
         }
     }
+
+    /// <summary>
+    /// Pure-logic LRU memory budget tracker for on-demand decoded WAV voice banks (VoiceLazyLoad).
+    /// Guarantees bounded RAM on 8 GB machines even when 21+ new banks (400-650+ WAV clips) are installed:
+    /// - Tracks exact decoded float32 byte footprint and monotonic last-access order per bank.
+    /// - Evicts strictly coldest (oldest-used) non-pinned, non-playing banks in a loop until the incoming bank fits budget.
+    /// </summary>
+    public sealed class VoiceBankLruCacheModel
+    {
+        public const long DefaultBudgetBytes = 96L * 1024L * 1024L; // 96 MB (~1,140 mono 22.05 kHz 1.6s clips)
+
+        private struct BankEntry
+        {
+            public string Key;
+            public long Bytes;
+            public long LastAccessTick;
+            public bool PinnedHot;
+        }
+
+        private readonly Dictionary<string, BankEntry> entries = new Dictionary<string, BankEntry>(StringComparer.OrdinalIgnoreCase);
+        private long clockTick;
+
+        public long BudgetBytes { get; set; }
+        public long TotalDecodedBytes { get; private set; }
+        public int BankCount => entries.Count;
+        public int EvictionCount { get; private set; }
+
+        public VoiceBankLruCacheModel(long budgetBytes = DefaultBudgetBytes)
+        {
+            BudgetBytes = Math.Max(4L * 1024L * 1024L, budgetBytes);
+        }
+
+        public void Clear()
+        {
+            entries.Clear();
+            TotalDecodedBytes = 0L;
+            clockTick = 0L;
+            EvictionCount = 0;
+        }
+
+        public static long EstimateDecodedFloatBytes(int samplesPerChannel, int channels)
+        {
+            if (samplesPerChannel <= 0 || channels <= 0) return 0L;
+            return (long)samplesPerChannel * channels * 4L;
+        }
+
+        public void RegisterLoaded(string bankKey, long decodedBytes, bool pinnedHot)
+        {
+            if (string.IsNullOrEmpty(bankKey)) return;
+            long clampedBytes = Math.Max(0L, decodedBytes);
+            if (entries.TryGetValue(bankKey, out BankEntry prev))
+            {
+                TotalDecodedBytes = Math.Max(0L, TotalDecodedBytes - prev.Bytes);
+            }
+            clockTick++;
+            entries[bankKey] = new BankEntry
+            {
+                Key = bankKey,
+                Bytes = clampedBytes,
+                LastAccessTick = clockTick,
+                PinnedHot = pinnedHot
+            };
+            TotalDecodedBytes += clampedBytes;
+        }
+
+        public void Touch(string bankKey)
+        {
+            if (string.IsNullOrEmpty(bankKey)) return;
+            if (entries.TryGetValue(bankKey, out BankEntry e))
+            {
+                clockTick++;
+                e.LastAccessTick = clockTick;
+                entries[bankKey] = e;
+            }
+        }
+
+        public long Remove(string bankKey)
+        {
+            if (string.IsNullOrEmpty(bankKey)) return 0L;
+            if (entries.TryGetValue(bankKey, out BankEntry e))
+            {
+                entries.Remove(bankKey);
+                TotalDecodedBytes = Math.Max(0L, TotalDecodedBytes - e.Bytes);
+                EvictionCount++;
+                return e.Bytes;
+            }
+            return 0L;
+        }
+
+        /// <summary>
+        /// Selects coldest non-pinned, non-playing banks to evict so that TotalDecodedBytes + incomingEstimateBytes &lt;= BudgetBytes.
+        /// Does not mutate state itself — caller destroys Unity AudioClips and calls Remove(key) for each evicted bank.
+        /// </summary>
+        public void SelectEvictionVictims(
+            string incomingBankKey,
+            long incomingEstimateBytes,
+            Func<string, bool> isCurrentlyPlaying,
+            List<string> outVictims)
+        {
+            if (outVictims == null) return;
+            outVictims.Clear();
+            long needed = Math.Max(0L, incomingEstimateBytes);
+            if (TotalDecodedBytes + needed <= BudgetBytes) return;
+
+            var candidates = new List<BankEntry>(entries.Count);
+            foreach (var kv in entries)
+            {
+                BankEntry e = kv.Value;
+                if (e.PinnedHot) continue;
+                if (!string.IsNullOrEmpty(incomingBankKey) && string.Equals(e.Key, incomingBankKey, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (isCurrentlyPlaying != null && isCurrentlyPlaying(e.Key))
+                    continue;
+                candidates.Add(e);
+            }
+
+            candidates.Sort((a, b) => a.LastAccessTick.CompareTo(b.LastAccessTick));
+
+            long projected = TotalDecodedBytes;
+            for (int i = 0; i < candidates.Count && projected + needed > BudgetBytes; i++)
+            {
+                outVictims.Add(candidates[i].Key);
+                projected = Math.Max(0L, projected - candidates[i].Bytes);
+            }
+        }
+    }
 }

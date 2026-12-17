@@ -10,9 +10,9 @@
 
 | Этап | Команда из `src\` | Команда из папки игры | Что делает | Трогает папку игры / `DummyWar.exe`? |
 | :--- | :--- | :--- | :--- | :---: |
-| **1. Безопасная проверка (по умолчанию)** | `.\verify.ps1` | `.\run_tests.ps1 -Mode check` | Сборка `Release` (`DeployToGame=false`) + все `131` автономных тестов + отчёт `src\TestReports\latest_check.*` | **НЕТ** |
+| **1. Безопасная проверка (по умолчанию)** | `.\verify.ps1` | `.\run_tests.ps1 -Mode check` | Сборка `Release` (`DeployToGame=false`) + все `144` автономных теста + отчёт `src\TestReports\latest_check.*` | **НЕТ** |
 | **2. Только сборка** | `.\verify.ps1 -Mode build` (или `dotnet build DummyWarMod\DummyWarMod.csproj -c Release`) | `.\run_tests.ps1 -Mode build` | Компиляция `DummyWarMod.dll` в `src\DummyWarMod\bin\Release\netstandard2.1\` | **НЕТ** |
-| **3. Только юнит-тесты** | `.\verify.ps1 -Mode unit` (или `dotnet run --project DummyWarMod.Tests\DummyWarMod.Tests.csproj -c Release`) | `.\run_tests.ps1 -Mode unit` | Запуск всех 131 тестов чистой логики, регрессий и 5/30-мин headless-симуляций (`~5 с`, `~50 МБ ОЗУ`) | **НЕТ** |
+| **3. Только юнит-тесты** | `.\verify.ps1 -Mode unit` (или `dotnet run --project DummyWarMod.Tests\DummyWarMod.Tests.csproj -c Release`) | `.\run_tests.ps1 -Mode unit` | Запуск всех 144 тестов чистой логики, регрессий и 5/30-мин headless-симуляций (`~5 с`, `~50 МБ ОЗУ`) | **НЕТ** |
 | **4. Явная установка мода** | `.\verify.ps1 -Mode deploy` | `.\run_tests.ps1 -Mode deploy` | Проверяет, что `DummyWar.exe` не запущен -> сохраняет `.bak` прошлой DLL -> копирует новую `DummyWarMod.dll` -> сверяет SHA-256 | **Только DLL** (безопасно, с `.bak`) |
 | **5. Живой `AI_TEST_LAB`** | `.\verify.ps1 -Mode smoke -Deploy` | `.\run_tests.ps1 -Mode smoke -Deploy` | Сборка + юнит-тесты + (если `-Deploy`) установка DLL + запуск `DummyWar.exe` под замком `src\game.lock` | **ДА** (1 копия игры, без авто-убийства) |
 
@@ -61,17 +61,23 @@ dotnet build DummyWarMod\DummyWarMod.csproj -c Release -p:DeployToGame=true
 ```
 
 ### Полный список сценариев `TestLabConfig`
-- **Основные (`AllScenarios`, 19)**: `10v10`, `50v50`, `100v100`, `trenches`, `hills`, `buildings`, `cqb_room`, `trench_lab`, `missions_audit`, `wounded`, `cover`, `civilians`, `perfidy`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`, `optics_audit`, `stability`.
-- **Дымовые (`SmokeScenarios`, 8)**: `10v10`, `cqb_room`, `civilians`, `perfidy`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`.
+- **Основные (`AllScenarios`, 20)**: `10v10`, `50v50`, `100v100`, `trenches`, `hills`, `buildings`, `cqb_room`, `trench_lab`, `missions_audit`, `wounded`, `cover`, `civilians`, `perfidy`, `pow_flow`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`, `optics_audit`, `stability`.
+- **Дымовые (`SmokeScenarios`, 9)**: `10v10`, `cqb_room`, `civilians`, `perfidy`, `pow_flow`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`.
+- **Сценарий `pow_flow`**: живая сквозная проверка цепочки «потребовать сдачи -> обыскать -> связать руки -> перевязать -> допросить (передача позиций врагов в `SquadIntelModel` и ATAK) -> вести за собой -> отправить в тыл».
 - **Дополнительные (`ExtraScenarios`)**: `playtest`, `autopilot`, `playtest_cqb`, `playtest_trench`, `playtest_urban`, плюс визуальный `ui_qa_audit`.
 - **CLI-флаги `DummyWar.exe`**: `--test-lab`, `--headless`, `--scenario=...`, `--seed=...`, `--timescale=0.5..8.0`, `--duration=8..14400`, `--screenshots`, `--output=...`, `--ram-limit-mb=...`.
 
 ---
 
-## 4. Отчёты и как добавлять тесты
+## 4. Отчёты, профилирование спайков `>50 мс` и чистый релизный пакет
 
 - **Локальный отчёт проверки (`check`/`build`/`unit`/`deploy`)**: `src\TestReports\latest_check.md` и `src\TestReports\latest_check.json` (gitignored).
-- **Отчёт живого `AI_TEST_LAB`**: `DummyWar Alpha 0.0.5 Hotfix1\TestLabResults\report.md`, `report.json`, `unity_test.log` + логи мода в `BepInEx\LogOutput.log`.
+- **Отчёт живого `AI_TEST_LAB` (вне папки игры!)**: `src\TestReports\LiveResults\report.md`, `report.json`, `unity_test.log` + логи мода в `BepInEx\LogOutput.log`. Включает таблицу **Utility AI Diversity** (энтропия Шеннона `%`, `switches/min/bot`, топ-4 намерения), статистику `POW Flow` и лог кадров **`> 50 мс` с причиной** (`[FRAME_SPIKE]`: GC, Dismember, MeshDeform, WavDecode, NavPathBurst и др.).
+- **Чистая сборка релизного ZIP-пакета (без `TestLabResults`, `qa_screens`, `.bak`, `.pdb`)**:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File ..\tools\build_release_package.ps1
+  # Артефакт: D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\Release\DummyWarMod_v2.5.1_Release.zip + RELEASE_MANIFEST.json
+  ```
 - **Добавление нового юнит-теста**:
   1. Реализуй тестовый метод в подходящем файле `src\DummyWarMod.Tests\Tests.<Topic>.cs`.
   2. Зарегистрируй вызов `Run("Название теста", ...)` в `src\DummyWarMod.Tests\Program.cs`.

@@ -25,8 +25,8 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 │   ├── AREAS.md                      # Карта владения областями (для мультиагентной работы)
 │   ├── verify.ps1                    # Удобная обёртка из src\ -> run_tests.ps1
 │   ├── docs\                         # Модульная документация (загружать только по задаче)
-│   ├── DummyWarMod\                  # Исходники мода (173 .cs файла)
-│   ├── DummyWarMod.Tests\            # Автономные тесты .NET 8 (Program.cs + 12 Tests.*.cs = 143 теста)
+│   ├── DummyWarMod\                  # Исходники мода (177 .cs файлов)
+│   ├── DummyWarMod.Tests\            # Автономные тесты .NET 8 (Program.cs + 12 Tests.*.cs = 144 теста)
 │   ├── DummyWarNative\               # Rust cdylib (src/lib.rs -> dummywar_native.dll)
 │   └── TestReports\                  # Генерируемые отчёты локальной проверки (gitignored)
 ├── qa_screens\                       # Скриншоты визуального аудита (ui_qa_audit)
@@ -62,7 +62,7 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 | `Tactics/` | 44 | Боевой рантайм: ядро координации, Harmony-патчи, терминальная баллистика (`Tactics/Ballistics/`), деформация/расчленение/кровь, физиология, рэгдолл, техника, ПТРК, FPV, авиация, мины, дым, щит, ПНВ, пинги, спавн своего бойца | `TacticalCombatManager*.cs` (4 partial), `TacticalPatches*.cs` (5 partial), `TacticalReflectionCache.cs`, `TacticalTelemetry.cs`, `BodyDeformationSystem.cs`, `BlastDismembermentSystem.cs`, `DeepPhysiologyRuntime.cs`, `OperatorLoadoutSystem.cs`, `PlayerSandboxController.cs`, `TacticalVehicleSystem.cs` |
 | `Tactics/Ballistics/` | (в 44) | Модульная физическая анатомия (`AnatomyLayer = 29`), пробитие/collateral, локальный flinch, 5-слойный пул крови/декалей | `AnatomyZoneCollider.cs`, `BallisticPenetrationPipeline.cs`, `LocalFlinchController.cs`, `WallBloodDecalPool.cs` |
 | `Weapons/` | 16 | 39 видов оружия (`16` ванильных + `23` кастомных), `.dwmesh`/`.obj` загрузчики, 10 категорий обвесов, FLIR/ПНВ-оптика, ГП-25, флешки «Заря-2», подбор/патроны, нагрев/клины | `CustomWeaponRegistry.cs`, `CustomWeaponMeshBuilder.cs`, `ExternalWeaponMeshLoader.cs`, `AttachmentDefinitions.cs`, `AttachmentMeshFactory.cs`, `WeaponModSystem.cs`, `WeaponLoadoutStore.cs`, `WeaponDropPickupSystem.cs`, `ThermalScopeEffect.cs`, `FlashbangSystem.cs`, `UnderbarrelLauncherSystem.cs` |
-| `UI/` | 10 | Единая дизайн-система, полноэкранная 3D-оружейная Gunsmith и 5-вкладочный хаб бойца, конструктор Быстрого боя, радиальное меню, миникарта, `[P]`/`[O]` меню и очистка главного меню/паузы | `TacticalTheme.cs`, `QuickBattleConstructorUI.cs`, `OperatorPreviewStudio.cs`, `OperatorLoadoutUI.cs`, `OperatorLoadoutUI.Gunsmith.cs`, `OperatorLoadoutUI.Tabs.cs`, `ModUI.cs`, `MainMenuCleanupPatches.cs`, `ContextualRadialMenu.cs`, `TacticalMinimapSystem.cs` |
+| `UI/` | 14 | Единая дизайн-система, полноэкранная 3D-оружейная Gunsmith и 5-вкладочный хаб бойца, конструктор Быстрого боя, радиальное меню (4 `partial`-файла), памятка и CQB-тренировка игрока, миникарта, `[P]`/`[O]` меню и очистка главного меню/паузы | `TacticalTheme.cs`, `QuickBattleConstructorUI.cs`, `OperatorPreviewStudio.cs`, `OperatorLoadoutUI*.cs` (3 partial), `ContextualRadialMenu*.cs` (4 partial), `TacticalFieldGuideUI.cs`, `ModUI.cs`, `MainMenuCleanupPatches.cs`, `TacticalMinimapSystem.cs` |
 | `Optimization/` | 12 | 3D Render Scale при чётком UI, предпрогрев пулов по кадрам (`FrameWarmupSystem`), оптимизатор карт и освещения (День/Сумерки/Ночь), PhysX/AI LOD, очистка поля боя, адаптивный FPS-губернатор, вкладка «Оптимизация+», безопасные утилиты камеры | `RenderScaleSystem.cs`, `FrameWarmupSystem.cs`, `MapOptimizer.cs`, `OptimizationManager.cs`, `OptimizationPatches.cs`, `SettingsTabInjector.cs`, `BattlefieldCleanupSystem.cs`, `PerformanceGovernorSystem.cs`, `ModCameraUtil.cs`, `FrameTransformCache.cs`, `InstancedBatchRenderer.cs`, `ParallelRaycastBatch.cs` |
 | `Maps/` | 4 | 6 процедурных арен (`TestRoom`, `TrenchRedoubt`, `AssaultHouse`, `HighwayCheckpoint`, `UrbanCrossroads`, `WarehouseDepot`), 20 процедурных текстур, внешний загрузчик карт | `TestRoomBuilder.cs`, `TestRoomBuilder.MapProps.cs`, `TestRoomBuilder.MissionMaps.cs`, `ExternalMapLoader.cs` |
 | `Missions/` | 2 | Контроллер 10 тактических миссий с целями (7 типов целей, фаза расстановки, C4, заложники, HVT, CASEVAC) и кампания отряда | `MissionDirector.cs`, `SquadCampaignSystem.cs` |
@@ -82,7 +82,7 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 
 ---
 
-## 5. Тестовый проект (`DummyWarMod.Tests/`, 143 теста)
+## 5. Тестовый проект (`DummyWarMod.Tests/`, 144 теста)
 
 - **`Program.cs`** — движок запуска и полный реестр `Run(...)`.
 - **Тематические файлы** (12 файлов `Tests.*.cs`):

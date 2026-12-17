@@ -72,8 +72,10 @@ namespace DummyWarMod.Tactics
         public Vector3 HitReactionGoal;
         public bool HasHitReactionGoal;
 
-        // Realistic ballistic plate durability (front=0, back=1)
+        // Realistic ballistic plate durability (front=0, back=1) + helmet shell degradation & post-armor residual energy (BP-005)
         public readonly int[] PlateDamage = new int[2];
+        public int HelmetDamage;
+        public float PendingArmorResidualEnergy = -1f;
 
         // Neck & generalized wound local attachment points
         public Vector3 NeckLocalPoint = new Vector3(0f, 0.21f, 0.055f);
@@ -1134,8 +1136,12 @@ namespace DummyWarMod.Tactics
                         EnemySuppressedOrReloading = enemyWeak,
                         InCloseQuarters = nearestEnemyDist < 20f
                     };
+                    bool hadPrevCommit = st.IntentCommitment.HasCommitted;
+                    TacticalIntent prevCommitted = st.IntentCommitment.CommittedIntent;
                     st.LastDecision = BotPersonalityModel.EvaluateSituationWithCommitment(
                         in st.Traits, st.Memory, in st.Skills, ref st.IntentCommitment, in sit, Time.time, st.InstanceId, useSoftmax: true);
+                    bool switchedIntent = hadPrevCommit && st.IntentCommitment.CommittedIntent != prevCommitted;
+                    TacticalTelemetry.RecordUtilityIntent((int)st.LastDecision.Intent, switchedIntent);
                     if (Time.time >= st.HitReactionUntil)
                     {
                         st.CurrentEmotion = st.LastDecision.Emotion;

@@ -317,10 +317,23 @@ namespace DummyWarMod.Tests
         private static void TestRadialAndVoiceRuntimeWiringInvariants()
         {
             string modDir = FindModSourceDirectory();
-            string radialSrc = File.ReadAllText(Path.Combine(modDir, "UI", "ContextualRadialMenu.cs"));
+            string uiDir = Path.Combine(modDir, "UI");
+            string radialSrc = ReadCombinedMatchingFiles(uiDir, "ContextualRadialMenu*.cs");
             string powSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalCombatManager.Prisoners.cs"));
             string sqSrc = File.ReadAllText(Path.Combine(modDir, "Tactics", "TacticalCombatManager.SquadCoord.cs"));
             string voiceSrc = File.ReadAllText(Path.Combine(modDir, "Audio", "VoiceSoundManager.cs"));
+            string guideSrc = File.ReadAllText(Path.Combine(uiDir, "TacticalFieldGuideUI.cs"));
+            string pauseSrc = File.ReadAllText(Path.Combine(uiDir, "MainMenuCleanupPatches.cs"));
+            string testLabSrc = File.ReadAllText(Path.Combine(modDir, "TestLab", "TestLabRunner.cs"));
+
+            // Verify ContextualRadialMenu partial split (4 focused partial files, each < 700 lines)
+            string[] radialFiles = Directory.GetFiles(uiDir, "ContextualRadialMenu*.cs", SearchOption.TopDirectoryOnly);
+            Assert(radialFiles.Length == 4, $"Expected 4 ContextualRadialMenu partial files, found {radialFiles.Length}");
+            for (int i = 0; i < radialFiles.Length; i++)
+            {
+                int lines = File.ReadAllLines(radialFiles[i]).Length;
+                Assert(lines > 200 && lines < 700, $"Partial file {Path.GetFileName(radialFiles[i])} should stay concise (<700 lines), got {lines}");
+            }
 
             // Radial LOS, ScrollWheel target switching, 1..6 hotkeys, Door context, Ping wiring, HoldConfirm
             Assert(radialSrc.Contains("HasClearLineOfSight") && radialSrc.Contains("ScoreTargetCandidate"),
@@ -343,10 +356,119 @@ namespace DummyWarMod.Tests
             Assert(sqSrc.Contains("IssuePlayerUnitOrder") && sqSrc.Contains("VoiceCategory.SquadOrderAck") && sqSrc.Contains("PlacePingAtWorld"),
                 "SquadCoord must expose individual unit orders with SquadOrderAck voice and 3D marker");
 
-            // Voice lazy loading + variant lookup chain + per-speaker pitch
+            // Voice lazy loading + true LRU cache + variant lookup chain + per-speaker pitch
             Assert(voiceSrc.Contains("VoiceLazyLoad") && voiceSrc.Contains("EnsureBankDecoded")
+                && voiceSrc.Contains("VoiceBankLruCacheModel")
                 && voiceSrc.Contains("BuildVariantLookupChain") && voiceSrc.Contains("ComputeSpeakerVoicePitch"),
-                "VoiceSoundManager must wire lazy WAV decoding, variant lookup chains, and ±7% speaker pitch");
+                "VoiceSoundManager must wire lazy WAV decoding with VoiceBankLruCacheModel, lookup chains, and ±7% speaker pitch");
+
+            // Onboarding, Pause Menu Field Guide, CQB drill, >50ms frame spike profiler & pow_flow live scenario
+            Assert(guideSrc.Contains("RadialOnboardingShown") && guideSrc.Contains("StartCqbTrainingDrill")
+                && pauseSrc.Contains("DW_PauseFieldGuideBtn"),
+                "TacticalFieldGuideUI must wire first-run tip, CQB drill, and Pause Menu button");
+            Assert(testLabSrc.Contains("RunLivePowFlowAudit") && testLabSrc.Contains("[FRAME_SPIKE]")
+                && testLabSrc.Contains("ComputeIntentDiversityMetrics"),
+                "TestLabRunner must wire live pow_flow chain, >50ms frame spike profiler, and Utility AI diversity metrics");
+        }
+
+        private static void TestVoiceLruBudgetBalanceProposalsAndTrainingDrill()
+        {
+            // 1. VoiceBankLruCacheModel: simulate growth to 650+ WAV clips (~210 MB total) inside a 96 MB budget!
+            var lru = new VoiceBankLruCacheModel(96L * 1024L * 1024L);
+            const long mb = 1024L * 1024L;
+            lru.RegisterLoaded("PainHit", 6 * mb, pinnedHot: true);
+            lru.RegisterLoaded("SquadContactCallout", 6 * mb, pinnedHot: true);
+
+            var evictedAll = new List<string>();
+            var victims = new List<string>(8);
+            string currentlyPlaying = "Bank_02";
+
+            // Stream 40 banks of 5.5 MB each (220 MB total > 2x 96 MB budget!)
+            for (int b = 0; b < 40; b++)
+            {
+                string key = $"Bank_{b:00}";
+                long incoming = 5500L * 1024L;
+                lru.SelectEvictionVictims(key, incoming, k => string.Equals(k, currentlyPlaying, StringComparison.OrdinalIgnoreCase), victims);
+                for (int v = 0; v < victims.Count; v++)
+                {
+                    Assert(!string.Equals(victims[v], "PainHit", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(victims[v], "SquadContactCallout", StringComparison.OrdinalIgnoreCase),
+                        "Pinned hot banks must NEVER be evicted");
+                    Assert(!string.Equals(victims[v], currentlyPlaying, StringComparison.OrdinalIgnoreCase),
+                        "Actively playing bank must NEVER be evicted mid-playback");
+                    lru.Remove(victims[v]);
+                    evictedAll.Add(victims[v]);
+                }
+                lru.RegisterLoaded(key, incoming, pinnedHot: false);
+                if (b == 5) lru.Touch("Bank_00"); // Touch Bank_00 so Bank_01 becomes older than Bank_00!
+                Assert(lru.TotalDecodedBytes <= lru.BudgetBytes,
+                    $"LRU cache exceeded 96 MB budget at bank {b}: {lru.TotalDecodedBytes / mb} MB");
+            }
+            Assert(lru.EvictionCount >= 22, $"Expected >= 22 LRU evictions across 220 MB stream, got {lru.EvictionCount}");
+            Assert(evictedAll[0] == "Bank_01", $"Expected touched Bank_00 to survive past older Bank_01; first evicted was {evictedAll[0]}");
+
+            // 2. BP-003: Heavy blunt pistol calibers (.45 ACP & .50 AE) vs 9x39 AP (AS Val / VSS) & rifles
+            Assert(LethalityModel.IsHeavyBluntPistolProjectile(0.0149f, 275f), ".45 ACP (14.9g @ 275m/s) must classify as blunt pistol");
+            Assert(LethalityModel.IsHeavyBluntPistolProjectile(0.0194f, 470f), ".50 AE (19.4g @ 470m/s) must classify as blunt pistol");
+            Assert(!LethalityModel.IsHeavyBluntPistolProjectile(0.0162f, 295f), "9x39 SP-6 AS Val (16.2g @ 295m/s) must stay AP rifle");
+            Assert(!LethalityModel.IsHeavyBluntPistolProjectile(0.0168f, 295f), "9x39 SP-5 VSS (16.8g @ 295m/s) must stay AP rifle");
+            Assert(!LethalityModel.IsHeavyBluntPistolProjectile(0.0096f, 830f), "7.62x54R SVD must NOT classify as blunt pistol");
+            Assert(!LethalityModel.IsHeavyBluntPistolProjectile(0.0162f, 860f), ".338 Lapua must NOT classify as blunt pistol");
+
+            // .45 ACP (E=1.48) on intact helmet & plate: stopped like pistol, NOT piercing like 5.56!
+            var acpHelm = LethalityModel.EvaluateArmor(false, true, false, true, 0, 1.48f, 0.95f, 0.5f, isBluntHeavyPistol: true, priorHelmetHits: 0);
+            Assert(acpHelm.Outcome == ArmorOutcome.DeflectedByHelmet && acpHelm.HelmetDamageAdded == 1,
+                $".45 ACP must deflect off intact helmet with wear=1, got {acpHelm.Outcome}");
+            var acpPlate3 = LethalityModel.EvaluateArmor(true, false, true, false, priorPlateHits: 2, 1.48f, 0.95f, 0.5f, isBluntHeavyPistol: true);
+            Assert(acpPlate3.Outcome == ArmorOutcome.StoppedByPlate, ".45 ACP must NOT shatter rifle plate on 3rd hit like 5.56");
+
+            // .50 AE Deagle (E=3.29): stopped by intact helmet on Hit 1 with heavy concussion (wear=2), pierces on Hit 2!
+            var deagleHelm1 = LethalityModel.EvaluateArmor(false, true, false, true, 0, 3.29f, 0.95f, 0.5f, isBluntHeavyPistol: true, priorHelmetHits: 0);
+            var deagleHelm2 = LethalityModel.EvaluateArmor(false, true, false, true, 0, 3.29f, 0.95f, 0.5f, isBluntHeavyPistol: true, priorHelmetHits: deagleHelm1.HelmetDamageAdded);
+            Assert(deagleHelm1.Outcome == ArmorOutcome.DeflectedByHelmet && deagleHelm1.HelmetDamageAdded == 2 && deagleHelm1.KnockdownForce,
+                "1st .50 AE helmet hit must stop with knockdown & 2 shell wear");
+            Assert(deagleHelm2.Outcome == ArmorOutcome.PenetratedHelmet && deagleHelm2.ResidualEnergy > 2.0f,
+                "2nd .50 AE hit on cracked helmet must penetrate");
+
+            // 3. BP-005: Helmet degradation & ResidualEnergy (< impactEnergy)
+            int hWear = 0;
+            for (int h = 0; h < 3; h++)
+            {
+                var p9 = LethalityModel.EvaluateArmor(false, true, false, true, 0, 1.04f, 0.95f, 0.5f, false, hWear);
+                Assert(p9.Outcome == ArmorOutcome.DeflectedByHelmet && p9.HelmetDamageAdded == 1, $"9mm hit #{h + 1} should stop on helmet");
+                hWear += p9.HelmetDamageAdded;
+            }
+            var p9Break = LethalityModel.EvaluateArmor(false, true, false, true, 0, 1.04f, 0.95f, 0.5f, false, hWear);
+            Assert(p9Break.Outcome == ArmorOutcome.PenetratedHelmet && p9Break.ResidualEnergy > 0.5f && p9Break.ResidualEnergy < 1.04f,
+                $"4th 9mm hit on degraded helmet (wear={hWear}) must penetrate with attenuated ResidualEnergy");
+
+            // 4. Utility AI Shannon diversity & switches/min/bot calculation
+            BotPersonalityModel.ComputeIntentDiversityMetrics(
+                new[] { 500, 0, 0, 0, 0, 0, 0, 0 }, 0, 10, 60f,
+                out float monoDiv, out float monoSw, out string monoTop);
+            Assert(monoDiv < 0.001f && monoSw == 0f && monoTop == "Hold:100%", $"Monoculture diversity unexpected: {monoDiv}, {monoTop}");
+
+            BotPersonalityModel.ComputeIntentDiversityMetrics(
+                new[] { 180, 130, 140, 80, 70, 95, 25, 10 }, 36, 12, 30f,
+                out float richDiv, out float richSw, out string richTop);
+            Assert(richDiv >= 0.75f && Math.Abs(richSw - 6.0f) < 0.05f && richTop.StartsWith("Hold:"),
+                $"Rich Utility AI diversity unexpected: div={richDiv:0.00} sw={richSw:0.00} top='{richTop}'");
+
+            // 5. Interactive 4-step CQB Training Drill state machine (RU + EN)
+            var step = RadialDrillStep.OpenWheelOrPing;
+            step = RadialTrainingDrillModel.AdvanceStep(step, true, false, false, false, false);
+            Assert(step == RadialDrillStep.DemandSurrender, "Step 1 -> 2 failed");
+            step = RadialTrainingDrillModel.AdvanceStep(step, true, true, false, false, false);
+            Assert(step == RadialDrillStep.DisarmAndBind, "Step 2 -> 3 failed");
+            step = RadialTrainingDrillModel.AdvanceStep(step, true, true, true, false, false);
+            Assert(step == RadialDrillStep.DisarmAndBind, "Step 3 must wait for BOTH Disarm and BindHands");
+            step = RadialTrainingDrillModel.AdvanceStep(step, true, true, true, true, false);
+            Assert(step == RadialDrillStep.InterrogatePow, "Step 3 -> 4 failed");
+            step = RadialTrainingDrillModel.AdvanceStep(step, true, true, true, true, true);
+            Assert(step == RadialDrillStep.Completed, "Step 4 -> Completed failed");
+            Assert(!string.IsNullOrEmpty(RadialTrainingDrillModel.GetStepInstruction(RadialDrillStep.DemandSurrender, RadialLanguage.Ru))
+                && !string.IsNullOrEmpty(RadialTrainingDrillModel.GetStepInstruction(RadialDrillStep.DemandSurrender, RadialLanguage.En)),
+                "Training drill RU/EN instructions must be non-empty");
         }
     }
 }

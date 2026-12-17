@@ -398,11 +398,18 @@ namespace DummyWarMod.Tactics
                 SoldierTacticalState st = (__instance.Brain != null && TacticalCombatManager.Instance != null)
                     ? TacticalCombatManager.Instance.GetState(__instance.Brain) : null;
                 int priorHits = st != null ? st.PlateDamage[plateSide] : 0;
+                int priorHelm = st != null ? st.HelmetDamage : 0;
+                if (st != null) st.PendingArmorResidualEnergy = -1f;
 
-                var eval = LethalityModel.EvaluateArmor(isChest, isHead, hasPlate, hasHelmet, priorHits, energy, incidenceDot, UnityEngine.Random.value);
-                if (st != null && isChest && eval.PlateDamageAdded > 0)
+                var eval = LethalityModel.EvaluateArmor(
+                    isChest, isHead, hasPlate, hasHelmet, priorHits, energy, incidenceDot,
+                    UnityEngine.Random.value, ActiveSegmentIsBluntHeavyPistol, priorHelm);
+                if (st != null)
                 {
-                    st.PlateDamage[plateSide] += eval.PlateDamageAdded;
+                    if (isChest && eval.PlateDamageAdded > 0)
+                        st.PlateDamage[plateSide] += eval.PlateDamageAdded;
+                    if (isHead && eval.HelmetDamageAdded > 0)
+                        st.HelmetDamage += eval.HelmetDamageAdded;
                 }
 
                 if (eval.Outcome == ArmorOutcome.StoppedByPlate)
@@ -442,6 +449,12 @@ namespace DummyWarMod.Tactics
                     BallisticPenetrationPipeline.NotifyArmorStopped(__instance);
                     __result = ArenaTarget.Protection.Helmet;
                     return false;
+                }
+
+                if (st != null && (eval.Outcome == ArmorOutcome.PenetratedPlate || eval.Outcome == ArmorOutcome.PenetratedHelmet)
+                    && eval.ResidualEnergy > 0f)
+                {
+                    st.PendingArmorResidualEnergy = eval.ResidualEnergy;
                 }
 
                 __result = ArenaTarget.Protection.None;
@@ -568,6 +581,19 @@ namespace DummyWarMod.Tactics
                 if (PlayerSandboxController.IsProtectedPlayer(__instance))
                 {
                     return false;
+                }
+                // BP-005: Apply post-penetration ResidualEnergy when the bullet just defeated a plate or helmet!
+                if (__instance != null && __instance.Brain != null && TacticalCombatManager.Instance != null)
+                {
+                    SoldierTacticalState stArmor = TacticalCombatManager.Instance.GetState(__instance.Brain);
+                    if (stArmor != null && stArmor.PendingArmorResidualEnergy >= 0f)
+                    {
+                        if (ModConfig.EnableRealisticLethality.Value && stArmor.PendingArmorResidualEnergy < energy)
+                        {
+                            energy = stArmor.PendingArmorResidualEnergy;
+                        }
+                        stArmor.PendingArmorResidualEnergy = -1f;
+                    }
                 }
                 if (!ModConfig.EnableMedicalOverhaul.Value || __instance == null || __instance.Body == null || __instance.Body.Dead || zone == null)
                     return true;

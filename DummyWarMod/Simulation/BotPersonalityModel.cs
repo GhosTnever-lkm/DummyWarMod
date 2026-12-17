@@ -1293,5 +1293,81 @@ namespace DummyWarMod.Simulation
         {
             return traits.Caution > 0.65f || traits.SelfPreservation > 0.78f;
         }
+
+        private static readonly string[] IntentShortLabels =
+        {
+            "Hold", "Push", "Flank", "Withdraw", "Ambush", "Supp", "LastStand", "Yield"
+        };
+
+        /// <summary>
+        /// Computes normalized Shannon diversity [0..1], intent switches/min/bot, and top-4 intent shares
+        /// for AI_TEST_LAB reporting and unit verification of Utility AI variety.
+        /// </summary>
+        public static void ComputeIntentDiversityMetrics(
+            int[] intentCounts,
+            int totalSwitches,
+            int activeSoldiers,
+            float simDurationSec,
+            out float shannonDiversity01,
+            out float switchesPerMinPerBot,
+            out string topDistributionSummary)
+        {
+            shannonDiversity01 = 0f;
+            switchesPerMinPerBot = 0f;
+            topDistributionSummary = "none";
+            if (intentCounts == null || intentCounts.Length == 0) return;
+
+            long total = 0;
+            int countLen = Math.Min(8, intentCounts.Length);
+            for (int i = 0; i < countLen; i++)
+            {
+                if (intentCounts[i] > 0) total += intentCounts[i];
+            }
+            if (total <= 0) return;
+
+            double entropy = 0.0;
+            for (int i = 0; i < countLen; i++)
+            {
+                int c = intentCounts[i];
+                if (c <= 0) continue;
+                double p = c / (double)total;
+                entropy -= p * Math.Log(p);
+            }
+            double maxEntropy = Math.Log(8.0);
+            shannonDiversity01 = SimMath.Clamp01((float)(entropy / maxEntropy));
+
+            float bots = Math.Max(1, activeSoldiers);
+            float mins = Math.Max(0.05f, SimMath.Sanitize(simDurationSec) / 60f);
+            switchesPerMinPerBot = Math.Max(0f, totalSwitches) / (bots * mins);
+
+            // Rank top 4 non-zero intents without LINQ allocations
+            int[] order = { 0, 1, 2, 3, 4, 5, 6, 7 };
+            for (int i = 0; i < countLen - 1; i++)
+            {
+                for (int j = i + 1; j < countLen; j++)
+                {
+                    if (intentCounts[order[j]] > intentCounts[order[i]])
+                    {
+                        int tmp = order[i];
+                        order[i] = order[j];
+                        order[j] = tmp;
+                    }
+                }
+            }
+
+            var sb = new System.Text.StringBuilder(64);
+            int shown = 0;
+            for (int i = 0; i < countLen && shown < 4; i++)
+            {
+                int idx = order[i];
+                int c = intentCounts[idx];
+                if (c <= 0) break;
+                int pct = (int)Math.Round(100.0 * c / total);
+                if (shown > 0) sb.Append(' ');
+                sb.Append(IntentShortLabels[idx]).Append(':').Append(pct).Append('%');
+                shown++;
+            }
+            topDistributionSummary = sb.Length > 0 ? sb.ToString() : "none";
+        }
     }
 }

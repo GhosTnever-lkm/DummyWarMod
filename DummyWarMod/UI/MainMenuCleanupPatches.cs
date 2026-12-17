@@ -307,8 +307,8 @@ namespace DummyWarMod.UI
                     if (side != null)
                     {
                         RestyleContainerPanel(side.gameObject);
-                        if (side.sizeDelta.y < 808f)
-                            side.sizeDelta = new Vector2(side.sizeDelta.x, 808f);
+                        if (side.sizeDelta.y < 856f)
+                            side.sizeDelta = new Vector2(side.sizeDelta.x, 856f);
                     }
 
                     Button[] pauseBtns = root.GetComponentsInChildren<Button>(true);
@@ -345,6 +345,20 @@ namespace DummyWarMod.UI
                     RectTransform hostRt = targetHost as RectTransform;
                     if (hostRt != null && hostRt.Find("DW_PauseOperatorBtn") == null)
                     {
+                        Button guideBtn = TacticalTheme.CreateButton(
+                            hostRt,
+                            "?  Памятка: Колесо [Y] и Тактика",
+                            TacticalButtonStyle.Secondary,
+                            () => TacticalFieldGuideUI.OpenGuide(),
+                            13,
+                            bold: true,
+                            customTextColor: TacticalTheme.AccentSteel,
+                            objName: "DW_PauseFieldGuideBtn");
+                        if (side != null)
+                            TacticalTheme.Place((RectTransform)guideBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, 170f), new Vector2(390f, 38f));
+                        else
+                            TacticalTheme.Place((RectTransform)guideBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, -146f), new Vector2(390f, 38f));
+
                         Button qbPauseBtn = TacticalTheme.CreateButton(
                             hostRt,
                             "▶  Быстрый бой · Конструктор",

@@ -67,6 +67,14 @@ namespace DummyWarMod.Tactics
         public static int AutopilotStuckRecoveries;
         public static int AutopilotJamsCleared;
 
+        // Utility AI intent distribution & switching telemetry + POW v2 + frame spike attribution
+        public static readonly int[] UtilityIntentCounts = new int[8];
+        public static int UtilityIntentEvaluations;
+        public static int UtilityIntentSwitches;
+        public static int PowInterrogationsCompleted;
+        public static int PowHandsBoundCount;
+        public static int FrameVoiceDecodes;
+
         public static int TotalStuckEvents;
         public static int RecoveredStuckCount;
         public static readonly HashSet<int> UniqueStuckNpcIds = new HashSet<int>();
@@ -140,6 +148,13 @@ namespace DummyWarMod.Tactics
             AutopilotStuckRecoveries = 0;
             AutopilotJamsCleared = 0;
 
+            Array.Clear(UtilityIntentCounts, 0, UtilityIntentCounts.Length);
+            UtilityIntentEvaluations = 0;
+            UtilityIntentSwitches = 0;
+            PowInterrogationsCompleted = 0;
+            PowHandsBoundCount = 0;
+            FrameVoiceDecodes = 0;
+
             TotalStuckEvents = 0;
             RecoveredStuckCount = 0;
             lock (UniqueStuckNpcIds)
@@ -190,6 +205,22 @@ namespace DummyWarMod.Tactics
                 {
                     ModDiagnostics.LogCaught("TacticalTelemetry.OnNpcStuckProblem", ex);
                 }
+            }
+        }
+
+        public static void NotifyFrameVoiceDecode(int clipsDecoded = 1)
+        {
+            if (clipsDecoded > 0)
+                Interlocked.Add(ref FrameVoiceDecodes, clipsDecoded);
+        }
+
+        public static void RecordUtilityIntent(int intentIndex, bool switched)
+        {
+            if ((uint)intentIndex < 8u)
+            {
+                UtilityIntentCounts[intentIndex]++;
+                UtilityIntentEvaluations++;
+                if (switched) UtilityIntentSwitches++;
             }
         }
 

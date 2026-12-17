@@ -19,6 +19,7 @@ namespace DummyWarMod.Simulation
         public bool KnockdownForce;       // True if impact knocks soldier down / heavy stagger
         public bool HelmetConcussion;     // True if helmet stopped hit -> concussion animation
         public int PlateDamageAdded;      // How many plate durability points consumed
+        public int HelmetDamageAdded;     // How many helmet durability points consumed (BP-005)
     }
 
     public struct TorsoLethalityResult
@@ -41,8 +42,29 @@ namespace DummyWarMod.Simulation
     public static class LethalityModel
     {
         /// <summary>
+        /// Identifies heavy blunt pistol/SMG bullets (.45 ACP 14.9g @ ~275 m/s, .50 AE 19.4g @ ~470 m/s)
+        /// that receive vanilla's m >= 0.009 -> x1.35 mass multiplier (BP-003), while strictly excluding
+        /// hardened steel-core 9x39mm AP rifle rounds (AS Val 16.2g / VSS 16.8g @ ~295 m/s) and supersonic rifles.
+        /// </summary>
+        public static bool IsHeavyBluntPistolProjectile(float bulletMassKg, float impactSpeedMps)
+        {
+            if (float.IsNaN(bulletMassKg) || float.IsInfinity(bulletMassKg)
+                || float.IsNaN(impactSpeedMps) || float.IsInfinity(impactSpeedMps))
+                return false;
+            if (bulletMassKg < 0.0135f || bulletMassKg > 0.024f)
+                return false;
+            if (impactSpeedMps <= 0f || impactSpeedMps >= 505f)
+                return false;
+            // Exclude 9x39mm subsonic AP rifle cartridges (SP-6 / SP-5)
+            if (bulletMassKg >= 0.0158f && bulletMassKg <= 0.0174f && impactSpeedMps <= 335f)
+                return false;
+            return true;
+        }
+
+        /// <summary>
         /// Evaluates realistic plate & helmet ballistic protection vs caliber energy.
-        /// Replaces vanilla's absurd 3-SVD / 6-AK full plate absorption.
+        /// Replaces vanilla's absurd 3-SVD / 6-AK full plate absorption, prevents blunt .45/.50 AE pistols
+        /// from piercing rifle armor like SVD/5.56 (BP-003), and tracks helmet shell degradation (BP-005).
         /// </summary>
         public static ArmorEvalResult EvaluateArmor(
             bool isChest,
@@ -52,7 +74,9 @@ namespace DummyWarMod.Simulation
             int priorPlateHits,
             float impactEnergy,
             float incidenceDot, // 1.0 = perpendicular direct hit, 0.0 = parallel graze
-            float rng01)
+            float rng01,
+            bool isBluntHeavyPistol = false,
+            int priorHelmetHits = 0)
         {
             if (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy) || impactEnergy <= 0f)
             {
@@ -64,14 +88,21 @@ namespace DummyWarMod.Simulation
             }
 
             int plateHits = priorPlateHits < 0 ? 0 : priorPlateHits;
+            int helmHits = priorHelmetHits < 0 ? 0 : priorHelmetHits;
             float dot = float.IsNaN(incidenceDot) ? 1f : SimMath.Clamp01(incidenceDot);
             float u = float.IsNaN(rng01) ? 0.5f : SimMath.Clamp01(rng01);
+
+            // BP-003: Blunt subsonic/pistol rounds (.45 ACP E~1.35-1.48, .50 AE E~3.29) keep full blunt trauma
+            // but cannot pierce rifle plates/helmets as if they were high-velocity pointed rifle bullets.
+            float platePenEnergy = isBluntHeavyPistol
+                ? (impactEnergy < 2.2f ? SimMath.Min(impactEnergy, 1.24f) : SimMath.Min(impactEnergy, 1.85f))
+                : impactEnergy;
 
             if (isChest && hasPlate)
             {
                 // Anti-materiel & magnum sniper rounds (.338 Lapua AWM: 5.69..6.74, .50 BMG Barrett M82: 9.47..11.14)
                 // Guaranteed 1st-shot penetration through any infantry chest plate regardless of angle.
-                if (impactEnergy >= 5.2f)
+                if (platePenEnergy >= 5.2f)
                 {
                     float retained = impactEnergy >= 8.0f ? 0.92f : 0.86f;
                     return new ArmorEvalResult
@@ -85,12 +116,12 @@ namespace DummyWarMod.Simulation
                 }
 
                 // Heavy rifle / sniper rounds (7.62x54R SVD / PKM / UAR-10: energy 3.10..5.19)
-                if (impactEnergy >= 3.1f)
+                if (platePenEnergy >= 3.1f)
                 {
                     // Direct center-mass SVD/heavy hit: smooth AP probability from 45% at E=3.50 (SVD ~200m)
                     // up to 68% at E>=3.85 (close/mid), GUARANTEED penetration on Hit 2 (never absorbs 3 SVD rounds!).
-                    float apChance = impactEnergy >= 3.50f
-                        ? SimMath.Lerp(0.45f, 0.68f, SimMath.Clamp01((impactEnergy - 3.50f) / 0.35f))
+                    float apChance = platePenEnergy >= 3.50f
+                        ? SimMath.Lerp(0.45f, 0.68f, SimMath.Clamp01((platePenEnergy - 3.50f) / 0.35f))
                         : 0f;
                     bool penetrates = plateHits >= 1 || (apChance > 0f && dot >= 0.72f && u < apChance);
                     if (penetrates)
@@ -118,17 +149,17 @@ namespace DummyWarMod.Simulation
                 }
 
                 // Intermediate rifle rounds (5.45x39 / 5.56x45: energy 1.32..3.09 even at 120-200m range)
-                if (impactEnergy >= 1.32f)
+                // Also handles magnum .50 AE blunt impact (plate stops 1-2 shots with heavy backface shock, shatters on 3rd).
+                if (platePenEnergy >= 1.32f)
                 {
-                    // Plate reliably stops 1-2 rifle hits (2 durability points), 3rd hit shatters plate and penetrates!
                     if (plateHits >= 2)
                     {
                         return new ArmorEvalResult
                         {
                             Outcome = ArmorOutcome.PenetratedPlate,
-                            ResidualEnergy = impactEnergy * 0.85f,
+                            ResidualEnergy = impactEnergy * (isBluntHeavyPistol ? 0.68f : 0.85f),
                             BackfaceTrauma = 10f,
-                            KnockdownForce = false,
+                            KnockdownForce = isBluntHeavyPistol,
                             PlateDamageAdded = 1
                         };
                     }
@@ -137,8 +168,8 @@ namespace DummyWarMod.Simulation
                     {
                         Outcome = ArmorOutcome.StoppedByPlate,
                         ResidualEnergy = 0f,
-                        BackfaceTrauma = 14f + impactEnergy * 4.5f,
-                        KnockdownForce = plateHits >= 1 && u < 0.35f,
+                        BackfaceTrauma = SimMath.Clamp(14f + impactEnergy * 4.5f, 14f, 34f),
+                        KnockdownForce = (plateHits >= 1 && u < 0.35f) || (isBluntHeavyPistol && impactEnergy >= 2.5f && u < 0.55f),
                         PlateDamageAdded = 1
                     };
                 }
@@ -146,7 +177,7 @@ namespace DummyWarMod.Simulation
                 // Sub-pistol lead buckshot pellets & light shrapnel (energy < 0.80, e.g. 12ga 00 buckshot E=0.40..0.72):
                 // Cannot degrade an intact rifle plate (PlateDamageAdded = 0) so a single 9-pellet shotgun blast
                 // never shatters a Level IV plate, while still transferring blunt backface shock.
-                if (impactEnergy < 0.80f)
+                if (platePenEnergy < 0.80f)
                 {
                     if (plateHits < 4)
                     {
@@ -169,7 +200,7 @@ namespace DummyWarMod.Simulation
                     };
                 }
 
-                // Pistol / SMG / heavy 4-gauge buckshot (energy 0.80..1.31): plate stops up to 4 hits cleanly
+                // Pistol / SMG (.45 ACP, 9x19) / heavy 4-gauge buckshot (platePenEnergy 0.80..1.31): plate stops up to 4 hits cleanly
                 if (plateHits < 4)
                 {
                     return new ArmorEvalResult
@@ -193,28 +224,34 @@ namespace DummyWarMod.Simulation
 
             if (isHead && hasHelmet)
             {
+                float helmPenEnergy = isBluntHeavyPistol
+                    ? (impactEnergy >= 2.2f ? (helmHits >= 2 ? 1.85f : 1.24f) : SimMath.Min(impactEnergy, 1.24f))
+                    : impactEnergy;
+
                 // Anti-materiel & magnum sniper rounds (.338 Lapua / .50 BMG) punch straight through any combat helmet
-                if (impactEnergy >= 5.2f)
+                if (helmPenEnergy >= 5.2f)
                 {
                     return new ArmorEvalResult
                     {
                         Outcome = ArmorOutcome.PenetratedHelmet,
                         ResidualEnergy = impactEnergy * 0.94f,
-                        KnockdownForce = true
+                        KnockdownForce = true,
+                        HelmetDamageAdded = 3
                     };
                 }
 
                 // Heavy rifle (SVD/PKM) penetrates combat helmet unless extreme grazing angle (< 0.38 dot)
-                if (impactEnergy >= 2.8f)
+                if (helmPenEnergy >= 2.8f)
                 {
-                    bool glance = dot < 0.38f && u < 0.45f;
+                    bool glance = helmHits < 2 && dot < 0.38f && u < 0.45f;
                     if (!glance)
                     {
                         return new ArmorEvalResult
                         {
                             Outcome = ArmorOutcome.PenetratedHelmet,
                             ResidualEnergy = impactEnergy * 0.90f,
-                            KnockdownForce = true
+                            KnockdownForce = true,
+                            HelmetDamageAdded = 3
                         };
                     }
                     return new ArmorEvalResult
@@ -223,14 +260,15 @@ namespace DummyWarMod.Simulation
                         ResidualEnergy = 0f,
                         BackfaceTrauma = 32f,
                         KnockdownForce = true,
-                        HelmetConcussion = true
+                        HelmetConcussion = true,
+                        HelmetDamageAdded = 2
                     };
                 }
 
-                // Intermediate rifle: penetrates direct hits, glances off steep angles with concussion
-                if (impactEnergy >= 1.28f)
+                // Intermediate rifle (or 2nd .50 AE hit on a cracked helmet): penetrates direct hits, glances off steep angles
+                if (helmPenEnergy >= 1.28f)
                 {
-                    bool glance = dot < 0.55f && u < 0.65f;
+                    bool glance = helmHits < 2 && dot < 0.55f && u < 0.65f;
                     if (glance)
                     {
                         return new ArmorEvalResult
@@ -239,25 +277,42 @@ namespace DummyWarMod.Simulation
                             ResidualEnergy = 0f,
                             BackfaceTrauma = 20f,
                             KnockdownForce = u < 0.45f,
-                            HelmetConcussion = true
+                            HelmetConcussion = true,
+                            HelmetDamageAdded = 2
                         };
                     }
                     return new ArmorEvalResult
                     {
                         Outcome = ArmorOutcome.PenetratedHelmet,
-                        ResidualEnergy = impactEnergy * 0.82f,
-                        KnockdownForce = true
+                        ResidualEnergy = impactEnergy * (isBluntHeavyPistol ? 0.74f : 0.82f),
+                        KnockdownForce = true,
+                        HelmetDamageAdded = 2
                     };
                 }
 
-                // Pistol / shrapnel stopped by modern helmet with ringing concussion
+                // BP-005: Compromised helmet shell (priorHelmetHits >= 3) can no longer stop full-power pistol rounds (>= 0.80f)!
+                if (helmHits >= 3 && impactEnergy >= 0.80f)
+                {
+                    return new ArmorEvalResult
+                    {
+                        Outcome = ArmorOutcome.PenetratedHelmet,
+                        ResidualEnergy = impactEnergy * 0.72f,
+                        BackfaceTrauma = 8f,
+                        KnockdownForce = true,
+                        HelmetDamageAdded = 1
+                    };
+                }
+
+                // Intact helmet stops 9x19 / .45 ACP / 1st .50 AE / shrapnel with concussion & shell wear
+                bool heavyMagnumPistol = isBluntHeavyPistol && impactEnergy >= 2.2f;
                 return new ArmorEvalResult
                 {
                     Outcome = ArmorOutcome.DeflectedByHelmet,
                     ResidualEnergy = 0f,
-                    BackfaceTrauma = 12f + impactEnergy * 5f,
-                    KnockdownForce = impactEnergy > 1.0f && u < 0.35f,
-                    HelmetConcussion = true
+                    BackfaceTrauma = heavyMagnumPistol ? 28f : SimMath.Clamp(12f + impactEnergy * 5f, 12f, 24f),
+                    KnockdownForce = heavyMagnumPistol || (impactEnergy > 1.0f && u < 0.35f),
+                    HelmetConcussion = true,
+                    HelmetDamageAdded = heavyMagnumPistol ? 2 : (impactEnergy >= 0.80f ? 1 : 0)
                 };
             }
 

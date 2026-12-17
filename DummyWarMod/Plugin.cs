@@ -92,6 +92,7 @@ namespace DummyWarMod
                     runtimeHost.AddComponent<ModUI>();
                     runtimeHost.AddComponent<OperatorLoadoutUI>();
                     runtimeHost.AddComponent<ContextualRadialMenu>();
+                    runtimeHost.AddComponent<TacticalFieldGuideUI>();
                     runtimeHost.AddComponent<SupersonicCrackSystem>();
                 }
                 runtimeHost.AddComponent<OptimizationManager>();

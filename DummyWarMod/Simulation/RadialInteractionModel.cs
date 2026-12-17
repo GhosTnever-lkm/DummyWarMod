@@ -675,4 +675,93 @@ namespace DummyWarMod.Simulation
             return clamped < currentScale ? clamped : currentScale;
         }
     }
+
+    public enum RadialDrillStep
+    {
+        Inactive = 0,
+        OpenWheelOrPing = 1,
+        DemandSurrender = 2,
+        DisarmAndBind = 3,
+        InterrogatePow = 4,
+        Completed = 5
+    }
+
+    /// <summary>
+    /// Pure-logic state machine for the interactive 4-step CQB Y-Menu Training Drill.
+    /// </summary>
+    public static class RadialTrainingDrillModel
+    {
+        public static RadialDrillStep AdvanceStep(
+            RadialDrillStep current,
+            bool openedWheelOrPlacedPing,
+            bool targetSurrendered,
+            bool targetDisarmed,
+            bool targetBound,
+            bool targetInterrogated)
+        {
+            switch (current)
+            {
+                case RadialDrillStep.OpenWheelOrPing:
+                    return openedWheelOrPlacedPing ? RadialDrillStep.DemandSurrender : current;
+                case RadialDrillStep.DemandSurrender:
+                    return targetSurrendered ? RadialDrillStep.DisarmAndBind : current;
+                case RadialDrillStep.DisarmAndBind:
+                    return (targetSurrendered && targetDisarmed && targetBound) ? RadialDrillStep.InterrogatePow : current;
+                case RadialDrillStep.InterrogatePow:
+                    return (targetSurrendered && targetInterrogated) ? RadialDrillStep.Completed : current;
+                default:
+                    return current;
+            }
+        }
+
+        public static string GetStepTitle(RadialDrillStep step, RadialLanguage lang)
+        {
+            bool en = lang == RadialLanguage.En;
+            switch (step)
+            {
+                case RadialDrillStep.OpenWheelOrPing:
+                    return en ? "DRILL 1/4 · TACTICAL WHEEL & PING" : "ТРЕНИРОВКА 1/4 · КОЛЕСО [Y] И 3D-МЕТКА";
+                case RadialDrillStep.DemandSurrender:
+                    return en ? "DRILL 2/4 · SURRENDER DIALOGUE" : "ТРЕНИРОВКА 2/4 · ДИАЛОГ СДАЧИ В ПЛЕН";
+                case RadialDrillStep.DisarmAndBind:
+                    return en ? "DRILL 3/4 · SEARCH & BIND HANDS" : "ТРЕНИРОВКА 3/4 · ОБЫСК И СВЯЗЫВАНИЕ РУК";
+                case RadialDrillStep.InterrogatePow:
+                    return en ? "DRILL 4/4 · INTERROGATION (ATAK INTEL)" : "ТРЕНИРОВКА 4/4 · ДОПРОС И РАЗВЕДКА ATAK";
+                case RadialDrillStep.Completed:
+                    return en ? "TRAINING COMPLETE!" : "ТРЕНИРОВКА УСПЕШНО ПРОЙДЕНА!";
+                default:
+                    return "";
+            }
+        }
+
+        public static string GetStepInstruction(RadialDrillStep step, RadialLanguage lang)
+        {
+            bool en = lang == RadialLanguage.En;
+            switch (step)
+            {
+                case RadialDrillStep.OpenWheelOrPing:
+                    return en
+                        ? "Hold [Y] to open the radial wheel, flip Page 2 with [Tab], and select 'Ping' (or press [4])."
+                        : "Зажмите [Y], полистайте Стр. 2 клавишей [Tab] и поставьте 3D-метку «Отметить» (или нажмите [4]).";
+                case RadialDrillStep.DemandSurrender:
+                    return en
+                        ? "Aim at the target soldier ahead (clear LOS), hold [Y] -> [1] 'Surrender...' and choose a dialogue callout."
+                        : "Наведите прицел на учебного противника впереди, зажмите [Y] -> [1] «Сдавайся...» и выберите реплику.";
+                case RadialDrillStep.DisarmAndBind:
+                    return en
+                        ? "Aim at the prisoner, hold [Y] and execute [3] 'Search / Disarm' AND [5] 'Bind hands' (2.4s)."
+                        : "Наведите на пленного, зажмите [Y] и выполните [3] «Обыскать», а затем [5] «Связать руки» (2.4 с).";
+                case RadialDrillStep.InterrogatePow:
+                    return en
+                        ? "Hold [Y] on the bound prisoner and choose [4] 'Interrogate' (1.6s) to reveal distant enemies on ATAK [F6]."
+                        : "Зажмите [Y] на связанном пленном и выберите [4] «Допрос» (1.6 с) — враги вскроются на миникарте ATAK [F6]!";
+                case RadialDrillStep.Completed:
+                    return en
+                        ? "All radial mechanics mastered! Open Pause [Esc] -> '? Field Guide' anytime."
+                        : "Все механики колеса [Y] освоены! Памятка всегда доступна в Паузе [Esc] -> «? Памятка».";
+                default:
+                    return "";
+            }
+        }
+    }
 }

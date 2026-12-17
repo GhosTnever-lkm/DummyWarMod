@@ -313,6 +313,12 @@ namespace DummyWarMod.Tactics
             return tex;
         }
 
+        public static void WarmupAssets()
+        {
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+            EnsureStumpAssets();
+        }
+
         private static void EnsureStumpAssets()
         {
             if (matStumpFlesh != null && matDeepMuscle != null && matStumpCore != null && matSubcutFat != null

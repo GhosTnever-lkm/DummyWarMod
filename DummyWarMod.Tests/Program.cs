@@ -167,7 +167,8 @@ namespace DummyWarMod.Tests
             Run("Radial Y v2: LOS angle scoring, 7 contexts/pages, RU/EN, Door, Ping, Flick & Hold-Confirm", TestRadialInteractionV2ContextsPagesLocalizationAndFlick);
             Run("Prisoner v2: PowAction enum, 4-line Surrender Dialogue, Interrogation intel & HandsBound lock", TestPrisonerDialogueInterrogationAndBindingV2);
             Run("Voice v2: 16 new categories, 3-tier Y escalation, variant lookup chains & ±7% speaker pitch", TestVoiceExpansionEscalationLookupAndPitchV2);
-            Run("Runtime Wiring v2: Radial LOS/Scroll/1-6, ATAK Interrogation, Unit Orders & Voice Lazy-Load", TestRadialAndVoiceRuntimeWiringInvariants);
+            Run("Runtime Wiring v2: Radial 4-way partial split, ATAK Interrogation, Guide & Spike Profiler", TestRadialAndVoiceRuntimeWiringInvariants);
+            Run("v2.5.2 Polish: 96MB Voice LRU cache, BP-003/005 pistol & helmet wear, Utility entropy & CQB Drill", TestVoiceLruBudgetBalanceProposalsAndTrainingDrill);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

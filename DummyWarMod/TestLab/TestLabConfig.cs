@@ -22,12 +22,12 @@ namespace DummyWarMod.TestLab
     {
         public static readonly string[] AllScenarios =
         {
-            "10v10", "50v50", "100v100", "trenches", "hills", "buildings", "cqb_room", "trench_lab", "missions_audit", "wounded", "cover", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit", "optics_audit", "stability"
+            "10v10", "50v50", "100v100", "trenches", "hills", "buildings", "cqb_room", "trench_lab", "missions_audit", "wounded", "cover", "civilians", "perfidy", "pow_flow", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit", "optics_audit", "stability"
         };
 
         public static readonly string[] SmokeScenarios =
         {
-            "10v10", "cqb_room", "civilians", "perfidy", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit"
+            "10v10", "cqb_room", "civilians", "perfidy", "pow_flow", "realism_audit", "anatomy_audio", "v24_audit", "v25_audit"
         };
 
         public static readonly string[] ExtraScenarios =
@@ -55,7 +55,11 @@ namespace DummyWarMod.TestLab
             DeterministicSeedActive = false;
             TimeScale = 2.5f;
             ScenarioDurationSec = 25f;
-            OutputDir = Path.Combine(gameRootDir, "TestLabResults");
+            string parentRoot = Directory.GetParent(gameRootDir)?.FullName;
+            string externalSrcReports = !string.IsNullOrEmpty(parentRoot) ? Path.Combine(parentRoot, "src", "TestReports") : null;
+            OutputDir = (!string.IsNullOrEmpty(externalSrcReports) && Directory.Exists(Path.Combine(parentRoot, "src")))
+                ? Path.Combine(externalSrcReports, "LiveResults")
+                : Path.Combine(Path.GetTempPath(), "DummyWar_TestLabResults");
             ScenarioQueue.Clear();
 
             string[] args = Environment.GetCommandLineArgs();

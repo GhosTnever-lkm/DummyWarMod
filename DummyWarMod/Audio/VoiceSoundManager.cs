@@ -61,8 +61,9 @@ namespace DummyWarMod.Audio
         private readonly List<VoiceChannelSlot> pool = new List<VoiceChannelSlot>(VoiceDirectorModel.MaxChannels);
         private readonly Dictionary<int, float> speakerPitchCache = new Dictionary<int, float>(256);
         private readonly RaycastHit[] occHits = new RaycastHit[1];
-        private long decodedAudioBytesApprox;
-        private const long MaxDecodedAudioBytesBudget = 160L * 1024L * 1024L;
+        private readonly VoiceBankLruCacheModel bankLruCache = new VoiceBankLruCacheModel(VoiceBankLruCacheModel.DefaultBudgetBytes);
+        private readonly List<string> lruVictimsScratch = new List<string>(8);
+        private bool initialVoiceLoadDone;
 
         private AudioListener cachedListener;
         private Camera cachedCam;
@@ -118,6 +119,7 @@ namespace DummyWarMod.Audio
                 }
             }
             clipBank.Clear();
+            bankLruCache.Clear();
             if (Instance == this) Instance = null;
         }
 
@@ -397,6 +399,8 @@ namespace DummyWarMod.Audio
             }
 
             clipFileIndex.Clear();
+            bankLruCache.Clear();
+            initialVoiceLoadDone = false;
             int indexed = 0;
             int preloaded = 0;
             bool lazyMode = ModConfig.VoiceLazyLoad != null && ModConfig.VoiceLazyLoad.Value;
@@ -437,47 +441,63 @@ namespace DummyWarMod.Audio
 
             LoadedClipCount = indexed;
             audioReady = indexed > 0;
-            Plugin.Log?.LogInfo($"[Voice] Indexed {indexed} WAV clips across {clipFileIndex.Count} banks (preloaded={preloaded}, lazy={lazyMode}, ~{decodedAudioBytesApprox / (1024 * 1024)} MB decoded).");
+            initialVoiceLoadDone = true;
+            Plugin.Log?.LogInfo($"[Voice] Indexed {indexed} WAV clips across {clipFileIndex.Count} banks (preloaded={preloaded}, lazy={lazyMode}, ~{bankLruCache.TotalDecodedBytes / (1024 * 1024)} MB decoded, budget={bankLruCache.BudgetBytes / (1024 * 1024)} MB).");
+        }
+
+        private bool IsBankCurrentlyPlaying(string bankKey)
+        {
+            if (!clipBank.TryGetValue(bankKey, out List<AudioClip> clips) || clips == null || clips.Count == 0)
+                return false;
+            for (int s = 0; s < pool.Count; s++)
+            {
+                AudioSource src = pool[s].Source;
+                if (src != null && src.clip != null && (src.isPlaying || pool[s].PendingPlayAt > Time.time) && clips.Contains(src.clip))
+                    return true;
+            }
+            return false;
         }
 
         private int EnsureBankDecoded(string bankKey)
         {
             if (string.IsNullOrEmpty(bankKey)) return 0;
             if (clipBank.TryGetValue(bankKey, out List<AudioClip> existing) && existing.Count > 0)
+            {
+                bankLruCache.Touch(bankKey);
                 return existing.Count;
+            }
             if (!clipFileIndex.TryGetValue(bankKey, out List<string> paths) || paths.Count == 0)
                 return 0;
 
-            // Respect 8 GB RAM budget if user drops 400+ custom WAV files: trim coldest non-hot bank before decoding more
-            if (decodedAudioBytesApprox > MaxDecodedAudioBytesBudget && clipBank.Count > 12)
+            // Estimate incoming decoded float32 size (~2x on-disk PCM16 WAV bytes) so true-LRU evicts enough cold banks BEFORE allocating!
+            long incomingEstimate = 0L;
+            for (int i = 0; i < paths.Count; i++)
             {
-                string victimKey = null;
-                foreach (var kv in clipBank)
+                try
                 {
-                    if (IsHotPreloadBank(kv.Key) || string.Equals(kv.Key, bankKey, StringComparison.OrdinalIgnoreCase)) continue;
-                    bool inUse = false;
-                    for (int s = 0; s < pool.Count; s++)
-                    {
-                        if (pool[s].Source != null && pool[s].Source.isPlaying && pool[s].Source.clip != null && kv.Value.Contains(pool[s].Source.clip))
-                        { inUse = true; break; }
-                    }
-                    if (!inUse) { victimKey = kv.Key; break; }
+                    FileInfo fi = new FileInfo(paths[i]);
+                    if (fi.Exists) incomingEstimate += Math.Max(4096L, fi.Length * 2L);
                 }
-                if (victimKey != null && clipBank.TryGetValue(victimKey, out List<AudioClip> oldClips))
+                catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.StatWav", ex); }
+            }
+
+            bankLruCache.SelectEvictionVictims(bankKey, incomingEstimate, IsBankCurrentlyPlaying, lruVictimsScratch);
+            for (int v = 0; v < lruVictimsScratch.Count; v++)
+            {
+                string victimKey = lruVictimsScratch[v];
+                if (clipBank.TryGetValue(victimKey, out List<AudioClip> oldClips))
                 {
                     for (int i = 0; i < oldClips.Count; i++)
                     {
-                        if (oldClips[i] != null)
-                        {
-                            decodedAudioBytesApprox = Math.Max(0L, decodedAudioBytesApprox - (long)oldClips[i].samples * oldClips[i].channels * 4L);
-                            Destroy(oldClips[i]);
-                        }
+                        if (oldClips[i] != null) Destroy(oldClips[i]);
                     }
                     clipBank.Remove(victimKey);
                 }
+                bankLruCache.Remove(victimKey);
             }
 
             var list = new List<AudioClip>(paths.Count);
+            long actualBankBytes = 0L;
             for (int i = 0; i < paths.Count; i++)
             {
                 string f = paths[i];
@@ -485,9 +505,17 @@ namespace DummyWarMod.Audio
                 AudioClip clip = WavLoader.LoadFromFile(f, name);
                 if (clip == null) continue;
                 list.Add(clip);
-                decodedAudioBytesApprox += (long)clip.samples * clip.channels * 4L;
+                actualBankBytes += VoiceBankLruCacheModel.EstimateDecodedFloatBytes(clip.samples, clip.channels);
             }
-            if (list.Count > 0) clipBank[bankKey] = list;
+            if (list.Count > 0)
+            {
+                clipBank[bankKey] = list;
+                bankLruCache.RegisterLoaded(bankKey, actualBankBytes, IsHotPreloadBank(bankKey));
+                if (initialVoiceLoadDone)
+                {
+                    TacticalTelemetry.NotifyFrameVoiceDecode(list.Count);
+                }
+            }
             return list.Count;
         }
 

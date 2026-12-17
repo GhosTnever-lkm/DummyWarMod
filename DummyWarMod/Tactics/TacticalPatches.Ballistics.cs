@@ -17,6 +17,7 @@ namespace DummyWarMod.Tactics
     public static partial class TacticalPatches
     {
         private static readonly Dictionary<int, ObstacleMaterial> obstacleMatCache = new Dictionary<int, ObstacleMaterial>(128);
+        internal static bool ActiveSegmentIsBluntHeavyPistol;
 
         public static void ResetObstacleMaterialCache()
         {
@@ -74,11 +75,25 @@ namespace DummyWarMod.Tactics
             private static void Prefix(object r, ref Vector3 a, Vector3 b, ref Vector3 velocity, out SegmentPreState __state)
             {
                 __state = default;
+                ActiveSegmentIsBluntHeavyPistol = false;
                 if (r == null) return;
                 __state.PreVelocity = velocity;
-                __state.PrevLast = TacticalReflectionCache.RoundRefsReady
+                bool useFast = TacticalReflectionCache.RoundRefsReady;
+                __state.PrevLast = useFast
                     ? TacticalReflectionCache.RoundLastRef(r)
                     : (TacticalReflectionCache.fiRoundLast?.GetValue(r) as HitZone);
+
+                // BP-003: Flag heavy blunt pistol/SMG projectiles (.45 ACP / .50 AE) before vanilla Segment invokes ArenaTarget.Stops
+                bool isFrag = useFast ? TacticalReflectionCache.RoundFragRef(r)
+                    : (TacticalReflectionCache.fiRoundFrag != null && (bool)TacticalReflectionCache.fiRoundFrag.GetValue(r));
+                bool isPellet = useFast ? TacticalReflectionCache.RoundPelletRef(r)
+                    : (TacticalReflectionCache.fiRoundPellet != null && (bool)TacticalReflectionCache.fiRoundPellet.GetValue(r));
+                if (!isFrag && !isPellet)
+                {
+                    float rMass = useFast ? TacticalReflectionCache.RoundMassRef(r)
+                        : (TacticalReflectionCache.fiRoundMass != null ? (float)TacticalReflectionCache.fiRoundMass.GetValue(r) : 0.008f);
+                    ActiveSegmentIsBluntHeavyPistol = LethalityModel.IsHeavyBluntPistolProjectile(rMass, velocity.magnitude);
+                }
 
                 if (!BallisticPenetrationPipeline.IsActive) return;
                 BallisticPenetrationPipeline.OnSegmentBeforeVanilla(r, ref a, b, velocity, out __state.EntryPoint);
@@ -86,6 +101,7 @@ namespace DummyWarMod.Tactics
 
             private static void Postfix(object r, Vector3 a, Vector3 b, ref Vector3 velocity, ref bool __result, SegmentPreState __state)
             {
+                ActiveSegmentIsBluntHeavyPistol = false;
                 if (!ModConfig.EnableBallisticsOverhaul.Value || r == null) return;
                 bool useFast = TacticalReflectionCache.RoundRefsReady;
                 if (!useFast && (TacticalReflectionCache.fiRoundDone == null || TacticalReflectionCache.fiRoundEnd == null)) return;
@@ -414,6 +430,16 @@ namespace DummyWarMod.Tactics
                     extra += st.LastMedical.AimPenaltyDeg * 0.5f;
                 if (Time.time < st.BlindedUntil && st.BlindAimPenaltyDeg > 0.01f)
                     extra += st.BlindAimPenaltyDeg;
+
+                // BP-004: Realistic sustained burst heat dispersion on high-RPM assault rifles (e.g. HK416 850 RPM vs AK-74 650 RPM)
+                // Reads vanilla CarriedRifle.Heat (zero-GC, zero catalog mutation, excludes SMGs / AS Val / belt LMGs).
+                CarriedRifle curRifle = __instance.Body != null ? __instance.Body.Rifle : null;
+                if (curRifle != null && curRifle.Def != null && !curRifle.Def.Pistol
+                    && curRifle.Def.Class == WeaponClass.Rifle && curRifle.Def.Rpm > 700f && curRifle.Heat > 0.05f)
+                {
+                    float rpmFactor = Mathf.Clamp((curRifle.Def.Rpm - 650f) / 200f, 0f, 1.15f);
+                    extra += rpmFactor * Mathf.Clamp01(curRifle.Heat) * 0.30f;
+                }
 
                 int lighting = ModConfig.LightingMode.Value;
                 if (lighting > 0)

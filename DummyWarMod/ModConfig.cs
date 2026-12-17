@@ -62,6 +62,7 @@ namespace DummyWarMod
         public static ConfigEntry<string> RadialQuickTapAlly;
         public static ConfigEntry<string> RadialQuickTapDoor;
         public static ConfigEntry<string> RadialQuickTapEnvironment;
+        public static ConfigEntry<bool> RadialOnboardingShown;
         public static ConfigEntry<int> MapOptimizationLevel; // 0 = Off, 1 = Balanced (No Far Smoke), 2 = Aggressive (Max FPS)
         public static ConfigEntry<int> LightingMode;         // 0 = Day, 1 = Dusk/Twilight, 2 = Night
 
@@ -222,6 +223,7 @@ namespace DummyWarMod
             RadialQuickTapAlly = cfg.Bind("RadialQuickTap", "Ally", "Default", "Quick-tap Y action on Ally (Default, AllyUnitFollow, AllyUnitHold, AllyTreat, AllyDragBody, AllyFollow)");
             RadialQuickTapDoor = cfg.Bind("RadialQuickTap", "Door", "Default", "Quick-tap Y action on Door (Default, DoorOpenToggle, DoorBreachKick, DoorPeekCheck, EnemyThrowFlash)");
             RadialQuickTapEnvironment = cfg.Bind("RadialQuickTap", "Environment", "Default", "Quick-tap Y action on Environment (Default, EnvBlindShoutSurrender, CommonPingTarget, EnvSquadFollow, EnvSquadHold, EnvSelfBandage)");
+            RadialOnboardingShown = cfg.Bind("Features", "RadialOnboardingShown", false, "Whether the one-time tactical Y radial menu onboarding tip has been shown to the player");
             // Smoothly upgrade legacy 0.25f default to deeper 0.10f slow-mo so players have plenty of time to choose on Hold Y
             if (Mathf.Abs(RadialSlowMoScale.Value - 0.25f) < 0.005f)
             {

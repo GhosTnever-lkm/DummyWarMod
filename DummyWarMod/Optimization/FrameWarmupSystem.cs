@@ -86,6 +86,18 @@ namespace DummyWarMod.Optimization
             yield return null;
             if (gen != warmupGeneration) yield break;
 
+            // Step 1b: Prewarm 7-layer dismemberment stump textures, materials & meshes so the first explosion never spikes!
+            try
+            {
+                BlastDismembermentPatches.WarmupAssets();
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("FrameWarmup.DismembermentAssets", ex);
+            }
+            yield return null;
+            if (gen != warmupGeneration) yield break;
+
             // Step 2..N: Prewarm WallBloodDecalPool textures/materials/meshes and inactive pooled GameObjects in small chunks
             int safetyFrames = 0;
             while (safetyFrames < 16)
