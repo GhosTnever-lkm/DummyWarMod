@@ -414,7 +414,8 @@ namespace DummyWarMod.Tactics
 
                 if (eval.Outcome == ArmorOutcome.StoppedByPlate)
                 {
-                    // Localized armor plate dent deformation + realistic backface trauma & knockdown!
+                    // Localized armor plate dent deformation + realistic backface trauma & knockdown + metallic plate thud!
+                    TacticalAcousticsEngine.Instance?.PlayMaterialImpact(point, ImpactSurfaceKind.ArmorPlate, energy);
                     BodyDeformationSystem.Instance?.DeformAtImpact(__instance, zone, point, direction, energy, isBluntArmorDent: true, boneFractured: false);
                     if (TacticalReflectionCache.TargetTraumaRef != null && eval.BackfaceTrauma > 0f)
                     {
@@ -435,6 +436,7 @@ namespace DummyWarMod.Tactics
 
                 if (eval.Outcome == ArmorOutcome.DeflectedByHelmet)
                 {
+                    TacticalAcousticsEngine.Instance?.PlayMaterialImpact(point, ImpactSurfaceKind.Helmet, energy);
                     BodyDeformationSystem.Instance?.DeformAtImpact(__instance, zone, point, direction, energy, isBluntArmorDent: true, boneFractured: false);
                     if (eval.HelmetConcussion)
                     {
@@ -621,6 +623,9 @@ namespace DummyWarMod.Tactics
             {
                 if (__instance == null || __instance.Body == null) return;
                 if (PlayerSandboxController.IsProtectedPlayer(__instance)) return;
+
+                // Distinct flesh ballistic impact thud
+                TacticalAcousticsEngine.Instance?.PlayMaterialImpact(point, ImpactSurfaceKind.Flesh, energy);
 
                 // 1. Realistic torso lethality (fixes SVD 7.62x54R taking 4-5 shots!)
                 if (ModConfig.EnableRealisticLethality.Value && !__instance.Body.Dead && zone != null

@@ -34,7 +34,8 @@
 | `Application.logMessageReceived` | `BepInEx.Logging.Logger.Listeners` + Harmony на `Debug.LogError/LogException` |
 | `UnityEngine.Random.InitState` | Harmony-подмена `UnityEngine.Random` через `TestLabConfig.SeededRng` |
 | `WaitForFixedUpdate()` | Ожидание смены `Time.fixedTime` в корутине |
-| `AudioSource.PlayDelayed` / `Pause` / `UnPause` / `bypassListenerEffects` | Собственный таймер `PendingPlayAt` в `Update`; на паузе/меню — `Stop()` + освобождение слота |
+| `AudioSource.PlayDelayed` / `Pause` / `UnPause` / `bypassListenerEffects` / `reverbZoneMix` / `bypassReverbZones` / `bypassEffects` | Собственный таймер `PendingPlayAt` в `Update` (`TacticalAcousticsEngine`); на паузе/меню — `Stop()` + освобождение слота |
+| `AudioReverbFilter`, `AudioReverbPreset`, `AudioReverbZone`, `AudioEchoFilter`, `AudioHighPassFilter`, `OnAudioFilterRead` | Вырезаны из `UnityEngine.AudioModule.dll`! Используй `TacticalAcousticsEngine` (мульти-отводные хвосты 6 сред + лучевое эхо стен + приоритетный bus-лимитер на пуле `AudioSource` + `AudioLowPassFilter`) |
 | `AudioLowPassFilter.get_cutoffFrequency` | Хранить последнее заданное значение в поле |
 | `Material.GetVector` | Пересчитывать вектор и вызывать `SetVector` |
 | `RenderTexture.format` (геттер) | Создавать `new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)` |

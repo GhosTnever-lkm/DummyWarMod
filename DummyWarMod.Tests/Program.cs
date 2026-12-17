@@ -169,6 +169,12 @@ namespace DummyWarMod.Tests
             Run("Voice v2: 16 new categories, 3-tier Y escalation, variant lookup chains & ±7% speaker pitch", TestVoiceExpansionEscalationLookupAndPitchV2);
             Run("Runtime Wiring v2: Radial 4-way partial split, ATAK Interrogation, Guide & Spike Profiler", TestRadialAndVoiceRuntimeWiringInvariants);
             Run("v2.5.2 Polish: 96MB Voice LRU cache, BP-003/005 pistol & helmet wear, Utility entropy & CQB Drill", TestVoiceLruBudgetBalanceProposalsAndTrainingDrill);
+            Run("Audio v3: 6 environments (Room/Corridor/Trench/Forest/Urban/Open) & outdoor wall slapback echo", TestAudioV3SixEnvironmentsAndWallEcho);
+            Run("Audio v3: Caliber loudness hierarchy, RMS calibration (-10dB VSS vs -19dB M82), 4 suppressors & burst ducking", TestAudioV3CaliberLoudnessRmsCalibrationAndBurstDucking);
+            Run("Audio v3: Priority master bus limiter protects Voice/NearShot under 50-bot load", TestAudioV3PriorityLimiterUnder50BotLoad);
+            Run("Audio v3: Footsteps (11 surfaces, 5 gaits, L/R cadence, gear rustle, rain splash, indoor slapback & AI hearing)", TestAudioV3FootstepsSurfacesGaitsGearRainAndAiHearing);
+            Run("Audio v3: Caliber flyby + near-ear snap, 10 material impacts, shell casings & 3-layer explosions (0% tinnitus)", TestAudioV3CaliberFlybyImpactsCasingsAndExplosions);
+            Run("Audio v3: Runtime wiring & stripped Unity Audio API guard (no AudioReverbFilter/reverbZoneMix/OnAudioFilterRead)", TestAudioV3RuntimeWiringAndStrippedAudioApiGuard);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

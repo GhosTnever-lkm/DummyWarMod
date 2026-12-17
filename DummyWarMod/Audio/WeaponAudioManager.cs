@@ -2,20 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using CombatSandbox.Demo;
+using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
+using DummyWarMod.Weapons;
 using HarmonyLib;
 using UnityEngine;
 
 namespace DummyWarMod.Audio
 {
     /// <summary>
-    /// Real recorded firearm & bone-fracture audio manager:
-    /// 1. Loads 40+ real live-recorded firearm WAVs (AKM 7.62, AKS-74U, AS Val, VSS, SCAR-H, MP5SD,
-    ///    PP-19 Vityaz, KRISS Vector, M249, RPK-74M, AWM .338, Barrett M82 .50 BMG, KS-23M 4-gauge,
-    ///    Desert Eagle .50, Stechkin APS) + real reload WAVs + mounted suppressor overrides + BoneCrack WAVs!
-    /// 2. Hooks directly into WeaponSounds.ShotOf & WeaponSounds.For so all 15 custom weapons play punchy,
-    ///    multi-variant real gunfire & mechanical reload sounds through DummyWar's speed-of-sound Acoustics engine!
-    /// 3. Automatically switches ANY weapon equipped with a modded tactical suppressor (SOCOM / Heavy)
-    ///    from its loud unsuppressed recording to a real recorded suppressed gunshot thump!
+    /// Real recorded firearm, RMS-calibrated loudness, 4-class suppressor &amp; 4-phase mechanical audio manager (v3):
+    /// 1. Loads real live-recorded firearm WAVs + BoneCrack WAVs + 4 suppressor classes (Pistol / SMG / Rifle / Sniper)
+    ///    and measures exact PCM RMS in WavLoader so quiet -19 dBFS .50 BMG / SCAR-H recordings are lifted above
+    ///    hot -10 dBFS AS Val / VSS / MP5SD suppressed recordings!
+    /// 2. Maps all 24 custom weapons (15 dedicated WAV sets + 9 caliber-matched Wave-3 weapons) with calibrated ShotLevel
+    ///    and synchronized 4-phase mechanical reload cues (MagOut -> MagIn -> BoltCatch -> BoltRack).
+    /// 3. Hooks WeaponSounds.ShotOf, CarriedRifle.Fired, and Acoustics.Gunshot to feed TacticalAcousticsEngine
+    ///    for 6-environment reverb tails, burst-tail ducking, wall slapback echoes, distant booms &amp; shell casings!
+    /// 4. Provides crisp mechanical clicks for dry-fire jam, bolt rack, flashbang, fire-mode switch, safety &amp; optics.
     /// </summary>
     public static class WeaponAudioManager
     {
@@ -28,14 +32,32 @@ namespace DummyWarMod.Audio
         private const float DryFireGlobalCooldownSec = 0.08f;
         private const float DryFireLocalCooldownSec = 0.22f;
         private const float JamClearCooldownSec = 0.20f;
+        private const float ClickCooldownSec = 0.07f;
+        private const float FlashbangMaxDistanceSq = 70f * 70f;
         private const float TwoPi = 6.2831853f;
 
         private static readonly Dictionary<string, List<AudioClip>> customShots = new Dictionary<string, List<AudioClip>>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, WeaponSounds.Set> customSets = new Dictionary<string, WeaponSounds.Set>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<AudioClip, float> clipRmsMap = new Dictionary<AudioClip, float>(64);
         private static readonly List<AudioClip> boneCrackClips = new List<AudioClip>(6);
         private static readonly List<AudioClip> suppressedRifleClips = new List<AudioClip>(4);
         private static readonly List<AudioClip> suppressedSniperClips = new List<AudioClip>(4);
         private static readonly List<AudioClip> suppressedPistolClips = new List<AudioClip>(4);
+        private static readonly List<AudioClip> suppressedSmgClips = new List<AudioClip>(4);
+
+        // Caliber-authentic fallback map for Wave-3 custom weapons when dedicated shot_<id>_NN.wav is not yet dropped in
+        private static readonly Dictionary<string, string> fallbackShotBankByWeaponId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "ak12", "rpk74" },
+            { "hk416", "m249" },
+            { "m4a1", "m249" },
+            { "mp7", "vityaz" },
+            { "p90", "vityaz" },
+            { "saiga12", "ks23" },
+            { "pkp", "scarh" },
+            { "dvl10", "vss" },
+            { "g19", "aps" }
+        };
 
         private static AudioClip reloadRifleClip;
         private static AudioClip reloadSniperClip;
@@ -44,7 +66,16 @@ namespace DummyWarMod.Audio
         private static AudioClip dryFireClickClip;
         private static AudioClip jamClearSlideClip;
         private static AudioClip flashbangBangClip;
-        private const float FlashbangMaxDistanceSq = 70f * 70f;
+
+        // 4-phase mechanical reload clips + tactical switch/optic clicks (overridden by Audio\SFX\Mechanics\ WAVs if present!)
+        private static AudioClip mechMagOutClip;
+        private static AudioClip mechMagInClip;
+        private static AudioClip mechBoltCatchClip;
+        private static AudioClip mechBoltRackClip;
+        private static AudioClip mechShellLoadClip;
+        private static AudioClip mechFireModeClip;
+        private static AudioClip mechOpticClickClip;
+        private static AudioClip mechSafetyClip;
 
         private static bool initialized;
         private static int boneVariant;
@@ -53,8 +84,25 @@ namespace DummyWarMod.Audio
         private static float lastDryFireAt = -10f;
         private static Vector3 lastDryFirePos;
         private static float lastJamClearAt = -10f;
+        private static float lastClickAt = -10f;
+
+        // Per-frame shot handoff between WeaponSounds.ShotOf / CarriedRifle.Fired -> Acoustics.Gunshot
+        private static WeaponDef lastShotDef;
+        private static AudioClip lastShotClip;
+        private static bool lastShotSuppressedOverride;
+        private static int lastShotFrame = -1;
+        private static Vector3 lastFiredForward = Vector3.forward;
+        private static bool lastFiredIsPlayer;
+        private static int lastFiredFrame = -1;
 
         public static int LoadedWeaponClipCount { get; private set; }
+
+        public static float GetMeasuredClipRms(AudioClip clip)
+        {
+            if (clip != null && clipRmsMap.TryGetValue(clip, out float rms))
+                return rms;
+            return 0.14f;
+        }
 
         public static void Initialize()
         {
@@ -76,10 +124,12 @@ namespace DummyWarMod.Audio
             initialized = true;
             customShots.Clear();
             customSets.Clear();
+            clipRmsMap.Clear();
             boneCrackClips.Clear();
             suppressedRifleClips.Clear();
             suppressedSniperClips.Clear();
             suppressedPistolClips.Clear();
+            suppressedSmgClips.Clear();
 
             int loaded = 0;
             try
@@ -91,8 +141,9 @@ namespace DummyWarMod.Audio
                 {
                     string f = files[i];
                     string name = Path.GetFileNameWithoutExtension(f);
-                    AudioClip clip = WavLoader.LoadFromFile(f, name);
+                    AudioClip clip = WavLoader.LoadFromFile(f, name, out float rms);
                     if (clip == null) continue;
+                    clipRmsMap[clip] = rms;
                     loaded++;
 
                     if (name.StartsWith("BoneCrack_", StringComparison.OrdinalIgnoreCase))
@@ -110,6 +161,10 @@ namespace DummyWarMod.Audio
                     else if (name.StartsWith("shot_suppressed_pistol_", StringComparison.OrdinalIgnoreCase))
                     {
                         suppressedPistolClips.Add(clip);
+                    }
+                    else if (name.StartsWith("shot_suppressed_smg_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        suppressedSmgClips.Add(clip);
                     }
                     else if (name.Equals("reload_rifle_00", StringComparison.OrdinalIgnoreCase))
                     {
@@ -144,51 +199,90 @@ namespace DummyWarMod.Audio
                     }
                 }
 
+                // Populate SMG suppressor bank from MP5SD recordings when dedicated shot_suppressed_smg_* WAVs are absent
+                if (suppressedSmgClips.Count == 0 && customShots.TryGetValue("mp5sd", out var mp5List) && mp5List.Count > 0)
+                {
+                    suppressedSmgClips.AddRange(mp5List);
+                }
+
+                EnsurePhasedMechanicClips();
                 BuildCustomWeaponSets();
             }
             catch (Exception ex)
             {
-                Plugin.Log?.LogWarning($"[WeaponAudio] Init error: {ex.Message}");
+                ModDiagnostics.LogCaught("WeaponAudio.Initialize", ex);
             }
 
             LoadedWeaponClipCount = loaded;
-            Plugin.Log?.LogInfo($"[WeaponAudio] Loaded {loaded} real recorded firearm & bone-fracture WAVs ({customSets.Count} custom weapon sound sets, {boneCrackClips.Count} bone snaps)!");
+            Plugin.Log?.LogInfo($"[WeaponAudio] Loaded {loaded} RMS-calibrated firearm WAVs ({customSets.Count} custom weapon sets, 4 suppressor classes, 4-phase reloads, {boneCrackClips.Count} bone snaps)!");
+        }
+
+        public static void RefreshExternalMechanicCues()
+        {
+            if (!initialized || DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+            try
+            {
+                BuildCustomWeaponSets();
+                AudioClip extFireMode = TacticalAcousticsEngine.Instance?.PickExternalBankClip("mech_firemode", 0);
+                if (extFireMode != null && WeaponSounds.Bank != null)
+                {
+                    WeaponSounds.Bank.FireModeSwitch = extFireMode;
+                }
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("WeaponAudio.RefreshExternalMechanicCues", ex);
+            }
         }
 
         private static bool IsId(string id, string target) => string.Equals(id, target, StringComparison.OrdinalIgnoreCase);
 
+        private static float AverageBankRms(List<AudioClip> shots)
+        {
+            if (shots == null || shots.Count == 0) return 0.14f;
+            float sum = 0f;
+            int count = 0;
+            for (int i = 0; i < shots.Count; i++)
+            {
+                if (shots[i] != null && clipRmsMap.TryGetValue(shots[i], out float r))
+                {
+                    sum += r;
+                    count++;
+                }
+            }
+            return count > 0 ? (sum / count) : 0.14f;
+        }
+
         private static void BuildCustomWeaponSets()
         {
             WeaponSounds bank = WeaponSounds.Bank;
-            foreach (var kv in customShots)
+
+            // Collect all known custom weapon IDs (every WAV bank + every Wave-3 fallback weapon in CustomWeaponRegistry!)
+            var allIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in customShots) allIds.Add(kv.Key);
+            foreach (var kv in fallbackShotBankByWeaponId) allIds.Add(kv.Key);
+
+            foreach (string wid in allIds)
             {
-                string wid = kv.Key;
-                List<AudioClip> shots = kv.Value;
-                if (shots.Count == 0) continue;
+                List<AudioClip> shots = ResolveShotBank(wid);
+                if (shots == null || shots.Count == 0) continue;
 
-                AudioClip relClip = reloadRifleClip;
-                float shotLvl = 1.05f;
-                if (IsId(wid, "awm") || IsId(wid, "m82"))
-                {
-                    relClip = reloadSniperClip != null ? reloadSniperClip : reloadRifleClip;
-                    shotLvl = IsId(wid, "m82") ? 1.35f : 1.22f;
-                }
-                else if (IsId(wid, "ks23"))
-                {
-                    relClip = reloadShotgunClip != null ? reloadShotgunClip : reloadRifleClip;
-                    shotLvl = 1.30f;
-                }
-                else if (IsId(wid, "deagle") || IsId(wid, "aps"))
-                {
-                    relClip = reloadPistolClip != null ? reloadPistolClip : reloadRifleClip;
-                    shotLvl = IsId(wid, "deagle") ? 1.18f : 0.96f;
-                }
-                else if (IsId(wid, "asval") || IsId(wid, "vss") || IsId(wid, "mp5sd"))
-                {
-                    shotLvl = 0.85f;
-                }
+                WeaponDef def = FindWeaponDef(wid);
+                bool isPistol = def != null ? def.Pistol : (IsId(wid, "deagle") || IsId(wid, "aps") || IsId(wid, "g19"));
+                bool isShotgun = def != null ? def.Class == WeaponClass.Shotgun : (IsId(wid, "ks23") || IsId(wid, "saiga12"));
+                bool isMarksman = def != null ? def.Class == WeaponClass.Marksman : (IsId(wid, "awm") || IsId(wid, "m82") || IsId(wid, "vss") || IsId(wid, "dvl10"));
+                bool isSuppressed = def != null ? def.Suppressed : IsIntegrallySuppressedId(wid);
+                float mVel = def != null ? def.MuzzleVelocity : 760f;
+                float bMass = def != null ? def.BulletMass : 0.004f;
 
-                bool pistol = IsId(wid, "deagle") || IsId(wid, "aps");
+                WeaponLoudnessProfile loud = TacticalAudioModel.GetWeaponLoudnessProfile(
+                    wid, isPistol, isShotgun, isMarksman, isSuppressed, mVel, bMass);
+                float avgRms = AverageBankRms(shots);
+                float shotLvl = TacticalAudioModel.ComputeRmsCompensatedShotLevel(avgRms, in loud);
+                float autoLvl = Mathf.Clamp(shotLvl * 0.92f, 0.28f, 1.80f);
+
+                WeaponSounds.Cue[] reloadCues = BuildPhasedReloadCues(isPistol, isShotgun, isMarksman);
+
                 var set = new WeaponSounds.Set
                 {
                     Weapons = wid,
@@ -197,14 +291,87 @@ namespace DummyWarMod.Audio
                     AutoShot = shots[shots.Count - 1],
                     AutoShots = shots.ToArray(),
                     ShotLevel = shotLvl,
-                    AutoLevel = 0.96f,
-                    Draw = pistol ? (bank != null ? bank.PistolDraw : null) : (bank != null ? bank.RifleDraw : null),
-                    Reload = relClip != null
-                        ? new[] { new WeaponSounds.Cue { At = 0.14f, Clip = relClip, Level = 0.95f } }
-                        : new WeaponSounds.Cue[0]
+                    AutoLevel = autoLvl,
+                    Draw = isPistol ? (bank != null ? bank.PistolDraw : null) : (bank != null ? bank.RifleDraw : null),
+                    Reload = reloadCues
                 };
                 customSets[wid] = set;
             }
+        }
+
+        private static List<AudioClip> ResolveShotBank(string wid)
+        {
+            if (string.IsNullOrEmpty(wid)) return null;
+            if (customShots.TryGetValue(wid, out var direct) && direct.Count > 0) return direct;
+            if (fallbackShotBankByWeaponId.TryGetValue(wid, out string mapped)
+                && customShots.TryGetValue(mapped, out var fb) && fb.Count > 0)
+            {
+                return fb;
+            }
+            return null;
+        }
+
+        private static WeaponDef FindWeaponDef(string wid)
+        {
+            try
+            {
+                IReadOnlyList<WeaponDef> custom = CustomWeaponRegistry.CustomWeapons;
+                if (custom != null)
+                {
+                    for (int i = 0; i < custom.Count; i++)
+                    {
+                        if (custom[i] != null && IsId(custom[i].Id, wid)) return custom[i];
+                    }
+                }
+                return WeaponCatalog.Get(wid);
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("WeaponAudio.FindWeaponDef", ex);
+                return null;
+            }
+        }
+
+        private static WeaponSounds.Cue[] BuildPhasedReloadCues(bool isPistol, bool isShotgun, bool isMarksman)
+        {
+            EnsurePhasedMechanicClips();
+            TacticalAcousticsEngine eng = TacticalAcousticsEngine.Instance;
+
+            AudioClip magOut = eng?.PickExternalBankClip("mech_mag_out", 0) ?? mechMagOutClip;
+            AudioClip magIn = eng?.PickExternalBankClip("mech_mag_in", 0) ?? mechMagInClip;
+            AudioClip boltCatch = eng?.PickExternalBankClip("mech_bolt_catch", 0) ?? mechBoltCatchClip;
+            AudioClip boltRack = eng?.PickExternalBankClip("mech_bolt_rack", 0) ?? mechBoltRackClip;
+            AudioClip shellLoad = eng?.PickExternalBankClip("mech_shell_load", 0) ?? mechShellLoadClip;
+
+            if (isShotgun && shellLoad != null && boltRack != null)
+            {
+                return new[]
+                {
+                    new WeaponSounds.Cue { At = 0.18f, Clip = shellLoad, Level = 0.84f },
+                    new WeaponSounds.Cue { At = 0.42f, Clip = shellLoad, Level = 0.86f },
+                    new WeaponSounds.Cue { At = 0.66f, Clip = shellLoad, Level = 0.88f },
+                    new WeaponSounds.Cue { At = 0.86f, Clip = boltRack,  Level = 0.96f }
+                };
+            }
+
+            if (magOut != null && magIn != null && boltCatch != null && boltRack != null)
+            {
+                float lvl = isPistol ? 0.82f : (isMarksman ? 0.96f : 0.90f);
+                return new[]
+                {
+                    new WeaponSounds.Cue { At = 0.14f, Clip = magOut,    Level = lvl * 0.92f },
+                    new WeaponSounds.Cue { At = 0.50f, Clip = magIn,     Level = lvl },
+                    new WeaponSounds.Cue { At = 0.76f, Clip = boltCatch, Level = lvl * 0.88f },
+                    new WeaponSounds.Cue { At = 0.88f, Clip = boltRack,  Level = lvl * 1.02f }
+                };
+            }
+
+            AudioClip legacy = isShotgun ? reloadShotgunClip
+                : (isMarksman ? reloadSniperClip : (isPistol ? reloadPistolClip : reloadRifleClip));
+            if (legacy == null) legacy = reloadRifleClip;
+            return legacy != null
+                ? new[] { new WeaponSounds.Cue { At = 0.14f, Clip = legacy, Level = 0.90f } }
+                : new WeaponSounds.Cue[0];
         }
 
         private static AudioClip PickClipByVariant(List<AudioClip> clips, int variant, bool inBurst)
@@ -252,14 +419,20 @@ namespace DummyWarMod.Audio
 
         private static void EnsureMechanicalClickClips()
         {
-            if (dryFireClickClip == null)
-            {
-                dryFireClickClip = BuildDryFireClickClip();
-            }
-            if (jamClearSlideClip == null)
-            {
-                jamClearSlideClip = BuildJamClearClickClip();
-            }
+            if (dryFireClickClip == null) dryFireClickClip = BuildDryFireClickClip();
+            if (jamClearSlideClip == null) jamClearSlideClip = BuildJamClearClickClip();
+        }
+
+        private static void EnsurePhasedMechanicClips()
+        {
+            if (mechMagOutClip == null) mechMagOutClip = BuildMagOutClip();
+            if (mechMagInClip == null) mechMagInClip = BuildMagInClip();
+            if (mechBoltCatchClip == null) mechBoltCatchClip = BuildBoltCatchClip();
+            if (mechBoltRackClip == null) mechBoltRackClip = BuildJamClearClickClip();
+            if (mechShellLoadClip == null) mechShellLoadClip = BuildShellLoadClip();
+            if (mechFireModeClip == null) mechFireModeClip = BuildSelectorSwitchClip("ModFireModeClick", 3400f, 0.042f, 0x3C41A1u);
+            if (mechOpticClickClip == null) mechOpticClickClip = BuildSelectorSwitchClip("ModOpticTurretClick", 4850f, 0.032f, 0x8F22E9u);
+            if (mechSafetyClip == null) mechSafetyClip = BuildSelectorSwitchClip("ModSafetySwitchClick", 2550f, 0.048f, 0x6D19C4u);
         }
 
         private static AudioClip FinalizeProceduralClip(string name, float[] data, int sampleRate, float targetPeak, double dcSum, float maxAbs)
@@ -278,6 +451,139 @@ namespace DummyWarMod.Audio
                 clip.SetData(data, 0);
             }
             return clip;
+        }
+
+        private static AudioClip BuildMagOutClip()
+        {
+            const int sr = 22050;
+            const int len = 3528; // 160ms mag catch release + polymer/steel slide out
+            float[] data = new float[len];
+            uint rng = 0x19B3C7u;
+            float peak = 0.0001f, lp = 0f;
+            double dc = 0.0;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float n = ((rng >> 9) / 4194304f) - 1f;
+                lp += (n - lp) * 0.24f;
+                float latch = Mathf.Exp(-t * 280f) * (Mathf.Sin(TwoPi * 3150f * t) * 0.65f + n * 0.35f);
+                float slideEnv = t > 0.025f ? Mathf.Exp(-(t - 0.025f) * 26f) * Mathf.Min(1f, (t - 0.025f) / 0.015f) : 0f;
+                float s = latch * 0.78f + (n - lp) * slideEnv * 0.42f + Mathf.Sin(TwoPi * 520f * t) * slideEnv * 0.16f;
+                if (i < 16) s *= (float)i / 16f;
+                int tail = len - 1 - i;
+                if (tail < 80) s *= (float)tail / 80f;
+                data[i] = s; dc += s;
+                float a = Mathf.Abs(s); if (a > peak) peak = a;
+            }
+            return FinalizeProceduralClip("ModMechMagOut", data, sr, 0.85f, dc, peak);
+        }
+
+        private static AudioClip BuildMagInClip()
+        {
+            const int sr = 22050;
+            const int len = 3969; // 180ms mag well insertion + solid positive lock thump + click
+            float[] data = new float[len];
+            uint rng = 0x52E91Du;
+            float peak = 0.0001f, lp = 0f;
+            double dc = 0.0;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float n = ((rng >> 9) / 4194304f) - 1f;
+                lp += (n - lp) * 0.20f;
+                float guide = Mathf.Exp(-t * 24f) * (n - lp) * 0.28f;
+                float tLock = t - 0.072f;
+                float lockSnap = tLock > 0f
+                    ? (Mathf.Exp(-tLock * 82f) * Mathf.Sin(TwoPi * 195f * tLock) * 0.65f
+                        + Mathf.Exp(-tLock * 240f) * (Mathf.Sin(TwoPi * 2450f * tLock) * 0.58f + n * 0.35f))
+                    : 0f;
+                float s = guide + lockSnap;
+                if (i < 16) s *= (float)i / 16f;
+                int tail = len - 1 - i;
+                if (tail < 80) s *= (float)tail / 80f;
+                data[i] = s; dc += s;
+                float a = Mathf.Abs(s); if (a > peak) peak = a;
+            }
+            return FinalizeProceduralClip("ModMechMagIn", data, sr, 0.90f, dc, peak);
+        }
+
+        private static AudioClip BuildBoltCatchClip()
+        {
+            const int sr = 22050;
+            const int len = 1764; // 80ms sharp bolt-release ping
+            float[] data = new float[len];
+            uint rng = 0x77A3C9u;
+            float peak = 0.0001f;
+            double dc = 0.0;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float n = ((rng >> 9) / 4194304f) - 1f;
+                float s = Mathf.Exp(-t * 175f) * (Mathf.Sin(TwoPi * 2650f * t) * 0.55f + Mathf.Sin(TwoPi * 4420f * t) * 0.30f + n * 0.28f)
+                    + Mathf.Exp(-t * 75f) * Mathf.Sin(TwoPi * 620f * t) * 0.25f;
+                if (i < 12) s *= (float)i / 12f;
+                int tail = len - 1 - i;
+                if (tail < 48) s *= (float)tail / 48f;
+                data[i] = s; dc += s;
+                float a = Mathf.Abs(s); if (a > peak) peak = a;
+            }
+            return FinalizeProceduralClip("ModMechBoltCatch", data, sr, 0.86f, dc, peak);
+        }
+
+        private static AudioClip BuildShellLoadClip()
+        {
+            const int sr = 22050;
+            const int len = 2425; // 110ms shotgun shell push into tube + lifter click
+            float[] data = new float[len];
+            uint rng = 0x91E43Bu;
+            float peak = 0.0001f, lp = 0f;
+            double dc = 0.0;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float n = ((rng >> 9) / 4194304f) - 1f;
+                lp += (n - lp) * 0.26f;
+                float push = Mathf.Exp(-t * 34f) * (lp * 0.48f + Mathf.Sin(TwoPi * 380f * t) * 0.22f);
+                float tClick = t - 0.052f;
+                float click = tClick > 0f ? Mathf.Exp(-tClick * 260f) * (Mathf.Sin(TwoPi * 3100f * tClick) * 0.62f + n * 0.32f) : 0f;
+                float s = push + click;
+                if (i < 12) s *= (float)i / 12f;
+                int tail = len - 1 - i;
+                if (tail < 56) s *= (float)tail / 56f;
+                data[i] = s; dc += s;
+                float a = Mathf.Abs(s); if (a > peak) peak = a;
+            }
+            return FinalizeProceduralClip("ModMechShellLoad", data, sr, 0.86f, dc, peak);
+        }
+
+        private static AudioClip BuildSelectorSwitchClip(string clipName, float freqHz, float durSec, uint seed)
+        {
+            const int sr = 22050;
+            int len = Math.Max(320, (int)(sr * durSec));
+            float[] data = new float[len];
+            uint rng = seed;
+            float peak = 0.0001f;
+            double dc = 0.0;
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / sr;
+                rng = rng * 1664525u + 1013904223u;
+                float n = ((rng >> 9) / 4194304f) - 1f;
+                float detent1 = Mathf.Exp(-t * 480f) * (Mathf.Sin(TwoPi * freqHz * t) * 0.65f + n * 0.35f);
+                float t2 = t - durSec * 0.38f;
+                float detent2 = t2 > 0f ? Mathf.Exp(-t2 * 420f) * (Mathf.Sin(TwoPi * (freqHz * 1.18f) * t2) * 0.50f + n * 0.25f) : 0f;
+                float s = detent1 + detent2;
+                if (i < 8) s *= (float)i / 8f;
+                int tail = len - 1 - i;
+                if (tail < 32) s *= (float)tail / 32f;
+                data[i] = s; dc += s;
+                float a = Mathf.Abs(s); if (a > peak) peak = a;
+            }
+            return FinalizeProceduralClip(clipName, data, sr, 0.82f, dc, peak);
         }
 
         private static AudioClip BuildDryFireClickClip()
@@ -373,10 +679,6 @@ namespace DummyWarMod.Audio
             return true;
         }
 
-        /// <summary>
-        /// Plays a crisp cached 3D metallic dry-fire click when a jammed weapon fails to fire (IDEA-006C).
-        /// Strictly disabled in headless mode, distance-culled beyond 18m, and throttled against spam.
-        /// </summary>
         public static void PlayDryFireJamClick(Vector3 worldPos, float volume = 1f)
         {
             if (!TryPrepareSpatialAudio(worldPos, DryFireMaxDistanceSq, ref volume, out Acoustics ac)) return;
@@ -390,17 +692,14 @@ namespace DummyWarMod.Audio
             }
 
             EnsureMechanicalClickClips();
-            if (dryFireClickClip == null) return;
+            AudioClip clip = TacticalAcousticsEngine.Instance?.PickExternalBankClip("mech_dryfire", 0) ?? dryFireClickClip;
+            if (clip == null) return;
 
             lastDryFireAt = now;
             lastDryFirePos = worldPos;
-            ac.Foley(worldPos, dryFireClickClip, Mathf.Clamp(volume * 0.92f, 0.20f, 1.25f), 14f);
+            ac.Foley(worldPos, clip, Mathf.Clamp(volume * 0.92f, 0.20f, 1.25f), 14f);
         }
 
-        /// <summary>
-        /// Plays a crisp cached 3D metallic bolt-rack sound when clearing a weapon jam with R (IDEA-006C).
-        /// Strictly disabled in headless mode, distance-culled beyond 18m, and throttled.
-        /// </summary>
         public static void PlayJamClearClick(Vector3 worldPos, float volume = 1f)
         {
             if (!TryPrepareSpatialAudio(worldPos, DryFireMaxDistanceSq, ref volume, out Acoustics ac)) return;
@@ -410,10 +709,62 @@ namespace DummyWarMod.Audio
             if (dt >= 0f && dt < JamClearCooldownSec) return;
 
             EnsureMechanicalClickClips();
-            if (jamClearSlideClip == null) return;
+            AudioClip clip = TacticalAcousticsEngine.Instance?.PickExternalBankClip("mech_bolt_rack", 0) ?? jamClearSlideClip;
+            if (clip == null) return;
 
             lastJamClearAt = now;
-            ac.Foley(worldPos, jamClearSlideClip, Mathf.Clamp(volume * 0.95f, 0.25f, 1.25f), 16f);
+            ac.Foley(worldPos, clip, Mathf.Clamp(volume * 0.95f, 0.25f, 1.25f), 16f);
+        }
+
+        public static void PlayFireModeClick(Vector3 worldPos)
+        {
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+            float now = Time.unscaledTime;
+            if (now - lastClickAt < ClickCooldownSec) return;
+            lastClickAt = now;
+            EnsurePhasedMechanicClips();
+            if (TacticalAcousticsEngine.Instance != null)
+            {
+                TacticalAcousticsEngine.Instance.PlayTacticalClick(worldPos, "mech_firemode", 0.55f, UnityEngine.Random.Range(0.95f, 1.06f), 15000f, 0.30f, mechFireModeClip);
+            }
+            else if (Acoustics.Instance != null && mechFireModeClip != null)
+            {
+                Acoustics.Instance.Foley(worldPos, mechFireModeClip, 0.65f, 8f);
+            }
+        }
+
+        public static void PlayOpticClick(Vector3 worldPos)
+        {
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+            float now = Time.unscaledTime;
+            if (now - lastClickAt < ClickCooldownSec) return;
+            lastClickAt = now;
+            EnsurePhasedMechanicClips();
+            if (TacticalAcousticsEngine.Instance != null)
+            {
+                TacticalAcousticsEngine.Instance.PlayTacticalClick(worldPos, "mech_optic_click", 0.50f, UnityEngine.Random.Range(0.96f, 1.05f), 16500f, 0.22f, mechOpticClickClip);
+            }
+            else if (Acoustics.Instance != null && mechOpticClickClip != null)
+            {
+                Acoustics.Instance.Foley(worldPos, mechOpticClickClip, 0.60f, 6f);
+            }
+        }
+
+        public static void PlaySafetyClick(Vector3 worldPos)
+        {
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+            float now = Time.unscaledTime;
+            if (now - lastClickAt < ClickCooldownSec) return;
+            lastClickAt = now;
+            EnsurePhasedMechanicClips();
+            if (TacticalAcousticsEngine.Instance != null)
+            {
+                TacticalAcousticsEngine.Instance.PlayTacticalClick(worldPos, "mech_safety", 0.52f, UnityEngine.Random.Range(0.94f, 1.04f), 14000f, 0.28f, mechSafetyClip);
+            }
+            else if (Acoustics.Instance != null && mechSafetyClip != null)
+            {
+                Acoustics.Instance.Foley(worldPos, mechSafetyClip, 0.60f, 8f);
+            }
         }
 
         /// <summary>
@@ -468,7 +819,22 @@ namespace DummyWarMod.Audio
         {
             return string.Equals(id, "asval", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(id, "vss", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(id, "mp5sd", StringComparison.OrdinalIgnoreCase);
+                || string.Equals(id, "mp5sd", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(id, "dvl10", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static List<AudioClip> GetSuppressorClipsFor(WeaponDef def)
+        {
+            SuppressorCaliberClass cls = TacticalAudioModel.ClassifySuppressorClass(
+                def.Id, def.Pistol, def.Class == WeaponClass.Marksman, def.MuzzleVelocity, def.BulletMass);
+
+            List<AudioClip> list = cls == SuppressorCaliberClass.Pistol ? suppressedPistolClips
+                : (cls == SuppressorCaliberClass.Smg ? suppressedSmgClips
+                : (cls == SuppressorCaliberClass.Sniper ? suppressedSniperClips : suppressedRifleClips));
+
+            if (list.Count == 0 && cls == SuppressorCaliberClass.Smg) list = suppressedPistolClips;
+            if (list.Count == 0) list = suppressedRifleClips;
+            return list;
         }
 
         [HarmonyPatch(typeof(WeaponSounds), nameof(WeaponSounds.For))]
@@ -482,7 +848,7 @@ namespace DummyWarMod.Audio
                 {
                     if (set.Draw == null && WeaponSounds.Bank != null)
                     {
-                        bool pistol = IsId(def.Id, "deagle") || IsId(def.Id, "aps");
+                        bool pistol = def.Pistol || IsId(def.Id, "deagle") || IsId(def.Id, "aps") || IsId(def.Id, "g19");
                         set.Draw = pistol ? WeaponSounds.Bank.PistolDraw : WeaponSounds.Bank.RifleDraw;
                     }
                     __result = set;
@@ -498,30 +864,118 @@ namespace DummyWarMod.Audio
                 if (def == null) return true;
                 if (!initialized) Initialize();
 
-                // 1. Tactical Suppressor mounted on ANY unsuppressed vanilla or custom weapon -> play real suppressed shot!
-                //    Preserve vanilla natively-suppressed URG-I ("urgi") when not explicitly customized, plus integrally-suppressed custom guns.
+                lastShotDef = def;
+                lastShotFrame = Time.frameCount;
+                lastShotSuppressedOverride = false;
+                lastShotClip = null;
+
+                // 1. Tactical Suppressor mounted on ANY unsuppressed vanilla or custom weapon -> play caliber-matched suppressed shot!
                 bool nativeUrgi = IsId(def.Id, "urgi") && ReferenceEquals(def, WeaponCatalog.Get("urgi"));
                 if (def.Suppressed && !IsIntegrallySuppressedId(def.Id) && !nativeUrgi)
                 {
-                    List<AudioClip> supList = def.Pistol ? suppressedPistolClips
-                        : (def.Class == WeaponClass.Marksman ? suppressedSniperClips : suppressedRifleClips);
-                    if (supList.Count == 0) supList = suppressedRifleClips;
+                    List<AudioClip> supList = GetSuppressorClipsFor(def);
                     AudioClip sup = PickClipByVariant(supList, variant, inBurst);
                     if (sup != null)
                     {
                         __result = sup;
+                        lastShotClip = sup;
+                        lastShotSuppressedOverride = true;
                         return false;
                     }
                 }
 
-                // 2. Custom weapon multi-variant real recorded gunshot!
-                if (!string.IsNullOrEmpty(def.Id) && customShots.TryGetValue(def.Id, out var list) && list.Count > 0)
+                // 2. Custom weapon multi-variant real recorded gunshot (all 24 custom weapons!)
+                if (!string.IsNullOrEmpty(def.Id))
                 {
-                    __result = PickClipByVariant(list, variant, inBurst);
-                    return false;
+                    List<AudioClip> list = ResolveShotBank(def.Id);
+                    if (list != null && list.Count > 0)
+                    {
+                        AudioClip clip = PickClipByVariant(list, variant, inBurst);
+                        __result = clip;
+                        lastShotClip = clip;
+                        return false;
+                    }
                 }
 
                 return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(CarriedRifle), nameof(CarriedRifle.Fired))]
+        private static class Patch_CarriedRifle_Fired
+        {
+            private static void Postfix(CarriedRifle __instance)
+            {
+                if (__instance == null) return;
+                lastFiredFrame = Time.frameCount;
+                lastFiredForward = __instance.transform.forward;
+                lastFiredIsPlayer = __instance.Owner != null
+                    && __instance.Owner.Brain != null
+                    && __instance.Owner.Brain.PlayerControlled;
+            }
+        }
+
+        [HarmonyPatch(typeof(Acoustics), nameof(Acoustics.Gunshot),
+            new[] { typeof(Vector3), typeof(GunSound), typeof(float), typeof(int), typeof(float), typeof(AudioClip) })]
+        private static class Patch_Acoustics_Gunshot
+        {
+            private static void Prefix(ref float loudness, AudioClip recorded)
+            {
+                // Compensate WAV loudness dynamically so -10 dBFS suppressed clips NEVER overpower -19 dBFS .50 BMG / SCAR-H!
+                if (recorded == null || !clipRmsMap.TryGetValue(recorded, out float rms)) return;
+
+                WeaponDef def = (lastShotFrame == Time.frameCount) ? lastShotDef : null;
+                if (def != null)
+                {
+                    WeaponLoudnessProfile prof = TacticalAudioModel.GetWeaponLoudnessProfile(
+                        def.Id, def.Pistol, def.Class == WeaponClass.Shotgun, def.Class == WeaponClass.Marksman,
+                        def.Suppressed || lastShotSuppressedOverride, def.MuzzleVelocity, def.BulletMass);
+                    float calibrated = TacticalAudioModel.ComputeRmsCompensatedShotLevel(rms, in prof);
+                    loudness = Mathf.Clamp(calibrated, 0.24f, 1.95f);
+                }
+                else
+                {
+                    float normFactor = SimMath.Clamp(0.140f / Math.Max(0.015f, rms), 0.42f, 1.65f);
+                    loudness = Mathf.Clamp(loudness * normFactor, 0.24f, 1.95f);
+                }
+            }
+
+            private static void Postfix(Vector3 at, GunSound kind, int source, AudioClip recorded)
+            {
+                TacticalAcousticsEngine eng = TacticalAcousticsEngine.Instance;
+                if (eng == null) return;
+
+                int frame = Time.frameCount;
+                WeaponDef def = (lastShotFrame == frame) ? lastShotDef : null;
+                bool isSuppressed = (kind == GunSound.Suppressed)
+                    || (lastShotFrame == frame && lastShotSuppressedOverride)
+                    || (def != null && def.Suppressed);
+
+                bool isPlayerOwn = (lastFiredFrame == frame) && lastFiredIsPlayer;
+                if (!isPlayerOwn && BattleDirector.Instance != null && BattleDirector.Instance.Possessed != null)
+                {
+                    CombatBrain pos = BattleDirector.Instance.Possessed;
+                    if (pos.Body != null && pos.Body.Rifle != null)
+                    {
+                        if ((pos.Body.Rifle.transform.position - at).sqrMagnitude < 2.25f)
+                            isPlayerOwn = true;
+                    }
+                }
+
+                Vector3 fwd = Vector3.forward;
+                if (isPlayerOwn)
+                {
+                    Camera cam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
+                        ? BattleDirector.Instance.View
+                        : ModCameraUtil.GetActiveCamera();
+                    if (cam != null) fwd = cam.transform.forward;
+                }
+                else if (lastFiredFrame == frame && lastFiredForward.sqrMagnitude > 0.01f)
+                {
+                    fwd = lastFiredForward;
+                }
+
+                eng.OnGunshotFired(at, fwd, def, source, isPlayerOwn, isSuppressed);
             }
         }
     }

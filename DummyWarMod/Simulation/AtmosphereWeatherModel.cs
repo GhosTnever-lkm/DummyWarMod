@@ -4,7 +4,10 @@ namespace DummyWarMod.Simulation
     {
         Outdoor = 0,
         SemiEnclosed = 1,
-        IndoorCQB = 2
+        IndoorCQB = 2,
+        Corridor = 3,
+        Forest = 4,
+        Trench = 5
     }
 
     public enum WeatherMode
@@ -21,6 +24,12 @@ namespace DummyWarMod.Simulation
         public float ResonanceGain;
         public float LowPassCutoffHz;
         public float DistanceRolloffScale;
+        public float EstimatedRoomRadiusM; // Estimated enclosure half-width from probe rays (2..45m)
+        public float TailDecaySec;         // Environmental reverb/tail decay length (0.45..2.6s)
+        public float EarlyReflectionMs;    // First wall reflection slapback delay (12..110ms)
+        public float BaseWetMix01;         // Close-range tail/reflection mix (0.16..0.52)
+        public float FarWetMix01;          // Distant tail/reflection mix (0.48..0.88)
+        public float Absorption01;         // High-frequency surface absorption (forest/trench > concrete)
     }
 
     public struct WeatherProfile
@@ -33,39 +42,193 @@ namespace DummyWarMod.Simulation
     }
 
     /// <summary>
-    /// Pure simulation model for Indoor vs Outdoor acoustics and Dynamic Weather (Clear/Overcast/Rain/Fog).
+    /// Pure simulation model for 6-environment tactical acoustics (Outdoor/OpenField, Urban/SemiEnclosed,
+    /// IndoorCQB/Room, Corridor, Forest, Trench) and Dynamic Weather (Clear/Overcast/Rain/Fog).
     /// </summary>
     public static class AtmosphereWeatherModel
     {
+        /// <summary>
+        /// Backwards-compatible 2-arg acoustic evaluator (keeps existing unit tests intact).
+        /// </summary>
         public static AcousticProfile EvaluateAcoustics(bool roofAbove, int nearbyWallHits)
         {
             if (roofAbove && nearbyWallHits >= 2)
             {
-                return new AcousticProfile
-                {
-                    Environment = AcousticEnvironment.IndoorCQB,
-                    ResonanceGain = 1.18f,
-                    LowPassCutoffHz = 16500f,
-                    DistanceRolloffScale = 0.85f
-                };
+                return BuildProfile(AcousticEnvironment.IndoorCQB, 4.8f);
             }
             if (roofAbove || nearbyWallHits >= 2)
             {
-                return new AcousticProfile
-                {
-                    Environment = AcousticEnvironment.SemiEnclosed,
-                    ResonanceGain = 1.08f,
-                    LowPassCutoffHz = 19000f,
-                    DistanceRolloffScale = 0.94f
-                };
+                return BuildProfile(AcousticEnvironment.SemiEnclosed, 11.0f);
             }
-            return new AcousticProfile
+            return BuildProfile(AcousticEnvironment.Outdoor, 32.0f);
+        }
+
+        /// <summary>
+        /// Detailed 6-environment acoustic classifier driven by multi-ray probe distances and surface types:
+        /// - Corridor: roof + narrow axis (<= 4.5m) with long orthogonal axis (>= 2.1x wider)
+        /// - IndoorCQB (Room): roof + >= 2 walls
+        /// - Trench: open sky + >= 2 very close earth/sandbag/wall hits (<= 3.8m)
+        /// - Forest: open sky + >= 2 soft foliage/wood hits without hard concrete enclosure
+        /// - SemiEnclosed (Urban): open sky + >= 2 hard walls within 24m (or overhanging roof)
+        /// - Outdoor (OpenField): open sky, open terrain
+        /// </summary>
+        public static AcousticProfile EvaluateDetailedAcoustics(
+            bool roofAbove,
+            float ceilingDistM,
+            float frontDistM,
+            float backDistM,
+            float leftDistM,
+            float rightDistM,
+            int hardWallHitsWithin24M,
+            int closeWallsWithin4M,
+            int softFoliageHits)
+        {
+            float f = ClampProbeDist(frontDistM, 36f);
+            float b = ClampProbeDist(backDistM, 36f);
+            float l = ClampProbeDist(leftDistM, 36f);
+            float r = ClampProbeDist(rightDistM, 36f);
+            float spanZ = f + b;
+            float spanX = l + r;
+            float avgRadius = (f + b + l + r) * 0.25f;
+
+            if (roofAbove)
             {
-                Environment = AcousticEnvironment.Outdoor,
-                ResonanceGain = 1.00f,
-                LowPassCutoffHz = 22000f,
-                DistanceRolloffScale = 1.00f
-            };
+                float narrow = spanX < spanZ ? spanX : spanZ;
+                float wide = spanX > spanZ ? spanX : spanZ;
+                if (narrow <= 6.2f && wide >= narrow * 2.05f && closeWallsWithin4M >= 2)
+                {
+                    return BuildProfile(AcousticEnvironment.Corridor, SimMath.Clamp(narrow * 0.5f, 1.5f, 4.5f));
+                }
+                if (hardWallHitsWithin24M >= 2 || closeWallsWithin4M >= 1)
+                {
+                    float roomR = SimMath.Clamp(avgRadius, 2.2f, 14.0f);
+                    return BuildProfile(AcousticEnvironment.IndoorCQB, roomR);
+                }
+                return BuildProfile(AcousticEnvironment.SemiEnclosed, SimMath.Clamp(avgRadius, 4.5f, 18.0f));
+            }
+
+            // Open sky environments
+            if (closeWallsWithin4M >= 2 && (softFoliageHits < 2 || (f <= 3.8f || b <= 3.8f || l <= 3.8f || r <= 3.8f)))
+            {
+                float trenchR = SimMath.Clamp(SimMath.Min(spanX, spanZ) * 0.5f, 1.2f, 4.2f);
+                return BuildProfile(AcousticEnvironment.Trench, trenchR);
+            }
+
+            if (softFoliageHits >= 2 && hardWallHitsWithin24M < 2)
+            {
+                return BuildProfile(AcousticEnvironment.Forest, SimMath.Clamp(avgRadius, 8.0f, 28.0f));
+            }
+
+            if (hardWallHitsWithin24M >= 2)
+            {
+                return BuildProfile(AcousticEnvironment.SemiEnclosed, SimMath.Clamp(avgRadius, 6.0f, 24.0f));
+            }
+
+            return BuildProfile(AcousticEnvironment.Outdoor, SimMath.Clamp(avgRadius, 18.0f, 45.0f));
+        }
+
+        private static float ClampProbeDist(float d, float maxM)
+        {
+            if (float.IsNaN(d) || float.IsInfinity(d) || d <= 0f) return maxM;
+            return SimMath.Clamp(d, 0.5f, maxM);
+        }
+
+        private static AcousticProfile BuildProfile(AcousticEnvironment env, float radiusM)
+        {
+            float r = SimMath.Clamp(SimMath.Sanitize(radiusM), 1.2f, 45f);
+            switch (env)
+            {
+                case AcousticEnvironment.IndoorCQB:
+                    return new AcousticProfile
+                    {
+                        Environment = env,
+                        ResonanceGain = 1.18f,
+                        LowPassCutoffHz = 16500f,
+                        DistanceRolloffScale = 0.85f,
+                        EstimatedRoomRadiusM = r,
+                        TailDecaySec = SimMath.Clamp(0.45f + r * 0.055f, 0.45f, 1.25f),
+                        EarlyReflectionMs = SimMath.Clamp((2f * r / 343f) * 1000f, 12f, 55f),
+                        BaseWetMix01 = 0.44f,
+                        FarWetMix01 = 0.80f,
+                        Absorption01 = 0.28f
+                    };
+
+                case AcousticEnvironment.Corridor:
+                    return new AcousticProfile
+                    {
+                        Environment = env,
+                        ResonanceGain = 1.24f,
+                        LowPassCutoffHz = 15200f,
+                        DistanceRolloffScale = 0.80f,
+                        EstimatedRoomRadiusM = r,
+                        TailDecaySec = SimMath.Clamp(0.70f + r * 0.08f, 0.70f, 1.35f),
+                        EarlyReflectionMs = SimMath.Clamp((2f * r / 343f) * 1000f, 10f, 34f),
+                        BaseWetMix01 = 0.52f,
+                        FarWetMix01 = 0.88f,
+                        Absorption01 = 0.22f
+                    };
+
+                case AcousticEnvironment.Trench:
+                    return new AcousticProfile
+                    {
+                        Environment = env,
+                        ResonanceGain = 1.12f,
+                        LowPassCutoffHz = 14800f,
+                        DistanceRolloffScale = 0.90f,
+                        EstimatedRoomRadiusM = r,
+                        TailDecaySec = 0.85f,
+                        EarlyReflectionMs = SimMath.Clamp((2f * r / 343f) * 1000f, 12f, 32f),
+                        BaseWetMix01 = 0.36f,
+                        FarWetMix01 = 0.68f,
+                        Absorption01 = 0.62f
+                    };
+
+                case AcousticEnvironment.Forest:
+                    return new AcousticProfile
+                    {
+                        Environment = env,
+                        ResonanceGain = 0.98f,
+                        LowPassCutoffHz = 17800f,
+                        DistanceRolloffScale = 0.96f,
+                        EstimatedRoomRadiusM = r,
+                        TailDecaySec = 1.45f,
+                        EarlyReflectionMs = 46f,
+                        BaseWetMix01 = 0.26f,
+                        FarWetMix01 = 0.62f,
+                        Absorption01 = 0.68f
+                    };
+
+                case AcousticEnvironment.SemiEnclosed: // Urban / courtyard / streets with hard building facades
+                    return new AcousticProfile
+                    {
+                        Environment = env,
+                        ResonanceGain = 1.08f,
+                        LowPassCutoffHz = 19000f,
+                        DistanceRolloffScale = 0.94f,
+                        EstimatedRoomRadiusM = r,
+                        TailDecaySec = SimMath.Clamp(1.15f + r * 0.04f, 1.15f, 2.05f),
+                        EarlyReflectionMs = SimMath.Clamp((2f * r / 343f) * 1000f, 30f, 115f),
+                        BaseWetMix01 = 0.34f,
+                        FarWetMix01 = 0.78f,
+                        Absorption01 = 0.32f
+                    };
+
+                case AcousticEnvironment.Outdoor:
+                default:
+                    return new AcousticProfile
+                    {
+                        Environment = AcousticEnvironment.Outdoor,
+                        ResonanceGain = 1.00f,
+                        LowPassCutoffHz = 22000f,
+                        DistanceRolloffScale = 1.00f,
+                        EstimatedRoomRadiusM = r,
+                        TailDecaySec = 2.35f,
+                        EarlyReflectionMs = 88f,
+                        BaseWetMix01 = 0.20f,
+                        FarWetMix01 = 0.68f,
+                        Absorption01 = 0.45f
+                    };
+            }
         }
 
         public static WeatherProfile GetWeatherProfile(WeatherMode mode)

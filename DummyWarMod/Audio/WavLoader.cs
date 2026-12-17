@@ -18,6 +18,12 @@ namespace DummyWarMod.Audio
 
         public static AudioClip LoadFromFile(string path, string clipName = null)
         {
+            return LoadFromFile(path, clipName, out _);
+        }
+
+        public static AudioClip LoadFromFile(string path, string clipName, out float rmsLinear)
+        {
+            rmsLinear = 0.14f;
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
             try
             {
@@ -29,7 +35,7 @@ namespace DummyWarMod.Audio
                 }
 
                 byte[] data = File.ReadAllBytes(path);
-                AudioClip clip = LoadFromBytes(data, clipName ?? Path.GetFileNameWithoutExtension(path));
+                AudioClip clip = LoadFromBytes(data, clipName ?? Path.GetFileNameWithoutExtension(path), out rmsLinear);
                 if (clip == null)
                 {
                     Plugin.Log?.LogWarning($"[WavLoader] Rejected invalid or unsupported WAV file: {path}");
@@ -53,6 +59,12 @@ namespace DummyWarMod.Audio
 
         public static AudioClip LoadFromBytes(byte[] bytes, string clipName)
         {
+            return LoadFromBytes(bytes, clipName, out _);
+        }
+
+        public static AudioClip LoadFromBytes(byte[] bytes, string clipName, out float rmsLinear)
+        {
+            rmsLinear = 0.14f;
             if (bytes == null || bytes.Length < 44) return null;
             if (!MatchTag(bytes, 0, 'R', 'I', 'F', 'F')) return null;
             if (!MatchTag(bytes, 8, 'W', 'A', 'V', 'E')) return null;
@@ -254,6 +266,15 @@ namespace DummyWarMod.Audio
                     samples[tailF * channels + c] *= w;
                 }
             }
+
+            // Measure true whole-clip RMS directly on decoded PCM float samples (zero Unity GetData calls!)
+            double sumSq = 0.0;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                double v = samples[i];
+                sumSq += v * v;
+            }
+            rmsLinear = samples.Length > 0 ? (float)Math.Sqrt(sumSq / samples.Length) : 0.14f;
 
             AudioClip clip = AudioClip.Create(clipName ?? "ModAudioClip", frames, channels, sampleRate, stream: false);
             if (clip == null) return null;

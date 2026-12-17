@@ -64,6 +64,13 @@ namespace DummyWarMod
                 VoiceSoundManager.VoicesDir = voicesDir;
                 RunStartupStep("Plugin.InitVoicesDir", () => Directory.CreateDirectory(voicesDir));
 
+                string sfxDir = Path.Combine(pluginDir, "Audio", "SFX");
+                TacticalAcousticsEngine.SfxRootDir = sfxDir;
+                RunStartupStep("Plugin.InitSfxDir", () => Directory.CreateDirectory(sfxDir));
+
+                RunStartupStep("Plugin.InitWeaponLoadoutStore", () => WeaponLoadoutStore.Init(Paths.ConfigPath));
+                RunStartupStep("Plugin.RegisterCustomWeapons", CustomWeaponRegistry.RegisterAll);
+
                 string weaponsAudioDir = Path.Combine(pluginDir, "Audio", "Weapons");
                 WeaponAudioManager.WeaponsDir = weaponsAudioDir;
                 RunStartupStep("Plugin.InitWeaponAudio", () =>
@@ -72,8 +79,6 @@ namespace DummyWarMod
                     WeaponAudioManager.Initialize();
                 });
 
-                RunStartupStep("Plugin.InitWeaponLoadoutStore", () => WeaponLoadoutStore.Init(Paths.ConfigPath));
-                RunStartupStep("Plugin.RegisterCustomWeapons", CustomWeaponRegistry.RegisterAll);
                 RunStartupStep("Plugin.RegisterTestRoomMap", TestRoomBuilder.RegisterInSceneFlowMaps);
 
                 harmony = new Harmony(PluginGuid);
@@ -93,8 +98,10 @@ namespace DummyWarMod
                     runtimeHost.AddComponent<OperatorLoadoutUI>();
                     runtimeHost.AddComponent<ContextualRadialMenu>();
                     runtimeHost.AddComponent<TacticalFieldGuideUI>();
+                    runtimeHost.AddComponent<TacticalAcousticsEngine>();
                     runtimeHost.AddComponent<SupersonicCrackSystem>();
                 }
+                runtimeHost.AddComponent<FootstepAudioSystem>();
                 runtimeHost.AddComponent<OptimizationManager>();
                 runtimeHost.AddComponent<MapOptimizer>();
                 runtimeHost.AddComponent<WeaponDropPickupSystem>();

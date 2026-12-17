@@ -351,7 +351,7 @@ namespace DummyWarMod.Weapons
                 st.Config.FlashlightOn = next;
                 WeaponLoadoutStore.SetAndSave(st.Config);
             }
-            UISound.Click();
+            WeaponAudioManager.PlaySafetyClick(rifle.transform.position);
             BattleDirector.Instance?.Notice?.Invoke(next ? "Фонарик: ВКЛ" : "Фонарик: ВЫКЛ");
         }
 
@@ -371,7 +371,7 @@ namespace DummyWarMod.Weapons
                 st.Config.LaserOn = next;
                 WeaponLoadoutStore.SetAndSave(st.Config);
             }
-            UISound.Click();
+            WeaponAudioManager.PlaySafetyClick(rifle.transform.position);
             BattleDirector.Instance?.Notice?.Invoke(next ? "Лазер (ЛЦУ): ВКЛ" : "Лазер (ЛЦУ): ВЫКЛ");
         }
 
@@ -385,7 +385,7 @@ namespace DummyWarMod.Weapons
             int next = ((st.Config.ThermalPalette + 1) % 3 + 3) % 3;
             st.Config.ThermalPalette = next;
             WeaponLoadoutStore.SetAndSave(st.Config);
-            UISound.Tick();
+            WeaponAudioManager.PlayOpticClick(rifle.transform.position);
             BattleDirector.Instance?.Notice?.Invoke("Тепловизор: " + ThermalPaletteNames[next]);
         }
 

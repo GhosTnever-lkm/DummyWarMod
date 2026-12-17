@@ -167,16 +167,25 @@ namespace DummyWarMod.Tactics
                 }
 
                 int colId = col.GetInstanceID();
+                string matName = "";
                 if (!obstacleMatCache.TryGetValue(colId, out ObstacleMaterial mat))
                 {
                     if (obstacleMatCache.Count >= 2048) obstacleMatCache.Clear();
                     Renderer rend = col.GetComponent<Renderer>();
-                    string matName = (rend != null && rend.sharedMaterial != null) ? rend.sharedMaterial.name : "";
+                    matName = (rend != null && rend.sharedMaterial != null) ? rend.sharedMaterial.name : "";
                     mat = BallisticsModel.ClassifyMaterial(matName, col.name);
                     obstacleMatCache[colId] = mat;
                 }
                 float mass = useFast ? TacticalReflectionCache.RoundMassRef(r) : (float)TacticalReflectionCache.fiRoundMass.GetValue(r);
                 bool frag = useFast ? TacticalReflectionCache.RoundFragRef(r) : (bool)TacticalReflectionCache.fiRoundFrag.GetValue(r);
+
+                // 10-material tactical bullet impact acoustics (Concrete / Brick / Wood / Metal / Dirt / Water / Glass)
+                if (TacticalAcousticsEngine.Instance != null)
+                {
+                    ImpactSurfaceKind impSurf = TacticalAudioModel.ClassifyImpactSurface(string.IsNullOrEmpty(matName) ? col.name : (matName + " " + col.name));
+                    float impEnergy = Mathf.Clamp(0.5f * mass * speed * speed * 0.001f, 0.5f, 4.5f);
+                    TacticalAcousticsEngine.Instance.PlayMaterialImpact(hit.point, impSurf, impEnergy);
+                }
 
                 Vector3 rnd = UnityEngine.Random.insideUnitSphere;
                 var pen = BallisticsModel.EvaluateObstacleImpact(
@@ -328,6 +337,8 @@ namespace DummyWarMod.Tactics
             private static void Postfix(Vector3 centre, float power)
             {
                 CivilianManager.Instance?.BroadcastDanger(centre, power * 1.4f);
+                // Multi-layer explosion acoustics (close blast + delayed debris/shrapnel + speed-of-sound thunder; strictly 0% tinnitus per IDEA-004 [NO]!)
+                TacticalAcousticsEngine.Instance?.PlayMultiLayerExplosion(centre, 26f * Mathf.Clamp(power, 0.6f, 2.5f), power >= 1.35f);
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
                 if (!ModConfig.EnableSuppressionOverhaul.Value && !ModConfig.EnableMoraleSystem.Value) return;

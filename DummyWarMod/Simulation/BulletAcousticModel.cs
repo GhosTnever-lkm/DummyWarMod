@@ -9,9 +9,20 @@ namespace DummyWarMod.Simulation
         SupersonicCrack = 2
     }
 
+    public enum BulletCaliberAudioClass : byte
+    {
+        PistolSubsonic = 0,
+        Rifle556 = 1,
+        Rifle762 = 2,
+        Magnum338 = 3,
+        AntiMateriel50 = 4
+    }
+
     public struct BulletAcousticResult
     {
         public BulletPassKind Kind;
+        public BulletCaliberAudioClass CaliberClass;
+        public bool IsNearEarSnap;    // Razor-sharp crack <= 1.85m from ear
         public float ClosestDistanceM;
         public float Volume01;
         public float Pitch;
@@ -30,6 +41,21 @@ namespace DummyWarMod.Simulation
         public const float SpeedOfSoundMps = 340.0f;
         public const float MaxCrackRadiusM = 5.6f;
         public const float MaxWhizRadiusM = 3.4f;
+        public const float NearEarSnapRadiusM = 1.85f;
+
+        /// <summary>
+        /// Classifies bullet ballistic pass-by into distinct caliber acoustic banks (5.56 / 7.62 / .338 / .50 BMG / Subsonic pistol).
+        /// </summary>
+        public static BulletCaliberAudioClass ClassifyCaliber(float bulletMassKg, float bulletSpeedMps)
+        {
+            float m = SimMath.Sanitize(bulletMassKg);
+            float v = SimMath.Sanitize(bulletSpeedMps);
+            if (v < SpeedOfSoundMps) return BulletCaliberAudioClass.PistolSubsonic;
+            if (m >= 0.028f) return BulletCaliberAudioClass.AntiMateriel50; // .50 BMG (~42-46g)
+            if (m >= 0.0135f) return BulletCaliberAudioClass.Magnum338;     // .338 Lapua (~16.2g)
+            if (m >= 0.0068f) return BulletCaliberAudioClass.Rifle762;      // 7.62x39 / 7.62x51 / 7.62x54R
+            return BulletCaliberAudioClass.Rifle556;                         // 5.45 / 5.56 / 4.6 / 5.7
+        }
 
         public static BulletAcousticResult EvaluateFlyby(
             SimVec3 segStart,
@@ -84,9 +110,14 @@ namespace DummyWarMod.Simulation
                 ? SimMath.Clamp((1f - dist / 1.9f) * 0.14f * SimMath.Clamp(massFactor, 0.7f, 1.8f), 0f, 0.24f)
                 : 0f;
 
+            BulletCaliberAudioClass calClass = ClassifyCaliber(bulletMassKg, bulletSpeedMps);
+            bool nearSnap = supersonic && dist <= NearEarSnapRadiusM;
+
             return new BulletAcousticResult
             {
                 Kind = supersonic ? BulletPassKind.SupersonicCrack : BulletPassKind.SubsonicWhiz,
+                CaliberClass = calClass,
+                IsNearEarSnap = nearSnap,
                 ClosestDistanceM = dist,
                 Volume01 = vol,
                 Pitch = pitch,

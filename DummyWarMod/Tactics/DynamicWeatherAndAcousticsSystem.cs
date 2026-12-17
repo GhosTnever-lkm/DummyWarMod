@@ -144,13 +144,103 @@ namespace DummyWarMod.Tactics
 
         private void ProbeAcoustics(Vector3 pos)
         {
-            bool roof = Physics.Raycast(pos, Vector3.up, 7.5f, EnvRayMask);
-            int walls = 0;
-            if (Physics.Raycast(pos, Vector3.forward, 8.5f, EnvRayMask)) walls++;
-            if (Physics.Raycast(pos, Vector3.back, 8.5f, EnvRayMask)) walls++;
-            if (Physics.Raycast(pos, Vector3.left, 8.5f, EnvRayMask)) walls++;
-            if (Physics.Raycast(pos, Vector3.right, 8.5f, EnvRayMask)) walls++;
-            currentAcoustics = AtmosphereWeatherModel.EvaluateAcoustics(roof, walls);
+            bool roof = Physics.Raycast(pos, Vector3.up, out RaycastHit roofHit, 10.5f, EnvRayMask, QueryTriggerInteraction.Ignore);
+            float ceilDist = roof ? roofHit.distance : 36f;
+
+            float fDist = ProbeAxis(pos, Vector3.forward, out bool fSoft, out bool fHard);
+            float bDist = ProbeAxis(pos, Vector3.back, out bool bSoft, out bool bHard);
+            float lDist = ProbeAxis(pos, Vector3.left, out bool lSoft, out bool lHard);
+            float rDist = ProbeAxis(pos, Vector3.right, out bool rSoft, out bool rHard);
+
+            // 4 diagonal rays for reliable corridor/trench/forest/urban classification
+            int hard24 = (fHard ? 1 : 0) + (bHard ? 1 : 0) + (lHard ? 1 : 0) + (rHard ? 1 : 0);
+            int close4 = (fDist <= 4.0f ? 1 : 0) + (bDist <= 4.0f ? 1 : 0) + (lDist <= 4.0f ? 1 : 0) + (rDist <= 4.0f ? 1 : 0);
+            int softHits = (fSoft ? 1 : 0) + (bSoft ? 1 : 0) + (lSoft ? 1 : 0) + (rSoft ? 1 : 0);
+
+            Vector3 d1 = new Vector3(0.7071f, 0f, 0.7071f);
+            Vector3 d2 = new Vector3(-0.7071f, 0f, 0.7071f);
+            Vector3 d3 = new Vector3(0.7071f, 0f, -0.7071f);
+            Vector3 d4 = new Vector3(-0.7071f, 0f, -0.7071f);
+            float dd1 = ProbeAxis(pos, d1, out bool s1, out bool h1);
+            float dd2 = ProbeAxis(pos, d2, out bool s2, out bool h2);
+            float dd3 = ProbeAxis(pos, d3, out bool s3, out bool h3);
+            float dd4 = ProbeAxis(pos, d4, out bool s4, out bool h4);
+
+            if (h1) hard24++; if (h2) hard24++; if (h3) hard24++; if (h4) hard24++;
+            if (s1) softHits++; if (s2) softHits++; if (s3) softHits++; if (s4) softHits++;
+            if (dd1 <= 4.0f) close4++; if (dd2 <= 4.0f) close4++; if (dd3 <= 4.0f) close4++; if (dd4 <= 4.0f) close4++;
+
+            currentAcoustics = AtmosphereWeatherModel.EvaluateDetailedAcoustics(
+                roof, ceilDist, fDist, bDist, lDist, rDist, hard24, close4, softHits);
+        }
+
+        private static float ProbeAxis(Vector3 origin, Vector3 dir, out bool isSoftFoliage, out bool isHardWall)
+        {
+            isSoftFoliage = false;
+            isHardWall = false;
+            if (!Physics.Raycast(origin, dir, out RaycastHit hit, 28f, EnvRayMask, QueryTriggerInteraction.Ignore))
+                return 36f;
+
+            string nm = hit.collider != null ? (hit.collider.name ?? "") : "";
+            string low = nm.ToLowerInvariant();
+            if (low.Contains("tree") || low.Contains("bush") || low.Contains("leaf") || low.Contains("foliage")
+                || low.Contains("hedge") || low.Contains("pine") || low.Contains("birch") || low.Contains("trunk"))
+            {
+                isSoftFoliage = true;
+            }
+            else if (hit.distance <= 24f)
+            {
+                isHardWall = true;
+            }
+            return hit.distance;
+        }
+
+        /// <summary>
+        /// Probes the actual ground surface directly under worldPos for footsteps &amp; shell casing clinks!
+        /// Reads vanilla FootstepSounds.Surface, renderer material name, and collider/parent name (handles custom procedural maps).
+        /// </summary>
+        public static FootstepSurfaceKind ProbeFloorSurfaceAt(Vector3 worldPos)
+        {
+            Vector3 origin = worldPos + Vector3.up * 0.45f;
+            if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 2.2f, EnvRayMask, QueryTriggerInteraction.Ignore))
+                return FootstepSurfaceKind.Earth;
+
+            Collider col = hit.collider;
+            if (col == null) return FootstepSurfaceKind.Concrete;
+
+            try
+            {
+                string vanSurf = FootstepSounds.Surface(col);
+                if (!string.IsNullOrEmpty(vanSurf) && !string.Equals(vanSurf, "Concrete", System.StringComparison.OrdinalIgnoreCase))
+                    return TacticalAudioModel.ClassifyFootstepSurface(vanSurf);
+            }
+            catch (System.Exception ex)
+            {
+                Diagnostics.ModDiagnostics.LogCaught("Acoustics.ProbeVanillaFloor", ex);
+            }
+
+            // Inspect collider name, material name & parent name (catches TestRoom/TrenchRedoubt/AssaultHouse/Terrain floors!)
+            string colName = col.name ?? "";
+            FootstepSurfaceKind byName = TacticalAudioModel.ClassifyFootstepSurface(colName);
+            if (byName != FootstepSurfaceKind.Concrete || colName.ToLowerInvariant().Contains("concrete") || colName.ToLowerInvariant().Contains("floor"))
+                return byName;
+
+            Renderer rend = col.GetComponent<Renderer>();
+            if (rend != null && rend.sharedMaterial != null && !string.IsNullOrEmpty(rend.sharedMaterial.name))
+            {
+                FootstepSurfaceKind byMat = TacticalAudioModel.ClassifyFootstepSurface(rend.sharedMaterial.name);
+                if (byMat != FootstepSurfaceKind.Concrete) return byMat;
+            }
+
+            if (col.GetType().Name.IndexOf("Terrain", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return FootstepSurfaceKind.Earth;
+
+            Transform parent = col.transform.parent;
+            if (parent != null && !string.IsNullOrEmpty(parent.name))
+            {
+                return TacticalAudioModel.ClassifyFootstepSurface(parent.name);
+            }
+            return FootstepSurfaceKind.Concrete;
         }
     }
 }
