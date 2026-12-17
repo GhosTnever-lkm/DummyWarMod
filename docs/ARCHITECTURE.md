@@ -2,7 +2,7 @@
 
 > **Когда читать**: перед поиском файлов, изменением связей между подсистемами или добавлением новых модулей.  
 > **Стек**: C# (`netstandard2.1`, BepInEx 5.4.23.6 + HarmonyX) + нативная Rust-библиотека (`dummywar_native.dll`) + автономные тесты `.NET 8`.  
-> **Версия мода**: `2.5.1` (`Plugin.cs`, `PluginGuid = "com.dummywar.ultimatemod"`).
+> **Версия мода**: `2.6.0` (`Plugin.cs`, `PluginGuid = "com.dummywar.ultimatemod"`).
 
 ---
 
@@ -58,7 +58,7 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 | :--- | :---: | :--- | :--- |
 | Корень | 2 | Точка входа BepInEx, регистрация всех систем и конфиг | `Plugin.cs`, `ModConfig.cs` |
 | `Diagnostics/` | 1 | Троттлинг-лог исключений (`LogCaught`) и стартовая проверка всех привязок рефлексии | `ModDiagnostics.cs` |
-| `Simulation/` | 67 | Чистая логика без Unity (Utility AI и эволюция характера, планы отряда, баллистика, 27-органная анатомия, ATLS-физиология, медицина, пленные, гражданские, миссии, техника, дроны, ПТРК, мины, дым, 6-средная акустика/шаги/калибры `TacticalAudioModel`, стамина, миникарта, кампании, Gunsmith-статы, бюджеты предпрогрева, конфиг Быстрого боя, Rust FFI-обёртка) | `SimMath.cs`, `BotPersonalityModel.cs`, `TacticalCoordinatorModel.cs`, `VoiceDirectorModel.cs`, `TacticalAudioModel.cs`, `FrameWarmupModel.cs`, `QuickBattleConfigModel.cs`, `NativeRustBridge.cs` |
+| `Simulation/` | 68 | Чистая логика без Unity (Utility AI и эволюция характера, субъективная картина мира `SoldierBeliefModel` (`AlertLevel`/`BeliefState`), планы отряда, баллистика, 27-органная анатомия, ATLS-физиология, медицина, пленные, гражданские, миссии, техника, дроны, ПТРК, мины, дым, 6-средная акустика/шаги/калибры `TacticalAudioModel`, стамина, миникарта, кампании, Gunsmith-статы, бюджеты предпрогрева, конфиг Быстрого боя, Rust FFI-обёртка) | `SimMath.cs`, `BotPersonalityModel.cs`, `SoldierBeliefModel.cs`, `TacticalCoordinatorModel.cs`, `VoiceDirectorModel.cs`, `TacticalAudioModel.cs`, `FrameWarmupModel.cs`, `QuickBattleConfigModel.cs`, `NativeRustBridge.cs` |
 | `Tactics/` | 44 | Боевой рантайм: ядро координации, Harmony-патчи, терминальная баллистика (`Tactics/Ballistics/`), деформация/расчленение/кровь, физиология, рэгдолл, техника, ПТРК, FPV, авиация, мины, дым, щит, ПНВ, пинги, спавн своего бойца | `TacticalCombatManager*.cs` (4 partial), `TacticalPatches*.cs` (5 partial), `TacticalReflectionCache.cs`, `TacticalTelemetry.cs`, `BodyDeformationSystem.cs`, `BlastDismembermentSystem.cs`, `DeepPhysiologyRuntime.cs`, `OperatorLoadoutSystem.cs`, `PlayerSandboxController.cs`, `TacticalVehicleSystem.cs` |
 | `Tactics/Ballistics/` | (в 44) | Модульная физическая анатомия (`AnatomyLayer = 29`), пробитие/collateral, локальный flinch, 5-слойный пул крови/декалей | `AnatomyZoneCollider.cs`, `BallisticPenetrationPipeline.cs`, `LocalFlinchController.cs`, `WallBloodDecalPool.cs` |
 | `Weapons/` | 16 | 39 видов оружия (`16` ванильных + `23` кастомных), `.dwmesh`/`.obj` загрузчики, 10 категорий обвесов, FLIR/ПНВ-оптика, ГП-25, флешки «Заря-2», подбор/патроны, нагрев/клины | `CustomWeaponRegistry.cs`, `CustomWeaponMeshBuilder.cs`, `ExternalWeaponMeshLoader.cs`, `AttachmentDefinitions.cs`, `AttachmentMeshFactory.cs`, `WeaponModSystem.cs`, `WeaponLoadoutStore.cs`, `WeaponDropPickupSystem.cs`, `ThermalScopeEffect.cs`, `FlashbangSystem.cs`, `UnderbarrelLauncherSystem.cs` |
@@ -82,10 +82,11 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 
 ---
 
-## 5. Тестовый проект (`DummyWarMod.Tests/`, 150 тестов)
+## 5. Тестовый проект (`DummyWarMod.Tests/`, 154 теста)
 
 - **`Program.cs`** — движок запуска и полный реестр `Run(...)`.
-- **Тематические файлы** (13 файлов `Tests.*.cs`):
+- **Тематические файлы** (14 файлов `Tests.*.cs`):
+  - `Tests.BeliefAndAudioV26.cs` — `SoldierBeliefModel` (`AlertLevel` + `BeliefState` + поиск/сброс), перебалансировка Utility AI и гистерезиса, честная громкость после `Clamp01` (PCM makeup-gain `VSS < AKM < SCAR-H < AWM < M82`) и контроль единой версии `2.6.0`
   - `Tests.AudioOverhaulV3.cs` — Tactical Audio v3: 6 сред и лучевое эхо стен, калибровка RMS (`VSS` vs `.50 BMG`), burst-ducking, приоритетный bus-лимитер при 50 ботах, 11 поверхностей и 5 походок шагов + снаряжение + дождь + слух ИИ, калиберный пролёт пуль, 10 материалов попаданий, гильзы, 3-слойные взрывы (0% тиннитуса) и защита от вырезанных Audio API
   - `Tests.RadialPowVoiceV2.cs` — радиальное меню `Y` v2 (LOS-скоринг, 7 контекстов, стр. 1/2, RU/EN, дверь, пинг, флик, hold-confirm), диалог сдачи и ценность пленного (допрос/связывание/перевязка/`PowAction`), расширение озвучки (16 категорий, 3-уровневая эскалация, цепочка банков, ±7% тон, ленивая загрузка)
   - `Tests.AiVoiceWarmupQuickBattle.cs` — Utility AI/Softmax, гистерезис намерений, эволюция характера и навыки, планы отряда/перекаты/задержка приказов, рация «Свой/Враг» и 5 боевых реплик, бюджеты предпрогрева, Конструктор быстрого боя и JSON-пресеты

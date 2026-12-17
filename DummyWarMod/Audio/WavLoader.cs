@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
 using UnityEngine;
 
 namespace DummyWarMod.Audio
@@ -23,6 +24,11 @@ namespace DummyWarMod.Audio
 
         public static AudioClip LoadFromFile(string path, string clipName, out float rmsLinear)
         {
+            return LoadFromFile(path, clipName, 1.0f, out rmsLinear);
+        }
+
+        public static AudioClip LoadFromFile(string path, string clipName, float pcmMakeupGain, out float rmsLinear)
+        {
             rmsLinear = 0.14f;
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
             try
@@ -35,7 +41,7 @@ namespace DummyWarMod.Audio
                 }
 
                 byte[] data = File.ReadAllBytes(path);
-                AudioClip clip = LoadFromBytes(data, clipName ?? Path.GetFileNameWithoutExtension(path), out rmsLinear);
+                AudioClip clip = LoadFromBytes(data, clipName ?? Path.GetFileNameWithoutExtension(path), pcmMakeupGain, out rmsLinear);
                 if (clip == null)
                 {
                     Plugin.Log?.LogWarning($"[WavLoader] Rejected invalid or unsupported WAV file: {path}");
@@ -63,6 +69,11 @@ namespace DummyWarMod.Audio
         }
 
         public static AudioClip LoadFromBytes(byte[] bytes, string clipName, out float rmsLinear)
+        {
+            return LoadFromBytes(bytes, clipName, 1.0f, out rmsLinear);
+        }
+
+        public static AudioClip LoadFromBytes(byte[] bytes, string clipName, float pcmMakeupGain, out float rmsLinear)
         {
             rmsLinear = 0.14f;
             if (bytes == null || bytes.Length < 44) return null;
@@ -267,7 +278,17 @@ namespace DummyWarMod.Audio
                 }
             }
 
-            // Measure true whole-clip RMS directly on decoded PCM float samples (zero Unity GetData calls!)
+            // Optional soft-limited PCM makeup gain (for under-level .50 BMG / .338 / SCAR-H WAVs to beat Clamp01 volume ceiling!)
+            float safeMakeup = SimMath.Clamp(SimMath.Sanitize(pcmMakeupGain), 0.25f, 3.0f);
+            if (Math.Abs(safeMakeup - 1.0f) > 0.015f)
+            {
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    samples[i] = TacticalAudioModel.ApplySoftLimitedMakeup(samples[i], safeMakeup);
+                }
+            }
+
+            // Measure true post-makeup whole-clip RMS directly on decoded PCM float samples (zero Unity GetData calls!)
             double sumSq = 0.0;
             for (int i = 0; i < samples.Length; i++)
             {

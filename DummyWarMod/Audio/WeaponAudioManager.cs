@@ -141,7 +141,33 @@ namespace DummyWarMod.Audio
                 {
                     string f = files[i];
                     string name = Path.GetFileNameWithoutExtension(f);
-                    AudioClip clip = WavLoader.LoadFromFile(f, name, out float rms);
+
+                    // Pre-compute soft-limited PCM makeup gain for heavy-caliber shots (-19 dBFS M82 / AWM / SCAR-H)
+                    // so they punch past vanilla Acoustics.Play's Clamp01(AudioSource.volume) ceiling at close range!
+                    float makeupGain = 1.0f;
+                    if (name.StartsWith("shot_", StringComparison.OrdinalIgnoreCase)
+                        && !name.StartsWith("shot_suppressed_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int lastUs = name.LastIndexOf('_');
+                        if (lastUs > 5)
+                        {
+                            string wid = name.Substring(5, lastUs - 5);
+                            WeaponDef wdef = FindWeaponDef(wid);
+                            bool isP = wdef != null ? wdef.Pistol : (IsId(wid, "deagle") || IsId(wid, "aps") || IsId(wid, "g19"));
+                            bool isSg = wdef != null ? wdef.Class == WeaponClass.Shotgun : (IsId(wid, "ks23") || IsId(wid, "saiga12"));
+                            bool isMk = wdef != null ? wdef.Class == WeaponClass.Marksman : (IsId(wid, "awm") || IsId(wid, "m82") || IsId(wid, "vss") || IsId(wid, "dvl10"));
+                            bool isSup = wdef != null ? wdef.Suppressed : IsIntegrallySuppressedId(wid);
+                            WeaponLoudnessProfile prof = TacticalAudioModel.GetWeaponLoudnessProfile(
+                                wid, isP, isSg, isMk, isSup, wdef != null ? wdef.MuzzleVelocity : 760f, wdef != null ? wdef.BulletMass : 0.004f);
+                            if (prof.Tier >= WeaponLoudnessTier.IntermediateRifle)
+                            {
+                                // Probe raw RMS on nominal -19.2 dBFS (0.110) or actual file once decoded
+                                makeupGain = TacticalAudioModel.ComputePcmMakeupGain(0.110f, in prof);
+                            }
+                        }
+                    }
+
+                    AudioClip clip = WavLoader.LoadFromFile(f, name, makeupGain, out float rms);
                     if (clip == null) continue;
                     clipRmsMap[clip] = rms;
                     loaded++;

@@ -318,6 +318,7 @@ namespace DummyWarMod.Tactics
                     if (missDist <= 6.2f)
                     {
                         SoldierTacticalState st = mgr.GetState(b);
+                        st.Belief.ObserveAcousticCue(BeliefSourceKind.Gunshot, TacticalCombatManager.ToSim(from), Mathf.Clamp01(1f - missDist / 8f), Vector3.Distance(p, from), Time.time, b.GetInstanceID() ^ Time.frameCount);
                         CoverPoint cp = TacticalCombatManager.GetVanillaCover(b);
                         bool inCover = cp != null && (cp.Position - p).sqrMagnitude < 4f;
                         float gain = st.Suppression.AddNearMiss(missDist, mass, speed, inCover, st.Morale.Morale * 0.01f);
@@ -354,6 +355,7 @@ namespace DummyWarMod.Tactics
                     if (d > radius) continue;
 
                     SoldierTacticalState st = mgr.GetState(b);
+                    st.Belief.ObserveAcousticCue(BeliefSourceKind.Explosion, TacticalCombatManager.ToSim(centre), Mathf.Clamp01(1f - d / radius), d, Time.time, b.GetInstanceID() ^ Time.frameCount);
                     CoverPoint cp = TacticalCombatManager.GetVanillaCover(b);
                     bool inCover = cp != null && (cp.Position - p).sqrMagnitude < 4f;
                     if (ModConfig.EnableSuppressionOverhaul.Value)

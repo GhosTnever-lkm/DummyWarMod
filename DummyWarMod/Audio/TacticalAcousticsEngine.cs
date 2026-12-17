@@ -29,11 +29,20 @@ namespace DummyWarMod.Audio
         public static TacticalAcousticsEngine Instance { get; private set; }
         public static string SfxRootDir;
 
-        private const int PoolSize = 18;
+        private const int PoolSize = 14;
         private const int MaxPending = 48;
         private const int SampleRate = 22050;
         private const int WallEchoMask = ~((1 << 2) | (1 << 8) | (1 << 29));
         private static readonly AnimationCurve FlatOneCurve = AnimationCurve.Constant(0f, 1f, 1f);
+        private uint audioRngState = 0x9E3779B9u;
+
+        private float NextAudioFloat()
+        {
+            audioRngState = audioRngState * 1664525u + 1013904223u;
+            return (audioRngState >> 8) * (1f / 16777216f);
+        }
+
+        private float AudioRange(float min, float max) => min + (max - min) * NextAudioFloat();
 
         private sealed class VoiceSlot
         {
@@ -154,7 +163,7 @@ namespace DummyWarMod.Audio
 
                 var lp = go.AddComponent<AudioLowPassFilter>();
                 lp.cutoffFrequency = 22000f;
-                lp.enabled = false;
+                lp.enabled = true; // Keep FMOD DSP attached permanently (never toggle .enabled per shot!)
 
                 pool.Add(new VoiceSlot
                 {
@@ -333,7 +342,7 @@ namespace DummyWarMod.Audio
                     ?? (fallbackBolts != null && fallbackBolts.Length > 0 ? fallbackBolts[variantCounter % fallbackBolts.Length] : null);
                 if (boltClip != null)
                 {
-                    float pitch = UnityEngine.Random.Range(0.95f, 1.05f);
+                    float pitch = AudioRange(0.95f, 1.05f);
                     ScheduleOrPlay(now + 0.018f, boltClip, muzzlePos, plan.BoltMechGain * 0.55f, pitch, 14000f,
                         isPlayerOwnShot ? 0.25f : 1.0f, AudioBusPriority.FootstepOrFoley);
                 }
@@ -349,7 +358,7 @@ namespace DummyWarMod.Audio
                 {
                     float tailDelay = Mathf.Clamp(dist / TacticalAudioModel.SpeedOfSoundMps + env.EarlyReflectionMs * 0.0007f, 0.014f, 0.95f);
                     float tailPitch = (loud.Tier >= WeaponLoudnessTier.MagnumSniper ? 0.84f
-                        : (loud.Tier <= WeaponLoudnessTier.PistolOrSmg ? 1.12f : 0.98f)) * UnityEngine.Random.Range(0.94f, 1.06f);
+                        : (loud.Tier <= WeaponLoudnessTier.PistolOrSmg ? 1.12f : 0.98f)) * AudioRange(0.94f, 1.06f);
                     AudioBusPriority prio = dist <= 22f ? AudioBusPriority.NearShotOrPlayer
                         : (dist <= 65f ? AudioBusPriority.MidShot : AudioBusPriority.FarShotOrTail);
                     ScheduleOrPlay(now + tailDelay, tailClip, muzzlePos, plan.TailGain * 0.52f, tailPitch,
@@ -364,7 +373,7 @@ namespace DummyWarMod.Audio
                 if (echoClip != null)
                 {
                     ScheduleOrPlay(now + plan.WallEchoDelaySec, echoClip, wallEchoPos, plan.WallEchoGain * 0.45f,
-                        UnityEngine.Random.Range(0.90f, 1.02f), plan.WallEchoCutoffHz, 0.95f, AudioBusPriority.FarShotOrTail);
+                        AudioRange(0.90f, 1.02f), plan.WallEchoCutoffHz, 0.95f, AudioBusPriority.FarShotOrTail);
                 }
             }
 
@@ -380,7 +389,7 @@ namespace DummyWarMod.Audio
                 if (dClip != null)
                 {
                     ScheduleOrPlay(now + plan.DistantBoomDelaySec, dClip, muzzlePos, plan.DistantBoomGain * 0.62f,
-                        UnityEngine.Random.Range(0.90f, 1.06f), plan.DistantBoomCutoffHz, 0.95f, AudioBusPriority.FarShotOrTail);
+                        AudioRange(0.90f, 1.06f), plan.DistantBoomCutoffHz, 0.95f, AudioBusPriority.FarShotOrTail);
                 }
             }
 
@@ -390,13 +399,13 @@ namespace DummyWarMod.Audio
                 lastCasingAt = now;
                 FootstepSurfaceKind floorSurf = DynamicWeatherAndAcousticsSystem.ProbeFloorSurfaceAt(muzzlePos - Vector3.up * 0.9f);
                 CasingBouncePlan casing = TacticalAudioModel.EvaluateCasingDrop(
-                    floorSurf, dist, isShotgun, bMass >= 0.009f, UnityEngine.Random.value);
+                    floorSurf, dist, isShotgun, bMass >= 0.009f, NextAudioFloat());
                 if (casing.Gain01 > 0.03f)
                 {
                     AudioClip cClip = PickCasingClip(floorSurf, variantCounter);
                     if (cClip != null)
                     {
-                        Vector3 dropPos = muzzlePos + new Vector3(UnityEngine.Random.Range(-0.4f, 0.4f), -1.1f, UnityEngine.Random.Range(-0.4f, 0.4f));
+                        Vector3 dropPos = muzzlePos + new Vector3(AudioRange(-0.4f, 0.4f), -1.1f, AudioRange(-0.4f, 0.4f));
                         ScheduleOrPlay(now + casing.FirstBounceDelaySec, cClip, dropPos, casing.Gain01 * 0.58f,
                             casing.Pitch, casing.MetallicRing ? 15500f : 6500f, isPlayerOwnShot ? 0.55f : 0.95f, AudioBusPriority.FootstepOrFoley);
                     }
@@ -432,7 +441,7 @@ namespace DummyWarMod.Audio
             float eScale = Mathf.Clamp(0.68f + impactEnergy * 0.16f, 0.55f, 1.25f);
             float gain = Mathf.Clamp(atten * eScale * 0.72f, 0.04f, 0.88f);
             float cutoff = Mathf.Lerp(17000f, 2400f, Mathf.Clamp01(dist / maxDist));
-            float pitch = UnityEngine.Random.Range(0.90f, 1.12f);
+            float pitch = AudioRange(0.90f, 1.12f);
 
             AudioBusPriority prio = dist <= 16f ? AudioBusPriority.FootstepOrFoley : AudioBusPriority.MidShot;
             PlayImmediate(clip, hitPos, gain, pitch, cutoff, 1.0f, prio);
@@ -464,7 +473,7 @@ namespace DummyWarMod.Audio
                 if (c != null)
                 {
                     PlayImmediate(c, blastPos, plan.ClosePunchGain * 0.78f,
-                        isMortarOrHeavy ? 0.86f : UnityEngine.Random.Range(0.95f, 1.06f),
+                        isMortarOrHeavy ? 0.86f : AudioRange(0.95f, 1.06f),
                         16000f, 0.85f, AudioBusPriority.NearBlastOrCrack);
                 }
             }
@@ -475,7 +484,7 @@ namespace DummyWarMod.Audio
                 if (d != null)
                 {
                     ScheduleOrPlay(now + plan.DebrisDelaySec, d, blastPos, plan.DebrisRainGain * 0.56f,
-                        UnityEngine.Random.Range(0.90f, 1.10f), 9500f, 0.92f, AudioBusPriority.MidShot);
+                        AudioRange(0.90f, 1.10f), 9500f, 0.92f, AudioBusPriority.MidShot);
                 }
             }
 
@@ -485,7 +494,7 @@ namespace DummyWarMod.Audio
                 if (r != null)
                 {
                     ScheduleOrPlay(now + plan.DistantRumbleDelaySec, r, blastPos, plan.DistantRumbleGain * 0.74f,
-                        isMortarOrHeavy ? 0.82f : UnityEngine.Random.Range(0.90f, 1.02f),
+                        isMortarOrHeavy ? 0.82f : AudioRange(0.90f, 1.02f),
                         plan.DistantRumbleCutoffHz, 0.95f, AudioBusPriority.NearBlastOrCrack);
                 }
             }
@@ -593,12 +602,11 @@ namespace DummyWarMod.Audio
 
             if (chosen.LowPass != null)
             {
-                bool useLp = cutoffHz < 17500f;
-                chosen.LowPass.enabled = useLp;
-                if (useLp)
+                float targetCutoff = cutoffHz < 17500f ? Mathf.Clamp(cutoffHz, 350f, 22000f) : 22000f;
+                if (Mathf.Abs(targetCutoff - chosen.LastCutoffHz) > 80f)
                 {
-                    chosen.LowPass.cutoffFrequency = Mathf.Clamp(cutoffHz, 350f, 22000f);
-                    chosen.LastCutoffHz = cutoffHz;
+                    chosen.LowPass.cutoffFrequency = targetCutoff;
+                    chosen.LastCutoffHz = targetCutoff;
                 }
             }
 
@@ -648,49 +656,46 @@ namespace DummyWarMod.Audio
             return c;
         }
 
+        private bool HasExternalBank(string key) => externalBanks.TryGetValue(key, out List<AudioClip> list) && list.Count > 0;
+
         private void BuildProceduralFallbacks()
         {
-            // 6 environment reverb tails (1.05s .. 2.35s) with realistic multi-tap early reflections + air damping!
-            tailByEnv[(int)AcousticEnvironment.Outdoor]      = BuildEnvTailClip("DW_Tail_Open",     2.25f, 2.2f, 0.22f, new[] { 0.045f, 0.115f, 0.230f, 0.410f }, 101);
-            tailByEnv[(int)AcousticEnvironment.SemiEnclosed] = BuildEnvTailClip("DW_Tail_Urban",    1.85f, 3.1f, 0.34f, new[] { 0.028f, 0.068f, 0.132f, 0.215f, 0.340f }, 202);
-            tailByEnv[(int)AcousticEnvironment.IndoorCQB]    = BuildEnvTailClip("DW_Tail_Room",     1.05f, 5.8f, 0.46f, new[] { 0.012f, 0.024f, 0.041f, 0.065f, 0.098f }, 303);
-            tailByEnv[(int)AcousticEnvironment.Corridor]     = BuildEnvTailClip("DW_Tail_Corridor", 1.25f, 4.4f, 0.50f, new[] { 0.011f, 0.022f, 0.033f, 0.046f, 0.062f, 0.088f }, 404);
-            tailByEnv[(int)AcousticEnvironment.Forest]       = BuildEnvTailClip("DW_Tail_Forest",   1.55f, 3.6f, 0.26f, new[] { 0.036f, 0.082f, 0.155f, 0.260f }, 505);
-            tailByEnv[(int)AcousticEnvironment.Trench]       = BuildEnvTailClip("DW_Tail_Trench",   1.10f, 5.2f, 0.32f, new[] { 0.014f, 0.029f, 0.058f, 0.118f }, 606);
+            // Skip procedural synthesis for any bank already provided by real WAVs in Audio\SFX\ (zero duplicate RAM!)
+            if (!HasExternalBank("tail_open"))     tailByEnv[(int)AcousticEnvironment.Outdoor]      = BuildEnvTailClip("DW_Tail_Open",     2.25f, 2.2f, 0.22f, new[] { 0.045f, 0.115f, 0.230f, 0.410f }, 101);
+            if (!HasExternalBank("tail_urban"))    tailByEnv[(int)AcousticEnvironment.SemiEnclosed] = BuildEnvTailClip("DW_Tail_Urban",    1.85f, 3.1f, 0.34f, new[] { 0.028f, 0.068f, 0.132f, 0.215f, 0.340f }, 202);
+            if (!HasExternalBank("tail_room"))     tailByEnv[(int)AcousticEnvironment.IndoorCQB]    = BuildEnvTailClip("DW_Tail_Room",     1.05f, 5.8f, 0.46f, new[] { 0.012f, 0.024f, 0.041f, 0.065f, 0.098f }, 303);
+            if (!HasExternalBank("tail_corridor")) tailByEnv[(int)AcousticEnvironment.Corridor]     = BuildEnvTailClip("DW_Tail_Corridor", 1.25f, 4.4f, 0.50f, new[] { 0.011f, 0.022f, 0.033f, 0.046f, 0.062f, 0.088f }, 404);
+            if (!HasExternalBank("tail_forest"))   tailByEnv[(int)AcousticEnvironment.Forest]       = BuildEnvTailClip("DW_Tail_Forest",   1.55f, 3.6f, 0.26f, new[] { 0.036f, 0.082f, 0.155f, 0.260f }, 505);
+            if (!HasExternalBank("tail_trench"))   tailByEnv[(int)AcousticEnvironment.Trench]       = BuildEnvTailClip("DW_Tail_Trench",   1.10f, 5.2f, 0.32f, new[] { 0.014f, 0.029f, 0.058f, 0.118f }, 606);
 
-            // Distant booms (deep low-frequency rolling gun reports)
-            distantHeavyClips  = new[] { BuildDistantBoomClip("DW_FarHeavy0", 2.05f, 68f, 1.00f, 701), BuildDistantBoomClip("DW_FarHeavy1", 1.90f, 76f, 0.96f, 702) };
-            distantRifleClips  = new[] { BuildDistantBoomClip("DW_FarRifle0", 1.55f, 96f, 0.85f, 711), BuildDistantBoomClip("DW_FarRifle1", 1.45f, 108f, 0.82f, 712) };
-            distantPistolClips = new[] { BuildDistantBoomClip("DW_FarPist0",  0.95f, 145f, 0.65f, 721) };
+            if (!HasExternalBank("distant_heavy"))  distantHeavyClips  = new[] { BuildDistantBoomClip("DW_FarHeavy0", 2.05f, 68f, 1.00f, 701), BuildDistantBoomClip("DW_FarHeavy1", 1.90f, 76f, 0.96f, 702) };
+            if (!HasExternalBank("distant_rifle"))  distantRifleClips  = new[] { BuildDistantBoomClip("DW_FarRifle0", 1.55f, 96f, 0.85f, 711), BuildDistantBoomClip("DW_FarRifle1", 1.45f, 108f, 0.82f, 712) };
+            if (!HasExternalBank("distant_pistol")) distantPistolClips = new[] { BuildDistantBoomClip("DW_FarPist0",  0.95f, 145f, 0.65f, 721) };
 
-            // Close mechanical bolt carrier clacks
-            boltRifleClips  = new[] { BuildBoltClip("DW_BoltRifle0", 0.068f, 2450f, 801), BuildBoltClip("DW_BoltRifle1", 0.062f, 2720f, 802) };
-            boltPistolClips = new[] { BuildBoltClip("DW_BoltPist0",  0.048f, 3150f, 811) };
-            boltSniperClips = new[] { BuildBoltClip("DW_BoltSnip0",  0.085f, 1980f, 821) };
+            if (!HasExternalBank("bolt_rifle"))  boltRifleClips  = new[] { BuildBoltClip("DW_BoltRifle0", 0.068f, 2450f, 801), BuildBoltClip("DW_BoltRifle1", 0.062f, 2720f, 802) };
+            if (!HasExternalBank("bolt_pistol")) boltPistolClips = new[] { BuildBoltClip("DW_BoltPist0",  0.048f, 3150f, 811) };
+            if (!HasExternalBank("bolt_sniper")) boltSniperClips = new[] { BuildBoltClip("DW_BoltSnip0",  0.085f, 1980f, 821) };
 
-            // 10 distinct material bullet impacts
-            impactByMaterial[(int)ImpactSurfaceKind.Concrete]   = BuildImpactClip("DW_ImpConcrete", 0.24f, 0.42f, 1150f, 0.00f, 901);
-            impactByMaterial[(int)ImpactSurfaceKind.Brick]      = BuildImpactClip("DW_ImpBrick",    0.26f, 0.46f, 920f,  0.00f, 902);
-            impactByMaterial[(int)ImpactSurfaceKind.Wood]       = BuildImpactClip("DW_ImpWood",     0.22f, 0.36f, 440f,  0.14f, 903);
-            impactByMaterial[(int)ImpactSurfaceKind.Metal]      = BuildImpactClip("DW_ImpMetal",    0.34f, 0.28f, 2650f, 0.55f, 904);
-            impactByMaterial[(int)ImpactSurfaceKind.Dirt]       = BuildImpactClip("DW_ImpDirt",     0.25f, 0.20f, 220f,  0.00f, 905);
-            impactByMaterial[(int)ImpactSurfaceKind.Water]      = BuildImpactClip("DW_ImpWater",    0.36f, 0.55f, 680f,  0.06f, 906);
-            impactByMaterial[(int)ImpactSurfaceKind.Glass]      = BuildImpactClip("DW_ImpGlass",    0.32f, 0.72f, 4200f, 0.45f, 907);
-            impactByMaterial[(int)ImpactSurfaceKind.Flesh]      = BuildImpactClip("DW_ImpFlesh",    0.16f, 0.22f, 185f,  0.00f, 908);
-            impactByMaterial[(int)ImpactSurfaceKind.Helmet]     = BuildImpactClip("DW_ImpHelmet",   0.28f, 0.34f, 1780f, 0.48f, 909);
-            impactByMaterial[(int)ImpactSurfaceKind.ArmorPlate] = BuildImpactClip("DW_ImpPlate",    0.26f, 0.30f, 1340f, 0.52f, 910);
+            if (!HasExternalBank("impact_concrete"))   impactByMaterial[(int)ImpactSurfaceKind.Concrete]   = BuildImpactClip("DW_ImpConcrete", 0.24f, 0.42f, 1150f, 0.00f, 901);
+            if (!HasExternalBank("impact_brick"))      impactByMaterial[(int)ImpactSurfaceKind.Brick]      = BuildImpactClip("DW_ImpBrick",    0.26f, 0.46f, 920f,  0.00f, 902);
+            if (!HasExternalBank("impact_wood"))       impactByMaterial[(int)ImpactSurfaceKind.Wood]       = BuildImpactClip("DW_ImpWood",     0.22f, 0.36f, 440f,  0.14f, 903);
+            if (!HasExternalBank("impact_metal"))      impactByMaterial[(int)ImpactSurfaceKind.Metal]      = BuildImpactClip("DW_ImpMetal",    0.34f, 0.28f, 2650f, 0.55f, 904);
+            if (!HasExternalBank("impact_dirt"))       impactByMaterial[(int)ImpactSurfaceKind.Dirt]       = BuildImpactClip("DW_ImpDirt",     0.25f, 0.20f, 220f,  0.00f, 905);
+            if (!HasExternalBank("impact_water"))      impactByMaterial[(int)ImpactSurfaceKind.Water]      = BuildImpactClip("DW_ImpWater",    0.36f, 0.55f, 680f,  0.06f, 906);
+            if (!HasExternalBank("impact_glass"))      impactByMaterial[(int)ImpactSurfaceKind.Glass]      = BuildImpactClip("DW_ImpGlass",    0.32f, 0.72f, 4200f, 0.45f, 907);
+            if (!HasExternalBank("impact_flesh"))      impactByMaterial[(int)ImpactSurfaceKind.Flesh]      = BuildImpactClip("DW_ImpFlesh",    0.16f, 0.22f, 185f,  0.00f, 908);
+            if (!HasExternalBank("impact_helmet"))     impactByMaterial[(int)ImpactSurfaceKind.Helmet]     = BuildImpactClip("DW_ImpHelmet",   0.28f, 0.34f, 1780f, 0.48f, 909);
+            if (!HasExternalBank("impact_armorplate")) impactByMaterial[(int)ImpactSurfaceKind.ArmorPlate] = BuildImpactClip("DW_ImpPlate",    0.26f, 0.30f, 1340f, 0.52f, 910);
 
-            // Multi-bounce shell casing drops by floor material
-            casingMetalClips    = new[] { BuildCasingClip("DW_CasMetal0", 0.48f, 5200f, 0.85f, 1001), BuildCasingClip("DW_CasMetal1", 0.44f, 5750f, 0.85f, 1002) };
-            casingConcreteClips = new[] { BuildCasingClip("DW_CasConc0",  0.42f, 4400f, 0.68f, 1011), BuildCasingClip("DW_CasConc1",  0.38f, 4850f, 0.68f, 1012) };
-            casingWoodClips     = new[] { BuildCasingClip("DW_CasWood0",  0.34f, 1950f, 0.28f, 1021) };
-            casingDirtClips     = new[] { BuildCasingClip("DW_CasDirt0",  0.22f, 680f,  0.06f, 1031) };
-            casingWaterClips    = new[] { BuildCasingClip("DW_CasWater0", 0.28f, 1420f, 0.14f, 1041) };
+            if (!HasExternalBank("casing_metal"))    casingMetalClips    = new[] { BuildCasingClip("DW_CasMetal0", 0.48f, 5200f, 0.85f, 1001), BuildCasingClip("DW_CasMetal1", 0.44f, 5750f, 0.85f, 1002) };
+            if (!HasExternalBank("casing_concrete")) casingConcreteClips = new[] { BuildCasingClip("DW_CasConc0",  0.42f, 4400f, 0.68f, 1011), BuildCasingClip("DW_CasConc1",  0.38f, 4850f, 0.68f, 1012) };
+            if (!HasExternalBank("casing_wood"))     casingWoodClips     = new[] { BuildCasingClip("DW_CasWood0",  0.34f, 1950f, 0.28f, 1021) };
+            if (!HasExternalBank("casing_dirt"))     casingDirtClips     = new[] { BuildCasingClip("DW_CasDirt0",  0.22f, 680f,  0.06f, 1031) };
+            if (!HasExternalBank("casing_water"))    casingWaterClips    = new[] { BuildCasingClip("DW_CasWater0", 0.28f, 1420f, 0.14f, 1041) };
 
-            // 3-layer explosion clips (strictly zero tinnitus!)
-            expCloseClip   = BuildExplosionCloseClip("DW_ExpClose", 1.15f, 1101);
-            expDebrisClip  = BuildExplosionDebrisClip("DW_ExpDebris", 1.10f, 1102);
-            expDistantClip = BuildDistantBoomClip("DW_ExpDistant", 2.55f, 52f, 1.0f, 1103);
+            if (!HasExternalBank("exp_close"))   expCloseClip   = BuildExplosionCloseClip("DW_ExpClose", 1.15f, 1101);
+            if (!HasExternalBank("exp_debris"))  expDebrisClip  = BuildExplosionDebrisClip("DW_ExpDebris", 1.10f, 1102);
+            if (!HasExternalBank("exp_distant")) expDistantClip = BuildDistantBoomClip("DW_ExpDistant", 2.55f, 52f, 1.0f, 1103);
         }
 
         private AudioClip BuildEnvTailClip(string name, float durSec, float decayRate, float brightness, float[] taps, int seed)

@@ -45,6 +45,7 @@ namespace DummyWarMod.Tactics
         public AnatomyModel Anatomy = new AnatomyModel();
         public PoseArbiterModel PoseArbiter = new PoseArbiterModel();
         public SquadIntelModel SquadIntel = new SquadIntelModel();
+        public SoldierBeliefModel Belief = new SoldierBeliefModel();
 
         public SuppressionSnapshot LastSuppression;
         public MoraleSnapshot LastMorale;
@@ -55,6 +56,8 @@ namespace DummyWarMod.Tactics
         public AnatomySnapshot LastAnatomy;
         public PoseArbiterOutput LastPose;
         public SquadContactReport LastSquadReport;
+        public BeliefSnapshot LastBelief;
+        public bool WasInCloseQuarters;
         public BotEmotion CurrentEmotion = BotEmotion.Calm;
         public float NextWoundVoiceAt;
 
@@ -1014,12 +1017,42 @@ namespace DummyWarMod.Tactics
                     st.PendingRoleApplyAt = -100f;
                 }
 
-                // Track individual reaction delay when spotting a brand-new enemy
+                // Step subjective soldier world-model (AlertLevel + BeliefState) & scale new-target reaction time!
+                bool hasDirectEnemySight = b.Enemy != null && b.Enemy.Alive && b.EnemyVisible;
+                if (hasDirectEnemySight)
+                {
+                    st.Belief.ObserveDirectSight(ToSim(SafePos(b.Enemy)), Math.Max(1, nearbyEnemies), Time.time);
+                }
+                else if (st.SquadIntel.CurrentReport.Active)
+                {
+                    st.Belief.ObserveSquadIntel(
+                        st.SquadIntel.CurrentReport.EstimatedPos,
+                        st.SquadIntel.CurrentReport.UncertaintyRadiusM,
+                        st.SquadIntel.CurrentReport.EstimatedEnemyCount,
+                        Time.time);
+                }
+                bool clearedBelievedSpot = false;
+                if (!hasDirectEnemySight && st.Belief.State.HasThreatBelief && b.Body != null && b.Body.Body != null && b.Body.Body.Head != null)
+                {
+                    Vector3 bPos = ToUnity(st.Belief.State.BelievedEnemyPos);
+                    Vector3 hp = b.Body.Body.Head.Body.position;
+                    Vector3 toB = bPos + Vector3.up * 0.9f - hp;
+                    if (toB.sqrMagnitude < 30f * 30f && Vector3.Angle(b.Body.Body.Head.transform.forward, toB) < 35f
+                        && !Physics.Linecast(hp, bPos + Vector3.up * 0.9f, -261, QueryTriggerInteraction.Ignore))
+                    {
+                        clearedBelievedSpot = true;
+                    }
+                }
+                bool underFireNow = b.Suppression > 0.28f || (b.Body != null && (Time.time - b.Body.LastAttackTime) < 1.8f);
+                st.LastBelief = st.Belief.Step(dt, Time.time, ToSim(pos), hasDirectEnemySight, underFireNow, clearedBelievedSpot, st.Traits.Discipline);
+
+                // Track individual reaction delay when spotting a brand-new enemy (modulated by AlertLevel!)
                 int curEnemyId = (b.Enemy != null && b.Enemy.Alive) ? b.Enemy.GetInstanceID() : 0;
                 if (curEnemyId != 0 && curEnemyId != st.LastSpottedEnemyId)
                 {
                     st.LastSpottedEnemyId = curEnemyId;
-                    st.ReactionReadyAt = Time.time + st.Skills.ReactionDelaySec;
+                    float alertReactMult = st.LastBelief.ReactionDelayMultiplier > 0.1f ? st.LastBelief.ReactionDelayMultiplier : 1.0f;
+                    st.ReactionReadyAt = Time.time + st.Skills.ReactionDelaySec * alertReactMult;
                 }
                 else if (curEnemyId == 0)
                 {
@@ -1121,6 +1154,8 @@ namespace DummyWarMod.Tactics
                     // Advanced Personality & Situational Assessment
                     float nearestEnemyDist = b.Enemy != null ? Vector3.Distance(pos, SafePos(b.Enemy)) : (enemies30 > 0 ? 18f : 999f);
                     bool enemyWeak = b.Enemy != null && (b.Enemy.Suppression > 0.55f || b.Enemy.Reloading || b.Enemy.Severity > 0.4f);
+                    // Schmitt-trigger hysteresis on InCloseQuarters (17.5m enter / 23.0m exit) prevents 20m boundary jitter!
+                    st.WasInCloseQuarters = st.WasInCloseQuarters ? (nearestEnemyDist < 23.0f) : (nearestEnemyDist < 17.5f);
                     var sit = new SituationInput
                     {
                         Morale = st.LastMorale.Morale,
@@ -1134,7 +1169,7 @@ namespace DummyWarMod.Tactics
                         OutOfAmmo = outOfAmmo,
                         Unarmed = b.Body == null || !b.Body.Armed,
                         EnemySuppressedOrReloading = enemyWeak,
-                        InCloseQuarters = nearestEnemyDist < 20f
+                        InCloseQuarters = st.WasInCloseQuarters
                     };
                     bool hadPrevCommit = st.IntentCommitment.HasCommitted;
                     TacticalIntent prevCommitted = st.IntentCommitment.CommittedIntent;

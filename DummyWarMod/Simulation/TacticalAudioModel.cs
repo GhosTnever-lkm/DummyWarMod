@@ -277,6 +277,54 @@ namespace DummyWarMod.Simulation
         }
 
         /// <summary>
+        /// Computes safe in-memory PCM makeup gain for under-level heavy caliber WAVs (e.g. -19.2 dBFS Barrett M82 /
+        /// AWM / SCAR-H) so they punch past vanilla Acoustics.Play's Clamp01(AudioSource.volume) ceiling at close range!
+        /// Suppressed / pistol / already-hot WAVs strictly stay at 1.0x (never boosted).
+        /// </summary>
+        public static float ComputePcmMakeupGain(float rawClipRmsLinear, in WeaponLoudnessProfile profile)
+        {
+            float rms = SimMath.Sanitize(rawClipRmsLinear);
+            if (rms < 0.015f || profile.Tier <= WeaponLoudnessTier.PistolOrSmg)
+                return 1.0f;
+
+            float desiredRms = profile.Tier == WeaponLoudnessTier.AntiMateriel ? 0.295f
+                : (profile.Tier == WeaponLoudnessTier.MagnumSniper ? 0.195f
+                : (profile.Tier == WeaponLoudnessTier.FullPowerRifleMg ? 0.165f : 0.130f));
+
+            if (rms >= desiredRms) return 1.0f;
+            float maxBoost = profile.Tier == WeaponLoudnessTier.AntiMateriel ? 2.85f
+                : (profile.Tier == WeaponLoudnessTier.MagnumSniper ? 1.95f
+                : (profile.Tier == WeaponLoudnessTier.FullPowerRifleMg ? 1.60f : 1.25f));
+            return SimMath.Clamp(desiredRms / rms, 1.0f, maxBoost);
+        }
+
+        /// <summary>
+        /// Smooth soft-knee saturation above 0.78 linear so PCM makeup gain lifts loudness without harsh digital clipping.
+        /// </summary>
+        public static float ApplySoftLimitedMakeup(float sample, float makeupGain)
+        {
+            float x = sample * makeupGain;
+            float ax = x < 0f ? -x : x;
+            if (ax <= 0.78f) return x;
+            float excess = ax - 0.78f;
+            float shaped = 0.78f + 0.20f * (excess / (excess + 0.22f));
+            return x < 0f ? -shaped : shaped;
+        }
+
+        /// <summary>
+        /// Computes true played output RMS taking vanilla Acoustics.Gunshot (Suppressed x0.42, Sniper x1.10)
+        /// and Acoustics.Play's Mathf.Clamp01(volume) ceiling into account!
+        /// </summary>
+        public static float EvaluateEffectivePlayedRmsLinear(
+            float postMakeupClipRmsLinear,
+            float calibratedShotLevel,
+            float vanillaGunSoundMult)
+        {
+            float vol = SimMath.Clamp01(SimMath.Sanitize(calibratedShotLevel) * SimMath.Sanitize(vanillaGunSoundMult));
+            return SimMath.Max(0f, SimMath.Sanitize(postMakeupClipRmsLinear)) * vol;
+        }
+
+        /// <summary>
         /// Computes clip-level RMS compensation so a hot -10 dBFS suppressed WAV is scaled DOWN and a quiet -19 dBFS
         /// Barrett WAV is lifted UP to match its true physical WeaponLoudnessProfile!
         /// </summary>
@@ -284,9 +332,9 @@ namespace DummyWarMod.Simulation
         {
             float rms = SimMath.Sanitize(measuredClipRmsLinear);
             if (rms < 0.015f) rms = 0.11f; // Safe nominal fallback (~-19 dBFS)
-            // Normalize WAV loudness relative to -16 dBFS reference (0.1585 linear), bounded [0.42..1.75] to prevent noise boost
+            // Normalize WAV loudness relative to -16 dBFS reference (0.140 linear), bounded [0.42..1.65]
             float normFactor = SimMath.Clamp(0.140f / rms, 0.42f, 1.65f);
-            return SimMath.Clamp(profile.TargetShotGain * normFactor, 0.30f, 1.95f);
+            return SimMath.Clamp(profile.TargetShotGain * normFactor, 0.28f, 1.95f);
         }
 
         public static SuppressorCaliberClass ClassifySuppressorClass(string weaponId, bool isPistol, bool isMarksman, float muzzleVelMps, float bulletMassKg)

@@ -427,11 +427,13 @@ namespace DummyWarMod.TestLab
                 TacticalTelemetry.OnNpcStuckProblem += HandleStuckProblem;
                 TestLabErrorListener.OnErrorRecorded += HandleErrorProblem;
 
-                // Prewarm dismemberment stump assets & let 1 post-setup frame settle so synchronous audit/spawn work
-                // is logged cleanly as SetupFrameMs rather than polluting combat MinFps, then profile every >50ms spike!
+                // Prewarm dismemberment stump assets & let post-setup frames settle so synchronous audit/spawn/D3D11 upload
+                // is logged cleanly as SetupFrameMs and StartRamMb measures true combat RAM delta (not arena load ramp)!
                 BlastDismembermentPatches.WarmupAssets();
                 yield return null;
                 report.SetupFrameMs = Time.unscaledDeltaTime * 1000f;
+                yield return null;
+                report.StartRamMb = SampleRamMb();
 
                 // Accelerate time safely (keep maximumDeltaTime <= 0.05 so PhysX ragdolls stay rock-solid!)
                 Time.maximumDeltaTime = 0.05f;

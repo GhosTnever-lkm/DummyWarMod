@@ -28,18 +28,26 @@ namespace DummyWarMod.Audio
     {
         public static FootstepAudioSystem Instance { get; private set; }
 
-        private const int VoicePoolSize = 10;
+        private const int VoicePoolSize = 8;
         private const int SampleRate = 22050;
         private const int SurfaceCount = 11;
         private const int VariantsPerSurface = 4;
         private const int WallOcclMask = ~((1 << 2) | (1 << 8) | (1 << 29));
         private static readonly AnimationCurve FlatOneCurve = AnimationCurve.Constant(0f, 1f, 1f);
+        private uint stepRngState = 0x51A9F321u;
+
+        private float StepRange(float min, float max)
+        {
+            stepRngState = stepRngState * 1664525u + 1013904223u;
+            return min + (max - min) * ((stepRngState >> 8) * (1f / 16777216f));
+        }
 
         private sealed class StepVoice
         {
             public GameObject Go;
             public AudioSource Source;
             public AudioLowPassFilter LowPass;
+            public float LastCutoffHz;
         }
 
         private struct WalkerState
@@ -126,10 +134,10 @@ namespace DummyWarMod.Audio
                 src.priority = 65;
 
                 var lp = go.AddComponent<AudioLowPassFilter>();
-                lp.cutoffFrequency = 18000f;
-                lp.enabled = false;
+                lp.cutoffFrequency = 22000f;
+                lp.enabled = true; // Keep FMOD DSP attached permanently (never toggle .enabled per step!)
 
-                pool.Add(new StepVoice { Go = go, Source = src, LowPass = lp });
+                pool.Add(new StepVoice { Go = go, Source = src, LowPass = lp, LastCutoffHz = 22000f });
             }
         }
 
@@ -231,7 +239,7 @@ namespace DummyWarMod.Audio
 
             float spatial = isPlayerSelf ? 0.35f : 1.0f;
             float fxVol = Mathf.Clamp01(GameSettings.EffectsVolume);
-            float jitter = UnityEngine.Random.Range(0.965f, 1.035f);
+            float jitter = StepRange(0.965f, 1.035f);
             float stepPitch = Mathf.Clamp(plan.FootPitch * jitter, 0.72f, 1.28f);
 
             // Layer 1: Primary 2-phase boot footstep
@@ -248,7 +256,7 @@ namespace DummyWarMod.Audio
                 if (gearClip != null)
                 {
                     float gGain = plan.GearRustleGain01 * occlGain * 0.72f;
-                    float gPitch = Mathf.Clamp(UnityEngine.Random.Range(0.92f, 1.08f) * (isLeft ? 0.98f : 1.02f), 0.82f, 1.18f);
+                    float gPitch = Mathf.Clamp(StepRange(0.92f, 1.08f) * (isLeft ? 0.98f : 1.02f), 0.82f, 1.18f);
                     if (TacticalAcousticsEngine.Instance != null)
                     {
                         TacticalAcousticsEngine.Instance.ScheduleVoiceClip(
@@ -269,7 +277,7 @@ namespace DummyWarMod.Audio
                 if (wetClip != null)
                 {
                     PlayStepImmediate(wetClip, at, plan.WetSplashGain01 * occlGain * 0.62f * fxVol,
-                        UnityEngine.Random.Range(0.92f, 1.12f), Mathf.Min(occlCutoff, 8800f), spatial);
+                        StepRange(0.92f, 1.12f), Mathf.Min(occlCutoff, 8800f), spatial);
                 }
             }
 
@@ -326,7 +334,8 @@ namespace DummyWarMod.Audio
                     if (d > effRadius * 0.55f) continue;
                 }
 
-                // Feed approximate acoustic sector into SquadIntelModel (never exact GPS wallhack!)
+                // Feed approximate acoustic sector into both SquadIntelModel and SoldierBeliefModel (AlertLevel + BeliefState)!
+                int cueSeed = unchecked(walkerId * 31 + (int)(now * 4f));
                 lst.SquadIntel.ReceiveSquadCallout(
                     walkerId,
                     TacticalCombatManager.ToSim(listenerPos),
@@ -335,8 +344,10 @@ namespace DummyWarMod.Audio
                     Mathf.Clamp01(listener.Suppression + 0.15f),
                     lst.Traits.Discipline,
                     now,
-                    unchecked(walkerId * 31 + (int)(now * 4f)));
+                    cueSeed);
                 lst.LastSquadReport = lst.SquadIntel.CurrentReport;
+                float stepLoud01 = Mathf.Clamp01(1f - d / Mathf.Max(2.5f, effRadius));
+                lst.Belief.ObserveAcousticCue(BeliefSourceKind.Footstep, stepSim, stepLoud01, d, now, cueSeed);
                 AiFootstepAlertsTriggered++;
             }
         }
@@ -357,9 +368,12 @@ namespace DummyWarMod.Audio
 
             if (slot.LowPass != null)
             {
-                bool useLp = cutoffHz < 16500f;
-                slot.LowPass.enabled = useLp;
-                if (useLp) slot.LowPass.cutoffFrequency = Mathf.Clamp(cutoffHz, 450f, 20000f);
+                float targetCutoff = cutoffHz < 16500f ? Mathf.Clamp(cutoffHz, 450f, 22000f) : 22000f;
+                if (Mathf.Abs(targetCutoff - slot.LastCutoffHz) > 80f)
+                {
+                    slot.LowPass.cutoffFrequency = targetCutoff;
+                    slot.LastCutoffHz = targetCutoff;
+                }
             }
             slot.Source.Play();
         }
@@ -402,22 +416,32 @@ namespace DummyWarMod.Audio
 
         private void BuildOrganicFootstepBanks()
         {
+            TacticalAcousticsEngine eng = TacticalAcousticsEngine.Instance;
             for (int s = 0; s < SurfaceCount; s++)
             {
                 FootstepSurfaceKind surf = (FootstepSurfaceKind)s;
+                // Skip procedural synthesis if real recorded WAVs for this surface exist in Audio\SFX\Footsteps\!
+                if (eng != null && eng.PickExternalBankClip("step_" + surf.ToString().ToLowerInvariant(), 0) != null)
+                    continue;
                 for (int v = 0; v < VariantsPerSurface; v++)
                 {
                     surfaceClips[s, v] = BuildSurfaceStepVariant(surf, v, 3000 + s * 97 + v * 31);
                 }
             }
 
-            gearRustleClips = new AudioClip[4];
-            for (int v = 0; v < 4; v++)
-                gearRustleClips[v] = BuildGearRustleClip("DW_GearRustle_" + v, 0.21f + v * 0.02f, 6100 + v * 53);
+            if (eng == null || eng.PickExternalBankClip("gear_rustle", 0) == null)
+            {
+                gearRustleClips = new AudioClip[4];
+                for (int v = 0; v < 4; v++)
+                    gearRustleClips[v] = BuildGearRustleClip("DW_GearRustle_" + v, 0.21f + v * 0.02f, 6100 + v * 53);
+            }
 
-            rainSplashClips = new AudioClip[3];
-            for (int v = 0; v < 3; v++)
-                rainSplashClips[v] = BuildRainSplashClip("DW_RainSplash_" + v, 0.19f + v * 0.015f, 7200 + v * 41);
+            if (eng == null || eng.PickExternalBankClip("step_puddle", 0) == null)
+            {
+                rainSplashClips = new AudioClip[3];
+                for (int v = 0; v < 3; v++)
+                    rainSplashClips[v] = BuildRainSplashClip("DW_RainSplash_" + v, 0.19f + v * 0.015f, 7200 + v * 41);
+            }
         }
 
         private AudioClip BuildSurfaceStepVariant(FootstepSurfaceKind surf, int variant, int seed)

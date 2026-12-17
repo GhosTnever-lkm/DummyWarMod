@@ -26,7 +26,7 @@ namespace DummyWarMod
     {
         public const string PluginGuid = "com.dummywar.ultimatemod";
         public const string PluginName = "DummyWar Ultimate Pack (Optimization + 39 Weapons + Bone/Organ Anatomy + Through-Holes + Real Audio + Tactical AI + TestLab)";
-        public const string PluginVersion = "2.5.1";
+        public const string PluginVersion = "2.6.0";
 
         public static ManualLogSource Log { get; private set; }
         private Harmony harmony;

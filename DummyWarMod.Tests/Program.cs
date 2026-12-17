@@ -175,6 +175,10 @@ namespace DummyWarMod.Tests
             Run("Audio v3: Footsteps (11 surfaces, 5 gaits, L/R cadence, gear rustle, rain splash, indoor slapback & AI hearing)", TestAudioV3FootstepsSurfacesGaitsGearRainAndAiHearing);
             Run("Audio v3: Caliber flyby + near-ear snap, 10 material impacts, shell casings & 3-layer explosions (0% tinnitus)", TestAudioV3CaliberFlybyImpactsCasingsAndExplosions);
             Run("Audio v3: Runtime wiring & stripped Unity Audio API guard (no AudioReverbFilter/reverbZoneMix/OnAudioFilterRead)", TestAudioV3RuntimeWiringAndStrippedAudioApiGuard);
+            Run("v2.6.0 World Model: SoldierBeliefModel (AlertLevel Unaware->Suspicious->Alerted->Combat, fuzzy cues & clear decay)", TestSoldierBeliefModelAlertLevelsAndSearchDecay);
+            Run("v2.6.0 Utility AI: Rebalanced weights (no Flank monopoly) & strong commitment hysteresis (<=4 switches/min)", TestUtilityAiRebalanceNoFlankMonopolyAndLowJitter);
+            Run("v2.6.0 Loudness: True post-Clamp01 PCM makeup hierarchy (VSS < AKM < SCAR-H < AWM < Barrett M82 >5x VSS)", TestAudioV26PostClamp01PcmMakeupLoudnessHierarchy);
+            Run("v2.6.0 Release Hygiene: Unified 2.6.0 version, NUL-free updated CHANGELOG.md & SoldierBeliefModel wiring", TestVersion260ConsistencyAndChangelogHealth);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
