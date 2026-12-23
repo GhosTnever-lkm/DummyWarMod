@@ -52,6 +52,9 @@ namespace DummyWarMod.Tactics
         private float nextScanTime;
         private float nextRadarPingTime;
         private float nextLaserCallAllowed;
+        private AirDrone[] cachedDrones = System.Array.Empty<AirDrone>();
+        private int cachedDronesFrame = -1;
+        private float nextDroneScanTime;
 
         private Mesh meshCube;
         private Mesh meshCyl;
@@ -116,10 +119,24 @@ namespace DummyWarMod.Tactics
             if (sh != null)
             {
                 matSandbag = new Material(sh) { color = new Color(0.58f, 0.52f, 0.39f), hideFlags = HideFlags.HideAndDontSave };
-                matDarkMetal = new Material(sh) { color = new Color(0.22f, 0.24f, 0.26f), hideFlags = HideFlags.HideAndDontSave };
-                matCrateGreen = new Material(sh) { color = new Color(0.25f, 0.36f, 0.22f), hideFlags = HideFlags.HideAndDontSave };
-                matMedWhite = new Material(sh) { color = new Color(0.86f, 0.88f, 0.88f), hideFlags = HideFlags.HideAndDontSave };
-                matEwBlue = new Material(sh) { color = new Color(0.18f, 0.42f, 0.68f), hideFlags = HideFlags.HideAndDontSave };
+                if (matSandbag.HasProperty("_Metallic")) matSandbag.SetFloat("_Metallic", 0.0f);
+                if (matSandbag.HasProperty("_Glossiness")) matSandbag.SetFloat("_Glossiness", 0.08f);
+
+                matDarkMetal = new Material(sh) { color = new Color(0.28f, 0.30f, 0.33f), hideFlags = HideFlags.HideAndDontSave };
+                if (matDarkMetal.HasProperty("_Metallic")) matDarkMetal.SetFloat("_Metallic", 0.42f);
+                if (matDarkMetal.HasProperty("_Glossiness")) matDarkMetal.SetFloat("_Glossiness", 0.32f);
+
+                matCrateGreen = new Material(sh) { color = new Color(0.28f, 0.39f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
+                if (matCrateGreen.HasProperty("_Metallic")) matCrateGreen.SetFloat("_Metallic", 0.04f);
+                if (matCrateGreen.HasProperty("_Glossiness")) matCrateGreen.SetFloat("_Glossiness", 0.16f);
+
+                matMedWhite = new Material(sh) { color = new Color(0.84f, 0.86f, 0.86f), hideFlags = HideFlags.HideAndDontSave };
+                if (matMedWhite.HasProperty("_Metallic")) matMedWhite.SetFloat("_Metallic", 0.0f);
+                if (matMedWhite.HasProperty("_Glossiness")) matMedWhite.SetFloat("_Glossiness", 0.18f);
+
+                matEwBlue = new Material(sh) { color = new Color(0.22f, 0.46f, 0.72f), hideFlags = HideFlags.HideAndDontSave };
+                if (matEwBlue.HasProperty("_Metallic")) matEwBlue.SetFloat("_Metallic", 0.16f);
+                if (matEwBlue.HasProperty("_Glossiness")) matEwBlue.SetFloat("_Glossiness", 0.28f);
             }
         }
 
@@ -413,16 +430,23 @@ namespace DummyWarMod.Tactics
                         if (now >= item.NextActionTime)
                         {
                             item.NextActionTime = now + 1.0f;
-                            AirDrone[] drones = FindObjectsByType<AirDrone>(FindObjectsSortMode.None);
-                            for (int d = 0; d < drones.Length; d++)
+                            int curFrame = Time.frameCount;
+                            if (curFrame != cachedDronesFrame && now >= nextDroneScanTime)
                             {
-                                if (drones[d] == null) continue;
-                                Vector3 dp = drones[d].transform.position;
+                                cachedDrones = FindObjectsByType<AirDrone>(FindObjectsSortMode.None);
+                                cachedDronesFrame = curFrame;
+                                nextDroneScanTime = now + 0.5f;
+                            }
+                            for (int d = 0; d < cachedDrones.Length; d++)
+                            {
+                                AirDrone drone = cachedDrones[d];
+                                if (drone == null || !drone.enabled) continue;
+                                Vector3 dp = drone.transform.position;
                                 if (TacticalEquipmentModel.IsDroneJammed(item.Position.x, item.Position.z, dp.x, dp.z))
                                 {
-                                    Rigidbody rb = drones[d].GetComponent<Rigidbody>();
+                                    Rigidbody rb = drone.GetComponent<Rigidbody>();
                                     if (rb != null) rb.AddForce(Vector3.down * 18f, ForceMode.VelocityChange);
-                                    drones[d].enabled = false;
+                                    drone.enabled = false;
                                 }
                             }
                         }
@@ -438,23 +462,35 @@ namespace DummyWarMod.Tactics
                         {
                             nextRadarPingTime = now + 1.0f;
                             int movingEnemies = 0;
-                            float nearest = 999f;
+                            float nearestSq = 999f * 999f;
                             for (int b = 0; b < brains.Count; b++)
                             {
                                 CombatBrain br = brains[b];
                                 if (br == null || !br.Alive || br.Team == item.Team || br.Body == null || br.Body.Body == null || br.Body.Body.Pelvis == null || br.Body.Body.Pelvis.Body == null) continue;
                                 Rigidbody prb = br.Body.Body.Pelvis.Body;
                                 Vector3 bp = prb.position;
-                                float spd = prb.velocity.magnitude;
+                                float dx = item.Position.x - bp.x;
+                                float dz = item.Position.z - bp.z;
+                                float horizDistSq = dx * dx + dz * dz;
+                                if (float.IsNaN(horizDistSq) || float.IsInfinity(horizDistSq)) continue;
+                                float radarRangeSq = TacticalEquipmentModel.MotionRadarRange * TacticalEquipmentModel.MotionRadarRange;
+                                if (horizDistSq > radarRangeSq) continue;
+                                Vector3 vel = prb.velocity;
+                                float velSq = vel.sqrMagnitude;
+                                if (float.IsNaN(velSq) || float.IsInfinity(velSq) || velSq < 0.01f) continue;
+                                float spd = Mathf.Sqrt(velSq);
                                 if (TacticalEquipmentModel.IsMovingTargetDetectedByRadar(item.Position.x, item.Position.z, bp.x, bp.z, spd))
                                 {
                                     movingEnemies++;
-                                    float dist = Vector3.Distance(item.Position, bp);
-                                    if (dist < nearest) nearest = dist;
+                                    float distSq = (item.Position - bp).sqrMagnitude;
+                                    if (!float.IsNaN(distSq) && !float.IsInfinity(distSq) && distSq < nearestSq) nearestSq = distSq;
                                 }
                             }
                             if (movingEnemies > 0)
+                            {
+                                float nearest = nearestSq < 999f * 999f ? Mathf.Sqrt(nearestSq) : 999f;
                                 RadarStatusText = $"СБР-3 ФАРА: {movingEnemies} движ. целей (ближ. {nearest:0} м)";
+                            }
                         }
                         break;
 
@@ -469,7 +505,7 @@ namespace DummyWarMod.Tactics
         {
             if (item.UsesOrAmmo <= 0 || item.TurretHead == null) return;
             CombatBrain best = null;
-            float bestDist = TacticalEquipmentModel.SentryRange;
+            float bestDistSq = TacticalEquipmentModel.SentryRange * TacticalEquipmentModel.SentryRange;
             Vector3 origin = item.Position + Vector3.up * 1.25f;
 
             for (int b = 0; b < brains.Count; b++)
@@ -477,17 +513,18 @@ namespace DummyWarMod.Tactics
                 CombatBrain br = brains[b];
                 if (br == null || !br.Alive || br.Team == item.Team || br.Body == null || br.Body.Body == null || br.Body.Body.Pelvis == null || br.Body.Body.Pelvis.Body == null) continue;
                 Vector3 tp = br.Body.Body.Pelvis.Body.position + Vector3.up * 0.45f;
-                float dist = Vector3.Distance(origin, tp);
-                if (dist < bestDist)
+                float distSq = (origin - tp).sqrMagnitude;
+                if (distSq < bestDistSq)
                 {
                     if (SmokeConcealmentSystem.Instance != null && SmokeConcealmentSystem.Instance.IsSightBlockedBySmoke(origin, tp, false))
                         continue;
-                    bestDist = dist;
+                    bestDistSq = distSq;
                     best = br;
                 }
             }
 
             if (best == null) return;
+            float bestDist = Mathf.Sqrt(bestDistSq);
             Rigidbody bestPrb = best.Body.Body.Pelvis.Body;
             Vector3 dir = bestPrb.position - origin;
             float desiredYaw = Mathf.Atan2(dir.x, dir.z) * 57.29578f;
@@ -499,9 +536,10 @@ namespace DummyWarMod.Tactics
             {
                 item.NextActionTime = now + 0.22f;
                 item.UsesOrAmmo--;
-                if (!Physics.Raycast(origin, dir.normalized, Mathf.Max(0.2f, bestDist - 0.6f)))
+                Vector3 dirNorm = bestDist > 1e-4f ? dir / bestDist : Vector3.forward;
+                if (!Physics.Raycast(origin, dirNorm, Mathf.Max(0.2f, bestDist - 0.6f)))
                 {
-                    bestPrb.AddForce(dir.normalized * 18f, ForceMode.Impulse);
+                    bestPrb.AddForce(dirNorm * 18f, ForceMode.Impulse);
                     if (best.Body.Health > 0f) best.Body.Health = Mathf.Max(0f, best.Body.Health - 22f);
                 }
             }

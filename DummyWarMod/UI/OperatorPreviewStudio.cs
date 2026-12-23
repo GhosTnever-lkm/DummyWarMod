@@ -79,6 +79,24 @@ namespace DummyWarMod.UI
         private GameObject workshopPropsRoot;
         private GameObject cleanStudioBackdropRoot;
         private bool cleanStudioBackdrop = true;
+        private GameObject ghostPreviewRoot;
+        private GameObject eyeReliefLineObj;
+        private Material ghostMat;
+        private Material eyeReliefMat;
+        private OperatorSlotId? activeOperatorZone;
+        private bool isolatedGearMode;
+        private OperatorProfile lastSyncedProfile;
+        private Transform cachedWeaponMountRoot;
+        private WeaponDef cachedWeaponDef;
+        private Vector3 rawTopRail;
+        private Vector3 rawMuzzlePos;
+        private Vector3 rawSideRight;
+        private Vector3 rawSideLeft;
+        private Vector3 rawUnderPos;
+        private Vector3 rawBoundsCenter;
+        private Vector3 rawBarrelAnchor;
+        private Vector3 rawStockAnchor;
+        private Vector3 rawHgAnchor;
 
         // Dedicated real-time 3D attachment thumbnail generator (cached 96x96 textures, 0 ongoing cost!)
         private GameObject thumbStageRoot;
@@ -146,9 +164,9 @@ namespace DummyWarMod.UI
             if (cleanStudioBackdropRoot != null) cleanStudioBackdropRoot.SetActive(cleanStudioBackdrop);
             if (studioCam != null)
             {
-                studioCam.backgroundColor = cleanStudioBackdrop
-                    ? new Color(0.082f, 0.092f, 0.106f, 1f)
-                    : new Color(0.11f, 0.125f, 0.145f, 1f);
+                studioCam.backgroundColor = mode == StudioPreviewMode.Operator
+                    ? TacticalTheme.BgVoid
+                    : (cleanStudioBackdrop ? TacticalTheme.BgBenchVoid : new Color(0.05f, 0.08f, 0.11f, 1f));
             }
         }
 
@@ -193,11 +211,11 @@ namespace DummyWarMod.UI
                 // strictly during StudioCamera render, so Day Mode and Night Mode look 100% identical with zero blowout or black crush!
                 camGo.AddComponent<StudioCameraLightingHook>();
 
-                // Calibrated Tarkov / ABI Matte-Charcoal Studio 3-Point Rig (Linear ColorSpace -> sRGB RT, zero whiteout!)
-                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(28f, -24f, 0f), new Color(1.00f, 0.97f, 0.94f), 1.38f);
-                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(14f, 46f, 0f), new Color(0.86f, 0.93f, 1.00f), 0.68f);
-                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(34f, 152f, 0f), new Color(0.95f, 0.98f, 1.00f), 1.48f);
-                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-42f, -6f, 0f), new Color(0.84f, 0.88f, 0.94f), 0.42f);
+                // Calibrated Tarkov / ABI Matte-Charcoal Studio 3-Point Rig (Linear ColorSpace -> sRGB RT, balanced contrast, zero whiteout)
+                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(28f, -24f, 0f), new Color(1.00f, 0.97f, 0.94f), 0.78f);
+                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(14f, 46f, 0f), new Color(0.86f, 0.93f, 1.00f), 0.40f);
+                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(34f, 152f, 0f), new Color(0.95f, 0.98f, 1.00f), 0.62f);
+                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-42f, -6f, 0f), new Color(0.84f, 0.88f, 0.94f), 0.22f);
 
                 // Weapon Stage
                 weaponStageRoot = new GameObject("WeaponStage");
@@ -281,9 +299,9 @@ namespace DummyWarMod.UI
             Material matCrate = CreateStudioMat("ArmoryCrate", new Color(0.30f, 0.25f, 0.18f, 1f), 0.05f, 0.18f, staticStudioMaterials);
 
             // Balanced overhead & front softbox Point Lights illuminating workbench, pegboard & weapon
-            CreateStudioPointLight(parent, "BenchShopLight_C", new Vector3(0.25f, 1.32f, 0.0f), new Color(1.00f, 0.96f, 0.90f), 1.65f, 7.0f);
-            CreateStudioPointLight(parent, "BenchShopLight_L", new Vector3(-0.35f, 0.95f, -1.05f), new Color(0.92f, 0.96f, 1.00f), 1.05f, 6.0f);
-            CreateStudioPointLight(parent, "BenchShopLight_R", new Vector3(-0.35f, 0.95f, 1.05f), new Color(1.00f, 0.95f, 0.88f), 1.05f, 6.0f);
+            CreateStudioPointLight(parent, "BenchShopLight_C", new Vector3(0.25f, 1.32f, 0.0f), new Color(1.00f, 0.96f, 0.90f), 1.35f, 7.0f);
+            CreateStudioPointLight(parent, "BenchShopLight_L", new Vector3(-0.35f, 0.95f, -1.05f), new Color(0.92f, 0.96f, 1.00f), 0.85f, 6.0f);
+            CreateStudioPointLight(parent, "BenchShopLight_R", new Vector3(-0.35f, 0.95f, 1.05f), new Color(1.00f, 0.95f, 0.88f), 0.85f, 6.0f);
 
             Shader unlitSh = Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
             Material matLampGlow = new Material(unlitSh) { name = "ArmoryLampGlow", color = new Color(0.96f, 0.92f, 0.84f, 1f), hideFlags = HideFlags.HideAndDontSave };
@@ -351,28 +369,30 @@ namespace DummyWarMod.UI
 
         private void BuildOperatorPedestal(Transform parent)
         {
-            // Dark matte-charcoal Tarkov / ABI studio cyclorama (calibrated for Linear ColorSpace: #1B1F26 center -> #0E1115 edges)
-            Material matBack = CreateStudioMat("OpStudioWall", new Color(0.056f, 0.064f, 0.076f, 1f), 0.0f, 0.04f, staticStudioMaterials);
-            Material matSide = CreateStudioMat("OpStudioSide", new Color(0.036f, 0.041f, 0.048f, 1f), 0.0f, 0.04f, staticStudioMaterials);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Back", new Vector3(0f, 1.4f, -2.8f), Vector3.zero, new Vector3(9.0f, 5.4f, 0.14f), matBack);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Front", new Vector3(0f, 1.4f, 5.4f), Vector3.zero, new Vector3(9.0f, 5.4f, 0.14f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_L", new Vector3(-4.4f, 1.4f, 1.3f), Vector3.zero, new Vector3(0.14f, 5.4f, 8.4f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_R", new Vector3(4.4f, 1.4f, 1.3f), Vector3.zero, new Vector3(0.14f, 5.4f, 8.4f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Floor", new Vector3(0f, -0.14f, 1.3f), Vector3.zero, new Vector3(9.0f, 0.12f, 8.4f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Ceil", new Vector3(0f, 4.1f, 1.3f), Vector3.zero, new Vector3(9.0f, 0.12f, 8.4f), matSide);
+            // Wide seamless matte-charcoal backdrop (no close box side/ceiling corners) with gentle rim lighting
+            Material matBack = CreateStudioMat("OpStudioWall", new Color(0.020f, 0.022f, 0.020f, 1f), 0.0f, 0.04f, staticStudioMaterials);
+            if (matBack.HasProperty("_EmissionColor"))
+            {
+                matBack.EnableKeyword("_EMISSION");
+                matBack.SetColor("_EmissionColor", new Color(0.012f, 0.013f, 0.012f, 1f));
+            }
+            Material matFloor = CreateStudioMat("OpStudioFloor", new Color(0.016f, 0.018f, 0.016f, 1f), 0.0f, 0.06f, staticStudioMaterials);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Back", new Vector3(0f, 1.4f, -4.2f), Vector3.zero, new Vector3(16.0f, 9.0f, 0.12f), matBack);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Floor", new Vector3(0f, -0.072f, 0f), Vector3.zero, new Vector3(14.0f, 0.12f, 14.0f), matFloor);
 
-            // Soft sculpted operator studio lighting (halo behind + gentle key + cool rim)
-            CreateStudioPointLight(parent, "OpBackHalo", new Vector3(0f, 1.45f, -1.35f), new Color(0.86f, 0.92f, 1.00f), 0.95f, 5.0f);
-            CreateStudioPointLight(parent, "OpFrontKey", new Vector3(-1.35f, 2.15f, 2.15f), new Color(1.00f, 0.97f, 0.92f), 0.85f, 6.2f);
-            CreateStudioPointLight(parent, "OpRimFill", new Vector3(1.45f, 1.90f, -0.95f), new Color(0.84f, 0.93f, 1.00f), 0.80f, 5.8f);
+            CreateStudioPointLight(parent, "OpRimGreenL", new Vector3(-1.85f, 0.90f, -0.85f), new Color(0.08f, 0.48f, 0.24f), 0.68f, 6.0f);
+            CreateStudioPointLight(parent, "OpRimAmberR", new Vector3(1.85f, 0.95f, -0.85f), new Color(0.84f, 0.30f, 0.10f), 0.78f, 6.0f);
+            CreateStudioPointLight(parent, "OpFrontKey", new Vector3(-0.85f, 2.35f, 2.40f), new Color(1.00f, 0.96f, 0.90f), 0.62f, 7.2f);
+            CreateStudioPointLight(parent, "OpBackHalo", new Vector3(0f, 1.65f, -1.65f), new Color(0.86f, 0.83f, 0.76f), 0.42f, 5.4f);
 
-            Material matBase = CreateStudioMat("OpPedestal", new Color(0.092f, 0.105f, 0.124f, 1f), 0.10f, 0.34f, staticStudioMaterials);
-            Material matRing = CreateStudioMat("OpPedestalRing", new Color(0.28f, 0.33f, 0.40f, 1f), 0.12f, 0.52f, staticStudioMaterials);
+            Material matBase = CreateStudioMat("OpPedestal", new Color(0.026f, 0.028f, 0.024f, 1f), 0.06f, 0.16f, staticStudioMaterials);
+            Material matRing = CreateStudioMat("OpPedestalRing", new Color(0.32f, 0.27f, 0.18f, 1f), 0.18f, 0.36f, staticStudioMaterials);
 
+            // PedestalMain top sits at +0.004m; PedestalRim sits 4mm BELOW top so only the thin outer brass bevel shows (zero yellow floor disc!).
             CreatePrimitivePart(parent, PrimitiveType.Cylinder, "PedestalMain",
-                new Vector3(0f, -0.045f, 0f), Vector3.zero, new Vector3(1.16f, 0.042f, 1.16f), matBase);
+                new Vector3(0f, -0.030f, 0f), Vector3.zero, new Vector3(1.18f, 0.034f, 1.18f), matBase);
             CreatePrimitivePart(parent, PrimitiveType.Cylinder, "PedestalRim",
-                new Vector3(0f, -0.002f, 0f), Vector3.zero, new Vector3(1.20f, 0.004f, 1.20f), matRing);
+                new Vector3(0f, -0.006f, 0f), Vector3.zero, new Vector3(1.22f, 0.006f, 1.22f), matRing);
         }
 
         public void SetActive(bool active)
@@ -392,6 +412,7 @@ namespace DummyWarMod.UI
             mode = newMode;
             if (weaponStageRoot != null) weaponStageRoot.SetActive(mode == StudioPreviewMode.Weapon);
             if (operatorStageRoot != null) operatorStageRoot.SetActive(mode == StudioPreviewMode.Operator);
+            ApplyBackdropVisibility();
 
             if (changed || resetCamera)
             {
@@ -400,10 +421,10 @@ namespace DummyWarMod.UI
                     adsPreview = false;
                     explodedView = false;
                     focusedSlot = GunsmithSlot.None;
-                    targetYawDeg = 20f;
-                    targetPitchDeg = 7f;
-                    targetDistance = 3.55f;
-                    targetFocusLocal = new Vector3(0f, 0.92f, 0f);
+                    targetYawDeg = 18f;
+                    targetPitchDeg = 6f;
+                    targetDistance = 3.65f;
+                    targetFocusLocal = new Vector3(0f, 0.90f, 0f);
                     targetPanOffset = Vector3.zero;
                     if (changed) SnapCameraImmediate();
                 }
@@ -438,16 +459,17 @@ namespace DummyWarMod.UI
 
         private float ComputeFittedWeaponDistance(bool exploded)
         {
-            bool wide = customViewportAspect > 1.55f;
             float aspect = customViewportAspect > 0.4f ? customViewportAspect : 1.77f;
             float tanHalfV = Mathf.Tan(33f * 0.5f * Deg2Rad);
             float tanHalfH = tanHalfV * aspect;
-            // Guarantee full weapon length (including suppressor + stock) fits cleanly with generous side margins!
-            float fillFrac = exploded ? 0.52f : (wide ? 0.64f : 0.68f);
-            float fitH = (weaponLengthApprox * 0.5f) / Mathf.Max(0.10f, tanHalfH * fillFrac);
-            float fitV = (Mathf.Max(0.24f, weaponLocalBounds.size.y) * 0.5f) / Mathf.Max(0.10f, tanHalfV * (exploded ? 0.42f : 0.50f));
+            float fullLen = Mathf.Max(weaponLengthApprox, weaponLocalBounds.size.z);
+            // Guarantee full weapon length (including suppressor + stock) fits cleanly with generous side margins at 1024x600 and 1280x720!
+            float fillFrac = exploded ? 0.42f : (aspect < 1.74f ? 0.40f : 0.56f);
+            float fitH = (fullLen * 0.5f) / Mathf.Max(0.10f, tanHalfH * fillFrac);
+            float fitV = (Mathf.Max(0.24f, weaponLocalBounds.size.y) * 0.5f) / Mathf.Max(0.10f, tanHalfV * (exploded ? 0.36f : 0.42f));
             float dist = Mathf.Max(fitH, fitV);
-            return Mathf.Clamp(dist, exploded ? 0.88f : 0.54f, exploded ? 1.85f : 1.58f);
+            // A fixed ceiling clipped the M82 and other long setups at narrow aspect ratios.
+            return Mathf.Max(exploded ? 0.96f : 0.60f, dist);
         }
 
         public void SetExplodedView(bool enabled)
@@ -587,7 +609,14 @@ namespace DummyWarMod.UI
         public void SetViewportAspect(float aspect)
         {
             if (aspect < 0.4f || aspect > 4.0f) return;
+            bool changed = Mathf.Abs(customViewportAspect - aspect) > 0.01f;
             customViewportAspect = aspect;
+            if (changed && mode == StudioPreviewMode.Weapon && focusedSlot == GunsmithSlot.None && !adsPreview)
+            {
+                targetDistance = ComputeFittedWeaponDistance(explodedView);
+                targetFocusLocal = ComputeDefaultWeaponFocus();
+                ApplyCameraTransform(immediate: true);
+            }
             if (studioCam != null)
             {
                 studioCam.aspect = aspect;
@@ -623,7 +652,7 @@ namespace DummyWarMod.UI
         {
             if (adsPreview) return;
             float minD = mode == StudioPreviewMode.Operator ? 1.55f : 0.34f;
-            float maxD = mode == StudioPreviewMode.Operator ? 3.80f : 1.55f;
+            float maxD = mode == StudioPreviewMode.Operator ? 3.80f : Mathf.Max(1.55f, ComputeFittedWeaponDistance(explodedView) * 1.12f);
             targetDistance = Mathf.Clamp(targetDistance - scrollDelta * (mode == StudioPreviewMode.Operator ? 0.22f : 0.10f), minD, maxD);
         }
 
@@ -633,8 +662,8 @@ namespace DummyWarMod.UI
             this.yawDeg = yawDeg;
             targetPitchDeg = pitchDeg;
             this.pitchDeg = pitchDeg;
-            targetDistance = dist;
-            distance = dist;
+            targetDistance = dist > 0f ? dist : ComputeFittedWeaponDistance(false);
+            distance = targetDistance;
             userDragVelocityX = 0f;
             userDragVelocityY = 0f;
             SnapCameraImmediate();
@@ -653,20 +682,239 @@ namespace DummyWarMod.UI
             ApplyCameraTransform(immediate: true);
         }
 
+        public void FocusOperatorZone(OperatorSlotId? slot, bool isolated = false)
+        {
+            bool isoChanged = isolatedGearMode != isolated || activeOperatorZone != slot;
+            activeOperatorZone = slot;
+            isolatedGearMode = isolated && slot.HasValue;
+            if (mode != StudioPreviewMode.Operator) return;
+
+            targetPanOffset = Vector3.zero;
+            if (!slot.HasValue)
+            {
+                targetYawDeg = 18f;
+                targetPitchDeg = 6f;
+                targetDistance = 3.65f;
+                targetFocusLocal = new Vector3(0f, 0.90f, 0f);
+            }
+            else if (isolatedGearMode)
+            {
+                targetYawDeg = slot.Value == OperatorSlotId.Backpack ? 18f : 22f;
+                targetPitchDeg = 10f;
+                targetDistance = 1.85f;
+                targetFocusLocal = new Vector3(0f, 0.92f, 0f);
+            }
+            else
+            {
+                switch (slot.Value)
+                {
+                    case OperatorSlotId.Helmet:
+                    case OperatorSlotId.Eyewear:
+                    case OperatorSlotId.Earpro:
+                    case OperatorSlotId.Face:
+                        targetYawDeg = 16f;
+                        targetPitchDeg = 4f;
+                        targetDistance = 0.98f;
+                        targetFocusLocal = new Vector3(0f, 1.56f, 0.02f);
+                        break;
+                    case OperatorSlotId.Backpack:
+                        targetYawDeg = 162f;
+                        targetPitchDeg = 8f;
+                        targetDistance = 1.48f;
+                        targetFocusLocal = new Vector3(0f, 1.24f, 0f);
+                        break;
+                    case OperatorSlotId.Top:
+                    case OperatorSlotId.Patch:
+                    case OperatorSlotId.Vest:
+                        targetYawDeg = 18f;
+                        targetPitchDeg = 6f;
+                        targetDistance = 1.38f;
+                        targetFocusLocal = new Vector3(0f, 1.20f, 0.03f);
+                        break;
+                    case OperatorSlotId.Belt:
+                    case OperatorSlotId.Gloves:
+                        targetYawDeg = 20f;
+                        targetPitchDeg = 6f;
+                        targetDistance = 1.32f;
+                        targetFocusLocal = new Vector3(0f, 0.98f, 0.02f);
+                        break;
+                    default: // Pants / Boots
+                        targetYawDeg = 16f;
+                        targetPitchDeg = 5f;
+                        targetDistance = 1.58f;
+                        targetFocusLocal = new Vector3(0f, 0.48f, 0f);
+                        break;
+                }
+            }
+
+            if (isoChanged && lastSyncedProfile != null)
+            {
+                RebuildOperatorPreview(lastSyncedProfile);
+                SetLayerRecursive(operatorStageRoot, StudioLayer);
+            }
+        }
+
+        public bool TryGetOperatorZoneViewportRect(OperatorSlotId slot, out Vector2 min01, out Vector2 max01)
+        {
+            min01 = new Vector2(0.4f, 0.4f);
+            max01 = new Vector2(0.6f, 0.6f);
+            if (!isStudioActive || studioCam == null || operatorPivot == null || mode != StudioPreviewMode.Operator || isolatedGearMode)
+                return false;
+
+            Vector3 c, ext;
+            switch (slot)
+            {
+                case OperatorSlotId.Helmet:
+                case OperatorSlotId.Earpro:
+                    c = new Vector3(0f, 1.62f, 0f); ext = new Vector3(0.18f, 0.16f, 0.18f); break;
+                case OperatorSlotId.Eyewear:
+                case OperatorSlotId.Face:
+                    c = new Vector3(0f, 1.54f, 0.08f); ext = new Vector3(0.14f, 0.10f, 0.12f); break;
+                case OperatorSlotId.Top:
+                    c = new Vector3(0f, 1.28f, 0f); ext = new Vector3(0.32f, 0.22f, 0.18f); break;
+                case OperatorSlotId.Patch:
+                    c = new Vector3(0f, 1.36f, 0.15f); ext = new Vector3(0.12f, 0.08f, 0.08f); break;
+                case OperatorSlotId.Vest:
+                    c = new Vector3(0f, 1.20f, 0.04f); ext = new Vector3(0.24f, 0.22f, 0.20f); break;
+                case OperatorSlotId.Backpack:
+                    c = new Vector3(0f, 1.22f, -0.22f); ext = new Vector3(0.24f, 0.24f, 0.16f); break;
+                case OperatorSlotId.Belt:
+                    c = new Vector3(0f, 0.94f, 0.02f); ext = new Vector3(0.24f, 0.10f, 0.18f); break;
+                case OperatorSlotId.Gloves:
+                    c = new Vector3(0.06f, 1.08f, 0.28f); ext = new Vector3(0.20f, 0.12f, 0.16f); break;
+                case OperatorSlotId.Pants:
+                    c = new Vector3(0f, 0.56f, 0f); ext = new Vector3(0.22f, 0.30f, 0.18f); break;
+                default: // Boots
+                    c = new Vector3(0f, 0.11f, 0.03f); ext = new Vector3(0.22f, 0.12f, 0.20f); break;
+            }
+
+            float minX = 1f, minY = 1f, maxX = 0f, maxY = 0f;
+            bool any = false;
+            float tanHalfFov = Mathf.Tan(studioCam.fieldOfView * 0.5f * Deg2Rad);
+            float aspect = customViewportAspect > 0.2f ? customViewportAspect : ((studioRt != null && studioRt.height > 0) ? (float)studioRt.width / studioRt.height : 16f / 9f);
+            for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+            {
+                Vector3 wp = operatorPivot.transform.TransformPoint(c + new Vector3(sx * ext.x, sy * ext.y, sz * ext.z));
+                Vector3 cl = studioCam.transform.InverseTransformPoint(wp);
+                if (cl.z <= 0.05f) continue;
+                float vx = (cl.x / (cl.z * tanHalfFov * aspect)) * 0.5f + 0.5f;
+                float vy = (cl.y / (cl.z * tanHalfFov)) * 0.5f + 0.5f;
+                any = true;
+                if (vx < minX) minX = vx;
+                if (vy < minY) minY = vy;
+                if (vx > maxX) maxX = vx;
+                if (vy > maxY) maxY = vy;
+            }
+            if (!any) return false;
+            min01 = new Vector2(Mathf.Clamp01(minX), Mathf.Clamp01(minY));
+            max01 = new Vector2(Mathf.Clamp01(maxX), Mathf.Clamp01(maxY));
+            return max01.x > min01.x && max01.y > min01.y;
+        }
+
+        private Material EnsureGhostMaterial()
+        {
+            if (ghostMat != null) return ghostMat;
+            Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
+            ghostMat = new Material(sh)
+            {
+                name = "DW_GhostPreviewMat",
+                color = new Color(TacticalTheme.AccentSnapGreen.r, TacticalTheme.AccentSnapGreen.g, TacticalTheme.AccentSnapGreen.b, 0.44f),
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            return ghostMat;
+        }
+
+        public void SetHoverAttachmentPreview(GunsmithSlot slot, int optionIndex)
+        {
+            if (ghostPreviewRoot != null)
+            {
+                Destroy(ghostPreviewRoot);
+                ghostPreviewRoot = null;
+            }
+            if (optionIndex <= 0 || mode != StudioPreviewMode.Weapon || cachedWeaponMountRoot == null || cachedWeaponDef == null)
+                return;
+
+            try
+            {
+                GameObject tmp = new GameObject("GhostPreviewRoot");
+                tmp.transform.SetParent(weaponPivot.transform, false);
+                tmp.transform.localPosition = -rawBoundsCenter;
+                GameObject built = null;
+                switch (slot)
+                {
+                    case GunsmithSlot.Optic:
+                        built = AttachmentMeshFactory.BuildOptic(tmp.transform, AttachmentCatalog.GetOptic((OpticType)optionIndex), rawTopRail, preview: true);
+                        break;
+                    case GunsmithSlot.Muzzle:
+                        built = AttachmentMeshFactory.BuildMuzzle(tmp.transform, (MuzzleType)optionIndex, rawMuzzlePos, cachedWeaponDef.Pistol, out _);
+                        break;
+                    case GunsmithSlot.Grip:
+                        built = AttachmentMeshFactory.BuildGripUnit(tmp.transform, (GripType)optionIndex, rawUnderPos);
+                        break;
+                    case GunsmithSlot.Laser:
+                        built = AttachmentMeshFactory.BuildLaserUnit(tmp.transform, (LaserType)optionIndex, rawSideRight, out _);
+                        break;
+                    case GunsmithSlot.Flashlight:
+                        built = AttachmentMeshFactory.BuildFlashlightUnit(tmp.transform, (FlashlightType)optionIndex, rawSideLeft, out _);
+                        break;
+                    case GunsmithSlot.Barrel:
+                        built = AttachmentMeshFactory.BuildBarrelUnit(tmp.transform, (BarrelType)optionIndex, rawBarrelAnchor, cachedWeaponDef.Pistol, out _);
+                        break;
+                    case GunsmithSlot.Stock:
+                        built = AttachmentMeshFactory.BuildStockUnit(tmp.transform, (StockType)optionIndex, rawStockAnchor);
+                        break;
+                    case GunsmithSlot.Handguard:
+                        built = AttachmentMeshFactory.BuildHandguardUnit(tmp.transform, (HandguardType)optionIndex, rawHgAnchor);
+                        break;
+                }
+                if (built == null)
+                {
+                    Destroy(tmp);
+                    return;
+                }
+                Material gm = EnsureGhostMaterial();
+                Renderer[] rs = tmp.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < rs.Length; i++)
+                {
+                    Renderer r = rs[i];
+                    if (r == null) continue;
+                    int cnt = r.sharedMaterials != null ? r.sharedMaterials.Length : 1;
+                    var arr = new Material[Mathf.Max(1, cnt)];
+                    for (int k = 0; k < arr.Length; k++) arr[k] = gm;
+                    r.sharedMaterials = arr;
+                }
+                SetLayerRecursive(tmp, StudioLayer);
+                ghostPreviewRoot = tmp;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("OperatorPreviewStudio.SetHoverAttachmentPreview", ex);
+            }
+        }
+
         public void SyncProfile(OperatorProfile p, bool forceRebuild = false)
         {
             if (p == null) return;
             EnsureInitialized();
+            lastSyncedProfile = p;
 
             string sig = $"{p.PrimaryWeaponId}|{p.WeaponFinishIndex}|{p.Optic}|{p.Muzzle}|{p.Grip}|{p.Laser}|{p.Flashlight}|{p.MagAmmo}|" +
                          $"{p.Barrel}|{p.Stock}|{p.Handguard}|" +
-                         $"{p.CamoIndex}|{p.ArmorTier}|{p.Team}|{p.RoleIndex}|{p.HasNvg}|{p.HasRiotShield}|{p.HasFpvDrone}|{p.HasAtgm}|{p.GrenadeCount}";
+                         $"{p.CamoIndex}|{p.ArmorTier}|{p.Team}|{p.RoleIndex}|{p.HasNvg}|{p.HasRiotShield}|{p.HasFpvDrone}|{p.HasAtgm}|{p.HasUnderbarrelGp25}|{p.GrenadeCount}|" +
+                         $"{p.HelmetStyle}|{p.HelmetColor}|{p.EyewearStyle}|{p.EarproStyle}|{p.FaceStyle}|{p.TopStyle}|{p.PatchStyle}|" +
+                         $"{p.VestStyle}|{p.VestColor}|{p.VestPouchPreset}|{p.HasChestPhone}|{p.HasChestRadio}|{p.HasIfakPouch}|" +
+                         $"{p.BackpackStyle}|{p.BeltStyle}|{p.GlovesStyle}|{p.GlovesColor}|{p.PantsStyle}|{p.PantsColor}|{p.BootsStyle}|{isolatedGearMode}|{(activeOperatorZone.HasValue ? (int)activeOperatorZone.Value : -1)}";
             if (!forceRebuild && sig == lastBuildSignature) return;
             lastBuildSignature = sig;
 
             try
             {
-                ClearOwnedMaterials();
+                if (ghostPreviewRoot != null) { Destroy(ghostPreviewRoot); ghostPreviewRoot = null; }
+            if (ghostMat != null) { Destroy(ghostMat); ghostMat = null; }
+            if (eyeReliefMat != null) { Destroy(eyeReliefMat); eyeReliefMat = null; }
+            ClearOwnedMaterials();
                 RebuildWeaponPreview(p);
                 RebuildOperatorPreview(p);
 
@@ -699,8 +947,12 @@ namespace DummyWarMod.UI
             handguardHolder = null;
             magPieceTransform = null;
 
+            if (ghostPreviewRoot != null) { Destroy(ghostPreviewRoot); ghostPreviewRoot = null; }
+            eyeReliefLineObj = null;
+
             WeaponDef def = OperatorLoadoutSystem.FindWeaponDef(p.PrimaryWeaponId);
             if (def == null) return;
+            cachedWeaponDef = def;
 
             RifleKit kit = CustomWeaponRegistry.EnsureKitBuilt(def) ?? def.Kit;
             if (kit == null) return;
@@ -715,10 +967,20 @@ namespace DummyWarMod.UI
                 out Vector3 boundsCenter, out Vector3 boundsSize, out float gunLen);
 
             if (gunRoot == null) return;
+            cachedWeaponMountRoot = gunRoot.transform;
+            rawTopRail = topRail;
+            rawMuzzlePos = muzzlePos;
+            rawSideRight = sideRight;
+            rawSideLeft = sideLeft;
+            rawUnderPos = underPos;
+            rawBoundsCenter = boundsCenter;
+            rawBarrelAnchor = barrelAnchor;
+            rawStockAnchor = stockAnchor;
+            rawHgAnchor = hgAnchor;
 
             // Center weapon around its visual bounding box center inside weaponPivot
             gunRoot.transform.localPosition = -boundsCenter;
-            weaponLengthApprox = Mathf.Clamp(gunLen, 0.36f, 1.28f);
+            weaponLengthApprox = Mathf.Max(gunLen, 0.36f);
             weaponLocalBounds = new Bounds(Vector3.zero, boundsSize);
 
             // Anchor Stock Optic directly ON top dust cover/rail (zero floating in mid-air!); mounted optics anchor on housing
@@ -734,16 +996,56 @@ namespace DummyWarMod.UI
             // Anchor Finish directly on the solid receiver side instead of empty space below the gun
             anchorFinish = new Vector3(0f, (topRail.y + underPos.y) * 0.52f, (topRail.z + stockAnchor.z) * 0.42f) - boundsCenter;
 
-            // ADS camera anchor strictly aligned along topRail centerline looking straight down +Z barrel axis
+            // ADS camera anchor strictly aligned along topRail centerline looking straight into the optic eyepiece / iron sight
             OpticSpec oSpec = AttachmentCatalog.GetOptic((OpticType)p.Optic);
-            float opticEyeY = p.Optic > 0
-                ? (topRail.y + Mathf.Max(0.020f, oSpec.SightRiseY))
-                : (topRail.y + 0.023f);
-            float opticEyeZ = p.Optic > 0
-                ? (topRail.z - Mathf.Max(0.16f, oSpec.Length * 0.85f))
-                : (topRail.z - 0.19f);
-            adsEyeLocalPos = new Vector3(0f, opticEyeY, opticEyeZ) - boundsCenter;
-            adsLookLocalPos = new Vector3(0f, opticEyeY + 0.002f, muzzlePos.z + 1.20f) - boundsCenter;
+            float opticEyeX = topRail.x;
+            float opticEyeY;
+            float opticEyeZ;
+            if (p.Optic > 0 && opticHolder.childCount > 0)
+            {
+                if (!oSpec.IsReflex && OpticCalibrationModel.TryGetScopeCalibration(p.Optic, out var cal))
+                {
+                    opticEyeY = topRail.y + cal.LensY;
+                    opticEyeZ = topRail.z + cal.StudioReticleZ - 0.072f;
+                }
+                else
+                {
+                    Vector3 sight = oSpec.IsReflex ? AttachmentMeshFactory.ReflexCenter(opticHolder.GetChild(0), oSpec)
+                        : new Vector3(0f, oSpec.SightRiseY, 0f);
+                    opticEyeX += sight.x;
+                    opticEyeY = topRail.y + sight.y;
+                    opticEyeZ = oSpec.IsReflex
+                        ? (topRail.z - DummyWarMod.Simulation.ReflexWindow.PreviewDistance)
+                        : (topRail.z - oSpec.Length * 0.5f - 0.068f);
+                }
+            }
+            else
+            {
+                bool scoped = kit.HasOptic && kit.LensRadius > 0f;
+                opticEyeY = scoped ? kit.LensRear.y : Mathf.Max(topRail.y + 0.003f, kit.RearSight.y + 0.003f);
+                opticEyeZ = scoped ? kit.LensRear.z - 0.08f : topRail.z - 0.115f;
+            }
+            adsEyeLocalPos = new Vector3(opticEyeX, opticEyeY, opticEyeZ) - boundsCenter;
+            adsLookLocalPos = new Vector3(opticEyeX, opticEyeY, muzzlePos.z + 1.20f) - boundsCenter;
+
+            // Blue Eye-Relief indicator line (#07ABEA) along optic axis in Weapon Bench
+            if (p.Optic > 0)
+            {
+                float erStartZ = opticEyeZ + 0.072f;
+                float erLen = Mathf.Clamp(oSpec.EyeRelief, 0.06f, 0.22f);
+                if (eyeReliefMat == null)
+                {
+                    Shader sh = Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default");
+                    eyeReliefMat = new Material(sh) { name = "DW_EyeReliefMat", color = TacticalTheme.AccentEyeBlue, hideFlags = HideFlags.HideAndDontSave };
+                }
+                GameObject erLine = CreatePrimitivePart(weaponPivot.transform, PrimitiveType.Cylinder, "EyeReliefLine",
+                    new Vector3(opticEyeX, opticEyeY, erStartZ - erLen * 0.5f) - boundsCenter,
+                    new Vector3(90f, 0f, 0f),
+                    new Vector3(0.0022f, erLen * 0.5f, 0.0022f),
+                    eyeReliefMat);
+                erLine.SetActive(focusedSlot == GunsmithSlot.Optic);
+                eyeReliefLineObj = erLine;
+            }
         }
 
         private GameObject BuildWeaponAssembly(
@@ -777,11 +1079,17 @@ namespace DummyWarMod.UI
             GameObject root = new GameObject("PreviewGun_" + def.Id);
             root.transform.SetParent(parent, false);
 
-            bool hasCustomOptic = p.Optic > 0;
+            bool hasCustomOptic = p.Optic > 0 && AttachmentCatalog.IsOpticCompatible(def, (OpticType)p.Optic);
+            bool hasCustomStock = p.Stock > 0 && AttachmentCatalog.IsStockCompatible(def, (StockType)p.Stock);
+            bool hasCustomHandguard = p.Handguard > 0 && AttachmentCatalog.IsHandguardCompatible(def, (HandguardType)p.Handguard);
             outMagTf = null;
             outMagBasePos = Vector3.zero;
 
-            // 1. Instantiate RifleKit pieces
+            var fit = WeaponMountLayout.For(kit, def, hasCustomOptic, (HandguardType)p.Handguard);
+            topRail = fit.Top; muzzlePos = fit.Muzzle; underPos = fit.Bottom; magAnchor = fit.Mag;
+            sideRight = fit.Right; sideLeft = fit.Left;
+
+            // 1. Instantiate RifleKit pieces (stripping baked-in optics/rear-sights and/or buttstocks cleanly!)
             if (kit.Pieces != null)
             {
                 for (int i = 0; i < kit.Pieces.Length; i++)
@@ -794,12 +1102,21 @@ namespace DummyWarMod.UI
                     {
                         continue;
                     }
+                    if (hasCustomStock && WeaponModSystem.IsStockButtstockPieceName(pName))
+                    {
+                        continue;
+                    }
+                    if (hasCustomHandguard && WeaponModSystem.IsStockHandguardPieceName(pName))
+                    {
+                        continue;
+                    }
 
                     GameObject pGo = new GameObject(pName);
                     pGo.transform.SetParent(root.transform, false);
                     pGo.transform.localPosition = piece.Position;
                     MeshFilter mf = pGo.AddComponent<MeshFilter>();
-                    mf.sharedMesh = piece.Mesh;
+                    mf.sharedMesh = string.Equals(pName, "Magazine", StringComparison.OrdinalIgnoreCase) ? piece.Mesh :
+                        WeaponMeshRegionStripper.Fit(piece.Mesh, piece.Position, fit, hasCustomOptic, hasCustomStock, p.Grip > 0 || p.HasUnderbarrelGp25);
                     MeshRenderer mr = pGo.AddComponent<MeshRenderer>();
                     if (piece.Materials != null && piece.Materials.Length > 0)
                     {
@@ -810,24 +1127,47 @@ namespace DummyWarMod.UI
                     {
                         outMagTf = pGo.transform;
                         outMagBasePos = piece.Position;
-                        if (p.MagAmmo == (int)MagAmmoType.ExtendedMag)
+                        MagAmmoType magType = (MagAmmoType)p.MagAmmo;
+                        if (magType == MagAmmoType.ExtendedMag)
                         {
-                            pGo.transform.localScale = new Vector3(1.06f, 1.32f, 1.06f);
+                            pGo.transform.localScale = fit.MagazineScale(pName, Vector3.one);
+                        }
+                        if (magType == MagAmmoType.Tracers_Red || magType == MagAmmoType.Tracers_Green || magType == MagAmmoType.Subsonic_Stealth)
+                        {
+                            Color magBandCol = magType == MagAmmoType.Tracers_Red
+                                ? new Color(0.88f, 0.16f, 0.12f, 1f)
+                                : (magType == MagAmmoType.Tracers_Green
+                                    ? new Color(0.18f, 0.85f, 0.30f, 1f)
+                                    : new Color(0.24f, 0.28f, 0.20f, 1f));
+                            Material[] magMats = mr.sharedMaterials;
+                            if (magMats != null && magMats.Length > 0 && magMats[0] != null)
+                            {
+                                Material bandMat = new Material(magMats[0])
+                                {
+                                    name = magMats[0].name + "_MagType",
+                                    hideFlags = HideFlags.HideAndDontSave
+                                };
+                                bandMat.color = Color.Lerp(bandMat.color, magBandCol, magType == MagAmmoType.Subsonic_Stealth ? 0.52f : 0.38f);
+                                ownedMaterials.Add(bandMat);
+                                var updated = (Material[])magMats.Clone();
+                                updated[0] = bandMat;
+                                mr.sharedMaterials = updated;
+                            }
                         }
                     }
                 }
             }
 
-            // 2. Compute exact mesh-surface attachment mounts (shared with WeaponModSystem!)
-            WeaponModSystem.ComputeSurfaceMounts(kit, def, hasCustomOptic,
-                out topRail, out muzzlePos, out sideRight, out sideLeft, out underPos, out magAnchor);
+            // 2. Finalize auxiliary slot anchors from computed mounts
             if (outMagTf != null)
             {
                 magAnchor = outMagBasePos + new Vector3(0f, -0.05f, 0f);
             }
             barrelAnchor = muzzlePos + new Vector3(0f, 0f, -0.055f);
-            stockAnchor = new Vector3(0f, topRail.y - 0.048f, topRail.z - (def.Pistol ? 0.09f : 0.21f));
-            hgAnchor = new Vector3(0f, (topRail.y + underPos.y) * 0.5f, underPos.z);
+            stockAnchor = fit.StockAnchor((StockType)p.Stock);
+            hgAnchor = fit.Guard;
+            if (fit.Pistol && (p.Laser > 0 || p.Flashlight > 0))
+                AttachmentMeshFactory.BuildPistolShoe(root.transform, fit);
 
             // 3. Build attachments inside separate slot holders for smooth Exploded View
             outOptic = new GameObject("Slot_Optic").transform;
@@ -835,7 +1175,11 @@ namespace DummyWarMod.UI
             if (p.Optic > 0 && AttachmentCatalog.IsOpticCompatible(def, (OpticType)p.Optic))
             {
                 OpticSpec spec = AttachmentCatalog.GetOptic((OpticType)p.Optic);
-                AttachmentMeshFactory.BuildOptic(outOptic, spec, topRail);
+                GameObject opticGo = AttachmentMeshFactory.BuildOptic(outOptic, spec, topRail, preview: true);
+                if (opticGo != null)
+                {
+                    AttachmentMeshFactory.AttachStudioEyepieceReticle(opticGo.transform, spec);
+                }
             }
 
             outBarrel = new GameObject("Slot_Barrel").transform;
@@ -844,6 +1188,9 @@ namespace DummyWarMod.UI
             if (p.Barrel > 0 && AttachmentCatalog.IsBarrelCompatible(def, (BarrelType)p.Barrel))
             {
                 AttachmentMeshFactory.BuildBarrelUnit(outBarrel, (BarrelType)p.Barrel, muzzlePos, def.Pistol, out float barrelExt);
+                barrelAnchor = (barrelExt > 0.001f)
+                    ? muzzlePos + new Vector3(0f, 0f, barrelExt * 0.45f)
+                    : muzzlePos + new Vector3(0f, 0f, -0.042f);
                 effectiveMuzzle = muzzlePos + new Vector3(0f, 0f, barrelExt);
                 muzzlePos = effectiveMuzzle;
             }
@@ -852,12 +1199,20 @@ namespace DummyWarMod.UI
             outMuzzle.SetParent(root.transform, false);
             if (p.Muzzle > 0 && AttachmentCatalog.IsMuzzleCompatible(def, (MuzzleType)p.Muzzle))
             {
-                AttachmentMeshFactory.BuildMuzzle(outMuzzle, (MuzzleType)p.Muzzle, effectiveMuzzle, def.Pistol, out _);
+                AttachmentMeshFactory.BuildMuzzle(outMuzzle, (MuzzleType)p.Muzzle, effectiveMuzzle, def.Pistol, out float muzzleAddLen);
+                if (muzzleAddLen > 0.001f)
+                {
+                    muzzlePos = effectiveMuzzle + new Vector3(0f, 0f, muzzleAddLen * 0.45f);
+                }
             }
 
             outGrip = new GameObject("Slot_Grip").transform;
             outGrip.SetParent(root.transform, false);
-            if (p.Grip > 0 && AttachmentCatalog.IsGripCompatible(def, (GripType)p.Grip))
+            if (p.HasUnderbarrelGp25 && AttachmentCatalog.IsGripCompatible(def, GripType.Vertical_Grip))
+            {
+                AttachmentMeshFactory.BuildUnderbarrel(outGrip, underPos, ownedMaterials);
+            }
+            else if (p.Grip > 0 && AttachmentCatalog.IsGripCompatible(def, (GripType)p.Grip))
             {
                 AttachmentMeshFactory.BuildGripUnit(outGrip, (GripType)p.Grip, underPos);
             }
@@ -880,14 +1235,14 @@ namespace DummyWarMod.UI
             outStock.SetParent(root.transform, false);
             if (p.Stock > 0 && AttachmentCatalog.IsStockCompatible(def, (StockType)p.Stock))
             {
-                AttachmentMeshFactory.BuildStockUnit(outStock, (StockType)p.Stock, stockAnchor);
+                AttachmentMeshFactory.BuildStockUnit(outStock, (StockType)p.Stock, stockAnchor, fit.StockLength, fit.StockRadius);
             }
 
             outHandguard = new GameObject("Slot_Handguard").transform;
             outHandguard.SetParent(root.transform, false);
             if (p.Handguard > 0 && AttachmentCatalog.IsHandguardCompatible(def, (HandguardType)p.Handguard))
             {
-                AttachmentMeshFactory.BuildHandguardUnit(outHandguard, (HandguardType)p.Handguard, hgAnchor);
+                AttachmentMeshFactory.BuildHandguardUnit(outHandguard, (HandguardType)p.Handguard, hgAnchor, fit.GuardLength, fit.GuardRadius);
             }
 
             // Normalize attachment materials on studio clones so dark metal scopes/suppressors stay crisp and never turn black
@@ -1008,31 +1363,34 @@ namespace DummyWarMod.UI
                 if (inst.HasProperty("_SpecGlossMap")) inst.SetTexture("_SpecGlossMap", null);
                 if (inst.HasProperty("_OcclusionStrength")) inst.SetFloat("_OcclusionStrength", 0.30f);
 
-                // Keep authentic weapon colors while guaranteeing crisp contrast against dark matte studio in Linear Space:
-                // 1) Lift crushed black gunmetal up to 0.42 sRGB so suppressors, rails & rivets stay detailed.
-                // 2) Compress over-bright whites down to 0.64 so highlights never blow out.
+                // Keep authentic dark gunmetal & polymer contrast in Linear Space without washing out to white:
+                // 1) Lift pure-black voids gently to 0.18 sRGB so dark steel stays readable yet authentically dark.
+                // 2) Compress over-bright whites down to 0.72 so highlights never blow out.
                 float maxCh = Mathf.Max(orig.r, Mathf.Max(orig.g, orig.b));
-                if (maxCh < 0.42f)
+                // Keep dark rubber, cutouts and recessed slots distinct on authored finishes.
+                bool authored = src.name.StartsWith("DW_Wpn_", StringComparison.Ordinal);
+                if (maxCh < 0.18f && !authored)
                 {
-                    float lift = 0.42f - maxCh;
+                    float lift = 0.18f - maxCh;
                     orig = new Color(
-                        Mathf.Clamp01(orig.r + lift * 0.94f),
+                        Mathf.Clamp01(orig.r + lift * 0.95f),
                         Mathf.Clamp01(orig.g + lift * 0.97f),
                         Mathf.Clamp01(orig.b + lift * 1.02f),
                         orig.a);
                 }
-                else if (maxCh > 0.64f && inst.mainTexture == null)
+                else if (maxCh > 0.72f && inst.mainTexture == null)
                 {
-                    float k = 0.64f / maxCh;
+                    float k = 0.72f / maxCh;
                     orig = new Color(orig.r * k, orig.g * k, orig.b * k, orig.a);
                 }
 
                 if (finishIndex > 0)
                 {
+                    float coat = authored ? Mathf.Clamp01((maxCh - 0.10f) * 3.1f) * 0.68f : 0.72f;
                     inst.color = new Color(
-                        Mathf.Lerp(orig.r, tint.r, 0.72f),
-                        Mathf.Lerp(orig.g, tint.g, 0.72f),
-                        Mathf.Lerp(orig.b, tint.b, 0.72f),
+                        Mathf.Lerp(orig.r, tint.r, coat),
+                        Mathf.Lerp(orig.g, tint.g, coat),
+                        Mathf.Lerp(orig.b, tint.b, coat),
                         orig.a);
                 }
                 else
@@ -1040,15 +1398,14 @@ namespace DummyWarMod.UI
                     inst.color = orig;
                 }
 
-                // CRITICAL: In Unity Built-in Standard without a Skybox ReflectionProbe, high _Metallic turns black!
-                // Cap _Metallic <= 0.14f and keep _Glossiness [0.46..0.64] for crisp Tarkov specular rail highlights!
-                if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.14f)
+                // Cap _Metallic <= 0.24f without skybox ReflectionProbe so metal has crisp highlights without turning black
+                if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.24f)
                 {
-                    inst.SetFloat("_Metallic", 0.14f);
+                    inst.SetFloat("_Metallic", 0.24f);
                 }
                 if (inst.HasProperty("_Glossiness"))
                 {
-                    inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.46f, 0.64f));
+                    inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), authored ? 0.19f : 0.36f, 0.62f));
                 }
 
                 ownedMaterials.Add(inst);
@@ -1057,7 +1414,7 @@ namespace DummyWarMod.UI
             return result;
         }
 
-        private void NormalizeAttachmentStudioMaterials(Transform slotRoot, float minLuma = 0.42f)
+        private void NormalizeAttachmentStudioMaterials(Transform slotRoot, float minLuma = 0.20f)
         {
             if (slotRoot == null) return;
             Renderer[] rends = slotRoot.GetComponentsInChildren<Renderer>(true);
@@ -1123,162 +1480,351 @@ namespace DummyWarMod.UI
             }
         }
 
+        private static UniformCatalog.Entry SelectPreviewUniformEntry(OperatorProfile p)
+        {
+            try
+            {
+                string fac = p.Team == 0 ? "Blue" : "Red";
+                string[] roleHints = { "Rifleman", "Gunner", "Sniper", "Medic", "Engineer", "Grenadier" };
+                string roleHint = (p.RoleIndex >= 0 && p.RoleIndex < roleHints.Length) ? roleHints[p.RoleIndex] : "Rifleman";
+
+                UniformCatalog.Entry exact = Factions.UniformFor(fac, null, roleHint);
+                if (exact != null && exact.Model != null) return exact;
+
+                UniformCatalog.Entry anyFac = null;
+                UniformCatalog.Entry anyModel = null;
+                IEnumerable<UniformCatalog.Entry> all = Factions.Uniforms;
+                if (all != null)
+                {
+                    foreach (UniformCatalog.Entry e in all)
+                    {
+                        if (e == null || e.Model == null) continue;
+                        if (anyModel == null) anyModel = e;
+                        if (anyFac == null && !string.IsNullOrEmpty(e.Faction)
+                            && e.Faction.IndexOf(fac, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            anyFac = e;
+                        }
+                    }
+                }
+                return anyFac ?? anyModel;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("OperatorPreviewStudio.SelectPreviewUniformEntry", ex);
+                return null;
+            }
+        }
+
+        private static Vector3 GetCanonicalRestBonePos(string partName)
+        {
+            string n = (partName ?? "").ToLowerInvariant();
+            bool left = n.Contains("left") || n.EndsWith("_l") || n.EndsWith(" l");
+            float sgn = left ? -1f : 1f;
+            if (n.Contains("pelvis") || n.Contains("hip")) return new Vector3(0f, 0.985f, 0f);
+            if (n.Contains("chest") || n.Contains("torso") || n.Contains("spine")) return new Vector3(0f, 1.265f, 0f);
+            if (n.Contains("neck")) return new Vector3(0f, 1.485f, 0f);
+            if (n.Contains("head")) return new Vector3(0f, 1.675f, 0f);
+            if (n.Contains("upper") && n.Contains("arm")) return new Vector3(sgn * 0.265f, 1.23f, 0f);
+            if (n.Contains("forearm") || (n.Contains("lower") && n.Contains("arm"))) return new Vector3(sgn * 0.265f, 0.94f, 0f);
+            if (n.Contains("hand")) return new Vector3(sgn * 0.265f, 0.73f, 0.01f);
+            if (n.Contains("thigh") || (n.Contains("upper") && n.Contains("leg"))) return new Vector3(sgn * 0.105f, 0.70f, 0f);
+            if (n.Contains("shin") || n.Contains("calf") || (n.Contains("lower") && n.Contains("leg"))) return new Vector3(sgn * 0.105f, 0.3075f, 0f);
+            if (n.Contains("foot")) return new Vector3(sgn * 0.105f, 0.065f, 0.06f);
+            return new Vector3(0f, 1.0f, 0f);
+        }
+
+        private bool TryBuildRealInGameSoldierRig(
+            Transform parent,
+            OperatorProfile p,
+            Color camoTint,
+            Texture2D camoTex,
+            Vector3 handLTarget,
+            Vector3 handRTarget,
+            out Transform headBone,
+            out Transform chestBone,
+            out Transform upperArmL,
+            out Transform upperArmR)
+        {
+            headBone = null;
+            chestBone = null;
+            upperArmL = null;
+            upperArmR = null;
+
+            try
+            {
+                UniformCatalog.Entry entry = SelectPreviewUniformEntry(p);
+                string[] partNames = UniformSkin.PartNames;
+                if (entry == null || entry.Model == null || partNames == null || partNames.Length == 0)
+                {
+                    return false;
+                }
+
+                GameObject rigGo = new GameObject("RealSoldierRig");
+                rigGo.transform.SetParent(parent, false);
+                rigGo.transform.localPosition = Vector3.zero;
+                rigGo.transform.localRotation = Quaternion.identity;
+
+                var parts = new Transform[partNames.Length];
+                Transform forearmL = null, forearmR = null, handL = null, handR = null;
+                Transform thighL = null, thighR = null, shinL = null, shinR = null, footL = null, footR = null;
+
+                for (int i = 0; i < partNames.Length; i++)
+                {
+                    string pn = partNames[i] ?? ("Part_" + i);
+                    GameObject boneGo = new GameObject(pn);
+                    boneGo.transform.SetParent(rigGo.transform, false);
+                    boneGo.transform.localPosition = GetCanonicalRestBonePos(pn);
+                    boneGo.transform.localRotation = Quaternion.identity;
+                    parts[i] = boneGo.transform;
+
+                    string nl = pn.ToLowerInvariant();
+                    bool isLeft = nl.Contains("left") || nl.EndsWith("_l");
+                    if (nl.Contains("head")) headBone = boneGo.transform;
+                    else if (nl.Contains("chest")) chestBone = boneGo.transform;
+                    else if (nl.Contains("upper") && nl.Contains("arm")) { if (isLeft) upperArmL = boneGo.transform; else upperArmR = boneGo.transform; }
+                    else if (nl.Contains("forearm")) { if (isLeft) forearmL = boneGo.transform; else forearmR = boneGo.transform; }
+                    else if (nl.Contains("hand")) { if (isLeft) handL = boneGo.transform; else handR = boneGo.transform; }
+                    else if (nl.Contains("thigh")) { if (isLeft) thighL = boneGo.transform; else thighR = boneGo.transform; }
+                    else if (nl.Contains("shin")) { if (isLeft) shinL = boneGo.transform; else shinR = boneGo.transform; }
+                    else if (nl.Contains("foot")) { if (isLeft) footL = boneGo.transform; else footR = boneGo.transform; }
+                }
+
+                UniformSkin skin = UniformSkin.WearOn(rigGo, parts, entry);
+                if (skin == null)
+                {
+                    DestroyImmediate(rigGo);
+                    return false;
+                }
+
+                // Clone every material on the real soldier mesh so we NEVER mutate shared UniformCatalog assets,
+                // and apply the player's selected Camo texture + calibrated Linear tint to uniform surfaces!
+                Renderer[] rends = rigGo.GetComponentsInChildren<Renderer>(true);
+                if (rends == null || rends.Length == 0)
+                {
+                    DestroyImmediate(rigGo);
+                    return false;
+                }
+
+                bool hasAnyVisibleMesh = false;
+                for (int i = 0; i < rends.Length; i++)
+                {
+                    Renderer r = rends[i];
+                    if (r == null) continue;
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    r.receiveShadows = false;
+                    if (r is SkinnedMeshRenderer smr)
+                    {
+                        smr.updateWhenOffscreen = true;
+                        if (smr.sharedMesh != null) hasAnyVisibleMesh = true;
+                    }
+                    else if (r is MeshRenderer)
+                    {
+                        hasAnyVisibleMesh = true;
+                    }
+
+                    string rName = (r.gameObject.name ?? "").ToLowerInvariant();
+                    Material[] mats = r.sharedMaterials;
+                    if (mats == null || mats.Length == 0) continue;
+                    var cloned = new Material[mats.Length];
+                    for (int m = 0; m < mats.Length; m++)
+                    {
+                        Material src = mats[m];
+                        if (src == null) continue;
+                        Material inst = new Material(src)
+                        {
+                            name = src.name + "_StudioSoldier",
+                            hideFlags = HideFlags.HideAndDontSave
+                        };
+                        string mName = (src.name ?? "").ToLowerInvariant();
+                        bool isSkinOrFace = rName.Contains("head") || rName.Contains("face") || rName.Contains("skin")
+                            || mName.Contains("skin") || mName.Contains("face") || mName.Contains("eye")
+                            || mName.Contains("hair") || mName.Contains("beard");
+                        bool isBootOrGlove = rName.Contains("boot") || rName.Contains("shoe") || rName.Contains("glove")
+                            || mName.Contains("boot") || mName.Contains("leather") || mName.Contains("glove")
+                            || mName.Contains("rubber") || mName.Contains("sole") || mName.Contains("visor") || mName.Contains("glass");
+
+                        if (!isSkinOrFace && !isBootOrGlove)
+                        {
+                            if (camoTex != null && inst.HasProperty("_MainTex"))
+                            {
+                                inst.mainTexture = camoTex;
+                                inst.mainTextureScale = new Vector2(3.2f, 3.2f);
+                            }
+                            if (inst.HasProperty("_Color"))
+                            {
+                                inst.color = camoTex != null
+                                    ? new Color(
+                                        Mathf.Lerp(0.86f, camoTint.r, 0.35f),
+                                        Mathf.Lerp(0.86f, camoTint.g, 0.35f),
+                                        Mathf.Lerp(0.86f, camoTint.b, 0.35f), 1f)
+                                    : camoTint;
+                            }
+                        }
+                        if (inst.HasProperty("_Metallic") && inst.GetFloat("_Metallic") > 0.18f)
+                        {
+                            inst.SetFloat("_Metallic", 0.18f);
+                        }
+                        if (inst.HasProperty("_Glossiness"))
+                        {
+                            inst.SetFloat("_Glossiness", Mathf.Clamp(inst.GetFloat("_Glossiness"), 0.14f, 0.42f));
+                        }
+                        ownedMaterials.Add(inst);
+                        cloned[m] = inst;
+                    }
+                    r.sharedMaterials = cloned;
+                }
+
+                if (!hasAnyVisibleMesh)
+                {
+                    DestroyImmediate(rigGo);
+                    return false;
+                }
+
+                // Pose arms & stance naturally to hold the customized weapon at low-ready
+                if (upperArmR != null)
+                {
+                    upperArmR.localPosition = new Vector3(0.245f, 1.27f, 0.055f);
+                    upperArmR.localRotation = Quaternion.Euler(-28f, -14f, -12f);
+                }
+                if (forearmR != null)
+                {
+                    forearmR.localPosition = Vector3.Lerp(new Vector3(0.26f, 1.14f, 0.12f), handRTarget, 0.45f);
+                    forearmR.localRotation = Quaternion.Euler(-68f, -26f, 0f);
+                }
+                if (handR != null)
+                {
+                    handR.localPosition = handRTarget;
+                    handR.localRotation = Quaternion.Euler(-74f, -35f, 0f);
+                }
+
+                if (upperArmL != null)
+                {
+                    upperArmL.localPosition = new Vector3(-0.245f, 1.26f, 0.075f);
+                    upperArmL.localRotation = Quaternion.Euler(-34f, 18f, 10f);
+                }
+                if (forearmL != null)
+                {
+                    forearmL.localPosition = Vector3.Lerp(new Vector3(-0.23f, 1.14f, 0.18f), handLTarget, 0.48f);
+                    forearmL.localRotation = Quaternion.Euler(-72f, 34f, 0f);
+                }
+                if (handL != null)
+                {
+                    handL.localPosition = handLTarget;
+                    handL.localRotation = Quaternion.Euler(-78f, 42f, 0f);
+                }
+
+                // Keep wrist/glove caps compact and seated onto the forearm ends (no oversized floating black spheres)
+                Material matGlove = CreateStudioMat("StudioGlove", new Color(0.16f, 0.165f, 0.175f, 1f), 0.08f, 0.28f, ownedMaterials);
+                if (forearmR != null && handR != null)
+                {
+                    CreateLimbSegment(rigGo.transform, "WristBridgeR", forearmR.localPosition, handRTarget, 0.064f, matGlove);
+                }
+                if (forearmL != null && handL != null)
+                {
+                    CreateLimbSegment(rigGo.transform, "WristBridgeL", forearmL.localPosition, handLTarget, 0.064f, matGlove);
+                }
+
+                // Attach customized 12-slot OPERATOR 3D gear onto the studio soldier rig (same builder used in battle!)
+                OperatorGearVisualBuilder.AttachGearToRig(headBone, chestBone, rigGo.transform.Find("Pelvis") ?? rigGo.transform, p, ownedMaterials, isStudio: true);
+
+                // Subtle grounded tactical stance on legs
+                if (thighL != null) { thighL.localPosition = new Vector3(-0.115f, 0.70f, 0.025f); thighL.localRotation = Quaternion.Euler(-4f, -6f, 2f); }
+                if (shinL != null) { shinL.localPosition = new Vector3(-0.122f, 0.308f, 0.032f); shinL.localRotation = Quaternion.Euler(3f, -6f, 0f); }
+                if (footL != null) { footL.localPosition = new Vector3(-0.122f, 0.065f, 0.088f); footL.localRotation = Quaternion.Euler(0f, -8f, 0f); }
+                if (thighR != null) { thighR.localPosition = new Vector3(0.118f, 0.70f, -0.022f); thighR.localRotation = Quaternion.Euler(4f, 8f, -2f); }
+                if (shinR != null) { shinR.localPosition = new Vector3(0.128f, 0.308f, -0.036f); shinR.localRotation = Quaternion.Euler(2f, 8f, 0f); }
+                if (footR != null) { footR.localPosition = new Vector3(0.128f, 0.065f, 0.022f); footR.localRotation = Quaternion.Euler(0f, 12f, 0f); }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("OperatorPreviewStudio.TryBuildRealInGameSoldierRig", ex);
+                return false;
+            }
+        }
+
         private void RebuildOperatorPreview(OperatorProfile p)
         {
             ClearChildren(operatorPivot.transform);
+            if (isolatedGearMode && activeOperatorZone.HasValue)
+            {
+                OperatorGearVisualBuilder.BuildIsolatedGearPreview(operatorPivot.transform, activeOperatorZone.Value, p, ownedMaterials);
+                return;
+            }
 
             Color camo = OperatorLoadoutSystem.GetCamoPreviewColor(p.CamoIndex);
-            // Calibrate operator camo for Linear ColorSpace: lift dark camos >= 0.28 and cap light camos <= 0.60 (zero whiteout!)
+            Texture2D camoTex = OperatorLoadoutSystem.GetCamoTexture(p.CamoIndex);
+            // Keep rich, authentic dark/camo colors under calibrated Linear lighting (no whiteout!)
             float camoMax = Mathf.Max(camo.r, Mathf.Max(camo.g, camo.b));
-            if (camoMax < 0.28f)
+            if (camoMax < 0.16f)
             {
-                float l = 0.28f - camoMax;
+                float l = 0.16f - camoMax;
                 camo = new Color(Mathf.Clamp01(camo.r + l), Mathf.Clamp01(camo.g + l), Mathf.Clamp01(camo.b + l), 1f);
             }
-            else if (camoMax > 0.60f)
+            else if (camoMax > 0.68f)
             {
-                float k = 0.60f / camoMax;
+                float k = 0.68f / camoMax;
                 camo = new Color(camo.r * k, camo.g * k, camo.b * k, 1f);
             }
-            Color teamColor = p.Team == 0 ? new Color(0.24f, 0.56f, 0.86f, 1f) : new Color(0.84f, 0.26f, 0.24f, 1f);
-            Color darkGear = new Color(
-                Mathf.Clamp01(camo.r * 0.52f + 0.08f),
-                Mathf.Clamp01(camo.g * 0.52f + 0.08f),
-                Mathf.Clamp01(camo.b * 0.52f + 0.09f), 1f);
-            Color pouchGear = new Color(
-                Mathf.Clamp01(camo.r * 0.66f + 0.07f),
-                Mathf.Clamp01(camo.g * 0.66f + 0.07f),
-                Mathf.Clamp01(camo.b * 0.66f + 0.07f), 1f);
-            Color skinCol = new Color(0.62f, 0.48f, 0.39f, 1f);
-            Color balaclavaCol = new Color(0.18f, 0.20f, 0.22f, 1f);
-            Color bootCol = new Color(0.20f, 0.21f, 0.23f, 1f);
-            Color visorCol = new Color(0.16f, 0.22f, 0.30f, 1f);
 
-            Material matUniform = CreateStudioMat("OpUniform", camo, 0.04f, 0.22f, ownedMaterials);
-            Material matArmor = CreateStudioMat("OpArmor", darkGear, 0.10f, 0.36f, ownedMaterials);
-            Material matPouch = CreateStudioMat("OpPouch", pouchGear, 0.08f, 0.28f, ownedMaterials);
-            Material matBoot = CreateStudioMat("OpBoot", bootCol, 0.10f, 0.34f, ownedMaterials);
-            Material matBalaclava = CreateStudioMat("OpBalaclava", balaclavaCol, 0.04f, 0.20f, ownedMaterials);
-            Material matSkin = CreateStudioMat("OpSkin", skinCol, 0.02f, 0.18f, ownedMaterials);
-            Material matVisor = CreateStudioMat("OpVisor", visorCol, 0.14f, 0.85f, ownedMaterials);
-            Material matTeam = CreateStudioMat("OpTeam", teamColor, 0.08f, 0.55f, ownedMaterials);
-            Material matNvgGlow = CreateStudioMat("OpNvg", new Color(0.16f, 0.92f, 0.52f, 1f), 0.10f, 0.88f, ownedMaterials);
-            if (matNvgGlow.HasProperty("_EmissionColor"))
+            Color teamColor = p.Team == 0 ? new Color(0.14f, 0.52f, 0.94f, 1f) : new Color(0.88f, 0.18f, 0.18f, 1f);
+            Color darkGear = new Color(
+                Mathf.Clamp01(camo.r * 0.45f + 0.06f),
+                Mathf.Clamp01(camo.g * 0.45f + 0.06f),
+                Mathf.Clamp01(camo.b * 0.45f + 0.07f), 1f);
+            Color pouchGear = new Color(
+                Mathf.Clamp01(camo.r * 0.58f + 0.06f),
+                Mathf.Clamp01(camo.g * 0.58f + 0.06f),
+                Mathf.Clamp01(camo.b * 0.58f + 0.06f), 1f);
+            Color skinCol = new Color(0.58f, 0.44f, 0.35f, 1f);
+            Color balaclavaCol = new Color(0.14f, 0.15f, 0.17f, 1f);
+            Color bootCol = new Color(0.15f, 0.16f, 0.18f, 1f);
+            Color visorCol = new Color(0.12f, 0.20f, 0.28f, 1f);
+            Color brassCol = new Color(0.74f, 0.58f, 0.22f, 1f);
+            Color oliveCol = new Color(0.22f, 0.28f, 0.17f, 1f);
+
+            Material matUniform = CreateStudioMat("OpUniform", camoTex != null ? Color.white : camo, 0.04f, 0.20f, ownedMaterials);
+            if (camoTex != null && matUniform.HasProperty("_MainTex"))
             {
-                matNvgGlow.EnableKeyword("_EMISSION");
-                matNvgGlow.SetColor("_EmissionColor", new Color(0.12f, 0.78f, 0.42f, 1f) * 1.15f);
+                matUniform.mainTexture = camoTex;
+                matUniform.mainTextureScale = new Vector2(2.6f, 2.6f);
+                matUniform.color = new Color(
+                    Mathf.Lerp(0.88f, camo.r, 0.30f),
+                    Mathf.Lerp(0.88f, camo.g, 0.30f),
+                    Mathf.Lerp(0.88f, camo.b, 0.30f), 1f);
             }
+            Material matArmor = CreateStudioMat("OpArmor", darkGear, 0.12f, 0.32f, ownedMaterials);
+            if (camoTex != null && matArmor.HasProperty("_MainTex"))
+            {
+                matArmor.mainTexture = camoTex;
+                matArmor.mainTextureScale = new Vector2(2.0f, 2.0f);
+                matArmor.color = new Color(
+                    Mathf.Clamp01(darkGear.r + 0.28f),
+                    Mathf.Clamp01(darkGear.g + 0.28f),
+                    Mathf.Clamp01(darkGear.b + 0.28f), 1f);
+            }
+            Material matPouch = CreateStudioMat("OpPouch", pouchGear, 0.08f, 0.26f, ownedMaterials);
+            Material matBoot = CreateStudioMat("OpBoot", bootCol, 0.12f, 0.34f, ownedMaterials);
+            Material matBalaclava = CreateStudioMat("OpBalaclava", balaclavaCol, 0.04f, 0.18f, ownedMaterials);
+            Material matSkin = CreateStudioMat("OpSkin", skinCol, 0.02f, 0.18f, ownedMaterials);
+            Material matVisor = CreateStudioMat("OpVisor", visorCol, 0.18f, 0.82f, ownedMaterials);
+            Material matTeam = CreateStudioMat("OpTeam", teamColor, 0.08f, 0.45f, ownedMaterials);
+            if (matTeam.HasProperty("_EmissionColor"))
+            {
+                matTeam.EnableKeyword("_EMISSION");
+                matTeam.SetColor("_EmissionColor", teamColor * 0.28f);
+            }
+            Material matBrass = CreateStudioMat("OpBrass", brassCol, 0.24f, 0.62f, ownedMaterials);
+            Material matOlive = CreateStudioMat("OpOlive", oliveCol, 0.10f, 0.28f, ownedMaterials);
+            Material matMedWhite = CreateStudioMat("OpMedWhite", new Color(0.76f, 0.78f, 0.80f, 1f), 0.04f, 0.25f, ownedMaterials);
+            Material matMedRed = CreateStudioMat("OpMedRed", new Color(0.84f, 0.14f, 0.14f, 1f), 0.06f, 0.35f, ownedMaterials);
+            Material matHazard = CreateStudioMat("OpHazard", new Color(0.82f, 0.62f, 0.12f, 1f), 0.12f, 0.42f, ownedMaterials);
 
             Transform root = operatorPivot.transform;
 
-            // --- LEGS & BOOTS (connected hip -> knee -> ankle -> boot, tactical stance) ---
-            Vector3 hipL = new Vector3(-0.11f, 0.88f, 0.01f);
-            Vector3 kneeL = new Vector3(-0.125f, 0.49f, 0.045f);
-            Vector3 ankleL = new Vector3(-0.12f, 0.11f, 0.02f);
-            Vector3 hipR = new Vector3(0.11f, 0.88f, -0.01f);
-            Vector3 kneeR = new Vector3(0.135f, 0.49f, -0.01f);
-            Vector3 ankleR = new Vector3(0.13f, 0.11f, -0.04f);
-
-            CreateLimbSegment(root, "ThighL", hipL, kneeL, 0.155f, matUniform);
-            CreateLimbSegment(root, "ShinL", kneeL, ankleL, 0.125f, matUniform);
-            CreateLimbSegment(root, "ThighR", hipR, kneeR, 0.155f, matUniform);
-            CreateLimbSegment(root, "ShinR", kneeR, ankleR, 0.125f, matUniform);
-
-            // Tactical knee pads
-            CreatePrimitivePart(root, PrimitiveType.Cube, "KneePadL", kneeL + new Vector3(0f, 0f, 0.068f), new Vector3(4f, -6f, 0f), new Vector3(0.095f, 0.11f, 0.035f), matArmor);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "KneePadR", kneeR + new Vector3(0f, 0f, 0.068f), new Vector3(-2f, 8f, 0f), new Vector3(0.095f, 0.11f, 0.035f), matArmor);
-
-            // Combat boots (sole + vamp + ankle cuff)
-            CreatePrimitivePart(root, PrimitiveType.Cube, "BootL", new Vector3(-0.12f, 0.055f, 0.055f), new Vector3(0f, -8f, 0f), new Vector3(0.105f, 0.11f, 0.23f), matBoot);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "BootR", new Vector3(0.13f, 0.055f, -0.005f), new Vector3(0f, 12f, 0f), new Vector3(0.105f, 0.11f, 0.23f), matBoot);
-
-            // --- PELVIS, DUTY BELT & HOLSTER ---
-            CreatePrimitivePart(root, PrimitiveType.Cube, "Pelvis", new Vector3(0f, 0.89f, 0f), Vector3.zero, new Vector3(0.35f, 0.16f, 0.21f), matUniform);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "WarBelt", new Vector3(0f, 0.95f, 0f), Vector3.zero, new Vector3(0.38f, 0.075f, 0.235f), matBoot);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "DropHolster", new Vector3(0.185f, 0.72f, 0.01f), new Vector3(0f, 0f, -4f), new Vector3(0.06f, 0.16f, 0.10f), matArmor);
-
-            // --- TORSO, NECK & PLATE CARRIER ---
-            CreatePrimitivePart(root, PrimitiveType.Cube, "Torso", new Vector3(0f, 1.21f, 0f), Vector3.zero, new Vector3(0.38f, 0.48f, 0.22f), matUniform);
-            CreatePrimitivePart(root, PrimitiveType.Cylinder, "Neck", new Vector3(0f, 1.48f, 0.005f), Vector3.zero, new Vector3(0.125f, 0.075f, 0.125f), matBalaclava);
-
-            float vestThickness = 0.255f + p.ArmorTier * 0.026f;
-            float vestWidth = 0.34f + p.ArmorTier * 0.022f;
-            CreatePrimitivePart(root, PrimitiveType.Cube, "PlateCarrier",
-                new Vector3(0f, 1.22f, 0.005f), Vector3.zero, new Vector3(vestWidth, 0.36f, vestThickness), matArmor);
-            // Shoulder straps connecting vest cleanly over traps
-            CreatePrimitivePart(root, PrimitiveType.Cube, "StrapL", new Vector3(-0.11f, 1.43f, 0.005f), Vector3.zero, new Vector3(0.07f, 0.07f, 0.20f), matArmor);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "StrapR", new Vector3(0.11f, 1.43f, 0.005f), Vector3.zero, new Vector3(0.07f, 0.07f, 0.20f), matArmor);
-            // 3 MOLLE front magazine pouches + radio + ID patch
-            for (int m = -1; m <= 1; m++)
-            {
-                CreatePrimitivePart(root, PrimitiveType.Cube, "MagPouch_" + (m + 1),
-                    new Vector3(m * 0.078f, 1.12f, vestThickness * 0.5f + 0.026f), Vector3.zero, new Vector3(0.064f, 0.135f, 0.044f), matPouch);
-            }
-            CreatePrimitivePart(root, PrimitiveType.Cube, "TeamPatch",
-                new Vector3(0f, 1.33f, vestThickness * 0.5f + 0.012f), Vector3.zero, new Vector3(0.105f, 0.040f, 0.012f), matTeam);
-
-            // Grenade pouches on belt
-            int visGrenades = Mathf.Clamp(p.GrenadeCount, 0, 4);
-            for (int g = 0; g < visGrenades; g++)
-            {
-                float gx = -0.145f + g * 0.095f;
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "Grenade_" + g,
-                    new Vector3(gx, 0.95f, 0.135f), Vector3.zero, new Vector3(0.042f, 0.045f, 0.042f), matPouch);
-            }
-
-            if (p.ArmorTier >= 2)
-            {
-                CreatePrimitivePart(root, PrimitiveType.Cube, "ShoulderPadL", new Vector3(-0.245f, 1.37f, 0f), new Vector3(0f, 0f, 14f), new Vector3(0.11f, 0.13f, 0.16f), matArmor);
-                CreatePrimitivePart(root, PrimitiveType.Cube, "ShoulderPadR", new Vector3(0.245f, 1.37f, 0f), new Vector3(0f, 0f, -14f), new Vector3(0.11f, 0.13f, 0.16f), matArmor);
-            }
-            if (p.ArmorTier >= 3)
-            {
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "BallisticCollar", new Vector3(0f, 1.46f, 0f), Vector3.zero, new Vector3(0.26f, 0.048f, 0.24f), matArmor);
-            }
-
-            // --- HEAD, BALACLAVA, FAST HELMET, HEADSET & VISOR ---
-            CreatePrimitivePart(root, PrimitiveType.Sphere, "HeadBase", new Vector3(0f, 1.595f, 0.01f), Vector3.zero, new Vector3(0.205f, 0.235f, 0.215f), matBalaclava);
-            // Eye strip skin visible under goggles
-            CreatePrimitivePart(root, PrimitiveType.Cube, "FaceStrip", new Vector3(0f, 1.60f, 0.098f), Vector3.zero, new Vector3(0.13f, 0.045f, 0.04f), matSkin);
-            // Sculpted FAST Ops-Core helmet shell + rear nape + ARC side rails + Peltor headset ear-pro
-            CreatePrimitivePart(root, PrimitiveType.Sphere, "HelmetDome", new Vector3(0f, 1.645f, -0.005f), Vector3.zero, new Vector3(0.242f, 0.205f, 0.258f), matArmor);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "EarProL", new Vector3(-0.118f, 1.59f, 0.005f), Vector3.zero, new Vector3(0.036f, 0.088f, 0.072f), matBoot);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "EarProR", new Vector3(0.118f, 1.59f, 0.005f), Vector3.zero, new Vector3(0.036f, 0.088f, 0.072f), matBoot);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "Goggles", new Vector3(0f, 1.608f, 0.112f), Vector3.zero, new Vector3(0.155f, 0.052f, 0.036f), matVisor);
-            CreatePrimitivePart(root, PrimitiveType.Cube, "HelmetPatch", new Vector3(-0.118f, 1.655f, 0f), Vector3.zero, new Vector3(0.016f, 0.042f, 0.074f), matTeam);
-
-            if (p.HasNvg)
-            {
-                CreatePrimitivePart(root, PrimitiveType.Cube, "NvgMount", new Vector3(0f, 1.685f, 0.132f), new Vector3(12f, 0f, 0f), new Vector3(0.055f, 0.044f, 0.045f), matBoot);
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgTubeL", new Vector3(-0.038f, 1.675f, 0.165f), new Vector3(88f, 0f, 0f), new Vector3(0.032f, 0.048f, 0.032f), matBoot);
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgTubeR", new Vector3(0.038f, 1.675f, 0.165f), new Vector3(88f, 0f, 0f), new Vector3(0.032f, 0.048f, 0.032f), matBoot);
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgLensL", new Vector3(-0.038f, 1.675f, 0.214f), new Vector3(88f, 0f, 0f), new Vector3(0.024f, 0.004f, 0.024f), matNvgGlow);
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgLensR", new Vector3(0.038f, 1.675f, 0.214f), new Vector3(88f, 0f, 0f), new Vector3(0.024f, 0.004f, 0.024f), matNvgGlow);
-            }
-
-            if (p.HasRiotShield)
-            {
-                Material matShield = CreateStudioMat("OpShield", new Color(0.14f, 0.16f, 0.19f, 1f), 0.35f, 0.40f, ownedMaterials);
-                Material matShieldVisor = CreateStudioMat("OpShieldVisor", new Color(0.24f, 0.46f, 0.62f, 1f), 0.15f, 0.85f, ownedMaterials);
-                CreatePrimitivePart(root, PrimitiveType.Cube, "RiotShield", new Vector3(-0.38f, 1.04f, 0.24f), new Vector3(0f, -24f, 0f), new Vector3(0.42f, 0.90f, 0.032f), matShield);
-                CreatePrimitivePart(root, PrimitiveType.Cube, "RiotVisor", new Vector3(-0.38f, 1.34f, 0.26f), new Vector3(0f, -24f, 0f), new Vector3(0.22f, 0.085f, 0.018f), matShieldVisor);
-            }
-
-            if (p.HasAtgm)
-            {
-                Material matTube = CreateStudioMat("OpAtgm", new Color(0.26f, 0.32f, 0.21f, 1f), 0.15f, 0.30f, ownedMaterials);
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "AtgmTube", new Vector3(0.06f, 1.24f, -0.20f), new Vector3(8f, 0f, -28f), new Vector3(0.11f, 0.50f, 0.11f), matTube);
-            }
-
-            if (p.HasFpvDrone)
-            {
-                Material matDrone = CreateStudioMat("OpFpv", new Color(0.16f, 0.18f, 0.21f, 1f), 0.25f, 0.50f, ownedMaterials);
-                CreatePrimitivePart(root, PrimitiveType.Cube, "FpvPack", new Vector3(-0.04f, 1.20f, -0.19f), Vector3.zero, new Vector3(0.22f, 0.25f, 0.095f), matDrone);
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "FpvProp1", new Vector3(-0.13f, 1.30f, -0.245f), new Vector3(90f, 0f, 0f), new Vector3(0.085f, 0.008f, 0.085f), matTeam);
-                CreatePrimitivePart(root, PrimitiveType.Cylinder, "FpvProp2", new Vector3(0.05f, 1.30f, -0.245f), new Vector3(90f, 0f, 0f), new Vector3(0.085f, 0.008f, 0.085f), matTeam);
-            }
-
-            // --- LIVE CUSTOMIZED WEAPON HELD CLEANLY AT LOW-READY + CONNECTED ARMS & GLOVED HANDS ---
+            // --- 1. BUILD LIVE CUSTOMIZED WEAPON FIRST so hands align cleanly ---
             Vector3 handR = new Vector3(0.14f, 1.07f, 0.25f);
             Vector3 handL = new Vector3(-0.07f, 1.11f, 0.32f);
 
@@ -1290,7 +1836,6 @@ namespace DummyWarMod.UI
                 {
                     GameObject heldHolder = new GameObject("HeldWeaponHolder");
                     heldHolder.transform.SetParent(root, false);
-                    // Weapon cleanly positioned in front of plate carrier (barrel pointing down-left)
                     heldHolder.transform.localPosition = new Vector3(0.01f, 1.13f, 0.28f);
                     heldHolder.transform.localRotation = Quaternion.Euler(14f, -68f, 8f);
 
@@ -1301,7 +1846,6 @@ namespace DummyWarMod.UI
                     if (gun != null)
                     {
                         gun.transform.localPosition = -center;
-                        // Position gloved hands cleanly on pistol grip (right) & under handguard (left) with ZERO clipping!
                         Vector3 gripLocal = new Vector3(0f, -0.055f, -0.04f) - center;
                         Vector3 supportLocal = (def.Pistol ? new Vector3(0f, -0.055f, 0.01f) : (underMount + new Vector3(0f, -0.025f, 0f))) - center;
                         handR = heldHolder.transform.localPosition + heldHolder.transform.localRotation * gripLocal;
@@ -1310,19 +1854,216 @@ namespace DummyWarMod.UI
                 }
             }
 
-            // Connected 2-segment arms (shoulder -> elbow -> gloved hand)
-            Vector3 shR = new Vector3(0.22f, 1.38f, 0.01f);
-            Vector3 elR = new Vector3(0.28f, 1.16f, 0.10f);
-            Vector3 shL = new Vector3(-0.22f, 1.38f, 0.01f);
-            Vector3 elL = new Vector3(-0.26f, 1.15f, 0.16f);
+            // --- 2. REAL IN-GAME 3D SOLDIER MODEL (via Factions.Uniforms + UniformSkin.WearOn), with textured fallback ---
+            bool usedRealSoldier = TryBuildRealInGameSoldierRig(
+                root, p, camo, camoTex, handL, handR,
+                out Transform realHead, out Transform realChest, out Transform realArmL, out Transform realArmR);
 
-            CreateLimbSegment(root, "ArmR_Upper", shR, elR, 0.102f, matUniform);
-            CreateLimbSegment(root, "ArmR_Fore", elR, handR, 0.088f, matUniform);
-            CreatePrimitivePart(root, PrimitiveType.Sphere, "GloveR", handR, Vector3.zero, Vector3.one * 0.082f, matBoot);
+            if (!usedRealSoldier)
+            {
+                // Textured fallback mannequin (only if UniformCatalog is not initialized yet)
+                Vector3 hipL = new Vector3(-0.11f, 0.88f, 0.01f);
+                Vector3 kneeL = new Vector3(-0.125f, 0.49f, 0.045f);
+                Vector3 ankleL = new Vector3(-0.12f, 0.11f, 0.02f);
+                Vector3 hipR = new Vector3(0.11f, 0.88f, -0.01f);
+                Vector3 kneeR = new Vector3(0.135f, 0.49f, -0.01f);
+                Vector3 ankleR = new Vector3(0.13f, 0.11f, -0.04f);
 
-            CreateLimbSegment(root, "ArmL_Upper", shL, elL, 0.102f, matUniform);
-            CreateLimbSegment(root, "ArmL_Fore", elL, handL, 0.088f, matUniform);
-            CreatePrimitivePart(root, PrimitiveType.Sphere, "GloveL", handL, Vector3.zero, Vector3.one * 0.082f, matBoot);
+                CreateLimbSegment(root, "ThighL", hipL, kneeL, 0.155f, matUniform);
+                CreateLimbSegment(root, "ShinL", kneeL, ankleL, 0.125f, matUniform);
+                CreateLimbSegment(root, "ThighR", hipR, kneeR, 0.155f, matUniform);
+                CreateLimbSegment(root, "ShinR", kneeR, ankleR, 0.125f, matUniform);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "KneePadL", kneeL + new Vector3(0f, 0f, 0.068f), new Vector3(4f, -6f, 0f), new Vector3(0.095f, 0.11f, 0.035f), matArmor);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "KneePadR", kneeR + new Vector3(0f, 0f, 0.068f), new Vector3(-2f, 8f, 0f), new Vector3(0.095f, 0.11f, 0.035f), matArmor);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "BootL", new Vector3(-0.12f, 0.055f, 0.055f), new Vector3(0f, -8f, 0f), new Vector3(0.105f, 0.11f, 0.23f), matBoot);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "BootR", new Vector3(0.13f, 0.055f, -0.005f), new Vector3(0f, 12f, 0f), new Vector3(0.105f, 0.11f, 0.23f), matBoot);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "Pelvis", new Vector3(0f, 0.89f, 0f), Vector3.zero, new Vector3(0.35f, 0.16f, 0.21f), matUniform);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "Torso", new Vector3(0f, 1.21f, 0f), Vector3.zero, new Vector3(0.38f, 0.48f, 0.22f), matUniform);
+                CreatePrimitivePart(root, PrimitiveType.Cylinder, "Neck", new Vector3(0f, 1.48f, 0.005f), Vector3.zero, new Vector3(0.125f, 0.075f, 0.125f), matBalaclava);
+                CreatePrimitivePart(root, PrimitiveType.Sphere, "HeadBase", new Vector3(0f, 1.595f, 0.01f), Vector3.zero, new Vector3(0.205f, 0.235f, 0.215f), matBalaclava);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "FaceStrip", new Vector3(0f, 1.60f, 0.098f), Vector3.zero, new Vector3(0.13f, 0.045f, 0.04f), matSkin);
+                CreatePrimitivePart(root, PrimitiveType.Sphere, "HelmetDome", new Vector3(0f, 1.645f, -0.005f), Vector3.zero, new Vector3(0.242f, 0.205f, 0.258f), matArmor);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "Goggles", new Vector3(0f, 1.608f, 0.112f), Vector3.zero, new Vector3(0.155f, 0.052f, 0.036f), matVisor);
+
+                Vector3 shR = new Vector3(0.22f, 1.38f, 0.01f);
+                Vector3 elR = new Vector3(0.28f, 1.16f, 0.10f);
+                Vector3 shL = new Vector3(-0.22f, 1.38f, 0.01f);
+                Vector3 elL = new Vector3(-0.26f, 1.15f, 0.16f);
+                CreateLimbSegment(root, "ArmR_Upper", shR, elR, 0.102f, matUniform);
+                CreateLimbSegment(root, "ArmR_Fore", elR, handR, 0.088f, matUniform);
+                CreatePrimitivePart(root, PrimitiveType.Capsule, "GloveR", handR, new Vector3(0f, 0f, 90f), new Vector3(0.058f, 0.044f, 0.054f), matBoot);
+                CreateLimbSegment(root, "ArmL_Upper", shL, elL, 0.102f, matUniform);
+                CreateLimbSegment(root, "ArmL_Fore", elL, handL, 0.088f, matUniform);
+                CreatePrimitivePart(root, PrimitiveType.Capsule, "GloveL", handL, new Vector3(0f, 0f, 90f), new Vector3(0.058f, 0.044f, 0.054f), matBoot);
+            }
+
+            // --- 3-6. PRIMITIVE ARMOR / ROLE / IFF OVERLAYS (ONLY on fallback mannequin; real in-game soldier already has full detailed vest, pouches, helmet, goggles & backpack!) ---
+            Vector3 headPos = realHead != null ? realHead.localPosition : new Vector3(0f, 1.65f, 0f);
+            if (!usedRealSoldier)
+            {
+            float vestThickness = 0.245f + p.ArmorTier * 0.032f;
+            float vestWidth = 0.34f + p.ArmorTier * 0.028f;
+            Vector3 armLPos = realArmL != null ? realArmL.localPosition + new Vector3(0f, 0.02f, 0f) : new Vector3(-0.235f, 1.30f, 0.05f);
+            Vector3 armRPos = realArmR != null ? realArmR.localPosition + new Vector3(0f, 0.02f, 0f) : new Vector3(0.235f, 1.30f, 0.04f);
+
+            float armBandDiam = 0.124f;
+            CreatePrimitivePart(root, PrimitiveType.Cylinder, "TeamArmbandL", armLPos, new Vector3(-28f, 14f, 10f), new Vector3(armBandDiam, 0.028f, armBandDiam), matTeam);
+            CreatePrimitivePart(root, PrimitiveType.Cylinder, "TeamArmbandR", armRPos, new Vector3(-24f, -12f, -10f), new Vector3(armBandDiam, 0.028f, armBandDiam), matTeam);
+            CreatePrimitivePart(root, PrimitiveType.Cylinder, "TeamHelmetBand", headPos + new Vector3(0f, 0.045f, 0f), Vector3.zero, new Vector3(0.235f, 0.014f, 0.245f), matTeam);
+            CreatePrimitivePart(root, PrimitiveType.Cube, "TeamPatchChest",
+                new Vector3(0f, 1.35f, vestThickness * 0.5f + 0.014f), Vector3.zero, new Vector3(0.105f, 0.038f, 0.012f), matTeam);
+
+            // --- 4. ARMOR TIER VISUALS (0=Recon Chest Rig, 1=Plate Carrier, 2=Heavy Pauldrons+Groin, 3=Juggernaut Altyn+Collar) ---
+            CreatePrimitivePart(root, PrimitiveType.Cube, "WarBelt", new Vector3(0f, 0.96f, 0f), Vector3.zero, new Vector3(0.39f, 0.064f, 0.245f), matBoot);
+            if (p.ArmorTier >= 1)
+            {
+                CreatePrimitivePart(root, PrimitiveType.Cube, "PlateCarrier",
+                    new Vector3(0f, 1.24f, 0.005f), Vector3.zero, new Vector3(vestWidth, 0.34f, vestThickness), matArmor);
+                for (int m = -1; m <= 1; m++)
+                {
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MagPouch_" + (m + 1),
+                        new Vector3(m * 0.074f, 1.13f, vestThickness * 0.5f + 0.020f), Vector3.zero, new Vector3(0.058f, 0.125f, 0.038f), matPouch);
+                }
+            }
+            else
+            {
+                CreatePrimitivePart(root, PrimitiveType.Cube, "ReconRig",
+                    new Vector3(0f, 1.16f, 0.108f), Vector3.zero, new Vector3(0.28f, 0.14f, 0.048f), matPouch);
+            }
+
+            if (p.ArmorTier >= 2)
+            {
+                float padX = 0.245f;
+                Vector3 padScale = new Vector3(0.11f, 0.135f, 0.155f);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "ShoulderPadL", new Vector3(-padX, 1.37f, 0.01f), new Vector3(0f, 0f, 14f), padScale, matArmor);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "ShoulderPadR", new Vector3(padX, 1.37f, 0.01f), new Vector3(0f, 0f, -14f), padScale, matArmor);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "GroinFlap", new Vector3(0f, 0.92f, vestThickness * 0.5f + 0.014f), new Vector3(8f, 0f, 0f), new Vector3(0.17f, 0.16f, 0.028f), matArmor);
+            }
+            if (p.ArmorTier >= 3)
+            {
+                Vector3 collarScale = new Vector3(0.22f, 0.042f, 0.21f);
+                CreatePrimitivePart(root, PrimitiveType.Cylinder, "BallisticCollar", new Vector3(0f, 1.455f, 0f), Vector3.zero, collarScale, matArmor);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "AltynVisorPlate", headPos + new Vector3(0f, -0.012f, 0.108f), new Vector3(6f, 0f, 0f), new Vector3(0.185f, 0.125f, 0.022f), matArmor);
+                CreatePrimitivePart(root, PrimitiveType.Cube, "AltynVisorSlit", headPos + new Vector3(0f, 0.008f, 0.121f), new Vector3(6f, 0f, 0f), new Vector3(0.135f, 0.032f, 0.008f), matVisor);
+            }
+
+            // --- 5. SPECIALIZATION (ROLE) DISTINCT 3D VISUALS ---
+            switch (p.RoleIndex)
+            {
+                case 0:
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "AssaultRadio", new Vector3(-0.145f, 1.28f, vestThickness * 0.5f + 0.028f), Vector3.zero, new Vector3(0.055f, 0.13f, 0.042f), matBoot);
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "AssaultAntenna", new Vector3(-0.155f, 1.49f, vestThickness * 0.5f + 0.022f), new Vector3(0f, 0f, 8f), new Vector3(0.009f, 0.17f, 0.009f), matBoot);
+                    break;
+                case 1:
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MgAmmoPack", new Vector3(0f, 1.24f, -0.20f), Vector3.zero, new Vector3(0.30f, 0.34f, 0.16f), matOlive);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MgAmmoLid", new Vector3(0f, 1.42f, -0.20f), Vector3.zero, new Vector3(0.32f, 0.036f, 0.175f), matBoot);
+                    for (int b = 0; b < 5; b++)
+                    {
+                        CreatePrimitivePart(root, PrimitiveType.Cylinder, "MgBelt_" + b,
+                            new Vector3(-0.10f + b * 0.05f, 1.34f - b * 0.045f, vestThickness * 0.5f + 0.028f),
+                            new Vector3(0f, 0f, 52f), new Vector3(0.016f, 0.036f, 0.016f), matBrass);
+                    }
+                    break;
+                case 2:
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "SniperMantleL", new Vector3(-0.17f, 1.43f, -0.02f), new Vector3(0f, 0f, 22f), new Vector3(0.24f, 0.075f, 0.28f), matUniform);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "SniperMantleR", new Vector3(0.17f, 1.43f, -0.02f), new Vector3(0f, 0f, -22f), new Vector3(0.24f, 0.075f, 0.28f), matUniform);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "SniperCloakBack", new Vector3(0f, 1.18f, -0.17f), new Vector3(6f, 0f, 0f), new Vector3(0.38f, 0.52f, 0.05f), matUniform);
+                    break;
+                case 3:
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MedicPack", new Vector3(0f, 1.24f, -0.195f), Vector3.zero, new Vector3(0.28f, 0.34f, 0.14f), matMedWhite);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MedicCrossV", new Vector3(0f, 1.26f, -0.272f), Vector3.zero, new Vector3(0.048f, 0.16f, 0.014f), matMedRed);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MedicCrossH", new Vector3(0f, 1.26f, -0.272f), Vector3.zero, new Vector3(0.16f, 0.048f, 0.014f), matMedRed);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MedicChestIfak", new Vector3(0.135f, 1.32f, vestThickness * 0.5f + 0.024f), Vector3.zero, new Vector3(0.082f, 0.082f, 0.034f), matMedWhite);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MedicChestCrossV", new Vector3(0.135f, 1.32f, vestThickness * 0.5f + 0.044f), Vector3.zero, new Vector3(0.018f, 0.052f, 0.008f), matMedRed);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "MedicChestCrossH", new Vector3(0.135f, 1.32f, vestThickness * 0.5f + 0.044f), Vector3.zero, new Vector3(0.052f, 0.018f, 0.008f), matMedRed);
+                    break;
+                case 4:
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "EngPack", new Vector3(0f, 1.24f, -0.195f), Vector3.zero, new Vector3(0.27f, 0.32f, 0.14f), matBoot);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "EngHazardStripe", new Vector3(0f, 1.24f, -0.268f), Vector3.zero, new Vector3(0.24f, 0.065f, 0.012f), matHazard);
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "EngAntL", new Vector3(-0.09f, 1.54f, -0.20f), new Vector3(-6f, 0f, 6f), new Vector3(0.010f, 0.24f, 0.010f), matBoot);
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "EngAntR", new Vector3(0.09f, 1.52f, -0.20f), new Vector3(-6f, 0f, -6f), new Vector3(0.010f, 0.20f, 0.010f), matBoot);
+                    break;
+                case 5:
+                    for (int g = 0; g < 6; g++)
+                    {
+                        float gx = -0.14f + g * 0.056f;
+                        CreatePrimitivePart(root, PrimitiveType.Cylinder, "VogShell_" + g,
+                            new Vector3(gx, 1.26f, vestThickness * 0.5f + 0.032f), Vector3.zero, new Vector3(0.034f, 0.046f, 0.034f), matOlive);
+                        CreatePrimitivePart(root, PrimitiveType.Sphere, "VogNose_" + g,
+                            new Vector3(gx, 1.31f, vestThickness * 0.5f + 0.032f), Vector3.zero, new Vector3(0.034f, 0.034f, 0.034f), matBrass);
+                    }
+                    break;
+            }
+
+            // --- 6. BELT GRENADES (olive body + brass fuze) ---
+            int visGrenades = Mathf.Clamp(p.GrenadeCount, 0, 4);
+            for (int g = 0; g < visGrenades; g++)
+            {
+                float gx = -0.15f + g * 0.10f;
+                CreatePrimitivePart(root, PrimitiveType.Sphere, "GrenadeBody_" + g,
+                    new Vector3(gx, 0.94f, 0.145f), Vector3.zero, new Vector3(0.052f, 0.070f, 0.052f), matOlive);
+                CreatePrimitivePart(root, PrimitiveType.Cylinder, "GrenadeFuze_" + g,
+                    new Vector3(gx, 0.985f, 0.145f), Vector3.zero, new Vector3(0.018f, 0.018f, 0.018f), matBrass);
+            }
+            }
+
+            // --- 7. SPECIAL TACTICAL GEAR (Real Multi-Material Sculta .dwmesh Models!) ---
+            // Avoid spawning duplicate NVG when usedRealSoldier == true (OperatorGearVisualBuilder already mounts it on headBone).
+            if (!usedRealSoldier && p.HasNvg)
+            {
+                GameObject nvg = ExternalWeaponMeshLoader.TryAttachGearModel(
+                    root, "gear_nvg",
+                    headPos + new Vector3(0f, 0.045f, 0.155f),
+                    new Vector3(8f, 0f, 0f), 1.05f, ownedMaterials);
+                if (nvg == null)
+                {
+                    Material matNvgGlow = CreateStudioMat("OpNvg", new Color(0.14f, 0.88f, 0.48f, 1f), 0.10f, 0.85f, ownedMaterials);
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgTubeL", headPos + new Vector3(-0.038f, 0.035f, 0.165f), new Vector3(88f, 0f, 0f), new Vector3(0.032f, 0.048f, 0.032f), matBoot);
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgTubeR", headPos + new Vector3(0.038f, 0.035f, 0.165f), new Vector3(88f, 0f, 0f), new Vector3(0.032f, 0.048f, 0.032f), matBoot);
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgLensL", headPos + new Vector3(-0.038f, 0.035f, 0.214f), new Vector3(88f, 0f, 0f), new Vector3(0.024f, 0.004f, 0.024f), matNvgGlow);
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "NvgLensR", headPos + new Vector3(0.038f, 0.035f, 0.214f), new Vector3(88f, 0f, 0f), new Vector3(0.024f, 0.004f, 0.024f), matNvgGlow);
+                }
+            }
+
+            if (p.HasRiotShield)
+            {
+                // Rest ballistic shield grounded on the studio pedestal beside the operator instead of floating in mid-air.
+                GameObject shield = ExternalWeaponMeshLoader.TryAttachGearModel(
+                    root, "gear_riot_shield",
+                    new Vector3(-0.46f, 0.45f, 0.14f),
+                    new Vector3(6f, -32f, 4f), 1.0f, ownedMaterials);
+                if (shield == null)
+                {
+                    Material matShield = CreateStudioMat("OpShield", new Color(0.14f, 0.16f, 0.19f, 1f), 0.24f, 0.40f, ownedMaterials);
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "RiotShield", new Vector3(-0.44f, 0.45f, 0.16f), new Vector3(6f, -28f, 4f), new Vector3(0.42f, 0.90f, 0.032f), matShield);
+                }
+            }
+
+            if (p.HasAtgm)
+            {
+                GameObject atgm = ExternalWeaponMeshLoader.TryAttachGearModel(
+                    root, "gear_atgm",
+                    new Vector3(0.08f, 1.24f, -0.26f),
+                    new Vector3(6f, 0f, -26f), 1.0f, ownedMaterials);
+                if (atgm == null)
+                {
+                    CreatePrimitivePart(root, PrimitiveType.Cylinder, "AtgmTube", new Vector3(0.06f, 1.24f, -0.22f), new Vector3(8f, 0f, -28f), new Vector3(0.11f, 0.48f, 0.11f), matOlive);
+                }
+            }
+
+            if (p.HasFpvDrone)
+            {
+                // Rotate quadcopter upright flat against the OUTER face of the operator's backpack (never buried inside the torso/pack!)
+                Vector3 fpvPos = p.HasAtgm ? new Vector3(-0.15f, 1.32f, -0.35f) : new Vector3(0f, 1.28f, -0.34f);
+                GameObject fpv = ExternalWeaponMeshLoader.TryAttachGearModel(
+                    root, "gear_fpv_drone",
+                    fpvPos,
+                    new Vector3(-86f, 0f, 12f), 1.05f, ownedMaterials);
+                if (fpv == null)
+                {
+                    CreatePrimitivePart(root, PrimitiveType.Cube, "FpvPack", fpvPos, Vector3.zero, new Vector3(0.22f, 0.25f, 0.095f), matBoot);
+                }
+            }
         }
 
         private static Mesh GetBuiltinPrimitiveMesh(PrimitiveType kind)
@@ -1338,7 +2079,6 @@ namespace DummyWarMod.UI
                     if (cachedCylinderMesh != null) return cachedCylinderMesh;
                     break;
                 case PrimitiveType.Sphere:
-                    if (cachedSphereMesh == null) cachedSphereMesh = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
                     if (cachedSphereMesh != null) return cachedSphereMesh;
                     break;
                 case PrimitiveType.Capsule:
@@ -1392,7 +2132,7 @@ namespace DummyWarMod.UI
                 userDragVelocityX *= damp;
                 userDragVelocityY *= damp;
             }
-            else if (mode == StudioPreviewMode.Operator && (Time.unscaledTime - lastUserDragTime) > 3.5f)
+            else if (mode == StudioPreviewMode.Operator && !activeOperatorZone.HasValue && (Time.unscaledTime - lastUserDragTime) > 3.5f)
             {
                 // Subtle living studio turntable rotation on the operator mannequin when idle
                 targetYawDeg += dt * 7.5f;
@@ -1400,7 +2140,8 @@ namespace DummyWarMod.UI
 
             // Smooth Exploded View & ADS interpolation
             float expTarget = (mode == StudioPreviewMode.Weapon && explodedView) ? 1f : 0f;
-            explodeT = Mathf.Lerp(explodeT, expTarget, 1f - Mathf.Exp(-9f * dt));
+            explodeT = adsPreview ? 0f : Mathf.Lerp(explodeT, expTarget, 1f - Mathf.Exp(-9f * dt));
+            if (explodeT < 0.001f) explodeT = 0f;
             ApplyExplodedOffsets(explodeT);
 
             float adsTarget = (mode == StudioPreviewMode.Weapon && adsPreview) ? 1f : 0f;
@@ -1452,13 +2193,23 @@ namespace DummyWarMod.UI
             Vector3 finalLook = orbitLookAt;
             float targetFov = mode == StudioPreviewMode.Operator ? 34f : 33f;
 
+            if (eyeReliefLineObj != null)
+            {
+                bool showEr = mode == StudioPreviewMode.Weapon && !adsPreview && focusedSlot == GunsmithSlot.Optic;
+                if (eyeReliefLineObj.activeSelf != showEr) eyeReliefLineObj.SetActive(showEr);
+            }
             if (adsT > 0.002f && mode == StudioPreviewMode.Weapon)
             {
                 Vector3 adsPosWorld = weaponPivot.transform.TransformPoint(adsEyeLocalPos);
                 Vector3 adsLookWorld = weaponPivot.transform.TransformPoint(adsLookLocalPos);
                 finalPos = Vector3.Lerp(orbitCamPos, adsPosWorld, adsT);
                 finalLook = Vector3.Lerp(orbitLookAt, adsLookWorld, adsT);
-                targetFov = Mathf.Lerp(33f, 24f, adsT);
+                targetFov = Mathf.Lerp(33f, 22f, adsT);
+                studioCam.nearClipPlane = Mathf.Lerp(0.04f, 0.006f, adsT);
+            }
+            else
+            {
+                studioCam.nearClipPlane = 0.04f;
             }
 
             currentFov = immediate ? targetFov : Mathf.Lerp(currentFov, targetFov, camLerp);
@@ -1638,17 +2389,24 @@ namespace DummyWarMod.UI
 
         private void BuildCleanStudioBackdrop(Transform parent)
         {
-            // Dark matte-charcoal Tarkov / Arena Breakout studio cyclorama (calibrated for Linear ColorSpace: #1B2027 center -> #0E1115 edges!)
-            Material matBack = CreateStudioMat("CleanStudioWall", new Color(0.056f, 0.064f, 0.076f, 1f), 0.0f, 0.04f, staticStudioMaterials);
-            Material matSide = CreateStudioMat("CleanStudioSide", new Color(0.036f, 0.041f, 0.048f, 1f), 0.0f, 0.04f, staticStudioMaterials);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Back", new Vector3(2.8f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 4.8f, 8.6f), matBack);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Front", new Vector3(-3.8f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 4.8f, 8.6f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_L", new Vector3(-0.5f, 0f, -4.2f), Vector3.zero, new Vector3(6.8f, 4.8f, 0.12f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_R", new Vector3(-0.5f, 0f, 4.2f), Vector3.zero, new Vector3(6.8f, 4.8f, 0.12f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Floor", new Vector3(-0.5f, -1.6f, 0f), Vector3.zero, new Vector3(6.8f, 0.12f, 8.6f), matSide);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Ceil", new Vector3(-0.5f, 2.2f, 0f), Vector3.zero, new Vector3(6.8f, 0.12f, 8.6f), matSide);
-            // Gentle radial gallery spotlight behind the weapon creating crisp subtle center halo without blowing out dark background
-            CreateStudioPointLight(parent, "CleanStudioGlow", new Vector3(1.35f, 0.25f, 0f), new Color(0.88f, 0.93f, 1.00f), 0.95f, 4.8f);
+            // Wide seamless deep slate-blue Weapon Bench backdrop (#05131B) with zero side-wall seam lines!
+            Material matBack = CreateStudioMat("CleanStudioWall", new Color(0.020f, 0.075f, 0.106f, 1f), 0.0f, 0.05f, staticStudioMaterials);
+            if (matBack.HasProperty("_EmissionColor"))
+            {
+                matBack.EnableKeyword("_EMISSION");
+                matBack.SetColor("_EmissionColor", new Color(0.015f, 0.055f, 0.080f, 1f));
+            }
+            Material matFloor = CreateStudioMat("CleanStudioFloor", new Color(0.014f, 0.052f, 0.076f, 1f), 0.0f, 0.05f, staticStudioMaterials);
+            if (matFloor.HasProperty("_EmissionColor"))
+            {
+                matFloor.EnableKeyword("_EMISSION");
+                matFloor.SetColor("_EmissionColor", new Color(0.010f, 0.038f, 0.056f, 1f));
+            }
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Back", new Vector3(4.2f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 9.0f, 16.0f), matBack);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Front", new Vector3(-4.2f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 9.0f, 16.0f), matBack);
+            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Floor", new Vector3(0f, -2.2f, 0f), Vector3.zero, new Vector3(14.0f, 0.12f, 14.0f), matFloor);
+            // Centered overhead gallery fill light (symmetric across all 360° camera orbits without exceeding Forward pixelLightCount).
+            CreateStudioPointLight(parent, "CleanStudioGlow", new Vector3(0f, 1.15f, 0f), new Color(0.92f, 0.96f, 1.00f), 0.72f, 5.2f);
         }
 
         private void InitThumbnailStage()
@@ -1840,6 +2598,9 @@ namespace DummyWarMod.UI
 
         private void OnDestroy()
         {
+            if (ghostPreviewRoot != null) { Destroy(ghostPreviewRoot); ghostPreviewRoot = null; }
+            if (ghostMat != null) { Destroy(ghostMat); ghostMat = null; }
+            if (eyeReliefMat != null) { Destroy(eyeReliefMat); eyeReliefMat = null; }
             ClearOwnedMaterials();
             foreach (var kv in thumbCache)
             {
@@ -1933,8 +2694,8 @@ namespace DummyWarMod.UI
 
             RenderSettings.fog = false;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(0.32f, 0.35f, 0.39f, 1f);
-            RenderSettings.ambientIntensity = 0.78f;
+            RenderSettings.ambientLight = new Color(0.14f, 0.16f, 0.19f, 1f);
+            RenderSettings.ambientIntensity = 0.45f;
             applied = true;
         }
 

@@ -156,7 +156,8 @@ namespace DummyWarMod.TestLab
 
                 yield return ExecuteScenario(scenarioName, interactive: true);
 
-                WriteReports();
+                try { WriteReports(); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TestLabRunner.WriteReportsInteractive", ex); }
                 LiveStatusLine = $"AI_TEST_LAB '{scenarioName}' завершён! Отчёт: {TestLabConfig.OutputDir}";
                 BattleDirector.Instance?.Notice?.Invoke(LiveStatusLine);
             }
@@ -186,14 +187,16 @@ namespace DummyWarMod.TestLab
                 {
                     string sc = TestLabConfig.ScenarioQueue[i];
                     yield return ExecuteScenario(sc, interactive: false);
-                    allPass = WriteReports();
+                    try { allPass = WriteReports(); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("TestLabRunner.WriteReportsStep", ex); }
 
                     // Clean RAM between scenarios so 8GB machines never run out of memory!
                     CleanupBetweenScenarios();
                     yield return null;
                 }
 
-                allPass = WriteReports();
+                try { allPass = WriteReports(); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("TestLabRunner.WriteReportsFinal", ex); }
                 Plugin.Log.LogInfo($"[AI_TEST_LAB] ALL DONE. Overall={(allPass ? "OK" : "FAIL")} | Report={Path.Combine(TestLabConfig.OutputDir, "report.md")}");
             }
             finally
@@ -376,9 +379,18 @@ namespace DummyWarMod.TestLab
                 {
                     RunLiveRealismAuditChecks(dir);
                 }
+                else if (scenario == "vehicle_audit")
+                {
+                    yield return AuditVehicles(dir, report);
+                }
                 else if (scenario == "anatomy_audio")
                 {
+                    // VoiceSoundManager intentionally mutes AI while the placement editor is open.
+                    if (SandboxEditor.Instance != null) TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false);
+                    Time.timeScale = 1f;
+                    yield return null;
                     RunLiveAnatomyAndArsenalAudit(dir);
+                    if (!TestLabConfig.IsHeadless) yield return AuditXray(dir, report);
                 }
                 else if (scenario == "v24_audit")
                 {
@@ -394,17 +406,24 @@ namespace DummyWarMod.TestLab
                 {
                     yield return RunLivePowFlowAudit(dir);
                 }
+                else if (scenario == "optics_audit" && TestLabConfig.IsHeadless)
+                {
+                    RunMass39WeaponAudit(TestLabConfig.OutputDir);
+                }
                 else if (scenario == "optics_audit" && !TestLabConfig.IsHeadless)
                 {
+                    Screen.SetResolution(1280, 720, FullScreenMode.Windowed);
+                    for (int settle = 0; settle < 6; settle++) yield return null;
                     // Exit SandboxEditor pause (Time.timeScale = 0 -> 1) so CarriedRifle.LateUpdate() drives rifle up to eye!
                     if (SandboxEditor.Instance != null)
                     {
                         TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false);
                     }
                     Time.timeScale = 1f;
-                    LiveStatusLine = "AI_TEST_LAB [optics_audit] проверка всех 7 прицелов в ADS...";
+                    LiveStatusLine = "AI_TEST_LAB [optics_audit] проверка всех прицелов в ADS...";
                     Directory.CreateDirectory(activeScreenshotDir);
                     yield return RunVisualOpticsAdsAudit(dir, report);
+                    yield return ReflexBench.Capture(activeScreenshotDir);
                 }
 
                 bool isPlaytest = IsPlaytestScenario(scenario);
@@ -430,9 +449,17 @@ namespace DummyWarMod.TestLab
                 // Prewarm dismemberment stump assets & let post-setup frames settle so synchronous audit/spawn/D3D11 upload
                 // is logged cleanly as SetupFrameMs and StartRamMb measures true combat RAM delta (not arena load ramp)!
                 BlastDismembermentPatches.WarmupAssets();
+                // Sync newly spawned soldier/ragdoll colliders with PhysX broadphase before the first active combat frame.
+                Physics.SyncTransforms();
                 yield return null;
                 report.SetupFrameMs = Time.unscaledDeltaTime * 1000f;
+
+                // Safe 1-frame active warmup at normal speed (avoids Shader.WarmupAllShaders stalls on Intel UHD / 8 GB RAM)
+                // so first FixedUpdate/Update + D3D11 draw settles before the sampling window and accelerated timeScale.
+                Time.maximumDeltaTime = 0.05f;
+                Time.timeScale = 1f;
                 yield return null;
+
                 report.StartRamMb = SampleRamMb();
 
                 // Accelerate time safely (keep maximumDeltaTime <= 0.05 so PhysX ragdolls stay rock-solid!)
@@ -588,20 +615,27 @@ namespace DummyWarMod.TestLab
                 if (wallNow - lastCpuWall >= 0.5)
                 {
                     float ram = SampleRamMb();
+                    if (float.IsNaN(ram) || float.IsInfinity(ram) || ram < 0f) ram = 0f;
                     if (ram > peakRam) peakRam = ram;
 
                     double curCpuSec = NativeMetrics.GetProcessCpuSeconds();
-                    double dCpu = curCpuSec - lastCpuSec;
-                    double dWall = wallNow - lastCpuWall;
-                    if (dWall > 0.05)
+                    if (!double.IsNaN(curCpuSec) && !double.IsInfinity(curCpuSec) && curCpuSec >= 0.0)
                     {
-                        float cpuPct = (float)(100.0 * dCpu / (dWall * Math.Max(1, Environment.ProcessorCount)));
-                        cpuPct = Mathf.Clamp(cpuPct, 0f, 100f);
-                        if (cpuPct > peakCpu) peakCpu = cpuPct;
-                        cpuSum += cpuPct;
-                        cpuSamples++;
+                        double dCpu = curCpuSec - lastCpuSec;
+                        double dWall = wallNow - lastCpuWall;
+                        if (dWall > 0.05 && !double.IsNaN(dCpu) && !double.IsInfinity(dCpu) && dCpu >= 0.0)
+                        {
+                            float cpuPct = (float)(100.0 * dCpu / (dWall * Math.Max(1, Environment.ProcessorCount)));
+                            if (!float.IsNaN(cpuPct) && !float.IsInfinity(cpuPct))
+                            {
+                                cpuPct = Mathf.Clamp(cpuPct, 0f, 100f);
+                                if (cpuPct > peakCpu) peakCpu = cpuPct;
+                                cpuSum += cpuPct;
+                                cpuSamples++;
+                            }
+                        }
+                        lastCpuSec = curCpuSec;
                     }
-                    lastCpuSec = curCpuSec;
                     lastCpuWall = wallNow;
 
                     if (!TestLabConfig.IsHeadless)
@@ -634,10 +668,25 @@ namespace DummyWarMod.TestLab
                             var rs = RenderScaleSystem.Instance;
                             float rtNonBlack = 0f;
                             float rtLuma = rs != null ? PngWriter.MeasureRenderTextureCenterLuma(rs.LowResRT, out rtNonBlack) : -1f;
+                            string activeOpticInfo = "none";
+                            CarriedRifle activeRifle = null;
+                            if (ScopeSight.Current != null && ScopeSight.Current.Rifle != null)
+                                activeRifle = ScopeSight.Current.Rifle;
+                            else if (dir.Possessed != null && dir.Possessed.Primary != null)
+                                activeRifle = dir.Possessed.Primary;
+                            if (activeRifle != null && WeaponModSystem.Instance != null)
+                            {
+                                WeaponAttachmentConfig wCfg = WeaponModSystem.Instance.GetConfig(activeRifle);
+                                OpticType ot = wCfg != null ? wCfg.OpticEnum : OpticType.Stock;
+                                OpticSpec oSpec = AttachmentCatalog.GetOptic(ot);
+                                bool scopeLive = ScopeSight.Current != null && ScopeSight.Current.Live;
+                                activeOpticInfo = $"{ot} ({(oSpec != null ? oSpec.NameEn : "Unknown")}, scopeLive={scopeLive})";
+                            }
                             Plugin.Log.LogInfo(
                                 $"[AI_TEST_LAB] BACKBUFFER CHECK '{scenario}': Screen={Screen.width}x{Screen.height} | " +
                                 $"Backbuffer luma={bbLuma:0.0} nonBlack={bbNonBlack:P1} | " +
                                 $"LowResRT luma={rtLuma:0.0} nonBlack={rtNonBlack:P1} | " +
+                                $"Optic={activeOpticInfo} | " +
                                 $"RS Active={rs?.IsScalingActive} 3D={rs?.Current3DWidth}x{rs?.Current3DHeight} | " +
                                 $"Calls: MainPreCull={rs?.MainPreCullCalls} MainRI={rs?.MainRenderImageCalls} PresPreCull={rs?.PresenterPreCullCalls} PresRI={rs?.PresenterRenderImageCalls}");
                             Camera[] cams = Camera.allCameras;
@@ -673,9 +722,12 @@ namespace DummyWarMod.TestLab
             report.WallClockSec = (float)wallSw.Elapsed.TotalSeconds;
             report.AliveEndAlpha = dir.Alive(0);
             report.AliveEndBravo = dir.Alive(1);
-            report.EndRamMb = SampleRamMb();
+            float endRam = SampleRamMb();
+            if (float.IsNaN(endRam) || float.IsInfinity(endRam) || endRam < 0f) endRam = 0f;
+            report.EndRamMb = endRam;
             report.PeakRamMb = Math.Max(peakRam, report.EndRamMb);
-            report.RamDeltaMb = report.EndRamMb - report.StartRamMb;
+            float ramDelta = report.EndRamMb - report.StartRamMb;
+            report.RamDeltaMb = (float.IsNaN(ramDelta) || float.IsInfinity(ramDelta)) ? 0f : ramDelta;
             report.AvgCpuPercent = cpuSamples > 0 ? (float)(cpuSum / cpuSamples) : 0f;
             report.PeakCpuPercent = peakCpu;
 
@@ -783,6 +835,15 @@ namespace DummyWarMod.TestLab
                     TestLabErrorListener.Record("v25_audit: FriendlyDesertersShot == 0!", false);
                 if (!TestLabConfig.IsHeadless && ModConfig.EnableEnhancedTracers.Value && TacticalTelemetry.EnhancedTracersFired <= 0)
                     TestLabErrorListener.Record("v25_audit: EnhancedTracersFired == 0 in graphical mode!", false);
+            }
+            else if (scenario == "bot_pickup_audit")
+            {
+                // Ensure zero bot ping-pong weapon pickup loops in clustered casualty pile
+                if (TacticalTelemetry.WeaponsPickedUp > Math.Max(4, spawnedA + spawnedB))
+                {
+                    TestLabErrorListener.Record($"bot_pickup_audit: excessive AI weapon pickups ({TacticalTelemetry.WeaponsPickedUp}) indicates swap loop!", false);
+                }
+                Plugin.Log.LogInfo($"[AI_TEST_LAB] BOT_PICKUP_AUDIT: Pickups={TacticalTelemetry.WeaponsPickedUp} Drops={TacticalTelemetry.WeaponsDropped} LoopsBlocked={TacticalTelemetry.AiWeaponPickupLoopsBlocked}");
             }
             else if (scenario == "pow_flow")
             {
@@ -1224,6 +1285,36 @@ namespace DummyWarMod.TestLab
                     }
                     break;
 
+                case "bot_pickup_audit":
+                    // Clustered wounded/dead soldiers + loose dropped guns near live AI riflemen & medics to verify 0 weapon-swap loops
+                    {
+                        Vector3 center = mid;
+                        if (NavMesh.SamplePosition(center, out NavMeshHit ch, 10f, -1)) center = ch.position;
+                        for (int i = 0; i < 4; i++)
+                        {
+                            Vector3 sp = center + new Vector3((i - 1.5f) * 1.4f, 0f, (i % 2 == 0) ? -1.0f : 1.0f);
+                            if (NavMesh.SamplePosition(sp, out NavMeshHit sh, 6f, -1)) sp = sh.position;
+                            CombatBrain mate = dir.Spawn(0, sp, i == 0 ? CombatBrain.Role.Medic : CombatBrain.Role.Rifleman, 0f);
+                            if (mate != null) spawnedA++;
+                        }
+                        for (int i = 0; i < 3; i++)
+                        {
+                            Vector3 dp = center + new Vector3((i - 1) * 0.9f, 0f, 0.2f);
+                            if (NavMesh.SamplePosition(dp, out NavMeshHit dh, 6f, -1)) dp = dh.position;
+                            CombatBrain victim = dir.Spawn(1, dp, CombatBrain.Role.Rifleman, 180f);
+                            if (victim != null)
+                            {
+                                spawnedB++;
+                                if (victim.Body != null && victim.Primary != null)
+                                {
+                                    WeaponDropPickupSystem.DropWeaponToWorld(victim, victim.Primary, Vector3.up * 0.4f, false);
+                                }
+                                if (i < 2 && victim.Body != null) victim.Body.Health = 0f;
+                            }
+                        }
+                    }
+                    break;
+
                 case "stability":
                     // Extended CaptureMode battle with waves, points, morale, medics & prisoners (supports 20-30+ min endurance!)
                     SpawnOpposingFormations(dir, baseA, baseB, right, 15, baseB, baseA, true, true, out spawnedA, out spawnedB);
@@ -1342,6 +1433,115 @@ namespace DummyWarMod.TestLab
             }
         }
 
+        private IEnumerator AuditVehicles(BattleDirector dir, ScenarioReport report)
+        {
+            var motorPool = TacticalVehicleSystem.Instance;
+            if (motorPool == null) { TestLabErrorListener.Record("Vehicle system missing", false); yield break; }
+            Directory.CreateDirectory(activeScreenshotDir);
+            var center = dir.View.transform.position;
+            if (NavMesh.SamplePosition(center, out NavMeshHit hit, 80f, -1)) center = hit.position;
+            try
+            {
+                foreach (VehicleTypeId id in Enum.GetValues(typeof(VehicleTypeId)))
+                {
+                    var v = motorPool.SpawnVehicle(id, center, Quaternion.identity, VehicleFaction.Alpha, true);
+                    if (v == null || v.HullCollider == null || v.CurrentHp <= 0f)
+                    {
+                        TestLabErrorListener.Record($"Vehicle {id} did not spawn", false);
+                        continue;
+                    }
+                    if (!TestLabConfig.IsHeadless)
+                    {
+                        if (v.EngineSource == null || v.EngineSource.clip == null || v.HullVisual == null || v.MuzzlePoint == null
+                            || v.HullRenderers == null || v.HullRenderers.Length == 0)
+                            TestLabErrorListener.Record($"Vehicle {id}: missing audio, model or pivot", false);
+                        dir.LookFrom(center + new Vector3(7f, 4f, 8f), center + Vector3.up);
+                        yield return null;
+                        yield return null;
+                        yield return new WaitForEndOfFrame();
+                        string shot = Path.Combine(activeScreenshotDir, $"vehicle_{id}.png");
+                        if (PngWriter.CaptureBackbufferToPng(shot, out _, out _)) report.Screenshots.Add(shot);
+                    }
+                    float hp = v.CurrentHp;
+                    motorPool.ApplyExplosionDamage(v.transform.position + Vector3.up * 1.1f, 2f, 1.0f);
+                    if (v.CurrentHp >= hp && v.MobilityLoss <= 0f)
+                        TestLabErrorListener.Record($"Vehicle {id}: no damage from internal blast", false);
+                    Plugin.Log.LogInfo($"[VEHICLE_CONTROL] {id} hp={hp:F0}->{v.CurrentHp:F0}, mobilityLoss={v.MobilityLoss:F2}");
+                    motorPool.ClearAll();
+                    yield return null;
+                }
+            }
+            finally { motorPool.ClearAll(); }
+        }
+
+        private IEnumerator AuditXray(BattleDirector dir, ScenarioReport report)
+        {
+            var camera = dir.View;
+            var view = DeepAnatomyVisualSystem.Instance;
+            if (camera == null || view == null || DummyWarMod.UI.ModUI.Instance == null)
+            {
+                TestLabErrorListener.Record("X-ray scene not initialized", false);
+                yield break;
+            }
+            Directory.CreateDirectory(activeScreenshotDir);
+            var eye = camera.transform;
+            var originalPosition = eye.position;
+            var originalRotation = eye.rotation;
+            int width = Screen.width, height = Screen.height;
+            try
+            {
+                foreach (int w in new[] { 1280, 1920 })
+                {
+                    Screen.SetResolution(w, w * 9 / 16, FullScreenMode.Windowed);
+                    for (int i = 0; i < 6; ++i) yield return null;
+                    foreach (bool selected in new[] { false, true })
+                    {
+                        view.SetXRayEnabled(false);
+                        if (selected)
+                        {
+                            foreach (CombatBrain b in CombatBrain.All)
+                            {
+                                if (b == null || !b.Alive || b.PlayerControlled || b.Body?.Body?.Chest == null) continue;
+                                var chest = b.Body.Body.Chest.transform;
+                                eye.position = chest.position + chest.forward * 1.9f;
+                                eye.LookAt(chest.position);
+                                view.SetXRayEnabled(true);
+                                if (view.SelectedTarget == b.Body) break;
+                                view.SetXRayEnabled(false);
+                            }
+                        }
+                        else
+                        {
+                            eye.position = originalPosition + Vector3.up * 60f;
+                            eye.LookAt(eye.position + Vector3.forward);
+                            view.SetXRayEnabled(true);
+                            eye.position = originalPosition;
+                            eye.rotation = originalRotation;
+                        }
+                        var locked = view.SelectedTarget;
+                        float until = Time.unscaledTime + 0.32f;
+                        while (Time.unscaledTime < until) yield return null;
+                        yield return new WaitForEndOfFrame();
+                        string label = selected ? "selected" : "empty";
+                        string path = Path.Combine(activeScreenshotDir, $"xray_{Screen.width}_{label}.png");
+                        if ((locked != null) != selected || !view.XRayEnabled || view.SelectedTarget != locked ||
+                            !DummyWarMod.UI.ModUI.Instance.XrayPanelVisible)
+                            TestLabErrorListener.Record($"X-ray {label}: selection/HUD mismatch at {Screen.width}", false);
+                        if (PngWriter.CaptureBackbufferToPng(path, out _, out _)) report.Screenshots.Add(path);
+                        else TestLabErrorListener.Record("X-ray capture failed", false);
+                        view.SetXRayEnabled(false);
+                    }
+                }
+            }
+            finally
+            {
+                view.SetXRayEnabled(false);
+                eye.position = originalPosition;
+                eye.rotation = originalRotation;
+                Screen.SetResolution(width, height, FullScreenMode.Windowed);
+            }
+        }
+
         private void RunLiveAnatomyAndArsenalAudit(BattleDirector dir)
         {
             try
@@ -1353,17 +1553,24 @@ namespace DummyWarMod.TestLab
                 }
                 else
                 {
-                    string[] sampleIds = { "asval", "vss", "scarh", "vector", "m82", "ks23", "deagle", "aps" };
+                    string[] sampleIds = { "asval", "vss", "scarh", "vector", "m82", "ks23", "deagle", "aps", "x95", "m110" };
                     CombatBrain tester = null;
                     foreach (CombatBrain b in CombatBrain.All)
                     {
                         if (b != null && b.Alive && b.Team == 0 && b.Primary != null) { tester = b; break; }
                     }
+                    // A healthy control speaker must pass the same playback path as the injured speaker.
+                    if (tester != null)
+                    {
+                        var voice = DummyWarMod.Audio.VoiceSoundManager.Instance;
+                        bool accepted = voice != null && voice.TryPlaySoldierVoice(tester, VoiceCategory.ReloadingCoverMe);
+                        Plugin.Log.LogInfo($"[VOICE_CONTROL] accepted={accepted} editing={SandboxEditor.Editing} blocking={GameMenu.Blocking}");
+                    }
                     int okKits = 0;
                     for (int i = 0; i < sampleIds.Length; i++)
                     {
                         WeaponDef wd = WeaponCatalog.Get(sampleIds[i]);
-                        if (wd != null && wd.Kit != null && wd.Kit.Receiver != null)
+                        if (wd != null && (CustomWeaponRegistry.EnsureKitBuilt(wd) ?? wd.Kit)?.Receiver != null)
                         {
                             okKits++;
                             if (tester != null && !wd.Pistol)
@@ -1422,7 +1629,7 @@ namespace DummyWarMod.TestLab
                     }
                     else
                     {
-                        Plugin.Log.LogInfo($"[AI_TEST_LAB] THROAT & VOICE AUDIT PASS: Throat clutch active, choking played, clear speech blocked! Voices={TacticalTelemetry.VoiceLinesPlayed} Throttled={TacticalTelemetry.VoiceLinesThrottled}");
+                        Plugin.Log.LogInfo($"[AI_TEST_LAB] THROAT & VOICE AUDIT PASS: Throat clutch active, clear speech blocked! Voices={TacticalTelemetry.VoiceLinesPlayed} Throttled={TacticalTelemetry.VoiceLinesThrottled}");
                     }
                 }
             }
@@ -2120,14 +2327,8 @@ namespace DummyWarMod.TestLab
                     if (CivilianManager.Instance != null)
                     {
                         // Temporarily clear combat soldiers & loose dropped rifles so the civilian portrait is 100% clean!
-                        ClearAllSoldiers(dir);
+                        ClearAllSoldiers(dir); // already destroys loose CarriedRifle instances with Owner == null
                         CivilianManager.Instance.ClearAllCivilians();
-                        CarriedRifle[] looseGuns = FindObjectsByType<CarriedRifle>(FindObjectsSortMode.None);
-                        for (int gi = 0; gi < looseGuns.Length; gi++)
-                        {
-                            if (looseGuns[gi] != null && looseGuns[gi].Owner == null)
-                                Destroy(looseGuns[gi].gameObject);
-                        }
                         yield return null;
 
                         Vector3 civRow = FindClearOpenPlazaOnNavMesh(stageOrigin);
@@ -2186,41 +2387,71 @@ namespace DummyWarMod.TestLab
                         Vector3 wepStage = stageOrigin + new Vector3(0f, 14.0f, 0f);
                         string[] showIds = { "akm", "vss", "scarh", "m82" };
                         var tempGuns = new List<GameObject>(4);
-                        for (int wi = 0; wi < showIds.Length; wi++)
+                        GameObject tempKeyLightGo = null;
+                        GameObject tempFillLightGo = null;
+                        try
                         {
-                            WeaponDef wd = WeaponCatalog.Get(showIds[wi]);
-                            if (wd == null || wd.Kit == null || wd.Kit.Pieces == null) continue;
-                            GameObject wRoot = new GameObject("Showcase_" + showIds[wi]);
-                            wRoot.transform.position = wepStage + new Vector3(0f, (1.5f - wi) * 0.36f, 0f);
-                            wRoot.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
-                            foreach (var piece in wd.Kit.Pieces)
+                            for (int wi = 0; wi < showIds.Length; wi++)
                             {
-                                if (piece.Mesh == null) continue;
-                                GameObject pGo = new GameObject(piece.Name);
-                                pGo.transform.SetParent(wRoot.transform, false);
-                                pGo.transform.localPosition = piece.Position;
-                                pGo.AddComponent<MeshFilter>().sharedMesh = piece.Mesh;
-                                pGo.AddComponent<MeshRenderer>().sharedMaterials = piece.Materials;
+                                WeaponDef wd = WeaponCatalog.Get(showIds[wi]);
+                                if (wd == null || wd.Kit == null || wd.Kit.Pieces == null) continue;
+                                GameObject wRoot = new GameObject("Showcase_" + showIds[wi]);
+                                wRoot.transform.position = wepStage + new Vector3(0f, (1.5f - wi) * 0.36f, 0f);
+                                wRoot.transform.rotation = Quaternion.Euler(0f, -90f, 0f);
+                                foreach (var piece in wd.Kit.Pieces)
+                                {
+                                    if (piece.Mesh == null) continue;
+                                    GameObject pGo = new GameObject(piece.Name);
+                                    pGo.transform.SetParent(wRoot.transform, false);
+                                    pGo.transform.localPosition = piece.Position;
+                                    pGo.AddComponent<MeshFilter>().sharedMesh = piece.Mesh;
+                                    pGo.AddComponent<MeshRenderer>().sharedMaterials = piece.Materials;
+                                }
+                                if (showIds[wi] == "scarh")
+                                {
+                                    AttachmentMeshFactory.BuildOptic(wRoot.transform, AttachmentCatalog.GetOptic(OpticType.EOTech_Holo), new Vector3(0f, 0.088f, 0.10f));
+                                    AttachmentMeshFactory.BuildMuzzle(wRoot.transform, MuzzleType.Suppressor_SOCOM, wd.Kit.Muzzle, false, out _);
+                                    AttachmentMeshFactory.BuildGripUnit(wRoot.transform, GripType.Angled_AFG, new Vector3(0f, 0.018f, 0.28f));
+                                }
+                                tempGuns.Add(wRoot);
                             }
-                            if (showIds[wi] == "scarh")
-                            {
-                                AttachmentMeshFactory.BuildOptic(wRoot.transform, AttachmentCatalog.GetOptic(OpticType.EOTech_Holo), new Vector3(0f, 0.088f, 0.10f));
-                                AttachmentMeshFactory.BuildMuzzle(wRoot.transform, MuzzleType.Suppressor_SOCOM, wd.Kit.Muzzle, false, out _);
-                                AttachmentMeshFactory.BuildGripUnit(wRoot.transform, GripType.Angled_AFG, new Vector3(0f, 0.018f, 0.28f));
-                            }
-                            tempGuns.Add(wRoot);
-                        }
 
-                        yield return null;
-                        cam.transform.position = wepStage + new Vector3(-0.20f, 0.02f, -1.62f);
-                        cam.transform.LookAt(wepStage + new Vector3(-0.20f, 0.0f, 0.0f));
-                        string wepShotPath = Path.Combine(activeScreenshotDir, "v24_custom_weapons_closeup.png");
-                        if (PngWriter.CaptureCameraToPng(cam, wepShotPath, 1280, 720))
+                            tempKeyLightGo = new GameObject("Showcase_TempKeyLight");
+                            tempKeyLightGo.transform.position = wepStage + new Vector3(-1.10f, 0.85f, -1.80f);
+                            Light keyLight = tempKeyLightGo.AddComponent<Light>();
+                            keyLight.type = LightType.Point;
+                            keyLight.color = new Color(1.00f, 0.96f, 0.90f);
+                            keyLight.intensity = 1.35f;
+                            keyLight.range = 6.0f;
+                            keyLight.shadows = LightShadows.None;
+
+                            tempFillLightGo = new GameObject("Showcase_TempFillLight");
+                            tempFillLightGo.transform.position = wepStage + new Vector3(1.15f, -0.25f, -1.65f);
+                            Light fillLight = tempFillLightGo.AddComponent<Light>();
+                            fillLight.type = LightType.Point;
+                            fillLight.color = new Color(0.84f, 0.90f, 1.00f);
+                            fillLight.intensity = 0.75f;
+                            fillLight.range = 6.0f;
+                            fillLight.shadows = LightShadows.None;
+
+                            yield return null;
+                            cam.transform.position = wepStage + new Vector3(-0.20f, 0.02f, -1.62f);
+                            cam.transform.LookAt(wepStage + new Vector3(-0.20f, 0.0f, 0.0f));
+                            string wepShotPath = Path.Combine(activeScreenshotDir, "v24_custom_weapons_closeup.png");
+                            if (PngWriter.CaptureCameraToPng(cam, wepShotPath, 1280, 720))
+                            {
+                                report?.Screenshots.Add(wepShotPath);
+                            }
+                        }
+                        finally
                         {
-                            report?.Screenshots.Add(wepShotPath);
+                            if (tempKeyLightGo != null) Destroy(tempKeyLightGo);
+                            if (tempFillLightGo != null) Destroy(tempFillLightGo);
+                            for (int wi = 0; wi < tempGuns.Count; wi++)
+                            {
+                                if (tempGuns[wi] != null) Destroy(tempGuns[wi]);
+                            }
                         }
-
-                        for (int wi = 0; wi < tempGuns.Count; wi++) Destroy(tempGuns[wi]);
                     }
                 }
 
@@ -2282,13 +2513,19 @@ namespace DummyWarMod.TestLab
 
             OpticType[] testOptics =
             {
+                OpticType.IronTritium,
+                OpticType.Trijicon_RMR,
+                OpticType.PSO1_4x,
+                OpticType.Vortex_Razor_1_6x,
+                OpticType.Leupold_3_12x,
                 OpticType.MicroT2_RedDot,
                 OpticType.EOTech_Holo,
                 OpticType.OKP7_Green,
                 OpticType.ACOG_4x,
                 OpticType.Nightforce_4_16x,
                 OpticType.FLIR_Thermal_2_8x,
-                OpticType.NVG_1PN93_1_6x
+                OpticType.NVG_1PN93_1_6x,
+                OpticType.HaloCompact
             };
 
             // Test WITH 3D RenderScale active (480p 3D + native crisp UI) to verify camera depth order too!
@@ -2333,6 +2570,26 @@ namespace DummyWarMod.TestLab
                 Vector3 lensWorld = shooter.Primary.Kit != null ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.LensRear) : shooter.Primary.transform.position;
                 float distToLens = dir.View != null ? Vector3.Distance(dir.View.transform.position, lensWorld) : -1f;
                 float angleOff = dir.View != null ? Vector3.Angle(dir.View.transform.forward, shooter.Primary.transform.forward) : -1f;
+                // Pure perspective projection of optical center (immune to stripped Camera.WorldToViewportPoint)
+                float vpX = 0.5f, vpY = 0.5f;
+                if (dir.View != null)
+                {
+                    Vector3 aimPt = spec.SightKind == SightKind.Iron && shooter.Primary.Kit != null
+                        ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.RearSight)
+                        : (spec.SightKind == SightKind.Scope && ScopeSight.Current != null ? ScopeSight.Current.transform.position : lensWorld);
+                    Vector3 cl = dir.View.transform.InverseTransformPoint(aimPt);
+                    if (cl.z > 0.005f)
+                    {
+                        float tanHalf = Mathf.Tan(dir.View.fieldOfView * 0.5f * 0.0174532925f);
+                        float asp = dir.View.aspect > 0.2f ? dir.View.aspect : (16f / 9f);
+                        vpX = (cl.x / (cl.z * tanHalf * asp)) * 0.5f + 0.5f;
+                        vpY = (cl.y / (cl.z * tanHalf)) * 0.5f + 0.5f;
+                    }
+                    if (Mathf.Abs(vpX - 0.5f) > 0.025f || Mathf.Abs(vpY - 0.5f) > 0.025f)
+                    {
+                        TestLabErrorListener.Record($"OFF-CENTER OPTIC '{ot}': viewport=({vpX:0.000},{vpY:0.000}) expected (0.500,0.500)!", false);
+                    }
+                }
 
                 if (spec.SightKind == SightKind.Scope && !scopeLive)
                 {
@@ -2347,7 +2604,7 @@ namespace DummyWarMod.TestLab
                 if (PngWriter.CaptureBackbufferToPng(path, out float luma, out float nonBlack))
                 {
                     report?.Screenshots.Add(path);
-                    Plugin.Log.LogInfo($"[AI_TEST_LAB] OPTIC ADS CAPTURE '{ot}': luma={luma:0.0} nonBlack={nonBlack:P1} scopeLive={scopeLive} drive={driveVal:0.00} distLens={distToLens:0.000}m ang={angleOff:0.0}deg -> {path}");
+                    Plugin.Log.LogInfo($"[AI_TEST_LAB] OPTIC ADS CAPTURE '{ot}': luma={luma:0.0} nonBlack={nonBlack:P1} vp=({vpX:0.000},{vpY:0.000}) scopeLive={scopeLive} drive={driveVal:0.00} distLens={distToLens:0.000}m ang={angleOff:0.0}deg -> {path}");
                     if (nonBlack < 0.25f || luma < 8f)
                     {
                         TestLabErrorListener.Record($"BLIND OPTIC DETECTED '{ot}': luma={luma:0.0}, nonBlack={nonBlack:P1}", false);
@@ -2860,24 +3117,37 @@ namespace DummyWarMod.TestLab
 
         private static void ComputeFpsStats(List<float> dts, out float avgFps, out float minFps, out float p1LowFps, out float avgMs)
         {
-            if (dts.Count == 0)
+            if (dts == null || dts.Count == 0)
             {
                 avgFps = minFps = p1LowFps = avgMs = 0f;
                 return;
             }
+            int validCount = 0;
             double sum = 0.0;
             float maxDt = 0f;
             for (int i = 0; i < dts.Count; i++)
             {
-                sum += dts[i];
-                if (dts[i] > maxDt) maxDt = dts[i];
+                float v = dts[i];
+                if (float.IsNaN(v) || float.IsInfinity(v) || v <= 0f) continue;
+                dts[validCount++] = v;
+                sum += v;
+                if (v > maxDt) maxDt = v;
             }
-            avgMs = (float)(sum / dts.Count * 1000.0);
+            if (validCount == 0)
+            {
+                avgFps = minFps = p1LowFps = avgMs = 0f;
+                return;
+            }
+            if (validCount < dts.Count) dts.RemoveRange(validCount, dts.Count - validCount);
+            avgMs = (float)(sum / validCount * 1000.0);
             avgFps = 1000f / Mathf.Max(0.1f, avgMs);
             minFps = 1f / Mathf.Max(0.0005f, maxDt);
 
             dts.Sort();
-            int p99Idx = Mathf.Clamp((int)(dts.Count * 0.99f), 0, dts.Count - 1);
+            float medianMs = 500f * (dts[(validCount - 1) / 2] + dts[validCount / 2]);
+            float p95Ms = dts[(int)Math.Ceiling(validCount * 0.95) - 1] * 1000f;
+            Plugin.Log.LogInfo($"[FRAME_TIMING] n={validCount} median={medianMs:F2}ms p95={p95Ms:F2}ms");
+            int p99Idx = Mathf.Clamp((int)(validCount * 0.99f), 0, validCount - 1);
             p1LowFps = 1f / Mathf.Max(0.0005f, dts[p99Idx]);
         }
 
@@ -3131,6 +3401,25 @@ namespace DummyWarMod.TestLab
                     {
                         for (int f = 0; f < 6; f++) yield return null;
                         yield return CaptureShot("02b_settings_panel.png");
+                        // Also switch to the injected Optimization+ tab to visually verify PickupWeaponKey (T)
+                        bool switchedOptPlus = false;
+                        try
+                        {
+                            var fiPages = HarmonyLib.AccessTools.Field(typeof(GameMenu), "settingsPages");
+                            var miShowTab = HarmonyLib.AccessTools.Method(typeof(GameMenu), "ShowSettingsTab", new[] { typeof(int), typeof(bool) });
+                            var pages = fiPages?.GetValue(gm) as List<RectTransform>;
+                            if (pages != null && pages.Count > 0 && miShowTab != null)
+                            {
+                                miShowTab.Invoke(gm, new object[] { pages.Count - 1, false });
+                                switchedOptPlus = true;
+                            }
+                        }
+                        catch (Exception ex) { ModDiagnostics.LogCaught("TestLab.UiQaAudit.OptPlusSettings", ex); }
+                        if (switchedOptPlus)
+                        {
+                            for (int f = 0; f < 6; f++) yield return null;
+                            yield return CaptureShot("02c_settings_optplus.png");
+                        }
                         var miCloseSettings = HarmonyLib.AccessTools.Method(typeof(GameMenu), "CloseSettings");
                         try
                         {
@@ -3145,10 +3434,30 @@ namespace DummyWarMod.TestLab
                 }
             }
 
-            // 3. Operator Loadout Editor: all 5 tabs + 3D Gunsmith Popover, Exploded & ADS modes at 1280x720
-            DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(0);
+            // 3. OPERATOR 3-Level Character Studio captures (Overview, 2D-3D Hover Highlight, Bottom Drawer, Level-3 Vest, Isolated, Photo)
+            DummyWarMod.UI.OperatorLoadoutUI.SetOperatorAuditState(hoveredSlot: null, drawerSlot: null, subCustomize: false, isolated: false, photoMode: false);
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("03_operator_tab1_fighter.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetOperatorAuditState(hoveredSlot: OperatorSlotId.Vest, drawerSlot: null, subCustomize: false, isolated: false, photoMode: false);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("03b_operator_hover_vest.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetOperatorAuditState(hoveredSlot: OperatorSlotId.Vest, drawerSlot: OperatorSlotId.Vest, subCustomize: false, isolated: false, photoMode: false);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("03c_operator_drawer_vest.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetOperatorAuditState(hoveredSlot: OperatorSlotId.Vest, drawerSlot: OperatorSlotId.Vest, subCustomize: true, isolated: false, photoMode: false);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("03d_operator_sub_vest_level3.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetOperatorAuditState(hoveredSlot: null, drawerSlot: OperatorSlotId.Helmet, subCustomize: false, isolated: true, photoMode: false);
+            for (int f = 0; f < 10; f++) yield return null;
+            yield return CaptureShot("03e_operator_isolated_helmet.png");
+
+            DummyWarMod.UI.OperatorLoadoutUI.SetOperatorAuditState(hoveredSlot: null, drawerSlot: null, subCustomize: false, isolated: false, photoMode: true);
+            for (int f = 0; f < 8; f++) yield return null;
+            yield return CaptureShot("03f_operator_photo_mode.png");
 
             DummyWarMod.UI.OperatorLoadoutUI.SetTabForAudit(1);
             for (int f = 0; f < 10; f++) yield return null;
@@ -3184,11 +3493,17 @@ namespace DummyWarMod.TestLab
             // 3c. Close-up Gunsmith QA shots covering all reported attachment/alignment edge cases
             OperatorProfile origProfile = OperatorLoadoutSystem.Instance?.ActiveProfile;
             string origWep = origProfile != null ? origProfile.PrimaryWeaponId : "ak200";
+            bool origGp = origProfile != null && origProfile.HasUnderbarrelGp25;
+            if (origProfile != null) origProfile.HasUnderbarrelGp25 = false;
             int origOpt = origProfile != null ? origProfile.Optic : 0;
             int origMuz = origProfile != null ? origProfile.Muzzle : 0;
             int origGrp = origProfile != null ? origProfile.Grip : 0;
             int origLas = origProfile != null ? origProfile.Laser : 0;
             int origFls = origProfile != null ? origProfile.Flashlight : 0;
+            int origMag = origProfile != null ? origProfile.MagAmmo : 0;
+            int origBar = origProfile != null ? origProfile.Barrel : 0;
+            int origStk = origProfile != null ? origProfile.Stock : 0;
+            int origHg = origProfile != null ? origProfile.Handguard : 0;
 
             DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(
                 "ak200", OpticType.Trijicon_RMR, MuzzleType.Suppressor_Heavy, GripType.Vertical_Grip,
@@ -3238,15 +3553,278 @@ namespace DummyWarMod.TestLab
             for (int f = 0; f < 10; f++) yield return null;
             yield return CaptureShot("17_closeup_flipped_180_callouts.png");
 
+            // 3d. Extended 60+ screenshot pass (T27): full 360° orbit, top/low angles, all joints, mag tints, all weapon classes & distances
+            IEnumerator ShotLoadout(string fileName, string wepId, OpticType opt, MuzzleType muz, GripType grp, LaserType las, FlashlightType fls,
+                int slotFocus, float yaw, float pitch, float dist,
+                MagAmmoType? mag = null, BarrelType? bar = null, StockType? stk = null, HandguardType? hg = null)
+            {
+                if (origProfile != null)
+                {
+                    origProfile.MagAmmo = (int)(mag ?? MagAmmoType.Stock);
+                    origProfile.Barrel = (int)(bar ?? BarrelType.Stock);
+                    origProfile.Stock = (int)(stk ?? StockType.Stock);
+                    origProfile.Handguard = (int)(hg ?? HandguardType.Stock);
+                }
+                DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(wepId, opt, muz, grp, las, fls, slotFocus, yaw, pitch, dist);
+                for (int f = 0; f < 4; f++) yield return null;
+                yield return CaptureShot(fileName);
+            }
+
+            // Full 360° orbit (8 angles) + top/low on kitted AK-12
+            float[] orbitYaws = { 0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f };
+            for (int oi = 0; oi < orbitYaws.Length; oi++)
+            {
+                float yaw = orbitYaws[oi];
+                yield return ShotLoadout($"20_orbit_ak12_{Mathf.RoundToInt(yaw):000}.png",
+                    "ak12", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                    LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, yaw, 8f, 1.18f,
+                    MagAmmoType.ExtendedMag, BarrelType.Stock, StockType.Tactical_Buffer, HandguardType.Lightweight_MLOK);
+            }
+            yield return ShotLoadout("21_orbit_ak12_top.png",
+                "ak12", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -18f, 46f, 1.18f,
+                MagAmmoType.ExtendedMag, BarrelType.Stock, StockType.Tactical_Buffer, HandguardType.Lightweight_MLOK);
+            yield return ShotLoadout("22_orbit_ak12_low.png",
+                "ak12", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -24f, -24f, 1.18f,
+                MagAmmoType.ExtendedMag, BarrelType.Stock, StockType.Tactical_Buffer, HandguardType.Lightweight_MLOK);
+
+            // Joint close-ups & mag/ammo variants on M4A1
+            yield return ShotLoadout("23_joint_m4a1_optic.png",
+                "m4a1", OpticType.ACOG_4x, MuzzleType.Suppressor_SOCOM, GripType.Angled_AFG,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, 0, -28f, 10f, 0.52f);
+            yield return ShotLoadout("24_joint_m4a1_muzzle_barrel.png",
+                "m4a1", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, 1, -22f, 6f, 0.58f,
+                bar: BarrelType.Heavy_Long, hg: HandguardType.Tactical_QuadRail);
+            yield return ShotLoadout("25_joint_m4a1_grip_hg.png",
+                "m4a1", OpticType.EOTech_Holo, MuzzleType.Compensator_DTK, GripType.Vertical_Grip,
+                LaserType.Green_Perst4, FlashlightType.Tactical_SureFire, 2, -32f, -12f, 0.62f,
+                hg: HandguardType.Lightweight_MLOK);
+            yield return ShotLoadout("26_joint_m4a1_stock.png",
+                "m4a1", OpticType.EOTech_Holo, MuzzleType.FlashHider, GripType.Vertical_Grip,
+                LaserType.None, FlashlightType.None, 8, -148f, 10f, 0.66f,
+                stk: StockType.Tactical_Buffer);
+            yield return ShotLoadout("27_joint_m4a1_laser_flash.png",
+                "m4a1", OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.Angled_AFG,
+                LaserType.Green_Perst4, FlashlightType.HighPower_Flood, 3, 28f, 10f, 0.58f,
+                hg: HandguardType.Tactical_QuadRail);
+            yield return ShotLoadout("28_joint_m4a1_mag_red.png",
+                "m4a1", OpticType.EOTech_Holo, MuzzleType.FlashHider, GripType.Vertical_Grip,
+                LaserType.None, FlashlightType.None, 5, -24f, 4f, 0.72f,
+                mag: MagAmmoType.Tracers_Red);
+            yield return ShotLoadout("29_joint_m4a1_mag_green.png",
+                "m4a1", OpticType.EOTech_Holo, MuzzleType.FlashHider, GripType.Vertical_Grip,
+                LaserType.None, FlashlightType.None, 5, -24f, 4f, 0.72f,
+                mag: MagAmmoType.Tracers_Green);
+            yield return ShotLoadout("30_joint_m4a1_mag_subsonic.png",
+                "m4a1", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.None, FlashlightType.None, 5, -24f, 4f, 0.72f,
+                mag: MagAmmoType.Subsonic_Stealth);
+
+            // Distance ladder on kitted HK416
+            yield return ShotLoadout("31_dist_hk416_wide.png",
+                "hk416", OpticType.Vortex_Razor_1_6x, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -18f, 8f, 1.55f,
+                stk: StockType.Skeleton_Folded, hg: HandguardType.Carbon_FreeFloat);
+            yield return ShotLoadout("32_dist_hk416_med.png",
+                "hk416", OpticType.Vortex_Razor_1_6x, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -18f, 8f, 1.05f,
+                stk: StockType.Skeleton_Folded, hg: HandguardType.Carbon_FreeFloat);
+            yield return ShotLoadout("33_dist_hk416_close.png",
+                "hk416", OpticType.Vortex_Razor_1_6x, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, 162f, 8f, 0.78f,
+                stk: StockType.Skeleton_Folded, hg: HandguardType.Carbon_FreeFloat);
+
+            // AR & Battle Rifles
+            yield return ShotLoadout("34_wep_akm_drum.png",
+                "akm", OpticType.OKP7_Green, MuzzleType.Compensator_DTK, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.None, -1, -22f, 8f, 1.24f,
+                mag: MagAmmoType.ExtendedMag);
+            yield return ShotLoadout("35_wep_scarh_mod.png",
+                "scarh", OpticType.ACOG_4x, MuzzleType.Suppressor_Heavy, GripType.Bipod,
+                LaserType.Green_Perst4, FlashlightType.Tactical_SureFire, -1, -20f, 9f, 1.30f);
+            yield return ShotLoadout("36_wep_hk416_180.png",
+                "hk416", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, 180f, 8f, 1.18f);
+            yield return ShotLoadout("37_wep_m4a1_cqb.png",
+                "m4a1", OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.Angled_AFG,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -20f, 8f, 1.05f,
+                bar: BarrelType.Short_CQB, stk: StockType.Skeleton_Folded);
+
+            // Integrated Suppressor family
+            yield return ShotLoadout("38_wep_mp5sd.png",
+                "mp5sd", OpticType.Trijicon_RMR, MuzzleType.Stock, GripType.Angled_AFG,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -20f, 8f, 0.96f);
+            yield return ShotLoadout("39_wep_asval.png",
+                "asval", OpticType.PSO1_4x, MuzzleType.Stock, GripType.Vertical_Grip,
+                LaserType.Green_Perst4, FlashlightType.None, -1, -18f, 8f, 1.18f);
+            yield return ShotLoadout("40_wep_vss.png",
+                "vss", OpticType.PSO1_4x, MuzzleType.Stock, GripType.Bipod,
+                LaserType.None, FlashlightType.None, -1, -18f, 8f, 1.22f);
+            yield return ShotLoadout("41_wep_dvl10.png",
+                "dvl10", OpticType.Nightforce_4_16x, MuzzleType.Stock, GripType.Bipod,
+                LaserType.None, FlashlightType.None, -1, -16f, 8f, 1.42f);
+
+            // Snipers & DMR
+            yield return ShotLoadout("42_wep_awm_back34.png",
+                "awm", OpticType.Nightforce_4_16x, MuzzleType.Suppressor_Heavy, GripType.Bipod,
+                LaserType.None, FlashlightType.None, -1, 150f, 10f, 1.46f);
+            yield return ShotLoadout("43_wep_m82_front34.png",
+                "m82", OpticType.FLIR_Thermal_2_8x, MuzzleType.Compensator_DTK, GripType.Bipod,
+                LaserType.None, FlashlightType.None, -1, -24f, 10f, 1.65f);
+            yield return ShotLoadout("44_wep_m82_back34.png",
+                "m82", OpticType.FLIR_Thermal_2_8x, MuzzleType.Compensator_DTK, GripType.Bipod,
+                LaserType.None, FlashlightType.None, -1, 152f, 10f, 1.65f);
+
+            // LMGs
+            yield return ShotLoadout("45_wep_pkp_front34.png",
+                "pkp", OpticType.MicroT2_RedDot, MuzzleType.Suppressor_Heavy, GripType.Bipod,
+                LaserType.Red_PEQ15, FlashlightType.None, -1, -22f, 10f, 1.48f);
+            yield return ShotLoadout("46_wep_pkp_back34.png",
+                "pkp", OpticType.MicroT2_RedDot, MuzzleType.Suppressor_Heavy, GripType.Bipod,
+                LaserType.Red_PEQ15, FlashlightType.None, -1, 154f, 10f, 1.48f);
+            yield return ShotLoadout("47_wep_m249.png",
+                "m249", OpticType.EOTech_Holo, MuzzleType.FlashHider, GripType.Bipod,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -20f, 9f, 1.40f);
+
+            // Shotguns
+            yield return ShotLoadout("48_wep_saiga12.png",
+                "saiga12", OpticType.OKP7_Green, MuzzleType.Compensator_DTK, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.HighPower_Flood, -1, -20f, 8f, 1.24f);
+            yield return ShotLoadout("49_wep_ks23.png",
+                "ks23", OpticType.Trijicon_RMR, MuzzleType.Stock, GripType.None,
+                LaserType.None, FlashlightType.Tactical_SureFire, -1, -20f, 8f, 1.18f);
+
+            // SMGs
+            yield return ShotLoadout("50_wep_p90.png",
+                "p90", OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.None,
+                LaserType.Green_Perst4, FlashlightType.Tactical_SureFire, -1, -22f, 9f, 0.88f);
+            yield return ShotLoadout("51_wep_vector.png",
+                "vector", OpticType.EOTech_Holo, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -22f, 8f, 0.92f);
+            yield return ShotLoadout("52_wep_mp7.png",
+                "mp7", OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.Angled_AFG,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -22f, 8f, 0.86f);
+            yield return ShotLoadout("53_wep_vityaz.png",
+                "vityaz", OpticType.MicroT2_RedDot, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, -20f, 8f, 0.98f);
+
+            // Pistols
+            yield return ShotLoadout("54_wep_aps.png",
+                "aps", OpticType.Stock, MuzzleType.Suppressor_SOCOM, GripType.None,
+                LaserType.None, FlashlightType.None, -1, -24f, 8f, 0.62f);
+            yield return ShotLoadout("55_wep_deagle.png",
+                "deagle", OpticType.Trijicon_RMR, MuzzleType.Compensator_DTK, GripType.None,
+                LaserType.Red_PEQ15, FlashlightType.None, -1, -22f, 8f, 0.60f);
+            yield return ShotLoadout("56_wep_g19_back.png",
+                "g19", OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.None,
+                LaserType.Red_PEQ15, FlashlightType.Tactical_SureFire, -1, 158f, 8f, 0.60f);
+
+            // 3e. Full 39-weapon 3-angle sweep (T72: expands ui_qa_audit from 68 to 213 shots)
+            IEnumerator ShotFast(string fileName, string wepId, OpticType opt, MuzzleType muz, GripType grp, LaserType las, FlashlightType fls,
+                int slotFocus, float yaw, float pitch, float dist,
+                MagAmmoType? mag = null, BarrelType? bar = null, StockType? stk = null, HandguardType? hg = null)
+            {
+                if (origProfile != null)
+                {
+                    origProfile.MagAmmo = (int)(mag ?? MagAmmoType.Stock);
+                    origProfile.Barrel = (int)(bar ?? BarrelType.Stock);
+                    origProfile.Stock = (int)(stk ?? StockType.Stock);
+                    origProfile.Handguard = (int)(hg ?? HandguardType.Stock);
+                }
+                DummyWarMod.UI.OperatorLoadoutUI.SetAuditLoadout(wepId, opt, muz, grp, las, fls, slotFocus, yaw, pitch, dist);
+                for (int f = 0; f < 2; f++) yield return null;
+                yield return CaptureShot(fileName);
+            }
+
+            if (WeaponCatalog.All != null)
+            {
+                int wIdx = 0;
+                for (int wi = 0; wi < WeaponCatalog.All.Length; wi++)
+                {
+                    WeaponDef w = WeaponCatalog.All[wi];
+                    if (w == null || string.IsNullOrEmpty(w.Id)) continue;
+                    string wid = w.Id;
+                    string wl = wid.ToLowerInvariant();
+                    bool isIntegral = AttachmentCatalog.IsIntegralSuppressed(w);
+                    bool isPistol = w.Pistol;
+                    bool isSniper = wl == "m110" || wl.Contains("awm") || wl.Contains("svd") || wl.Contains("m82") || wl.Contains("dvl") || wl.Contains("vss");
+                    bool isLmg = wl.Contains("pkp") || wl.Contains("m249") || wl.Contains("rpk");
+                    bool isSmg = wl.Contains("mp5") || wl.Contains("mp7") || wl.Contains("p90") || wl.Contains("vector") || wl.Contains("vityaz") || wl.Contains("pp19");
+                    bool isShotgun = wl.Contains("saiga") || wl.Contains("ks23") || wl.Contains("m870") || wl.Contains("aa12");
+                    bool isLauncher = wl.Contains("rpg") || wl.Contains("rgm") || wl.Contains("gm94") || wl.Contains("ag");
+
+                    float wDist = 0f; // frame actual model bounds, including long muzzle devices
+                    string tag = $"{wIdx:00}_{wid}";
+                    wIdx++;
+
+                    // Full silhouette: the previous mount-gap check missed fragmented magazines and stocks.
+                    yield return ShotFast($"all_{tag}_side.png", wid,
+                        OpticType.Stock, MuzzleType.Stock, GripType.None, LaserType.None, FlashlightType.None,
+                        -1, 0f, 0f, 0f);
+                    // Clean stock front 3/4 and back 3/4 (catches receiver holes, missing pieces, wrong scale)
+                    yield return ShotFast($"all_{tag}_f34.png", wid,
+                        OpticType.Stock, MuzzleType.Stock, GripType.None, LaserType.None, FlashlightType.None,
+                        -1, -22f, 8f, wDist);
+                    yield return ShotFast($"all_{tag}_b34.png", wid,
+                        OpticType.Stock, MuzzleType.Stock, GripType.None, LaserType.None, FlashlightType.None,
+                        -1, 158f, 8f, wDist);
+
+                    // Class-appropriate kitted view (catches double silencers, double bipods, clipping, bad fit)
+                    OpticType mOpt = isLauncher ? OpticType.Stock : (isPistol || isSmg || isShotgun ? OpticType.Trijicon_RMR : (isSniper ? OpticType.Nightforce_4_16x : OpticType.EOTech_Holo));
+                    MuzzleType mMuz = (isIntegral || isLauncher || isShotgun) ? MuzzleType.Stock : (isSniper || isLmg ? MuzzleType.Suppressor_Heavy : MuzzleType.Suppressor_SOCOM);
+                    GripType mGrp = (isPistol || isSmg || isShotgun || isLauncher || wl.Contains("pkp")) ? GripType.None : (isSniper ? GripType.Bipod : GripType.Vertical_Grip);
+                    if (wl == "x95") { mOpt = OpticType.HaloCompact; mGrp = GripType.Stubby; }
+                    if (wl == "m110") mGrp = GripType.HandStop;
+                    LaserType mLas = (isPistol || isSniper || isLauncher) ? LaserType.None : LaserType.Red_PEQ15;
+                    FlashlightType mFls = (isSniper || isLauncher || isLmg) ? FlashlightType.None : FlashlightType.Tactical_SureFire;
+                    MagAmmoType mMag = (isSniper || isLauncher) ? MagAmmoType.Stock : MagAmmoType.ExtendedMag;
+
+                    yield return ShotFast($"all_{tag}_mod.png", wid,
+                        mOpt, mMuz, mGrp, mLas, mFls,
+                        -1, -20f, 10f, wDist, mag: mMag);
+                }
+            }
+
+            // 3f. 28 macro joint close-ups across all 7 weapon classes (mag well, optic rail, muzzle, stock)
+            var macroReps = new (string Cls, string Id, float Dist, OpticType Opt, MuzzleType Muz, GripType Grp)[]
+            {
+                ("ar", "m4a1", 0.56f, OpticType.ACOG_4x, MuzzleType.Suppressor_SOCOM, GripType.Vertical_Grip),
+                ("ak", "ak12", 0.58f, OpticType.EOTech_Holo, MuzzleType.Compensator_DTK, GripType.Vertical_Grip),
+                ("smg", "mp5sd", 0.50f, OpticType.Trijicon_RMR, MuzzleType.Stock, GripType.None),
+                ("snp", "awm", 0.64f, OpticType.Nightforce_4_16x, MuzzleType.Suppressor_Heavy, GripType.Bipod),
+                ("lmg", "pkp", 0.68f, OpticType.ACOG_4x, MuzzleType.Compensator_DTK, GripType.None),
+                ("sht", "saiga12", 0.58f, OpticType.OKP7_Green, MuzzleType.Compensator_DTK, GripType.None),
+                ("pst", "g19", 0.44f, OpticType.Trijicon_RMR, MuzzleType.Suppressor_SOCOM, GripType.None),
+            };
+            for (int mi = 0; mi < macroReps.Length; mi++)
+            {
+                var rep = macroReps[mi];
+                yield return ShotFast($"macro_{rep.Cls}_{rep.Id}_mag.png", rep.Id,
+                    rep.Opt, rep.Muz, rep.Grp, LaserType.None, FlashlightType.None, 5, -24f, 4f, rep.Dist, mag: MagAmmoType.ExtendedMag);
+                yield return ShotFast($"macro_{rep.Cls}_{rep.Id}_optic.png", rep.Id,
+                    rep.Opt, rep.Muz, rep.Grp, LaserType.None, FlashlightType.None, 0, -28f, 10f, rep.Dist);
+                yield return ShotFast($"macro_{rep.Cls}_{rep.Id}_muzzle.png", rep.Id,
+                    rep.Opt, rep.Muz, rep.Grp, LaserType.None, FlashlightType.None, 1, -22f, 6f, rep.Dist);
+                yield return ShotFast($"macro_{rep.Cls}_{rep.Id}_stock.png", rep.Id,
+                    rep.Opt, rep.Muz, rep.Grp, LaserType.None, FlashlightType.None, 8, -148f, 10f, rep.Dist);
+            }
+
             // Restore user's original profile
             if (origProfile != null)
             {
                 origProfile.PrimaryWeaponId = origWep;
+                origProfile.HasUnderbarrelGp25 = origGp;
                 origProfile.Optic = origOpt;
                 origProfile.Muzzle = origMuz;
                 origProfile.Grip = origGrp;
                 origProfile.Laser = origLas;
                 origProfile.Flashlight = origFls;
+                origProfile.MagAmmo = origMag;
+                origProfile.Barrel = origBar;
+                origProfile.Stock = origStk;
+                origProfile.Handguard = origHg;
             }
 
             // 4. Edge-case narrow resolution (1024x600) on Operator Editor (Gunsmith view)
@@ -3288,7 +3866,8 @@ namespace DummyWarMod.TestLab
                 }
                 for (int f = 0; f < 4; f++) yield return null;
 
-                // Spawn & possess the player's customized operator!
+                // Spawn & possess slot 0 ("Штурм Альфа", no ballistic shield slab blocking camera!) so live 3D gear is clearly visible
+                OperatorLoadoutSystem.Instance?.SelectSlot(0);
                 CombatBrain op = OperatorLoadoutSystem.Instance?.SpawnAndPossessOperator();
                 for (int f = 0; f < 30; f++) yield return null;
                 yield return CaptureShot("07_battle_custom_operator.png");
@@ -3327,6 +3906,9 @@ namespace DummyWarMod.TestLab
 
             int errCount = TestLabErrorListener.ErrorCount;
             int exCount = TestLabErrorListener.ExceptionCount;
+            report.ErrorCount = errCount;
+            report.ExceptionCount = exCount;
+            TestLabErrorListener.CopyRecentErrors(report.Errors);
             report.Passed = errCount == 0 && exCount == 0 && report.Screenshots.Count >= 8;
             completedReports.Add(report);
             Plugin.Log?.LogInfo($"[QA_VISUAL] Completed ui_qa_audit: {report.Screenshots.Count} screenshots, Err={errCount}, Ex={exCount}");
@@ -3351,7 +3933,7 @@ namespace DummyWarMod.TestLab
         private static void RunMass39WeaponAudit(string qaDir)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("=== DUMMYWAR MASS 39-WEAPON & ATTACHMENT GEOMETRIC AUDIT ===");
+            sb.AppendLine("=== DUMMYWAR WEAPON & ATTACHMENT GEOMETRIC AUDIT ===");
             sb.AppendLine($"Weapons in catalog: {WeaponCatalog.All.Length}");
             sb.AppendLine();
 
@@ -3382,12 +3964,49 @@ namespace DummyWarMod.TestLab
                 WeaponModSystem.ComputeSurfaceMounts(kit, w, hideStockOptics: true,
                     out Vector3 topRail, out Vector3 muzzle, out Vector3 sideR, out Vector3 sideL, out Vector3 under, out Vector3 mag);
 
+                var layout = WeaponMountLayout.For(kit, w, true);
+                int removed = 0, folded = 0;
+                bool stockAllowed = AttachmentCatalog.IsStockCompatible(w, StockType.Tactical_Buffer);
+                foreach (var p in kit.Pieces)
+                {
+                    if (p == null || p.Mesh == null || p.Name == "Magazine" || WeaponModSystem.IsStockOpticPieceName(p.Name)) continue;
+                    var original = p.Mesh;
+                    var before = original.bounds;
+                    var bare = WeaponMeshRegionStripper.Fit(original, p.Position, layout, true, false);
+                    var fitted = WeaponMeshRegionStripper.Fit(original, p.Position, layout, true, stockAllowed);
+                    if (bare != original) removed += (original.triangles.Length - bare.triangles.Length) / 3;
+                    if (fitted != bare && fitted.bounds.min.z > before.min.z + 0.001f) folded++;
+                    if (before.min != original.bounds.min || before.max != original.bounds.max ||
+                        WeaponMeshRegionStripper.Fit(original, p.Position, layout, false, false) != original)
+                        TestLabErrorListener.Record("Original mesh changed: " + w.Id, false);
+                }
+                bool baked = w.Id == "ak74m" || w.Id == "svd" || w.Id == "urgi" || w.Id == "uar10";
+                if ((AttachmentCatalog.IsGripCompatible(w, GripType.Vertical_Grip) && (under.y > muzzle.y || under.y < muzzle.y - 0.08f))
+                    || (w.Pistol && topRail.y < muzzle.y) || (baked && removed == 0) || (stockAllowed && folded == 0) || sideR.x <= sideL.x ||
+                    Mathf.Abs(muzzle.x - topRail.x) > 0.0001f || float.IsNaN(topRail.y))
+                    TestLabErrorListener.Record("Invalid mount geometry: " + w.Id, false);
+                sb.AppendLine($"FIT {w.Id} x={muzzle.x*1000:F1} y={muzzle.y*1000:F1} rise={(topRail.y-muzzle.y)*1000:F1} under={(muzzle.y-under.y)*1000:F1} sides={(sideR.x-muzzle.x)*1000:F1}/{(muzzle.x-sideL.x)*1000:F1} removed={removed} folded={folded}");
+
+                foreach (HandguardType guard in Enum.GetValues(typeof(HandguardType)))
+                {
+                    if (guard == HandguardType.Stock || !AttachmentCatalog.IsHandguardCompatible(w, guard)) continue;
+                    var changed = WeaponMountLayout.For(kit, w, true, guard);
+                    if (changed.Bottom.y > under.y || changed.Left.x >= changed.Guard.x || changed.Right.x <= changed.Guard.x
+                        || changed.Guard.z + 0.106f * changed.GuardLength >= muzzle.z)
+                        TestLabErrorListener.Record($"Accessory outside handguard: {w.Id} {guard}", false);
+                }
+                if (w.Pistol)
+                {
+                    var invalid = new WeaponAttachmentConfig { OpticEnum = OpticType.Nightforce_4_16x, GripEnum = GripType.Vertical_Grip, Underbarrel = true };
+                    invalid.FitTo(w);
+                    if (!invalid.IsStock()) TestLabErrorListener.Record("Invalid pistol preset retained: " + w.Id, false);
+                }
                 GameObject probe = new GameObject("AuditProbe_" + w.Id);
                 probe.transform.position = Vector3.zero;
 
                 GameObject optHolder = new GameObject("Optic");
                 optHolder.transform.SetParent(probe.transform, false);
-                AttachmentMeshFactory.BuildOptic(optHolder.transform, AttachmentCatalog.GetOptic(OpticType.EOTech_Holo), topRail);
+                AttachmentMeshFactory.BuildOptic(optHolder.transform, AttachmentCatalog.GetOptic(w.Pistol ? OpticType.Trijicon_RMR : OpticType.EOTech_Holo), topRail);
 
                 GameObject muzHolder = new GameObject("Muzzle");
                 muzHolder.transform.SetParent(probe.transform, false);
@@ -3401,29 +4020,65 @@ namespace DummyWarMod.TestLab
                 flsHolder.transform.SetParent(probe.transform, false);
                 AttachmentMeshFactory.BuildFlashlightUnit(flsHolder.transform, FlashlightType.HighPower_Flood, sideL, out _);
 
+                GameObject lasHolder = new GameObject("Laser");
+                lasHolder.transform.SetParent(probe.transform, false);
+                AttachmentMeshFactory.BuildLaserUnit(lasHolder.transform, LaserType.Red_PEQ15, sideR, out _);
+
+                float barrelShiftGapMm = 0f;
+                if (AttachmentCatalog.IsBarrelCompatible(w, BarrelType.Heavy_Long))
+                {
+                    GameObject brlHolder = new GameObject("BarrelHeavy");
+                    brlHolder.transform.SetParent(probe.transform, false);
+                    AttachmentMeshFactory.BuildBarrelUnit(brlHolder.transform, BarrelType.Heavy_Long, muzzle, w.Pistol, out float brlExt);
+                    Vector3 effMuz = muzzle + new Vector3(0f, 0f, brlExt);
+                    GameObject brlMuzHolder = new GameObject("BarrelHeavyMuzzle");
+                    brlMuzHolder.transform.SetParent(probe.transform, false);
+                    AttachmentMeshFactory.BuildMuzzle(brlMuzHolder.transform, MuzzleType.Suppressor_SOCOM, effMuz, w.Pistol, out _);
+                    if (TryComputeBounds(brlMuzHolder, out Bounds bmb))
+                    {
+                        barrelShiftGapMm = (bmb.min.z - effMuz.z) * 1000f;
+                    }
+                }
+
+                float stkOffZmm = 0f;
+                if (AttachmentCatalog.IsStockCompatible(w, StockType.Tactical_Buffer))
+                {
+                    var stockFit = WeaponMountLayout.For(kit, w, true);
+                    Vector3 stkAnchor = stockFit.StockAnchor(StockType.Tactical_Buffer);
+                    GameObject stkHolder = new GameObject("Stock");
+                    stkHolder.transform.SetParent(probe.transform, false);
+                    AttachmentMeshFactory.BuildStockUnit(stkHolder.transform, StockType.Tactical_Buffer, stkAnchor, stockFit.StockLength, stockFit.StockRadius);
+                    if (TryComputeBounds(stkHolder, out Bounds sbBounds))
+                    {
+                        stkOffZmm = (sbBounds.max.z - stkAnchor.z) * 1000f;
+                    }
+                }
+
                 float optGapMm = TryComputeBounds(optHolder, out Bounds ob) ? (ob.min.y - topRail.y) * 1000f : 999f;
                 float muzOffYmm = TryComputeBounds(muzHolder, out Bounds mb) ? (mb.center.y - muzzle.y) * 1000f : 999f;
                 float muzDiamMm = TryComputeBounds(muzHolder, out mb) ? Mathf.Max(mb.size.x, mb.size.y) * 1000f : 0f;
                 float grpGapMm = (!w.Pistol && TryComputeBounds(grpHolder, out Bounds gb)) ? (under.y - gb.max.y) * 1000f : 0f;
                 float flsDiamMm = TryComputeBounds(flsHolder, out Bounds fb) ? Mathf.Max(fb.size.x, fb.size.y) * 1000f : 0f;
+                float lasDiamMm = TryComputeBounds(lasHolder, out Bounds lb) ? Mathf.Max(lb.size.x, lb.size.y) * 1000f : 0f;
 
                 UnityEngine.Object.DestroyImmediate(probe);
 
                 bool warn = Mathf.Abs(optGapMm) > 6f || Mathf.Abs(muzOffYmm) > 5f || muzDiamMm > 44f
-                    || (!w.Pistol && Mathf.Abs(grpGapMm) > 6f) || flsDiamMm > 32f
+                    || (!w.Pistol && Mathf.Abs(grpGapMm) > 6f) || flsDiamMm > 32f || lasDiamMm > 48f
+                    || barrelShiftGapMm > 4f || barrelShiftGapMm < -14f
                     || topRail.y < 0.01f || muzzle.z < 0.05f;
                 if (warn) warnCount++; else okCount++;
 
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                    "[{0}] {1,-14} | topRail=({2:0.000},{3:0.000}) muzZ={4:0.000} underY={5:0.000} | optGap={6:+0.0;-0.0}mm muzOffY={7:+0.0;-0.0}mm muzD={8:0.0}mm grpGap={9:+0.0;-0.0}mm flsD={10:0.0}mm | pieces=[{11}] hidden=[{12}]",
+                    "[{0}] {1,-14} | topRail=({2:0.000},{3:0.000}) muzZ={4:0.000} underY={5:0.000} | optGap={6:+0.0;-0.0}mm muzOffY={7:+0.0;-0.0}mm muzD={8:0.0}mm grpGap={9:+0.0;-0.0}mm flsD={10:0.0}mm brlMuzGap={11:+0.0;-0.0}mm stkZ={12:+0.0;-0.0}mm | pieces=[{13}] hidden=[{14}]",
                     warn ? "WARN" : "OK  ",
                     w.Id, topRail.y, topRail.z, muzzle.z, under.y,
-                    optGapMm, muzOffYmm, muzDiamMm, grpGapMm, flsDiamMm,
+                    optGapMm, muzOffYmm, muzDiamMm, grpGapMm, flsDiamMm, barrelShiftGapMm, stkOffZmm,
                     string.Join(",", pieceNames), string.Join(",", hiddenOptics)));
             }
 
             sb.AppendLine();
-            sb.AppendLine("=== ALL 11 OPTICS & 5 MUZZLES DIMENSION AUDIT (ON REFERENCE MOUNT) ===");
+            sb.AppendLine("=== ALL NON-STOCK OPTICS & MUZZLES DIMENSION AUDIT (ON REFERENCE MOUNT) ===");
             GameObject refRoot = new GameObject("AuditRefAttachments");
             refRoot.transform.position = Vector3.zero;
             Vector3 refMount = new Vector3(0f, 0.080f, 0.120f);
@@ -3459,10 +4114,11 @@ namespace DummyWarMod.TestLab
 
             sb.AppendLine();
             sb.AppendLine($"SUMMARY: OK={okCount}, WARN={warnCount}");
+            if (warnCount != 0) TestLabErrorListener.Record($"Weapon mount audit: {warnCount} warnings", false);
 
             string outPath = Path.Combine(qaDir, "mass_39_weapon_audit.txt");
             File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(false));
-            Plugin.Log?.LogInfo($"[QA_AUDIT_39] Mass 39-weapon audit written to '{outPath}': OK={okCount}, WARN={warnCount}");
+            Plugin.Log?.LogInfo($"[QA_AUDIT_39] Weapon audit written to '{outPath}': OK={okCount}, WARN={warnCount}");
         }
     }
 }

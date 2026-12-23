@@ -19,6 +19,15 @@ namespace DummyWarMod.Simulation
         public float BlastRadiusMeters;
     }
 
+    public struct SupportDangerCloseResult
+    {
+        public bool IsDangerClose;
+        public bool ShouldAbortStrike;
+        public float SafeRadiusMeters;
+        public float NearestFriendlyDistM;
+        public float MarginMeters;
+    }
+
     /// <summary>
     /// Pure simulation model for player Radio Support (Smoke, Mortar, Night Flare, Recon)
     /// and AI tactical smoke decisions during CASEVAC / open crossings.
@@ -66,6 +75,41 @@ namespace DummyWarMod.Simulation
             float radius = (float)Math.Sqrt((h2 & 1023) / 1023f) * Math.Max(0f, dispersionMeters);
             dx = (float)Math.Cos(angle) * radius;
             dz = (float)Math.Sin(angle) * radius;
+        }
+
+        public static float ComputeSafeRadius(RadioSupportKind kind)
+        {
+            if (kind != RadioSupportKind.MortarStrike) return 0f;
+            RadioSupportSpec spec = GetSpec(kind);
+            return spec.DispersionMeters + spec.BlastRadiusMeters * 1.45f + 4.0f;
+        }
+
+        public static SupportDangerCloseResult EvaluateSupportDangerClose(RadioSupportKind kind, float nearestFriendlyDistM, bool allowDangerCloseOverride = false)
+        {
+            float safeR = ComputeSafeRadius(kind);
+            if (safeR <= 0f) return new SupportDangerCloseResult { IsDangerClose = false, ShouldAbortStrike = false, SafeRadiusMeters = 0f, NearestFriendlyDistM = SimMath.Max(0f, SimMath.Sanitize(nearestFriendlyDistM)), MarginMeters = 999f };
+            if (float.IsNaN(nearestFriendlyDistM) || float.IsInfinity(nearestFriendlyDistM) || nearestFriendlyDistM < 0f)
+                return new SupportDangerCloseResult { IsDangerClose = true, ShouldAbortStrike = true, SafeRadiusMeters = safeR, NearestFriendlyDistM = 0f, MarginMeters = -safeR };
+            float margin = nearestFriendlyDistM - safeR;
+            bool danger = nearestFriendlyDistM < safeR;
+            bool abort = nearestFriendlyDistM < safeR * 0.65f && !allowDangerCloseOverride;
+            return new SupportDangerCloseResult { IsDangerClose = danger, ShouldAbortStrike = abort, SafeRadiusMeters = safeR, NearestFriendlyDistM = nearestFriendlyDistM, MarginMeters = margin };
+        }
+
+        public static bool IsSalvoClearOfFriendly(RadioSupportKind kind, int seed, float targetX, float targetZ, float friendlyX, float friendlyZ, float extraMarginMeters = 0f)
+        {
+            if (kind != RadioSupportKind.MortarStrike) return true;
+            targetX = SimMath.Sanitize(targetX); targetZ = SimMath.Sanitize(targetZ); friendlyX = SimMath.Sanitize(friendlyX); friendlyZ = SimMath.Sanitize(friendlyZ);
+            float extra = (float.IsNaN(extraMarginMeters) || float.IsInfinity(extraMarginMeters) || extraMarginMeters < 0f) ? 0f : extraMarginMeters;
+            RadioSupportSpec spec = GetSpec(kind);
+            float minSafe = spec.BlastRadiusMeters * 1.35f + extra;
+            for (int i = 0; i < spec.SalvoCount; i++)
+            {
+                ComputeSalvoOffset(i, seed, spec.DispersionMeters, out float dx, out float dz);
+                float fx = (targetX + dx) - friendlyX; float fz = (targetZ + dz) - friendlyZ;
+                if (fx * fx + fz * fz < minSafe * minSafe) return false;
+            }
+            return true;
         }
     }
 }

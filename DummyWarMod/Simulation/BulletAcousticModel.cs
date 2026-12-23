@@ -71,13 +71,14 @@ namespace DummyWarMod.Simulation
 
             SimVec3 ab = segEnd - segStart;
             float abLenSq = ab.SqrMagnitude;
-            if (abLenSq < 1e-6f) return none;
+            if (float.IsNaN(abLenSq) || float.IsInfinity(abLenSq) || abLenSq < 1e-6f) return none;
 
             SimVec3 ap = listenerPos - segStart;
             float t = SimVec3.Dot(ap, ab) / abLenSq;
             // Only trigger when the closest approach actually happens inside this flight segment
             // (prevents duplicate cracks on consecutive segments of the same bullet!)
-            if (t <= 0.0f || t >= 1.0f) return none;
+            // A pass exactly on the shared tick boundary belongs to the incoming segment only.
+            if (float.IsNaN(t) || float.IsInfinity(t) || t <= 0.0f || t > 1.0f) return none;
 
             SimVec3 closest = segStart + ab * t;
             SimVec3 delta = closest - listenerPos;
@@ -85,7 +86,7 @@ namespace DummyWarMod.Simulation
 
             bool supersonic = bulletSpeedMps >= SpeedOfSoundMps;
             float maxRadius = supersonic ? MaxCrackRadiusM : MaxWhizRadiusM;
-            if (dist > maxRadius) return none;
+            if (float.IsNaN(dist) || float.IsInfinity(dist) || dist > maxRadius) return none;
 
             float prox = SimMath.Clamp(1f - (dist / maxRadius), 0f, 1f);
             float massFactor = SimMath.Clamp((bulletMassKg > 0f ? bulletMassKg : 0.008f) / 0.010f, 0.55f, 2.2f);
@@ -103,7 +104,7 @@ namespace DummyWarMod.Simulation
             if (dist > 0.05f)
             {
                 SimVec3 dirToSound = delta * (1f / dist);
-                pan = SimMath.Clamp(SimVec3.Dot(dirToSound, listenerRight), -0.95f, 0.95f);
+                pan = SimMath.Clamp(SimMath.Sanitize(SimVec3.Dot(dirToSound, listenerRight)), -0.95f, 0.95f);
             }
 
             float flinch = (supersonic && dist < 1.9f)
@@ -133,7 +134,62 @@ namespace DummyWarMod.Simulation
             if (distanceToListenerM < 0f || distanceToListenerM > 32f || exitSpeedMps < 60f) return 0f;
             float att = SimMath.Clamp(1f - (distanceToListenerM / 32f), 0f, 1f);
             float baseGain = isMetal ? 0.88f : 0.62f;
-            return SimMath.Clamp(baseGain * att * att, 0.05f, 0.95f);
+            float speedGain = SimMath.Lerp(0.45f, 1f, SimMath.Clamp01((exitSpeedMps - 60f) / 320f));
+            return baseGain * att * att * speedGain;
+        }
+
+        /// <summary>
+        /// Computes physical Mach cone half-angle arcsin(c / v) in degrees for supersonic rounds.
+        /// Returns 0 for subsonic projectiles (e.g. VSS/AS Val 9x39mm or suppressed pistols).
+        /// </summary>
+        public static float ComputeMachConeHalfAngleDeg(float bulletSpeedMps)
+        {
+            if (float.IsNaN(bulletSpeedMps) || float.IsInfinity(bulletSpeedMps) || bulletSpeedMps <= SpeedOfSoundMps)
+                return 0f;
+            float sinTheta = SimMath.Clamp(SpeedOfSoundMps / bulletSpeedMps, 0.05f, 1.0f);
+            return (float)(Math.Asin(sinTheta) * (180.0 / Math.PI));
+        }
+
+        /// <summary>
+        /// Evaluates ballistic pass-by volume, crack/whiz classification, and Mach cone geometry
+        /// accounting for subsonic suppressed rounds (VSS/AS Val) and miss distance.
+        /// </summary>
+        public static BulletAcousticResult EvaluateFlybyWithSuppression(
+            SimVec3 segStart,
+            SimVec3 segEnd,
+            SimVec3 listenerPos,
+            SimVec3 listenerRight,
+            float bulletSpeedMps,
+            float bulletMassKg,
+            bool isSuppressedAmmo,
+            out float machConeHalfAngleDeg)
+        {
+            machConeHalfAngleDeg = 0f;
+            float safeSpeed = (float.IsNaN(bulletSpeedMps) || float.IsInfinity(bulletSpeedMps)) ? 0f : bulletSpeedMps;
+            float safeMass = (float.IsNaN(bulletMassKg) || float.IsInfinity(bulletMassKg)) ? 0.008f : bulletMassKg;
+
+            bool effectiveSupersonic = !isSuppressedAmmo && safeSpeed >= SpeedOfSoundMps;
+            if (effectiveSupersonic)
+            {
+                machConeHalfAngleDeg = ComputeMachConeHalfAngleDeg(safeSpeed);
+            }
+
+            float evalSpeed = isSuppressedAmmo && safeSpeed >= SpeedOfSoundMps
+                ? (SpeedOfSoundMps - 15f)
+                : safeSpeed;
+
+            BulletAcousticResult res = EvaluateFlyby(
+                segStart, segEnd, listenerPos, listenerRight, evalSpeed, safeMass);
+
+            if (isSuppressedAmmo && res.Kind != BulletPassKind.None)
+            {
+                res.Kind = BulletPassKind.SubsonicWhiz;
+                res.IsNearEarSnap = false;
+                res.CameraFlinchDeg = 0f;
+                res.Volume01 = SimMath.Clamp(res.Volume01 * 0.72f, 0.05f, 0.65f);
+            }
+
+            return res;
         }
     }
 }

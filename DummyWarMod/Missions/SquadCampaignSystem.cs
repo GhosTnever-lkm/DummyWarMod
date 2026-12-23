@@ -75,12 +75,38 @@ namespace DummyWarMod.Missions
 
         public void CompleteMissionAndSave(bool victory, int survivedAllies, int totalKills)
         {
+            CompleteMissionAndSaveDetailed(victory, survivedAllies, totalKills, 0, false, 0f);
+        }
+
+        public void CompleteMissionAndSaveDetailed(
+            bool victory, int survivedAllies, int totalKills, int woundedCount, bool secondaryCompleted, float restHours = 0f)
+        {
             if (Roster == null) LoadOrCreate();
-            SquadCampaignModel.RecordMissionOutcome(Roster, victory, survivedAllies, totalKills);
-            int rec = SquadCampaignModel.RecruitReplacements(Roster, (int)(Time.realtimeSinceStartup * 100f));
+            if (Roster == null) return;
+            int safeSurvived = survivedAllies < 0 ? 0 : survivedAllies;
+            int safeKills = totalKills < 0 ? 0 : totalKills;
+            int safeWounded = woundedCount < 0 ? 0 : woundedCount;
+            SquadCampaignModel.RecordMissionOutcomeDetailed(Roster, victory, safeSurvived, safeKills, safeWounded, secondaryCompleted);
+            float rt = Time.realtimeSinceStartup;
+            int seed = (float.IsNaN(rt) || float.IsInfinity(rt) || rt < 0f) ? 1 : (int)(Mathf.Min(rt, 1e6f) * 100f);
+            int rec = SquadCampaignModel.RecruitReplacements(Roster, seed);
+            if (!float.IsNaN(restHours) && !float.IsInfinity(restHours) && restHours > 0f)
+                SquadCampaignModel.ApplyRestRecovery(Roster, Mathf.Clamp(restHours, 0f, 72f));
+            Save();
+            string sec = secondaryCompleted ? " | Втор. цель: +XP" : "";
+            BattleDirector.Instance?.Notice?.Invoke(
+                $"[Отряд кампании] Миссий: {Roster.CompletedMissions} | Пополнение: {rec}{sec}");
+        }
+
+        public void RestSquad(float restHours)
+        {
+            if (Roster == null) LoadOrCreate();
+            if (Roster == null) return;
+            float h = (float.IsNaN(restHours) || float.IsInfinity(restHours) || restHours <= 0f) ? 0f : Mathf.Clamp(restHours, 0f, 72f);
+            SquadCampaignModel.ApplyRestRecovery(Roster, h);
             Save();
             BattleDirector.Instance?.Notice?.Invoke(
-                $"[Отряд кампании] Миссий: {Roster.CompletedMissions} | Пополнение: {rec}");
+                $"[Отряд кампании] Отдых {h:0.#} ч: усталость снижена, мораль восстановлена.");
         }
 
         public string GetCompactSummaryRu()

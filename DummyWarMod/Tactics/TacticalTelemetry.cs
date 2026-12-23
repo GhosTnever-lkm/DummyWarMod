@@ -30,6 +30,7 @@ namespace DummyWarMod.Tactics
         public static int FakeSurrenderAmbushes;
         public static int WeaponsDropped;
         public static int WeaponsPickedUp;
+        public static int AiWeaponPickupLoopsBlocked;
         public static int CiviliansSpawned;
         public static int CivilianEvacEvents;
         public static int MapSmokeCulled;
@@ -111,6 +112,7 @@ namespace DummyWarMod.Tactics
             FakeSurrenderAmbushes = 0;
             WeaponsDropped = 0;
             WeaponsPickedUp = 0;
+            AiWeaponPickupLoopsBlocked = 0;
             CiviliansSpawned = 0;
             CivilianEvacEvents = 0;
             MapSmokeCulled = 0;

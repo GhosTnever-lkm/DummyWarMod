@@ -21,10 +21,17 @@ namespace DummyWarMod.Tactics
 
         private GameObject rainObj;
         private ParticleSystem rainPs;
+        private Material rainMat;
 
         public WeatherMode CurrentWeather => currentWeather;
         public WeatherProfile CurrentWeatherProfile => AtmosphereWeatherModel.GetWeatherProfile(currentWeather);
         public AcousticProfile CurrentAcoustics => currentAcoustics;
+        public SensorVisibilityResult CurrentSensorVisibility { get; private set; } = AtmosphereWeatherModel.EvaluateSensorDetectionRange(100f, 120f, WeatherMode.Clear, 0f);
+
+        public SensorVisibilityResult EvaluateCurrentSensorRange(float baseVisualRangeM, float baseThermalRangeM, float darkness01, float fogDensity01 = -1f)
+        {
+            return AtmosphereWeatherModel.EvaluateSensorDetectionRange(baseVisualRangeM, baseThermalRangeM, currentWeather, darkness01, fogDensity01);
+        }
 
         private void Awake()
         {
@@ -40,7 +47,8 @@ namespace DummyWarMod.Tactics
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
-            if (rainObj != null) Destroy(rainObj);
+            if (rainObj != null) { Destroy(rainObj); rainObj = null; rainPs = null; }
+            if (rainMat != null) { Destroy(rainMat); rainMat = null; }
             if (Instance == this) Instance = null;
         }
 
@@ -65,6 +73,8 @@ namespace DummyWarMod.Tactics
         {
             currentWeather = mode;
             WeatherProfile p = AtmosphereWeatherModel.GetWeatherProfile(mode);
+            float weatherDarkness = mode == WeatherMode.Rain ? 0.35f : (mode == WeatherMode.Overcast ? 0.20f : 0f);
+            CurrentSensorVisibility = AtmosphereWeatherModel.EvaluateSensorDetectionRange(100f, 120f, mode, weatherDarkness);
 
             // Safe RenderSettings properties ONLY (never touch stripped fogDensity/fogMode/get_skybox!)
             RenderSettings.fog = p.EnableFog;
@@ -115,6 +125,22 @@ namespace DummyWarMod.Tactics
             var shape = rainPs.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
             shape.scale = new Vector3(22f, 0.5f, 22f);
+
+            var psr = rainObj.GetComponent<ParticleSystemRenderer>();
+            if (psr != null)
+            {
+                Shader sh = Shader.Find("Particles/Standard Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                if (sh != null)
+                {
+                    rainMat = new Material(sh)
+                    {
+                        name = "DW_RainParticleMat",
+                        color = new Color(0.75f, 0.82f, 0.90f, 0.42f),
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+                    psr.sharedMaterial = rainMat;
+                }
+            }
 
             rainObj.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
         }
@@ -182,9 +208,14 @@ namespace DummyWarMod.Tactics
                 return 36f;
 
             string nm = hit.collider != null ? (hit.collider.name ?? "") : "";
-            string low = nm.ToLowerInvariant();
-            if (low.Contains("tree") || low.Contains("bush") || low.Contains("leaf") || low.Contains("foliage")
-                || low.Contains("hedge") || low.Contains("pine") || low.Contains("birch") || low.Contains("trunk"))
+            if (nm.IndexOf("tree", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nm.IndexOf("bush", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nm.IndexOf("leaf", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nm.IndexOf("foliage", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nm.IndexOf("hedge", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nm.IndexOf("pine", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nm.IndexOf("birch", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || nm.IndexOf("trunk", System.StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 isSoftFoliage = true;
             }

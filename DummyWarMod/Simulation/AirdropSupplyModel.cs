@@ -25,6 +25,17 @@ namespace DummyWarMod.Simulation
         public bool HealedPlayer;
     }
 
+    public enum AirdropLandingZoneStatus { Safe = 0, MarginalWindDrift = 1, UnsafeWater = 2, UnsafeFire = 3, UnsafeEnemyOccupied = 4 }
+
+    public struct AirdropLandingAssessment
+    {
+        public SimVec3 PredictedLandingPos;
+        public float TotalDriftMeters;
+        public float FlightTimeSec;
+        public AirdropLandingZoneStatus Status;
+        public bool IsSafeToDrop;
+    }
+
     /// <summary>
     /// Pure simulation model for Parachute Tactical Supply Airdrops:
     /// - 5.8 m/s terminal descent with live wind drift &amp; sinusoidal canopy sway
@@ -47,12 +58,22 @@ namespace DummyWarMod.Simulation
             float elapsedSec,
             float dt)
         {
-            if (float.IsNaN(dt) || dt < 0f) dt = 0f;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) dt = 0f;
             if (dt > 0.1f) dt = 0.1f;
+            float curX = SimMath.Sanitize(currentPos.X);
+            float curY = SimMath.Sanitize(currentPos.Y);
+            float curZ = SimMath.Sanitize(currentPos.Z);
+            groundY = SimMath.Sanitize(groundY);
+            windX = SimMath.Sanitize(windX);
+            windZ = SimMath.Sanitize(windZ);
+            elapsedSec = SimMath.Sanitize(elapsedSec);
 
-            float nextX = currentPos.X + windX * WindDriftFactor * dt;
-            float nextZ = currentPos.Z + windZ * WindDriftFactor * dt;
-            float nextY = currentPos.Y - DescentSpeedMps * dt;
+            float nextX = curX + windX * WindDriftFactor * dt;
+            float nextZ = curZ + windZ * WindDriftFactor * dt;
+            float nextY = curY - DescentSpeedMps * dt;
+            if (float.IsNaN(nextX) || float.IsInfinity(nextX)) nextX = curX;
+            if (float.IsNaN(nextZ) || float.IsInfinity(nextZ)) nextZ = curZ;
+            if (float.IsNaN(nextY) || float.IsInfinity(nextY)) nextY = curY;
             float restY = groundY + 0.55f;
 
             if (nextY <= restY)
@@ -94,6 +115,33 @@ namespace DummyWarMod.Simulation
                 AtgmMissilesAdded = addAtgm,
                 HealedPlayer = needsMedical
             };
+        }
+
+        public static SimVec3 PredictLandingPoint(SimVec3 dropPos, float groundY, float windX, float windZ, out float flightTimeSec, out float totalDriftMeters)
+        {
+            float x = SimMath.Sanitize(dropPos.X); float y = SimMath.Sanitize(dropPos.Y); float z = SimMath.Sanitize(dropPos.Z);
+            float gy = SimMath.Sanitize(groundY); float wx = SimMath.Sanitize(windX); float wz = SimMath.Sanitize(windZ);
+            float restY = gy + 0.55f;
+            float height = y > restY ? (y - restY) : 0f;
+            flightTimeSec = height / DescentSpeedMps;
+            float dx = wx * WindDriftFactor * flightTimeSec;
+            float dz = wz * WindDriftFactor * flightTimeSec;
+            totalDriftMeters = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (float.IsNaN(totalDriftMeters) || float.IsInfinity(totalDriftMeters)) totalDriftMeters = 0f;
+            float landX = x + dx;
+            float landZ = z + dz;
+            if (float.IsNaN(landX) || float.IsInfinity(landX)) landX = x;
+            if (float.IsNaN(landZ) || float.IsInfinity(landZ)) landZ = z;
+            return new SimVec3(landX, restY, landZ);
+        }
+
+        public static AirdropLandingAssessment EvaluateLandingZoneSafety(SimVec3 dropPos, float groundY, float windX, float windZ, bool landsInWater, bool landsInFireOrHazard, float nearestEnemyDistM, float minEnemyClearanceM = 16f)
+        {
+            SimVec3 landing = PredictLandingPoint(dropPos, groundY, windX, windZ, out float ft, out float drift);
+            float enemyD = (float.IsNaN(nearestEnemyDistM) || float.IsInfinity(nearestEnemyDistM) || nearestEnemyDistM < 0f) ? 999f : nearestEnemyDistM;
+            float minClear = (float.IsNaN(minEnemyClearanceM) || float.IsInfinity(minEnemyClearanceM) || minEnemyClearanceM < 0f) ? 16f : minEnemyClearanceM;
+            AirdropLandingZoneStatus st = landsInWater ? AirdropLandingZoneStatus.UnsafeWater : (landsInFireOrHazard ? AirdropLandingZoneStatus.UnsafeFire : (enemyD < minClear ? AirdropLandingZoneStatus.UnsafeEnemyOccupied : (drift > 14f ? AirdropLandingZoneStatus.MarginalWindDrift : AirdropLandingZoneStatus.Safe)));
+            return new AirdropLandingAssessment { PredictedLandingPos = landing, TotalDriftMeters = drift, FlightTimeSec = ft, Status = st, IsSafeToDrop = st == AirdropLandingZoneStatus.Safe || st == AirdropLandingZoneStatus.MarginalWindDrift };
         }
     }
 }

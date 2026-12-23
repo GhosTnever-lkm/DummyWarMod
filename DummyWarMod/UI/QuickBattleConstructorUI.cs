@@ -56,8 +56,22 @@ namespace DummyWarMod.UI
             Instance = this;
         }
 
+        private void OnDisable()
+        {
+            if (savedCursorState)
+            {
+                savedCursorState = false;
+                if (!GameMenu.Blocking && !ModUI.IsAnyWindowOpen && !OperatorLoadoutUI.IsOpen)
+                {
+                    Cursor.lockState = savedLockMode;
+                    Cursor.visible = savedLockMode != CursorLockMode.Locked;
+                }
+            }
+        }
+
         private void OnDestroy()
         {
+            launchGeneration++;
             if (canvas != null) Destroy(canvas.gameObject);
             if (Instance == this) Instance = null;
         }
@@ -95,6 +109,7 @@ namespace DummyWarMod.UI
             {
                 string json = File.ReadAllText(presetsFilePath, Encoding.UTF8);
                 var loaded = QuickBattleCatalog.DeserializePresetsJson(json);
+                if (loaded == null) return;
                 for (int i = 0; i < loaded.Count && userPresets.Count < QuickBattleCatalog.MaxUserPresets; i++)
                 {
                     userPresets.Add(loaded[i]);
@@ -323,6 +338,9 @@ namespace DummyWarMod.UI
                 TacticalTheme.Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(x, -y), new Vector2(cardW, cardH));
 
                 Text nameTxt = TacticalTheme.CreateText(b.transform, QuickBattleCatalog.MapNameRu(mapId), 13, sel ? TacticalTheme.TextPrimary : TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, bold: sel);
+                nameTxt.resizeTextForBestFit = true;
+                nameTxt.resizeTextMinSize = 10;
+                nameTxt.resizeTextMaxSize = 13;
                 TacticalTheme.Place(nameTxt.rectTransform, new Vector2(0f, 1f), new Vector2(10f, -10f), new Vector2(cardW - 18f, 20f));
 
                 Text tagTxt = TacticalTheme.CreateText(b.transform, QuickBattleCatalog.MapTagRu(mapId), 10, sel ? TacticalTheme.AccentOrange : TacticalTheme.TextMuted, TextAnchor.MiddleLeft, bold: true);
@@ -411,7 +429,7 @@ namespace DummyWarMod.UI
             }
             else
             {
-                int showMax = Math.Min(userPresets.Count, 6);
+                int showMax = Math.Min(userPresets.Count, QuickBattleCatalog.MaxUserPresets);
                 for (int i = 0; i < showMax; i++)
                 {
                     int idx = i;
@@ -685,18 +703,28 @@ namespace DummyWarMod.UI
             }
 
             // 3. Wait cleanly until map, BattleDirector, and custom NavMesh (if custom) are ready
+            bool loadReady = false;
             float deadline = Time.realtimeSinceStartup + 18f;
             while (Time.realtimeSinceStartup < deadline)
             {
                 if (gen != launchGeneration) yield break;
-                bool sceneOk = SceneManager.GetActiveScene().name == targetScene;
+                bool sceneOk = string.Equals(SceneManager.GetActiveScene().name, targetScene, StringComparison.OrdinalIgnoreCase);
                 bool dirOk = BattleDirector.Instance != null;
                 bool arenaOk = !isCustom || (TestRoomBuilder.ActiveArenaKind == arenaKind && TestRoomBuilder.NavMeshReady);
-                if (sceneOk && dirOk && arenaOk && !LoadingScreen.Busy) break;
+                if (sceneOk && dirOk && arenaOk && !LoadingScreen.Busy)
+                {
+                    loadReady = true;
+                    break;
+                }
                 yield return null;
             }
 
             if (gen != launchGeneration) yield break;
+            if (!loadReady)
+            {
+                Plugin.Log?.LogWarning($"[QuickBattle] Timed out waiting for '{targetScene}' / NavMesh readiness.");
+                yield break;
+            }
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null)
             {

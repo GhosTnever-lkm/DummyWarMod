@@ -128,6 +128,9 @@ namespace DummyWarMod.Simulation
     /// </summary>
     public static class DeepPhysiologyModel
     {
+        private static float SanitizeNonNeg(float v) =>
+            (float.IsNaN(v) || float.IsInfinity(v) || v < 0f) ? 0f : v;
+
         public static bool IsLimbRegion(AnatomicalRegion region)
         {
             return region == AnatomicalRegion.Thigh
@@ -169,8 +172,12 @@ namespace DummyWarMod.Simulation
             SpinalInjuryLevel spinalHit,
             float painSpike)
         {
-            if (float.IsNaN(bleedMlPerSec) || bleedMlPerSec < 0f) bleedMlPerSec = 0f;
-            if (float.IsNaN(painSpike) || painSpike < 0f) painSpike = 0f;
+            bleedMlPerSec = SanitizeNonNeg(bleedMlPerSec);
+            painSpike = SanitizeNonNeg(painSpike);
+            s.LimbBleedMlPerSec = SanitizeNonNeg(s.LimbBleedMlPerSec);
+            s.TorsoBleedMlPerSec = SanitizeNonNeg(s.TorsoBleedMlPerSec);
+            s.PneumothoraxSeverity01 = SanitizeNonNeg(s.PneumothoraxSeverity01);
+            s.PainLevel01 = SanitizeNonNeg(s.PainLevel01);
 
             if (IsLimbRegion(region))
             {
@@ -215,6 +222,13 @@ namespace DummyWarMod.Simulation
             AnatomicalRegion region,
             bool isRightSide = true)
         {
+            s.LimbBleedMlPerSec = SanitizeNonNeg(s.LimbBleedMlPerSec);
+            s.TorsoBleedMlPerSec = SanitizeNonNeg(s.TorsoBleedMlPerSec);
+            s.PneumothoraxSeverity01 = SanitizeNonNeg(s.PneumothoraxSeverity01);
+            s.PainLevel01 = SanitizeNonNeg(s.PainLevel01);
+            s.AnalgesicRemainingSec = SanitizeNonNeg(s.AnalgesicRemainingSec);
+            s.InfusionRemainingSec = SanitizeNonNeg(s.InfusionRemainingSec);
+
             switch (kind)
             {
                 case FieldTreatmentKind.Tourniquet:
@@ -261,10 +275,24 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static PhysiologyOutput Step(ref HemodynamicsState s, float dt, bool isExerting = false)
         {
-            if (float.IsNaN(dt) || dt <= 0f) dt = 0f;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) dt = 0f;
             if (dt > 1.0f) dt = 1.0f;
+            if (float.IsNaN(s.LimbBleedMlPerSec) || float.IsInfinity(s.LimbBleedMlPerSec) || s.LimbBleedMlPerSec < 0f) s.LimbBleedMlPerSec = 0f;
+            if (float.IsNaN(s.TorsoBleedMlPerSec) || float.IsInfinity(s.TorsoBleedMlPerSec) || s.TorsoBleedMlPerSec < 0f) s.TorsoBleedMlPerSec = 0f;
+            if (float.IsNaN(s.SpO2Percent) || float.IsInfinity(s.SpO2Percent)) s.SpO2Percent = 99f;
+            if (float.IsNaN(s.SystolicBp) || float.IsInfinity(s.SystolicBp)) s.SystolicBp = 120f;
+            if (float.IsNaN(s.DiastolicBp) || float.IsInfinity(s.DiastolicBp)) s.DiastolicBp = 80f;
+            if (float.IsNaN(s.HeartRateBpm) || float.IsInfinity(s.HeartRateBpm)) s.HeartRateBpm = 72f;
+            if (float.IsNaN(s.PainLevel01) || float.IsInfinity(s.PainLevel01)) s.PainLevel01 = 0f;
+            else s.PainLevel01 = SimMath.Clamp01(s.PainLevel01);
+            if (float.IsNaN(s.Consciousness01) || float.IsInfinity(s.Consciousness01)) s.Consciousness01 = 1f;
+            else s.Consciousness01 = SimMath.Clamp01(s.Consciousness01);
+            if (float.IsNaN(s.PneumothoraxSeverity01) || float.IsInfinity(s.PneumothoraxSeverity01)) s.PneumothoraxSeverity01 = 0f;
+            else s.PneumothoraxSeverity01 = SimMath.Clamp01(s.PneumothoraxSeverity01);
+            if (float.IsNaN(s.AnalgesicRemainingSec) || float.IsInfinity(s.AnalgesicRemainingSec) || s.AnalgesicRemainingSec < 0f) s.AnalgesicRemainingSec = 0f;
+            if (float.IsNaN(s.InfusionRemainingSec) || float.IsInfinity(s.InfusionRemainingSec) || s.InfusionRemainingSec < 0f) s.InfusionRemainingSec = 0f;
 
-            if (float.IsNaN(s.BloodVolumeMl) || s.BloodVolumeMl <= 0f && s.SystolicBp <= 0f)
+            if (float.IsNaN(s.BloodVolumeMl) || float.IsInfinity(s.BloodVolumeMl) || (s.BloodVolumeMl <= 0f && s.SystolicBp <= 0f))
             {
                 s = HemodynamicsState.CreateHealthy();
             }
@@ -320,8 +348,9 @@ namespace DummyWarMod.Simulation
             }
             else
             {
-                float targetO2 = s.ChestSealApplied ? 95f : 99f;
-                s.SpO2Percent = SimMath.MoveTowards(s.SpO2Percent, targetO2, 4.5f * dt);
+                float targetO2 = (s.ChestSealApplied && s.PneumothoraxSeverity01 <= 0.25f) ? 96.5f : (s.ChestSealApplied ? 95f : 99f);
+                float recRate = s.ChestSealApplied ? (isExerting ? 3.6f : 5.2f) : 4.5f;
+                s.SpO2Percent = SimMath.MoveTowards(s.SpO2Percent, targetO2, recRate * dt);
             }
 
             // 7. Blood Pressure (Systolic / Diastolic) & Heart Rate (compensatory tachycardia -> terminal bradycardia)
@@ -354,7 +383,8 @@ namespace DummyWarMod.Simulation
             float o2Penalty = SimMath.Clamp((92f - s.SpO2Percent) / 45f, 0f, 1f);
             targetSys = Math.Max(0f, targetSys - o2Penalty * 25f);
 
-            float lerpRate = SimMath.Clamp(dt * 2.5f, 0f, 1f);
+            float bpBoost = (s.InfusionRemainingSec > 0f && totalBleed < 3.0f) ? 1.25f : 1.0f;
+            float lerpRate = SimMath.Clamp(dt * 2.5f * bpBoost, 0f, 1f);
             s.SystolicBp += (targetSys - s.SystolicBp) * lerpRate;
             s.DiastolicBp = SimMath.Clamp(s.SystolicBp * 0.65f, 0f, 100f);
             s.HeartRateBpm = SimMath.Clamp(s.HeartRateBpm + (targetHr - s.HeartRateBpm) * lerpRate, 0f, 185f);
@@ -400,6 +430,21 @@ namespace DummyWarMod.Simulation
                 ArmsParalyzed = s.SpinalLevel >= SpinalInjuryLevel.CervicalLow_C5_C7,
                 MustDropWeapon = s.HandTendonSeveredRight || s.SpinalLevel >= SpinalInjuryLevel.CervicalLow_C5_C7 || unconscious
             };
+        }
+
+        public static bool IsHemodynamicallyStable(in HemodynamicsState s)
+        {
+            if (float.IsNaN(s.BloodVolumeMl) || float.IsInfinity(s.BloodVolumeMl)
+                || float.IsNaN(s.SystolicBp) || float.IsInfinity(s.SystolicBp)
+                || float.IsNaN(s.SpO2Percent) || float.IsInfinity(s.SpO2Percent)
+                || float.IsNaN(s.LimbBleedMlPerSec) || float.IsInfinity(s.LimbBleedMlPerSec)
+                || float.IsNaN(s.TorsoBleedMlPerSec) || float.IsInfinity(s.TorsoBleedMlPerSec))
+                return false;
+            return s.BloodVolumeMl >= 3800f
+                && s.SystolicBp >= 95f
+                && s.SpO2Percent >= 90f
+                && s.LimbBleedMlPerSec < 2.0f
+                && s.TorsoBleedMlPerSec < 2.0f;
         }
     }
 }

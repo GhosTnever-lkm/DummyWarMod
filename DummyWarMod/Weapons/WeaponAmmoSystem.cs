@@ -30,6 +30,7 @@ namespace DummyWarMod.Weapons
 
         private readonly Dictionary<int, RifleAmmoState> states = new Dictionary<int, RifleAmmoState>(32);
         private static readonly FieldInfo fiDef = AccessTools.Field(typeof(CarriedRifle), "def");
+        private static readonly FieldInfo[] weaponDefFields = typeof(WeaponDef).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
 
         private void Awake()
         {
@@ -104,15 +105,16 @@ namespace DummyWarMod.Weapons
                 states[id] = st;
             }
 
+            if (st.BaseDef == null) return;
             var calSpec = WeaponBallisticsDatabase.ResolveCaliber(st.BaseDef.Caliber, st.BaseDef.BulletMass, st.BaseDef.MuzzleVelocity);
             var eff = WeaponBallisticsDatabase.ApplyAmmoVariant(in calSpec, variant);
-
             WeaponDef modDef = CloneDef(st.BaseDef);
-            modDef.MuzzleVelocity = eff.MuzzleVelocityMs;
-            modDef.BulletMass = eff.BulletMassKg;
-            modDef.Drag = eff.DragCoeff;
-            modDef.Recoil = st.BaseDef.Recoil * eff.RecoilMultiplier;
-            modDef.Loudness = st.BaseDef.Loudness * eff.LoudnessMultiplier;
+            if (modDef == null) return;
+            modDef.MuzzleVelocity = SanitizePositive(eff.MuzzleVelocityMs, st.BaseDef.MuzzleVelocity);
+            modDef.BulletMass = SanitizePositive(eff.BulletMassKg, st.BaseDef.BulletMass);
+            modDef.Drag = SanitizeNonNegative(eff.DragCoeff, st.BaseDef.Drag);
+            modDef.Recoil = SanitizeNonNegative(st.BaseDef.Recoil * eff.RecoilMultiplier, st.BaseDef.Recoil);
+            modDef.Loudness = SanitizeNonNegative(st.BaseDef.Loudness * eff.LoudnessMultiplier, st.BaseDef.Loudness);
             if (eff.TracerEvery > 0) modDef.TracerEvery = eff.TracerEvery;
 
             try
@@ -127,14 +129,24 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        private static float SanitizePositive(float value, float fallback)
+        {
+            return (!float.IsNaN(value) && !float.IsInfinity(value) && value > 0f) ? value : fallback;
+        }
+
+        private static float SanitizeNonNegative(float value, float fallback)
+        {
+            return (!float.IsNaN(value) && !float.IsInfinity(value) && value >= 0f) ? value : fallback;
+        }
+
         private static WeaponDef CloneDef(WeaponDef src)
         {
             if (src == null) return null;
             WeaponDef d = new WeaponDef();
-            FieldInfo[] fields = typeof(WeaponDef).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            for (int i = 0; i < fields.Length; i++)
+            for (int i = 0; i < weaponDefFields.Length; i++)
             {
-                try { fields[i].SetValue(d, fields[i].GetValue(src)); }
+                FieldInfo f = weaponDefFields[i];
+                try { f.SetValue(d, f.GetValue(src)); }
                 catch (Exception ex) { ModDiagnostics.LogCaught("WeaponAmmoSystem.CloneDef", ex); }
             }
             return d;

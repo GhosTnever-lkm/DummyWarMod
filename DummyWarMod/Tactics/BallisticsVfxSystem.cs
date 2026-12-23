@@ -166,18 +166,19 @@ namespace DummyWarMod.Tactics
                     cb = baseCol.b * inv;
                 }
 
-                float lumBoost = 2.85f * (0.45f + 0.55f * vis);
+                // Crisp Linear-ColorSpace luminance preserving exact tracer hue (red/green/amber) without sky blow-out
+                float lumBoost = 2.35f * (0.45f + 0.55f * vis);
                 Color headCol = new Color(
-                    Mathf.Min(3.5f, cr * lumBoost),
-                    Mathf.Min(3.2f, cg * lumBoost),
-                    Mathf.Min(2.8f, cb * lumBoost),
+                    Mathf.Min(2.5f, cr * lumBoost),
+                    Mathf.Min(2.5f, cg * lumBoost),
+                    Mathf.Min(2.5f, cb * lumBoost),
                     Mathf.Clamp01(0.95f * vis));
 
                 Color tailCol = new Color(
-                    headCol.r * 0.65f,
-                    headCol.g * 0.55f,
-                    headCol.b * 0.45f,
-                    Mathf.Clamp01(0.18f * vis));
+                    headCol.r * 0.68f,
+                    headCol.g * 0.62f,
+                    headCol.b * 0.56f,
+                    Mathf.Clamp01(0.20f * vis));
 
                 lr.SetPosition(0, tail);
                 lr.SetPosition(1, pos);

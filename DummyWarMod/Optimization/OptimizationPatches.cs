@@ -37,6 +37,18 @@ namespace DummyWarMod.Optimization
         private static readonly int PropBodyCam = Shader.PropertyToID("_BodyCam");
         private static readonly int PropAO = Shader.PropertyToID("_AO");
         private static readonly int PropScopeTex = Shader.PropertyToID("_ScopeTex");
+        private static readonly List<Material> createdUltraMats = new List<Material>(4);
+
+        public static void ClearCache()
+        {
+            for (int i = createdUltraMats.Count - 1; i >= 0; i--)
+            {
+                Material mat = createdUltraMats[i];
+                if (mat != null) UnityEngine.Object.Destroy(mat);
+                createdUltraMats[i] = null;
+            }
+            createdUltraMats.Clear();
+        }
 
         // 1. Detail distance scaling (scales Eyes, KitSwing, SoldierLook, CarriedRifle, ShotEffects LOD globally!)
         [HarmonyPatch(typeof(Detail), nameof(Detail.Near))]
@@ -298,6 +310,14 @@ namespace DummyWarMod.Optimization
                         if (s != null)
                         {
                             m = new Material(s) { hideFlags = HideFlags.HideAndDontSave };
+                            if (createdUltraMats.Count >= 8)
+                            {
+                                for (int i = createdUltraMats.Count - 1; i >= 0; i--)
+                                {
+                                    if (createdUltraMats[i] == null) createdUltraMats.RemoveAt(i);
+                                }
+                            }
+                            createdUltraMats.Add(m);
                             if (refUltraMat != null) refUltraMat(__instance) = m;
                             else fiUltraMat?.SetValue(__instance, m);
                         }
@@ -346,10 +366,16 @@ namespace DummyWarMod.Optimization
                         Vector3 rel = __instance.Rifle.transform.InverseTransformPoint(mainCam.transform.position) - kit.LensRear;
                         float r = Mathf.Max(0.002f, kit.LensRadius);
                         float er = Mathf.Max(0.03f, __instance.Rifle.Def.EyeRelief);
+                        float ex = rel.x / r * 0.5f;
+                        float ey = rel.y / r * 0.5f;
+                        float ez = (0f - rel.z - er) / er;
+                        if (float.IsNaN(ex) || float.IsInfinity(ex)) ex = 0f;
+                        if (float.IsNaN(ey) || float.IsInfinity(ey)) ey = 0f;
+                        if (float.IsNaN(ez) || float.IsInfinity(ez)) ez = 0f;
                         Vector4 eye = new Vector4(
-                            Mathf.Clamp(rel.x / r * 0.5f, -0.18f, 0.18f),
-                            Mathf.Clamp(rel.y / r * 0.5f, -0.18f, 0.18f),
-                            Mathf.Clamp((0f - rel.z - er) / er, -0.12f, 0.12f),
+                            Mathf.Clamp(ex, -0.10f, 0.10f),
+                            Mathf.Clamp(ey, -0.10f, 0.10f),
+                            Mathf.Clamp(ez, -0.12f, 0.12f),
                             0f);
                         scopeMat.SetVector("_Eye", eye);
                     }

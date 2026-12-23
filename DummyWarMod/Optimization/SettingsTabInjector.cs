@@ -24,7 +24,7 @@ namespace DummyWarMod.Optimization
         private static readonly MethodInfo miRebuild = AccessTools.Method(typeof(GameMenu), "RebuildSettings", Type.EmptyTypes);
 
         private static readonly int[] TargetHeights = { 0, 360, 480, 540, 720, 900 };
-        private static readonly string[] TargetHeightLabels = { "By % Scale", "360p (3D only)", "480p (3D only)", "540p (3D only)", "720p (3D only)", "900p (3D only)" };
+        private static readonly string[] TargetHeightLabels = { "По %", "360p (3D)", "480p (3D)", "540p (3D)", "720p (3D)", "900p (3D)" };
         private static readonly int[] ScopeResList = { 256, 384, 512, 768, 1024 };
         private static readonly int[] BloodAtlasList = { 0, 1024, 2048, 4096 };
         private static readonly int[] BloodDivList = { 0, 4, 2, 1 };
@@ -436,6 +436,16 @@ namespace DummyWarMod.Optimization
                     ru ? "Показывает FPS, мс кадра и текущее 3D / UI разрешение в углу экрана." : "Shows live FPS, ms, and 3D vs native UI resolution.",
                     ModConfig.ShowPerfHud.Value,
                     b => ModConfig.ShowPerfHud.Value = b);
+
+                KeyCode[] pickKeyOpts = { KeyCode.T, KeyCode.F, KeyCode.G, KeyCode.None };
+                int curPickIdx = Math.Max(0, Array.IndexOf(pickKeyOpts, ModConfig.PickupWeaponKey.Value));
+                AddSelect(
+                    ru ? "Клавиша подбора оружия (без конфликта с E/Q)" : "Weapon Pickup Key (Lean-safe)",
+                    ru ? "Наклон влево/вправо (Q/E) никогда не подбирает оружие с пола." : "Lean keys (Q/E) never trigger weapon or crate pickup.",
+                    ru ? new[] { "T (Рекомендуется)", "F", "G", "Авто (Use, кроме Q/E)" }
+                       : new[] { "T (Recommended)", "F", "G", "Auto (Use, excl. Q/E)" },
+                    curPickIdx,
+                    i => ModConfig.PickupWeaponKey.Value = pickKeyOpts[i]);
 
                 content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 16f);
                 UIKit.ApplyFont(page);

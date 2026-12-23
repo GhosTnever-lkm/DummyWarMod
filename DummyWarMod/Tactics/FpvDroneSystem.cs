@@ -21,6 +21,7 @@ namespace DummyWarMod.Tactics
 
         public bool IsPilotingFpv => activeDroneGo != null;
         public FpvLinkTelemetry Telemetry { get; private set; }
+        public float LastTargetEvasionChance01 { get; private set; }
 
         private GameObject activeDroneGo;
         private Camera fpvCam;
@@ -31,6 +32,9 @@ namespace DummyWarMod.Tactics
         private float dronePitch;
         private float launchTime;
         private float currentSpeed;
+        private readonly RaycastHit[] losHits = new RaycastHit[8];
+        private float nextLosCheckAt;
+        private int cachedObstacleWalls;
 
         private Mesh meshCube;
         private Material matFrame;
@@ -51,10 +55,14 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (meshCube != null) Destroy(meshCube);
-            if (matFrame != null) Destroy(matFrame);
+            if (meshCube != null) { Destroy(meshCube); meshCube = null; }
+            if (matFrame != null) { Destroy(matFrame); matFrame = null; }
             if (Instance == this) Instance = null;
         }
+
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
 
         public void ClearAll()
         {
@@ -70,7 +78,11 @@ namespace DummyWarMod.Tactics
             Destroy(c);
             Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
             if (sh != null)
-                matFrame = new Material(sh) { color = new Color(0.14f, 0.15f, 0.16f), hideFlags = HideFlags.HideAndDontSave };
+            {
+                matFrame = new Material(sh) { color = new Color(0.24f, 0.25f, 0.27f), hideFlags = HideFlags.HideAndDontSave };
+                if (matFrame.HasProperty("_Metallic")) matFrame.SetFloat("_Metallic", 0.14f);
+                if (matFrame.HasProperty("_Glossiness")) matFrame.SetFloat("_Glossiness", 0.24f);
+            }
         }
 
         public void ToggleLaunchOrAbortFpv()
@@ -92,31 +104,46 @@ namespace DummyWarMod.Tactics
             if (mainCam == null) return false;
 
             EnsureAssets();
-            savedMainCam = mainCam;
-            operatorOrigin = mainCam.transform.position;
-            dronePos = operatorOrigin + mainCam.transform.forward * 2.2f + Vector3.up * 1.4f;
+            Vector3 camPos = mainCam.transform.position;
+            Vector3 camFwd = mainCam.transform.forward;
             Vector3 euler = mainCam.transform.eulerAngles;
+            if (!IsFinite(camPos) || !IsFinite(camFwd) || !IsFinite(euler.y)) return false;
+
+            savedMainCam = mainCam;
+            operatorOrigin = camPos;
+            dronePos = operatorOrigin + camFwd * 2.2f + Vector3.up * 1.4f;
             droneYaw = euler.y;
             dronePitch = 8f;
             launchTime = Time.time;
             currentSpeed = FpvDroneModel.CruiseSpeedMps * 0.5f;
+            cachedObstacleWalls = 0;
+            nextLosCheckAt = 0f;
+            nextDroneShoutAt = 0f;
+            nextOsdRefreshAt = 0f;
+            LastTargetEvasionChance01 = 0f;
 
             activeDroneGo = new GameObject("DW_FPV_Kamikaze");
             activeDroneGo.transform.position = dronePos;
             activeDroneGo.transform.rotation = Quaternion.Euler(dronePitch, droneYaw, 0f);
 
-            var frame = new GameObject("Frame");
-            frame.transform.SetParent(activeDroneGo.transform, false);
-            frame.transform.localScale = new Vector3(0.38f, 0.10f, 0.38f);
-            frame.AddComponent<MeshFilter>().sharedMesh = meshCube;
-            frame.AddComponent<MeshRenderer>().sharedMaterial = matFrame;
+            GameObject droneMesh = DummyWarMod.Weapons.ExternalWeaponMeshLoader.TryAttachGearModel(
+                activeDroneGo.transform, "gear_fpv_drone", Vector3.zero, Vector3.zero, 1.0f, null);
+            if (droneMesh == null)
+            {
+                var frame = new GameObject("Frame");
+                frame.transform.SetParent(activeDroneGo.transform, false);
+                frame.transform.localScale = new Vector3(0.38f, 0.10f, 0.38f);
+                frame.AddComponent<MeshFilter>().sharedMesh = meshCube;
+                frame.AddComponent<MeshRenderer>().sharedMaterial = matFrame;
+            }
 
             var camGo = new GameObject("FpvCam");
             camGo.transform.SetParent(activeDroneGo.transform, false);
-            camGo.transform.localPosition = new Vector3(0f, 0.06f, 0.22f);
+            // Offset forward past typical 5-inch FPV frame nose so camera never clips inside the mesh.
+            camGo.transform.localPosition = new Vector3(0f, 0.07f, 0.26f);
             fpvCam = camGo.AddComponent<Camera>();
             fpvCam.fieldOfView = 92f;
-            fpvCam.nearClipPlane = 0.08f;
+            fpvCam.nearClipPlane = 0.06f;
             fpvCam.farClipPlane = 450f;
             fpvCam.depth = savedMainCam.depth + 5f;
 
@@ -132,6 +159,15 @@ namespace DummyWarMod.Tactics
                 activeDroneGo = null;
             }
             fpvCam = null;
+            savedMainCam = null;
+            cachedObstacleWalls = 0;
+            nextLosCheckAt = 0f;
+            nextDroneShoutAt = 0f;
+            nextOsdRefreshAt = 0f;
+            cachedOsdBat = string.Empty;
+            cachedOsdLink = string.Empty;
+            cachedOsdSpd = string.Empty;
+            LastTargetEvasionChance01 = 0f;
             Telemetry = default;
             if (notify)
                 CombatImmersionSystem.Instance?.PushRadioSitrep("Связь с FPV-дроном завершена");
@@ -140,6 +176,7 @@ namespace DummyWarMod.Tactics
         private void DetonateFpvAt(Vector3 impactPos)
         {
             AbortFpvFlight(false);
+            if (!IsFinite(impactPos)) return;
             ReconstructionDemo.Instance?.Detonate(impactPos, null, FpvDroneModel.WarheadBlastPower, 28f);
             TacticalVehicleSystem.Instance?.ApplyExplosionDamage(impactPos, FpvDroneModel.WarheadBlastRadius, FpvDroneModel.WarheadBlastPower * 1.4f);
             FireSpreadSystem.Instance?.SpawnFireZone(impactPos, 14f, 2.8f);
@@ -169,10 +206,28 @@ namespace DummyWarMod.Tactics
                 return;
             }
 
-            float dt = Mathf.Min(Time.deltaTime, 0.05f);
-            float elapsed = Time.time - launchTime;
-            float distFromOp = Vector3.Distance(operatorOrigin, dronePos);
-            Telemetry = FpvDroneModel.EvaluateLinkAndBattery(elapsed, distFromOp, false);
+            float rawDt = Time.deltaTime;
+            float dt = IsFinite(rawDt) && rawDt > 0f ? Mathf.Min(rawDt, 0.05f) : 0f;
+            float elapsed = Mathf.Max(0f, Time.time - launchTime);
+            float distFromOp = IsFinite(operatorOrigin) && IsFinite(dronePos) ? Vector3.Distance(operatorOrigin, dronePos) : 0f;
+            if (Time.time >= nextLosCheckAt)
+            {
+                nextLosCheckAt = Time.time + 0.25f;
+                int wallCount = 0;
+                if (distFromOp > 0.5f)
+                {
+                    Vector3 losDir = (dronePos - operatorOrigin) / distFromOp;
+                    int hitCount = Physics.RaycastNonAlloc(operatorOrigin, losDir, losHits, distFromOp, ~0, QueryTriggerInteraction.Ignore);
+                    for (int hi = 0; hi < hitCount; hi++)
+                    {
+                        Collider col = losHits[hi].collider;
+                        if (col != null && (activeDroneGo == null || !col.transform.IsChildOf(activeDroneGo.transform)))
+                            wallCount++;
+                    }
+                }
+                cachedObstacleWalls = wallCount;
+            }
+            Telemetry = FpvDroneModel.EvaluateLinkWithObstacles(elapsed, distFromOp, false, cachedObstacleWalls, 0f);
 
             if (Telemetry.LinkLost || Telemetry.BatteryDepleted)
             {
@@ -195,9 +250,12 @@ namespace DummyWarMod.Tactics
             if (Input.GetKey(KeyCode.D)) moveDir += (rot * Vector3.right) * 0.45f;
             if (Input.GetKey(KeyCode.Space)) moveDir += Vector3.up * 0.55f;
             if (Input.GetKey(KeyCode.LeftControl)) moveDir += Vector3.down * 0.55f;
-            moveDir.Normalize();
+            if (moveDir.sqrMagnitude > 1e-6f && IsFinite(moveDir))
+                moveDir.Normalize();
+            else
+                moveDir = rot * Vector3.forward;
 
-            float stepDist = currentSpeed * dt;
+            float stepDist = IsFinite(currentSpeed) && currentSpeed > 0f ? currentSpeed * dt : 0f;
             if (Input.GetMouseButtonDown(0))
             {
                 DetonateFpvAt(dronePos);
@@ -232,8 +290,18 @@ namespace DummyWarMod.Tactics
                 {
                     CombatBrain b = brains[i];
                     if (b == null || !b.Alive || b.PlayerControlled || b.Captive != CombatBrain.Captivity.None) continue;
-                    if (Vector3.Distance(TacticalCombatManager.SafePos(b), dronePos) <= 26f)
+                    Vector3 bPos = TacticalCombatManager.SafePos(b);
+                    if (!IsFinite(bPos)) continue;
+                    if ((bPos - dronePos).sqrMagnitude <= 26f * 26f)
                     {
+                        Rigidbody brb = b.Body != null ? b.Body.GetComponent<Rigidbody>() : null;
+                        float rawSpd = brb != null ? brb.velocity.magnitude : 0f;
+                        float soldierSpd = IsFinite(rawSpd) && rawSpd >= 0f ? rawSpd : 0f;
+                        bool underSmoke = SmokeConcealmentSystem.Instance != null
+                            && SmokeConcealmentSystem.Instance.IsSightBlockedBySmoke(dronePos, bPos, false);
+                        Vector3 toTarget = bPos - dronePos;
+                        float approachAngle = toTarget.sqrMagnitude > 0.01f ? Vector3.Angle(moveDir, toTarget) : 0f;
+                        LastTargetEvasionChance01 = FpvDroneModel.EvaluateEvasionSuccessChance01(soldierSpd, false, underSmoke, false, approachAngle);
                         VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ThreatDrone);
                         break;
                     }
@@ -256,6 +324,7 @@ namespace DummyWarMod.Tactics
             Texture2D p = UI.TacticalTheme.ImGuiPixel;
             float w = Screen.width;
             float h = Screen.height;
+            if (p == null || w <= 0f || h <= 0f) return;
 
             // Analog static snow overlay near max range / EW
             if (Telemetry.StaticNoise01 > 0.05f)

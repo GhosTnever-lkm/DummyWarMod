@@ -22,6 +22,15 @@ namespace DummyWarMod.Simulation
         Concussion = 6
     }
 
+    public enum FieldTriageAction
+    {
+        None = 0,
+        Analgesic = 1,
+        Splint = 2,
+        ChestSealOrDecompress = 3,
+        TourniquetOrPacking = 4
+    }
+
     public enum EvacStatus
     {
         Fit = 0,
@@ -414,6 +423,19 @@ namespace DummyWarMod.Simulation
         {
             dt = SimMath.SafeDt(dt);
             float safeDt = SanitizePositive(dt);
+            BloodLostMl = SimMath.Clamp(SimMath.Sanitize(BloodLostMl, 0f), 0f, TotalBloodMl);
+            ExtremityArterialRate = SanitizePositive(ExtremityArterialRate);
+            TorsoArterialRate = SanitizePositive(TorsoArterialRate);
+            ExtremityVenousRate = SanitizePositive(ExtremityVenousRate);
+            TorsoVenousRate = SanitizePositive(TorsoVenousRate);
+            MinorRate = SanitizePositive(MinorRate);
+            Pain = SimMath.Clamp01(SimMath.Sanitize(Pain, 0f));
+            Shock = SimMath.Clamp01(SimMath.Sanitize(Shock, 0f));
+            Concussion = SimMath.Clamp01(SimMath.Sanitize(Concussion, 0f));
+            LegDamage = SimMath.Clamp01(SimMath.Sanitize(LegDamage, 0f));
+            ArmDamage = SimMath.Clamp01(SimMath.Sanitize(ArmDamage, 0f));
+            ChestTraumaSeverity = SimMath.Clamp01(SimMath.Sanitize(ChestTraumaSeverity, 0f));
+            Analgesia = SimMath.Clamp01(SimMath.Sanitize(Analgesia, 0f));
             float pressure = SimMath.Clamp01(1f - BloodLostMl / 3500f);
             float arterialTotal = ArterialRate;
             float venousTotal = VenousRate;
@@ -630,6 +652,64 @@ namespace DummyWarMod.Simulation
 
             float score = effectiveTriage + roleBonus + unconsciousBonus - distPenalty - suppPenalty;
             return score > 0f ? score : 0f;
+        }
+
+        /// <summary>
+        /// Strict clinical priority for field triage:
+        /// arterial bleed > tension pneumothorax/chest trauma > fracture > analgesia.
+        /// </summary>
+        public static FieldTriageAction GetNextTriageAction(in MedicalSnapshot snap)
+        {
+            if (snap.Status == EvacStatus.Deceased) return FieldTriageAction.None;
+            if (snap.HasUncontrolledArterialBleed) return FieldTriageAction.TourniquetOrPacking;
+            if (snap.HasTensionPneumothorax || (snap.HasChestTrauma && !snap.ChestSealApplied))
+                return FieldTriageAction.ChestSealOrDecompress;
+            if (snap.HasLegFracture && !snap.SplintApplied) return FieldTriageAction.Splint;
+            float effPain = SanitizeUnit(snap.EffectivePain, 0f);
+            float analg = SanitizeUnit(snap.Analgesia, 0f);
+            if (effPain > 0.35f && analg < 0.25f) return FieldTriageAction.Analgesic;
+            return FieldTriageAction.None;
+        }
+
+        /// <summary>
+        /// Checks whether an applied tourniquet/bandage/chest seal remains mechanically stable during CASEVAC drag.
+        /// </summary>
+        public static bool IsTreatmentStableDuringCasevac(in MedicalSnapshot snap, float dragSpeedMs, float dragRoughness01)
+        {
+            if (snap.Status == EvacStatus.Deceased) return true;
+            if (snap.HasUncontrolledArterialBleed) return false;
+            if (snap.HasTensionPneumothorax && !snap.ChestSealApplied) return false;
+
+            float speed = SanitizePositive(dragSpeedMs);
+            float rough = SanitizeUnit(dragRoughness01, 0f);
+            float stress = speed * 0.28f + rough * 0.55f;
+
+            if (snap.TourniquetApplied && snap.Bandaged) return stress <= 1.15f;
+            if (snap.Bandaged || snap.TourniquetApplied) return stress <= 0.85f;
+            if (snap.ChestSealApplied) return stress <= 1.05f;
+            return stress <= 0.70f;
+        }
+
+        /// <summary>
+        /// Ordered triage urgency score reflecting:
+        /// arterial bleed > tension pneumothorax > fracture > analgesia.
+        /// </summary>
+        public static float ComputeTriageUrgencyScore(in MedicalSnapshot snap)
+        {
+            if (snap.Status == EvacStatus.Deceased || snap.Status == EvacStatus.Fit) return 0f;
+            switch (GetNextTriageAction(in snap))
+            {
+                case FieldTriageAction.TourniquetOrPacking:
+                    return 95f + SimMath.Clamp(SanitizePositive(snap.BleedRateMlPerSec) * 0.1f, 0f, 5f);
+                case FieldTriageAction.ChestSealOrDecompress:
+                    return snap.HasTensionPneumothorax ? 86f : 78f;
+                case FieldTriageAction.Splint:
+                    return 52f + SimMath.Clamp(SanitizeUnit(snap.LegDamage, 0f) * 10f, 0f, 10f);
+                case FieldTriageAction.Analgesic:
+                    return 24f + SimMath.Clamp(SanitizeUnit(snap.EffectivePain, 0f) * 16f, 0f, 16f);
+                default:
+                    return SimMath.Clamp(SanitizePositive(snap.TriagePriority), 0f, 20f);
+            }
         }
     }
 }

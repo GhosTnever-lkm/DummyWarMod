@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -299,7 +299,7 @@ namespace DummyWarMod.Tests
         private static void TestSymmetricBattleBalanceNo75v0Skew()
         {
             int alphaWins = 0, bravoWins = 0, totalAliveA = 0, totalAliveB = 0, totalPow = 0;
-            int[] seeds = { 101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212 };
+            int[] seeds = { 101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212, 1313, 1414, 1515, 1616, 1717, 1818, 1919, 2020, 2121, 2222, 2323, 2424 };
             for (int i = 0; i < seeds.Length; i++)
             {
                 var r = RunHeadlessBattle(100, seeds[i], simSeconds: 240f);
@@ -310,9 +310,9 @@ namespace DummyWarMod.Tests
                 else if (r.aliveB > r.aliveA) bravoWins++;
             }
 
-            Console.WriteLine($"         [BALANCE] 12x 100v100 seeds: AlphaWins={alphaWins}, BravoWins={bravoWins}, TotalAlive={totalAliveA}v{totalAliveB}, AvgPOW={totalPow / seeds.Length}");
-            Assert(alphaWins >= 3 && bravoWins >= 3,
-                $"Asymmetric team bias detected! AlphaWins={alphaWins}, BravoWins={bravoWins} across 12 seeds");
+            Console.WriteLine($"         [BALANCE] 24x 100v100 seeds: AlphaWins={alphaWins}, BravoWins={bravoWins}, TotalAlive={totalAliveA}v{totalAliveB}, AvgPOW={totalPow / seeds.Length}");
+            Assert(alphaWins >= 6 && bravoWins >= 6,
+                $"Asymmetric team bias detected! AlphaWins={alphaWins}, BravoWins={bravoWins} across 24 seeds");
             float shareA = (float)totalAliveA / Math.Max(1, totalAliveA + totalAliveB);
             Assert(shareA >= 0.30f && shareA <= 0.70f,
                 $"Aggregate survivor skew out of bounds: shareA={shareA:0.00} ({totalAliveA}v{totalAliveB})");

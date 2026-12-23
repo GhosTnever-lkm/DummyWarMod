@@ -89,8 +89,8 @@ namespace DummyWarMod.Simulation
 
             int plateHits = priorPlateHits < 0 ? 0 : priorPlateHits;
             int helmHits = priorHelmetHits < 0 ? 0 : priorHelmetHits;
-            float dot = float.IsNaN(incidenceDot) ? 1f : SimMath.Clamp01(incidenceDot);
-            float u = float.IsNaN(rng01) ? 0.5f : SimMath.Clamp01(rng01);
+            float dot = (float.IsNaN(incidenceDot) || float.IsInfinity(incidenceDot)) ? 1f : SimMath.Clamp01(incidenceDot);
+            float u = (float.IsNaN(rng01) || float.IsInfinity(rng01)) ? 0.5f : SimMath.Clamp01(rng01);
 
             // BP-003: Blunt subsonic/pistol rounds (.45 ACP E~1.35-1.48, .50 AE E~3.29) keep full blunt trauma
             // but cannot pierce rifle plates/helmets as if they were high-velocity pointed rifle bullets.
@@ -342,7 +342,7 @@ namespace DummyWarMod.Simulation
                 return default;
             }
 
-            float safeTrauma = float.IsNaN(currentTrauma) || currentTrauma < 0f ? 0f : currentTrauma;
+            float safeTrauma = (float.IsNaN(currentTrauma) || float.IsInfinity(currentTrauma) || currentTrauma < 0f) ? 0f : currentTrauma;
 
             // Civilians have slightly lower physical shock endurance than adrenaline-trained armored soldiers
             float civMult = isCivilian ? 1.25f : 1.0f;
@@ -422,6 +422,37 @@ namespace DummyWarMod.Simulation
                 ForceCollapse = safeTrauma + pTrauma >= 105f,
                 InstantLethal = safeTrauma + pTrauma >= 175f
             };
+        }
+
+        /// <summary>
+        /// Computes a normalized [0..1] flinch/stagger scale consistent with armor plate/helmet
+        /// outcome, projectile caliber energy, and backface blunt trauma.
+        /// </summary>
+        public static float GetExpectedFlinchScaleForArmor(
+            ArmorOutcome outcome,
+            float impactEnergy,
+            float backfaceTrauma)
+        {
+            float safeE = (float.IsNaN(impactEnergy) || float.IsInfinity(impactEnergy))
+                ? 0f : SimMath.Max(0f, impactEnergy);
+            float safeBt = (float.IsNaN(backfaceTrauma) || float.IsInfinity(backfaceTrauma))
+                ? 0f : SimMath.Clamp(backfaceTrauma, 0f, 80f);
+
+            float energyNorm = SimMath.Clamp01(safeE / 6.0f);
+            float backfaceNorm = SimMath.Clamp01(safeBt / 45.0f);
+
+            switch (outcome)
+            {
+                case ArmorOutcome.StoppedByPlate:
+                    return SimMath.Clamp01(0.25f + 0.45f * backfaceNorm + 0.30f * energyNorm);
+                case ArmorOutcome.DeflectedByHelmet:
+                    return SimMath.Clamp01(0.35f + 0.40f * backfaceNorm + 0.25f * energyNorm);
+                case ArmorOutcome.PenetratedPlate:
+                case ArmorOutcome.PenetratedHelmet:
+                    return SimMath.Clamp01(0.45f + 0.55f * energyNorm);
+                default:
+                    return SimMath.Clamp01(0.20f + 0.80f * energyNorm);
+            }
         }
     }
 }

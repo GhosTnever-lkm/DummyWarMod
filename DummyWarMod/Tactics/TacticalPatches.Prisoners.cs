@@ -49,11 +49,18 @@ namespace DummyWarMod.Tactics
 
                 int cluster = 0;
                 mgr.SoldierGrid.QueryRadius(targetPos.x, targetPos.z, 6.5f, scratchBrains);
-                for (int i = 0; i < scratchBrains.Count; i++)
+                try
                 {
-                    CombatBrain o = scratchBrains[i];
-                    if (o != null && o.Alive && o.Team != __instance.Team && o.Captive == CombatBrain.Captivity.None)
-                        cluster++;
+                    for (int i = 0; i < scratchBrains.Count; i++)
+                    {
+                        CombatBrain o = scratchBrains[i];
+                        if (o != null && o.Alive && o.Team != __instance.Team && o.Captive == CombatBrain.Captivity.None)
+                            cluster++;
+                    }
+                }
+                finally
+                {
+                    scratchBrains.Clear();
                 }
 
                 bool targetInCover = __instance.Enemy != null && TacticalCombatManager.GetVanillaCover(__instance.Enemy) != null;
@@ -123,6 +130,7 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return true;
                 SoldierTacticalState st = mgr.GetState(__instance);
+                if (st == null) return false;
                 if (Time.time < st.NextSurrenderCheck) return false;
                 st.NextSurrenderCheck = Time.time + 3.4f;
 
@@ -136,11 +144,13 @@ namespace DummyWarMod.Tactics
                 bool outOfAmmo = __instance.Body != null && __instance.Body.Rifle != null && __instance.Body.Rifle.Empty;
                 bool unarmed = __instance.Body == null || !__instance.Body.Armed;
                 bool isFlashed = Time.time < st.BlindedUntil;
+                if (PrisonerModel.IsInResurrenderCooldown(Time.time - st.LiberatedAt, directDemandShouted: false, unarmedOrDry: unarmed || outOfAmmo, morale: st.Morale.Morale))
+                    return false;
                 if (inActiveFirefight && !isFlashed && !unarmed) return false;
                 if (st.Morale.Morale > 26f && !outOfAmmo && !unarmed && !isFlashed) return false;
 
                 Vector3 pos = TacticalCombatManager.SafePos(__instance);
-                Vector3 headPos = (__instance.Body != null && __instance.Body.Body != null && __instance.Body.Body.Head != null)
+                Vector3 headPos = (__instance.Body != null && __instance.Body.Body != null && __instance.Body.Body.Head != null && __instance.Body.Body.Head.Body != null)
                     ? __instance.Body.Body.Head.Body.position
                     : pos + Vector3.up * 1.45f;
                 Vector3 myRight = (__instance.Body != null && __instance.Body.Body != null && __instance.Body.Body.Chest != null)
@@ -163,12 +173,16 @@ namespace DummyWarMod.Tactics
                     || st.Traits.Archetype == BotArchetype.Stoic
                     || st.Traits.Archetype == BotArchetype.Aggressive;
 
-                for (int i = 0; i < scratchBrains.Count; i++)
+                try
                 {
-                    CombatBrain o = scratchBrains[i];
-                    if (o == null || o == __instance || !o.Alive) continue;
+                    for (int i = 0; i < scratchBrains.Count; i++)
+                    {
+                        CombatBrain o = scratchBrains[i];
+                        if (o == null || o == __instance || !o.Alive) continue;
                     Vector3 oPos = TacticalCombatManager.SafePos(o);
-                    float d = Flat(oPos - pos).magnitude;
+                    float dSq = Flat(oPos - pos).sqrMagnitude;
+                    if (dSq > 784f) continue;
+                    float d = Mathf.Sqrt(dSq);
                     if (o.Team == __instance.Team)
                     {
                         if (o.Captive != CombatBrain.Captivity.None)
@@ -227,6 +241,11 @@ namespace DummyWarMod.Tactics
                                 aimedAt = true;
                         }
                     }
+                    }
+                }
+                finally
+                {
+                    scratchBrains.Clear();
                 }
 
                 var sIn = new SurrenderInput
@@ -288,7 +307,7 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager.GetObserverEyeAndForward(captor, out Vector3 capEye, out Vector3 capFwd);
                 Vector3 toTarget = targetHeadPos - capEye;
                 float d = toTarget.magnitude;
-                if (d < 0.1f || d > 16f) return false;
+                if (d < 0.1f || d > 16f || float.IsNaN(d) || float.IsInfinity(d)) return false;
                 float ang = Vector3.Angle(capFwd, toTarget / d);
                 if (!VoicePerceptionModel.CanVisuallySpotTarget(
                     captor.Alive, true, false, ang, d, 68f, 16f,
@@ -396,6 +415,7 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
                 SoldierTacticalState st = mgr.GetState(__instance);
+                if (st == null) return;
                 ArenaTarget body = __instance.Body;
                 Vector3 here = TacticalCombatManager.SafePos(__instance);
 
@@ -405,6 +425,7 @@ namespace DummyWarMod.Tactics
                 bool hasCaptor = activeCaptor != null && activeCaptor.Alive;
                 Vector3 capPos = hasCaptor ? TacticalCombatManager.SafePos(activeCaptor) : (here + __instance.transform.forward * 4f);
                 float capDist = hasCaptor ? Flat(capPos - here).magnitude : 20f;
+                if (float.IsNaN(capDist) || float.IsInfinity(capDist)) capDist = 20f;
 
                 float sup = Mathf.Max(__instance.Suppression, st.LastSuppression.Level);
                 bool blastOrCrossfire = st.Suppression.FlinchTimer > 0.12f || sup >= 0.62f;
@@ -468,7 +489,7 @@ namespace DummyWarMod.Tactics
                 {
                     if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
                     Vector3 home = BattleDirector.Instance != null ? BattleDirector.Instance.BasePoint(__instance.Team) : __instance.PrisonPoint;
-                    if (Flat(home - here).magnitude > 3f && TacticalReflectionCache.BrainSteer != null)
+                    if (Flat(home - here).sqrMagnitude > 9f && TacticalReflectionCache.BrainSteer != null)
                     {
                         orders.Speed = (body != null ? body.RunSpeed : 2.8f) * plan.SpeedMult;
                         TacticalReflectionCache.BrainSteer(__instance, home, ref orders);
@@ -481,7 +502,7 @@ namespace DummyWarMod.Tactics
                 else if (st.PowCommand == PrisonerCommand.MarchToRearPowPoint)
                 {
                     if (body != null && body.KneelingHeld) body.HoldKneel(false, default(Vector3));
-                    if (Flat(__instance.PrisonPoint - here).magnitude > 2.4f && TacticalReflectionCache.BrainSteer != null)
+                    if (Flat(__instance.PrisonPoint - here).sqrMagnitude > 5.76f && TacticalReflectionCache.BrainSteer != null)
                     {
                         orders.Speed = (body != null ? body.WalkSpeed : 1.5f) * plan.SpeedMult;
                         TacticalReflectionCache.BrainSteer(__instance, __instance.PrisonPoint, ref orders);
@@ -517,7 +538,7 @@ namespace DummyWarMod.Tactics
                 }
                 // Subtle behavioral tell for observant players: a faking prisoner doesn't raise hands all the way
                 // and nervously glances toward their concealed holster / nearest dropped weapon!
-                else if (st.Perfidy == PerfidyState.FakingSurrender && body != null && body.Body != null && body.Body.Pelvis != null)
+                else if (st.Perfidy == PerfidyState.FakingSurrender && body != null && body.Body != null && body.Body.Pelvis != null && body.Body.Pelvis.Body != null)
                 {
                     orders.HandsBehindHead = false;
                     orders.HandsUp = true;
@@ -569,15 +590,6 @@ namespace DummyWarMod.Tactics
                 {
                     if (a == Keys.Act.Weapon1 || a == Keys.Act.Weapon2 || a == Keys.Act.Weapon3
                         || a == Keys.Act.Bandage || a == Keys.Act.Inject || a == Keys.Act.CallMedic)
-                    {
-                        __result = false;
-                        return false;
-                    }
-                }
-                else if (mgr != null && mgr.IsSquadMenuOpen)
-                {
-                    if (a == Keys.Act.Weapon1 || a == Keys.Act.Weapon2 || a == Keys.Act.Weapon3
-                        || a == Keys.Act.Bandage || a == Keys.Act.Inject)
                     {
                         __result = false;
                         return false;

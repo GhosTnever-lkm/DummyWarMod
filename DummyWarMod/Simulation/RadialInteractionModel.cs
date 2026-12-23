@@ -192,12 +192,37 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float ScoreTargetCandidate(float angleDeg, float distanceM, bool isPrisoner, bool isDoor = false)
         {
-            float ang = SimMath.Max(0f, SimMath.Sanitize(angleDeg));
-            float dist = SimMath.Max(0f, SimMath.Sanitize(distanceM));
+            float ang = SimMath.Clamp(SimMath.Sanitize(angleDeg), 0f, 180f);
+            float dist = SimMath.Clamp(SimMath.Sanitize(distanceM), 0f, 10000f);
             float score = ang * ActorAngleWeight + dist * ActorDistanceWeight;
             if (isPrisoner) score -= 1.8f;
             if (isDoor) score -= 0.9f;
-            return score;
+            return (float.IsNaN(score) || float.IsInfinity(score)) ? 10000f : score;
+        }
+
+        /// <summary>
+        /// Bounds-checked candidate scoring; returns PositiveInfinity when angle/distance are NaN/Inf or outside limits.
+        /// </summary>
+        public static float ScoreTargetCandidateSafe(
+            float angleDeg,
+            float distanceM,
+            float maxAngleDeg,
+            float maxDistanceM,
+            bool isPrisoner,
+            bool isDoor = false)
+        {
+            if (float.IsNaN(angleDeg) || float.IsInfinity(angleDeg)
+                || float.IsNaN(distanceM) || float.IsInfinity(distanceM)
+                || float.IsNaN(maxAngleDeg) || float.IsInfinity(maxAngleDeg)
+                || float.IsNaN(maxDistanceM) || float.IsInfinity(maxDistanceM))
+            {
+                return float.PositiveInfinity;
+            }
+            if (angleDeg < 0f || angleDeg > maxAngleDeg || distanceM < 0f || distanceM > maxDistanceM)
+            {
+                return float.PositiveInfinity;
+            }
+            return ScoreTargetCandidate(angleDeg, distanceM, isPrisoner, isDoor);
         }
 
         public static string ContextBadgeRu(RadialContextKind kind)
@@ -540,8 +565,16 @@ namespace DummyWarMod.Simulation
 
         public static void ClampCursor(ref float x, ref float y, float maxRadius = MaxVirtualCursorRadiusPx)
         {
-            maxRadius = SimMath.Sanitize(maxRadius);
+            x = SimMath.Sanitize(x);
+            y = SimMath.Sanitize(y);
+            maxRadius = SimMath.Max(0f, SimMath.Sanitize(maxRadius));
             float lenSq = x * x + y * y;
+            if (float.IsNaN(lenSq) || float.IsInfinity(lenSq))
+            {
+                x = 0f;
+                y = 0f;
+                return;
+            }
             float maxSq = maxRadius * maxRadius;
             if (lenSq > maxSq && lenSq > 1e-6f)
             {
@@ -589,6 +622,10 @@ namespace DummyWarMod.Simulation
             RadialContextKind contextKind,
             RadialActionId configuredQuickTap = RadialActionId.None)
         {
+            holdDurationSec = SimMath.Sanitize(holdDurationSec);
+            cursorX = SimMath.Sanitize(cursorX);
+            cursorY = SimMath.Sanitize(cursorY);
+            totalMovePx = SimMath.Sanitize(totalMovePx);
             int count = activeSectors != null ? activeSectors.Count : 0;
             int hovered = SelectSectorIndex(cursorX, cursorY, count);
 

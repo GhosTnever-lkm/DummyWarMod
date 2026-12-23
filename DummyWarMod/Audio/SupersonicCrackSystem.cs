@@ -18,6 +18,7 @@ namespace DummyWarMod.Audio
     public sealed class SupersonicCrackSystem : MonoBehaviour
     {
         public static SupersonicCrackSystem Instance { get; private set; }
+        public float LastMachConeHalfAngleDeg { get; private set; }
 
         private const int VoicePoolSize = 8;
         private const int SampleRate = 22050;
@@ -37,11 +38,14 @@ namespace DummyWarMod.Audio
         private AudioClip[] ricochetMetalClips;
         private AudioClip[] ricochetStoneClips;
 
-        private float lastCrackAt;
-        private float lastRicochetAt;
+        private readonly SoundEventWindow passes = new SoundEventWindow(2, MinCrackIntervalSec, 0.42f);
+        private readonly SoundEventWindow ricochets = new SoundEventWindow(2, MinRicochetIntervalSec, 0.5f);
         private float pendingFlinchPitch;
         private float pendingFlinchRoll;
         private int variantCounter;
+
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
 
         private static bool IsHeadless => DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode;
 
@@ -63,6 +67,9 @@ namespace DummyWarMod.Audio
                     src.loop = false;
                     src.spatialBlend = 1f;
                     src.dopplerLevel = 0f;
+                    // The simulation already handles range; keep Unity's positional panning only.
+                    src.rolloffMode = AudioRolloffMode.Custom;
+                    src.SetCustomCurve(AudioSourceCurveType.CustomRolloff, AnimationCurve.Constant(0f, 1f, 1f));
                     src.minDistance = 0.9f;
                     src.maxDistance = 38f;
                     src.priority = 55;
@@ -125,14 +132,26 @@ namespace DummyWarMod.Audio
 
         private void OnDestroy()
         {
-            DestroyClipArray(crack556Clips);
-            DestroyClipArray(crack762Clips);
-            DestroyClipArray(crack338Clips);
-            DestroyClipArray(crack50BmgClips);
-            DestroyClipArray(nearEarSnapClips);
-            DestroyClipArray(whizPistolClips);
-            DestroyClipArray(ricochetMetalClips);
-            DestroyClipArray(ricochetStoneClips);
+            if (voices != null)
+            {
+                for (int i = 0; i < voices.Length; i++)
+                {
+                    if (voices[i] != null)
+                    {
+                        voices[i].Stop();
+                        voices[i].clip = null;
+                    }
+                }
+                voices = null;
+            }
+            DestroyClipArray(crack556Clips); crack556Clips = null;
+            DestroyClipArray(crack762Clips); crack762Clips = null;
+            DestroyClipArray(crack338Clips); crack338Clips = null;
+            DestroyClipArray(crack50BmgClips); crack50BmgClips = null;
+            DestroyClipArray(nearEarSnapClips); nearEarSnapClips = null;
+            DestroyClipArray(whizPistolClips); whizPistolClips = null;
+            DestroyClipArray(ricochetMetalClips); ricochetMetalClips = null;
+            DestroyClipArray(ricochetStoneClips); ricochetStoneClips = null;
             if (Instance == this) Instance = null;
         }
 
@@ -145,15 +164,21 @@ namespace DummyWarMod.Audio
 
         public void ProcessBulletSegment(Vector3 a, Vector3 b, float speedMps, float massKg)
         {
+            ProcessBulletSegment(a, b, speedMps, massKg, isSuppressedAmmo: false);
+        }
+
+        public void ProcessBulletSegment(Vector3 a, Vector3 b, float speedMps, float massKg, bool isSuppressedAmmo)
+        {
             if (IsHeadless || voices == null || crack556Clips == null) return;
             float now = Time.unscaledTime;
-            if (now - lastCrackAt < MinCrackIntervalSec) return;
+            if (passes.Full(now)) return;
 
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
             Vector3 lp = cam.transform.position;
             Vector3 lr = cam.transform.right;
+            if (!IsFinite(a) || !IsFinite(b) || !IsFinite(lp) || !IsFinite(lr)) return;
 
             // Fast bounding-box pre-reject before full math
             float maxR = BulletAcousticModel.MaxCrackRadiusM + 0.5f;
@@ -164,25 +189,33 @@ namespace DummyWarMod.Audio
             float maxZ = Math.Max(a.z, b.z) + maxR;
             if (lp.z < minZ || lp.z > maxZ) return;
 
-            var res = BulletAcousticModel.EvaluateFlyby(
+            float safeSpeed = IsFinite(speedMps) ? speedMps : 0f;
+            float safeMass = (IsFinite(massKg) && massKg > 0f) ? massKg : 0.004f;
+            bool effectiveSuppressed = isSuppressedAmmo || safeSpeed < BulletAcousticModel.SpeedOfSoundMps;
+            var res = BulletAcousticModel.EvaluateFlybyWithSuppression(
                 new SimVec3(a.x, a.y, a.z),
                 new SimVec3(b.x, b.y, b.z),
                 new SimVec3(lp.x, lp.y, lp.z),
                 new SimVec3(lr.x, lr.y, lr.z),
-                speedMps,
-                massKg);
+                safeSpeed,
+                safeMass,
+                effectiveSuppressed,
+                out float machConeHalfAngleDeg);
 
-            if (res.Kind == BulletPassKind.None) return;
+            if (res.Kind == BulletPassKind.None || !passes.Admit(now, res.ClosestPoint)) return;
+            LastMachConeHalfAngleDeg = IsFinite(machConeHalfAngleDeg) ? machConeHalfAngleDeg : 0f;
 
-            lastCrackAt = now;
             variantCounter++;
 
             AudioClip clip = ResolveFlybyClip(res.Kind, res.CaliberClass, variantCounter);
             Vector3 soundPos = new Vector3(res.ClosestPoint.X, res.ClosestPoint.Y, res.ClosestPoint.Z);
-            float fxVol = Mathf.Clamp01(GameSettings.EffectsVolume);
+            float fxVol = IsFinite(GameSettings.EffectsVolume) ? Mathf.Clamp01(GameSettings.EffectsVolume) : 1f;
             float calGain = res.CaliberClass == BulletCaliberAudioClass.AntiMateriel50 ? 0.96f
                 : (res.CaliberClass == BulletCaliberAudioClass.Magnum338 ? 0.90f : 0.80f);
-            PlayVoice(clip, soundPos, res.Volume01 * calGain * fxVol, res.Pitch);
+            float resVol = IsFinite(res.Volume01) ? res.Volume01 : 0f;
+            float resPitch = IsFinite(res.Pitch) ? res.Pitch : 1f;
+            float crack = CombatSoundMix.FlybyGain(resVol, calGain, res.IsNearEarSnap, out float snapGain);
+            PlayVoice(clip, soundPos, crack * fxVol, resPitch);
 
             // Razor-sharp near-ear snap layer when a supersonic bullet whips right past your head (<= 1.85m)!
             if (res.IsNearEarSnap)
@@ -191,14 +224,15 @@ namespace DummyWarMod.Audio
                     ?? (nearEarSnapClips != null && nearEarSnapClips.Length > 0 ? nearEarSnapClips[variantCounter % nearEarSnapClips.Length] : null);
                 if (snap != null)
                 {
-                    PlayVoice(snap, soundPos, Mathf.Clamp01(res.Volume01 * 0.85f * fxVol), UnityEngine.Random.Range(0.95f, 1.08f));
+                    PlayVoice(snap, soundPos, snapGain * fxVol, 0.96f + (variantCounter % 4) * 0.03f);
                 }
             }
 
-            if (res.CameraFlinchDeg > 0.01f)
+            if (IsFinite(res.CameraFlinchDeg) && res.CameraFlinchDeg > 0.01f)
             {
+                float safePan = IsFinite(res.StereoPan) ? res.StereoPan : 0f;
                 pendingFlinchPitch = Mathf.Clamp(pendingFlinchPitch - res.CameraFlinchDeg, -0.35f, 0.35f);
-                pendingFlinchRoll = Mathf.Clamp(pendingFlinchRoll + (res.StereoPan >= 0f ? -res.CameraFlinchDeg * 1.4f : res.CameraFlinchDeg * 1.4f), -0.45f, 0.45f);
+                pendingFlinchRoll = Mathf.Clamp(pendingFlinchRoll + (safePan >= 0f ? -res.CameraFlinchDeg * 1.4f : res.CameraFlinchDeg * 1.4f), -0.45f, 0.45f);
                 DummyWarMod.Tactics.CombatStaminaSystem.Instance?.NotifyCombatAdrenaline(4.5f);
             }
         }
@@ -233,17 +267,19 @@ namespace DummyWarMod.Audio
         {
             if (IsHeadless || voices == null || ricochetMetalClips == null) return;
             float now = Time.unscaledTime;
-            if (now - lastRicochetAt < MinRicochetIntervalSec) return;
+            if (ricochets.Full(now)) return;
 
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
             Vector3 delta = point - cam.transform.position;
-            float dist = delta.magnitude;
+            float distSq = delta.sqrMagnitude;
+            if (!IsFinite(distSq) || distSq > 32f * 32f || !IsFinite(exitSpeedMps) || exitSpeedMps < 60f) return;
+            float dist = Mathf.Sqrt(distSq);
             float vol = BulletAcousticModel.EvaluateRicochetVolume(dist, exitSpeedMps, isMetal);
-            if (vol <= 0.04f) return;
+            if (!IsFinite(vol) || vol <= 0.04f) return;
 
-            lastRicochetAt = now;
+            if (!ricochets.Admit(now, new SimVec3(point.x, point.y, point.z))) return;
             variantCounter++;
 
             string extKey = isMetal ? "ricochet_metal" : "ricochet_stone";
@@ -252,7 +288,7 @@ namespace DummyWarMod.Audio
                 ?? (fb != null && fb.Length > 0 ? fb[variantCounter % fb.Length] : null);
             if (clip == null) return;
 
-            float fxVol = Mathf.Clamp01(GameSettings.EffectsVolume);
+            float fxVol = IsFinite(GameSettings.EffectsVolume) ? Mathf.Clamp01(GameSettings.EffectsVolume) : 1f;
             float pitch = isMetal ? (0.95f + (variantCounter % 3) * 0.08f) : (0.82f + (variantCounter % 3) * 0.07f);
             PlayVoice(clip, point, vol * 0.65f * fxVol, pitch);
         }
@@ -260,6 +296,8 @@ namespace DummyWarMod.Audio
         private void LateUpdate()
         {
             if (IsHeadless) return;
+            if (!IsFinite(pendingFlinchPitch)) pendingFlinchPitch = 0f;
+            if (!IsFinite(pendingFlinchRoll)) pendingFlinchRoll = 0f;
             if (Mathf.Abs(pendingFlinchPitch) < 0.002f && Mathf.Abs(pendingFlinchRoll) < 0.002f) return;
 
             Camera cam = ModCameraUtil.GetActiveCamera();
@@ -274,7 +312,7 @@ namespace DummyWarMod.Audio
 
         private void PlayVoice(AudioClip clip, Vector3 worldPos, float volume, float pitch)
         {
-            if (clip == null || voices == null || volume <= 0.005f) return;
+            if (clip == null || voices == null || !IsFinite(volume) || !IsFinite(worldPos) || volume <= 0.005f) return;
             AudioSource src = voices[nextVoice];
             nextVoice = (nextVoice + 1) % voices.Length;
             if (src == null) return;
@@ -283,7 +321,7 @@ namespace DummyWarMod.Audio
             src.transform.position = worldPos;
             src.clip = clip;
             src.volume = Mathf.Clamp01(volume);
-            src.pitch = Mathf.Clamp(pitch, 0.5f, 1.8f);
+            src.pitch = IsFinite(pitch) ? Mathf.Clamp(pitch, 0.5f, 1.8f) : 1f;
             src.Play();
         }
 

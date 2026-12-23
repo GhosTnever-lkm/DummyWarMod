@@ -40,6 +40,9 @@ namespace DummyWarMod.Tactics
         private readonly PendingShell[] shells = new PendingShell[MaxPendingShells];
         private readonly List<ActiveFlare> flares = new List<ActiveFlare>(MaxActiveFlares + 1);
         private readonly float[] nextReadyAt = new float[4];
+        private static Material cachedSmokeMat;
+        private static Material cachedFlareMat;
+        private static Mesh cachedFlareMesh;
 
         private void Awake()
         {
@@ -98,15 +101,46 @@ namespace DummyWarMod.Tactics
             }
 
             RadioSupportSpec spec = TacticalSupportModel.GetSpec(kind);
-            nextReadyAt[idx] = now + spec.CooldownSec;
-
             if (kind == RadioSupportKind.ReconScan)
             {
+                nextReadyAt[idx] = now + spec.CooldownSec;
                 ExecuteReconScan(targetPos, spec.BlastRadiusMeters);
                 return true;
             }
 
             int seed = (int)(now * 100f) ^ targetPos.GetHashCode();
+            bool dangerCloseWarning = false;
+            if (kind == RadioSupportKind.MortarStrike)
+            {
+                FrameTransformCache.RefreshIfNeeded();
+                int fn = FrameTransformCache.Count;
+                int pTeam = BattleDirector.Instance != null && BattleDirector.Instance.Possessed != null ? (int)BattleDirector.Instance.Possessed.Team : 0;
+                float safeRadius = TacticalSupportModel.ComputeSafeRadius(kind);
+                if (float.IsNaN(safeRadius) || float.IsInfinity(safeRadius) || safeRadius < 0f) safeRadius = 0f;
+                float nearestFriendlyDistSq = 999f * 999f;
+                float nearFx = targetPos.x + 999f;
+                float nearFz = targetPos.z + 999f;
+                for (int fi = 0; fi < fn; fi++)
+                {
+                    ref readonly var fs = ref FrameTransformCache.GetAt(fi);
+                    if (!fs.Alive || fs.Team != pTeam) continue;
+                    float fdSq = (fs.Position - targetPos).sqrMagnitude;
+                    if (fdSq < nearestFriendlyDistSq) { nearestFriendlyDistSq = fdSq; nearFx = fs.Position.x; nearFz = fs.Position.z; }
+                }
+                float nearestFriendlyDist = (float.IsNaN(nearestFriendlyDistSq) || float.IsInfinity(nearestFriendlyDistSq) || nearestFriendlyDistSq < 0f)
+                    ? 0f
+                    : Mathf.Sqrt(nearestFriendlyDistSq);
+                var dc = TacticalSupportModel.EvaluateSupportDangerClose(kind, nearestFriendlyDist);
+                if (dc.ShouldAbortStrike)
+                {
+                    float minAbortDist = safeRadius > 0f ? safeRadius * 0.65f : dc.SafeRadiusMeters * 0.65f;
+                    BattleDirector.Instance?.Notice?.Invoke($"[Рация] ОТМЕНА миномёта: свои в {nearestFriendlyDist:F0} м (нужно >= {minAbortDist:F0} м)!");
+                    return false;
+                }
+                dangerCloseWarning = dc.IsDangerClose || !TacticalSupportModel.IsSalvoClearOfFriendly(kind, seed, targetPos.x, targetPos.z, nearFx, nearFz);
+            }
+
+            nextReadyAt[idx] = now + spec.CooldownSec;
             for (int s = 0; s < spec.SalvoCount; s++)
             {
                 TacticalSupportModel.ComputeSalvoOffset(s, seed, spec.DispersionMeters, out float dx, out float dz);
@@ -114,7 +148,9 @@ namespace DummyWarMod.Tactics
             }
 
             string label = kind == RadioSupportKind.MortarStrike
-                ? "Миномётный залп запрошен! Прилёт через 4 сек — в укрытие!"
+                ? (dangerCloseWarning
+                    ? "ОПАСНО БЛИЗКО! Миномётный залп запрошен — прилёт через 4 сек, в укрытие!"
+                    : "Миномётный залп запрошен! Прилёт через 4 сек — в укрытие!")
                 : kind == RadioSupportKind.IlluminationFlare
                     ? "Запущена осветительная ракета!"
                     : "Дымовая завеса запрошена — прилёт через 3 сек";
@@ -122,11 +158,12 @@ namespace DummyWarMod.Tactics
             {
                 // Warn nearest soldier near target zone who hears incoming mortar whistle
                 var all = CombatBrain.All;
+                const float warnRangeSq = 24f * 24f;
                 for (int i = 0; i < all.Count; i++)
                 {
                     CombatBrain b = all[i];
                     if (b == null || !b.Alive || b.PlayerControlled || b.Captive != CombatBrain.Captivity.None) continue;
-                    if (Vector3.Distance(TacticalCombatManager.SafePos(b), targetPos) <= 24f)
+                    if ((TacticalCombatManager.SafePos(b) - targetPos).sqrMagnitude <= warnRangeSq)
                     {
                         Audio.VoiceSoundManager.Instance?.TryPlaySoldierVoice(b, VoiceCategory.ThreatMortar, 1.4f);
                         break;
@@ -232,6 +269,36 @@ namespace DummyWarMod.Tactics
             GameObject go = new GameObject("ModIlluminationFlare");
             go.transform.position = targetPos + new Vector3(0f, 32f, 0f);
 
+            if (!TestLab.TestLabConfig.IsHeadless)
+            {
+                if (cachedFlareMesh == null)
+                {
+                    GameObject tmp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    cachedFlareMesh = Instantiate(tmp.GetComponent<MeshFilter>().sharedMesh);
+                    cachedFlareMesh.hideFlags = HideFlags.HideAndDontSave;
+                    Destroy(tmp);
+                }
+                if (cachedFlareMat == null)
+                {
+                    Shader fSh = Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
+                    if (fSh != null)
+                    {
+                        cachedFlareMat = new Material(fSh)
+                        {
+                            name = "ModFlareGlow",
+                            color = new Color(1.0f, 0.90f, 0.62f, 1f),
+                            hideFlags = HideFlags.HideAndDontSave
+                        };
+                    }
+                }
+                if (cachedFlareMesh != null && cachedFlareMat != null)
+                {
+                    go.transform.localScale = new Vector3(0.32f, 0.32f, 0.32f);
+                    go.AddComponent<MeshFilter>().sharedMesh = cachedFlareMesh;
+                    go.AddComponent<MeshRenderer>().sharedMaterial = cachedFlareMat;
+                }
+            }
+
             Light l = go.AddComponent<Light>();
             l.type = LightType.Point;
             l.color = new Color(1.0f, 0.86f, 0.58f);
@@ -250,12 +317,31 @@ namespace DummyWarMod.Tactics
 
         private static void SpawnTacticalSmoke(Vector3 pos)
         {
+            if (TestLab.TestLabConfig.IsHeadless) return;
             try
             {
                 // Lightweight smoke cloud marker (uses unity particle system with low count for Intel UHD)
                 GameObject go = new GameObject("ModTacticalSmokeCloud");
                 go.transform.position = pos + Vector3.up * 0.4f;
                 ParticleSystem ps = go.AddComponent<ParticleSystem>();
+                var psr = go.GetComponent<ParticleSystemRenderer>();
+                if (psr != null)
+                {
+                    if (cachedSmokeMat == null)
+                    {
+                        Shader sSh = Shader.Find("Particles/Standard Unlit") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Standard");
+                        if (sSh != null)
+                        {
+                            cachedSmokeMat = new Material(sSh)
+                            {
+                                name = "ModTacticalSmokeMat",
+                                color = new Color(0.76f, 0.78f, 0.80f, 0.52f),
+                                hideFlags = HideFlags.HideAndDontSave
+                            };
+                        }
+                    }
+                    if (cachedSmokeMat != null) psr.sharedMaterial = cachedSmokeMat;
+                }
                 var main = ps.main;
                 main.duration = 16f;
                 main.loop = false;

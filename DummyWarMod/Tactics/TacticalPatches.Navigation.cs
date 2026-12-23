@@ -83,19 +83,19 @@ namespace DummyWarMod.Tactics
                     return false;
                 }
 
-                // Priority 4: coordinated squad flank waypoint during Advance (prevents Objective <-> FlankWaypoint ping-pong)
+                // Priority 4: coordinated squad flank waypoint during Advance, Alert, or mid-range Fight (prevents static standoffs!)
                 if (ModConfig.EnableTacticalCoordination.Value
-                    && mode == CombatBrain.Mode.Advance
+                    && (mode == CombatBrain.Mode.Advance || mode == CombatBrain.Mode.Alert || (mode == CombatBrain.Mode.Fight && brain.Suppression < 0.45f))
                     && st.HasFlankWaypoint
                     && (st.Role == FireteamRole.FlankLeft || st.Role == FireteamRole.FlankRight)
                     && brain.Suppression < 0.65f)
                 {
                     bool closeVisibleEnemy = brain.EnemyVisible && brain.Enemy != null
-                        && Flat(TacticalCombatManager.SafePos(brain.Enemy) - here).sqrMagnitude < 90.25f;
+                        && Flat(TacticalCombatManager.SafePos(brain.Enemy) - here).sqrMagnitude < (mode == CombatBrain.Mode.Fight ? 144f : 90.25f);
                     if (!closeVisibleEnemy)
                     {
                         float wpDist = Flat(st.FlankWaypoint - here).magnitude;
-                        float arriveDist = wpDist < 16f ? 2.8f : 5.0f;
+                        float arriveDist = wpDist < 16f ? 2.6f : 4.5f;
                         if (wpDist > arriveDist)
                         {
                             overrideGoal = st.FlankWaypoint;
@@ -121,6 +121,7 @@ namespace DummyWarMod.Tactics
                 {
                     goal = overriddenGoal;
                 }
+                if (float.IsNaN(goal.x)||float.IsNaN(goal.y)||float.IsNaN(goal.z)||float.IsInfinity(goal.x)||float.IsInfinity(goal.y)||float.IsInfinity(goal.z)) { __result = here; return false; }
 
                 if (TacticalReflectionCache.BrainHasDestRef == null || TacticalReflectionCache.BrainDestRef == null
                     || TacticalReflectionCache.BrainNextPathRef == null || TacticalReflectionCache.BrainLastPathAtRef == null
@@ -226,7 +227,7 @@ namespace DummyWarMod.Tactics
                     TacticalReflectionCache.BrainCornerRef(__instance) = corner;
                 }
 
-                if (cornerCount == 0)
+                if (cornerCount == 0 || corners == null)
                 {
                     __result = goal;
                     return false;
@@ -261,6 +262,7 @@ namespace DummyWarMod.Tactics
                     return true;
 
                 SoldierTacticalState st = mgr.GetState(__instance);
+                if (st == null) return true;
                 // Apply medical & skeletal bone-fracture mobility penalty + sprint prohibition on shattered knee/lung!
                 if (ModConfig.EnableMedicalOverhaul.Value && st.LastMedical.MobilityMultiplier < 0.99f)
                 {
@@ -282,7 +284,7 @@ namespace DummyWarMod.Tactics
                 Vector3 here = TacticalCombatManager.SafePos(__instance);
                 Vector3 toGoal = Flat(orders.MoveTo - here);
                 float dist = toGoal.magnitude;
-                if (dist < 0.05f) return false;
+                if (dist < 0.05f || float.IsNaN(dist) || float.IsInfinity(dist)) return false;
                 Vector3 dir = toGoal / dist;
 
                 // Proactive vault/climb check over curbs, rubble & trench lips
@@ -317,7 +319,9 @@ namespace DummyWarMod.Tactics
 
                     // O(1) spatial query within 5.5m instead of scanning all 200 soldiers!
                     mgr.SoldierGrid.QueryRadius(here.x, here.z, 5.5f, scratchBrains);
-                    for (int i = 0; i < scratchBrains.Count; i++)
+                    try
+                    {
+                        for (int i = 0; i < scratchBrains.Count; i++)
                     {
                         CombatBrain other = scratchBrains[i];
                         if (other == null || other == __instance || other == cas || other == drag) continue;
@@ -330,6 +334,7 @@ namespace DummyWarMod.Tactics
                         bool lowBody = !other.Alive || other.Body.PelvisHeight < 0.6f;
                         if (!lowBody && d < 4.5f)
                         {
+                            if (other.Body.Body.Pelvis == null || other.Body.Body.Pelvis.Body == null) continue;
                             Vector3 relV = myVel - Flat(other.Body.Body.Pelvis.Body.velocity);
                             float relSq = relV.sqrMagnitude;
                             if (relSq > 0.04f)
@@ -359,10 +364,15 @@ namespace DummyWarMod.Tactics
                             if (Vector3.Dot(side, away) < 0f) side = -side;
                             steer += (away * 0.45f + side * 0.9f) * w;
                         }
+                        }
+                    }
+                    finally
+                    {
+                        scratchBrains.Clear();
                     }
 
                     // Obstacle feelers (skip for ultra-far LOD soldiers to save PhysX raycasts!)
-                    if (st.Lod.Tier < PhysicsLodTier.UltraFarMinimal && target.Body.Feet != null && target.Body.Feet.Length > 0 && target.Body.Feet[0] != null)
+                    if (st.Lod.Tier < PhysicsLodTier.UltraFarMinimal && target.Body.Feet != null && target.Body.Feet.Length > 0 && target.Body.Feet[0] != null && target.Body.Feet[0].Body != null)
                     {
                         Vector3 rayOrig = here;
                         rayOrig.y = target.Body.Feet[0].Body.position.y + 0.32f;
@@ -436,6 +446,7 @@ namespace DummyWarMod.Tactics
 
             private static bool Prefix(Vector3 at, ArenaTarget shooter)
             {
+                if (float.IsNaN(at.x)||float.IsNaN(at.y)||float.IsNaN(at.z)||float.IsInfinity(at.x)||float.IsInfinity(at.y)||float.IsInfinity(at.z)) return false;
                 CivilianManager.Instance?.BroadcastDanger(at, 1.0f);
                 if (!ModConfig.EnableAntiStuckAndNavFixes.Value) return true;
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
@@ -456,7 +467,9 @@ namespace DummyWarMod.Tactics
                     }
                 }
                 mgr.SoldierGrid.QueryRadius(at.x, at.z, radius, scratchBrains);
-                for (int i = 0; i < scratchBrains.Count; i++)
+                try
+                {
+                    for (int i = 0; i < scratchBrains.Count; i++)
                 {
                     CombatBrain item = scratchBrains[i];
                     if (item == null || !item.Alive) continue;
@@ -484,6 +497,11 @@ namespace DummyWarMod.Tactics
                             if (TacticalReflectionCache.BrainEnemyAcqAtRef != null) TacticalReflectionCache.BrainEnemyAcqAtRef(item) = Time.time;
                         }
                     }
+                    }
+                }
+                finally
+                {
+                    scratchBrains.Clear();
                 }
                 return false;
             }
@@ -550,9 +568,9 @@ namespace DummyWarMod.Tactics
                 if (!ModConfig.EnablePhysicsAiLod.Value || mgr == null || TacticalReflectionCache.BrainClear == null) return true;
 
                 SoldierTacticalState st = mgr.GetState(__instance);
-                if (!st.Lod.SimplifiedVision) return true;
+                if (st == null || !st.Lod.SimplifiedVision) return true;
 
-                if (other.Body == null || other.Body.Body == null || other.Body.Body.Chest == null)
+                if (other.Body == null || other.Body.Body == null || other.Body.Body.Chest == null || other.Body.Body.Chest.Body == null)
                 {
                     __result = false;
                     return false;
@@ -914,6 +932,7 @@ namespace DummyWarMod.Tactics
                 if (mgr == null) return;
 
                 SoldierTacticalState st = mgr.GetState(b);
+                if (st == null) return;
                 Vector3 pt = p.transform.position;
 
                 // Push attackers strictly INSIDE capture zone using golden-angle interior slots (fixes stalling outside ring!)
@@ -921,7 +940,7 @@ namespace DummyWarMod.Tactics
                 {
                     Vector3 here = TacticalCombatManager.SafePos(b);
                     float d = Flat(pt - here).magnitude;
-                    if (d < p.Radius * 2.4f && d > p.Radius * 0.5f)
+                    if (!float.IsNaN(d) && !float.IsInfinity(d) && d < p.Radius * 2.4f && d > p.Radius * 0.5f)
                     {
                         SimVec3 slot = TacticalCoordinatorModel.ComputeCaptureInteriorSlot(
                             new SimVec3(pt.x, pt.y, pt.z), p.Radius, st.SquadSlot);
@@ -950,17 +969,24 @@ namespace DummyWarMod.Tactics
                 if (dict == null) return;
 
                 scratchCaptureKeys.Clear();
-                foreach (CapturePoint key in dict.Keys)
+                try
                 {
-                    scratchCaptureKeys.Add(key);
-                }
-                for (int i = 0; i < scratchCaptureKeys.Count; i++)
-                {
-                    CapturePoint cp = scratchCaptureKeys[i];
-                    if (cp != null && cp.Owner != team && dict[cp] > 28f && dict[cp] < 135f)
+                    foreach (CapturePoint key in dict.Keys)
                     {
-                        dict[cp] += 8f;
+                        scratchCaptureKeys.Add(key);
                     }
+                    for (int i = 0; i < scratchCaptureKeys.Count; i++)
+                    {
+                        CapturePoint cp = scratchCaptureKeys[i];
+                        if (cp != null && cp.Owner != team && dict[cp] > 28f && dict[cp] < 135f)
+                        {
+                            dict[cp] += 8f;
+                        }
+                    }
+                }
+                finally
+                {
+                    scratchCaptureKeys.Clear();
                 }
             }
         }

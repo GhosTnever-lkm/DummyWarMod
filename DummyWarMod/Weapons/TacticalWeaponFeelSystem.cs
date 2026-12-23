@@ -6,6 +6,7 @@ using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace DummyWarMod.Weapons
 {
@@ -38,6 +39,7 @@ namespace DummyWarMod.Weapons
 
         private CarriedRifle trackedRifle;
         private readonly List<ChildBasePose> trackedChildren = new List<ChildBasePose>(16);
+        private int trackedChildCount;
         private bool poseModifiedLastFrame;
 
         private float nextMountProbeAt;
@@ -46,12 +48,28 @@ namespace DummyWarMod.Weapons
         private float inspectUntil = -100f;
         private float magCheckStartAt = -100f;
         private float magCheckUntil = -100f;
+        private float reloadAnimStartAt = -100f;
+        private float reloadAnimDuration = 1.65f;
+        private float reloadAnimUntil = -100f;
         private float bobPhase;
+        private float shotKickZ;
+        private float shotKickPitch;
+        private float shotKickRoll;
+        private float shotBoltPulse;
+        private float swayLagX;
+        private float swayLagY;
+        private float sprintBlend;
+        private float adsBlend;
         private WeaponMountResult currentMount;
 
         public WeaponMountResult CurrentMount => currentMount;
         public bool IsMounted => currentMount.Kind != WeaponMountKind.None;
         public bool IsInspecting => Time.unscaledTime < inspectUntil;
+        private int lastObservedRounds = -1;
+        private int consecutiveBurstShots;
+        private float lastShotTime = -10f;
+        private float currentBurstRecoilMult = 1f;
+        public float CurrentBurstRecoilMultiplier => currentBurstRecoilMult;
 
         private void Awake()
         {
@@ -61,12 +79,61 @@ namespace DummyWarMod.Weapons
                 return;
             }
             Instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private void OnSceneLoaded(Scene s, LoadSceneMode m)
+        {
+            if (m == LoadSceneMode.Single)
+            {
+                ResetTrackingState();
+            }
         }
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
             RestoreTrackedBasePoses();
             if (Instance == this) Instance = null;
+        }
+
+        public void NotifyRifleAttachmentsRebuilt(CarriedRifle rifle)
+        {
+            if (rifle == null || rifle != trackedRifle) return;
+            RestoreTrackedBasePoses();
+            trackedRifle = null;
+            trackedChildren.Clear();
+            trackedChildCount = 0;
+        }
+
+        private void ResetTrackingState()
+        {
+            RestoreTrackedBasePoses();
+            trackedRifle = null;
+            trackedChildren.Clear();
+            currentMount = new WeaponMountResult { Kind = WeaponMountKind.None, RecoilMultiplier = 1f, SwayMultiplier = 1f };
+            lastObservedRounds = -1;
+            consecutiveBurstShots = 0;
+            lastShotTime = -10f;
+            currentBurstRecoilMult = 1f;
+            inspectUntil = -100f;
+            magCheckUntil = -100f;
+            reloadAnimUntil = -100f;
+            bobPhase = 0f;
+            shotKickZ = 0f;
+            shotKickPitch = 0f;
+            shotKickRoll = 0f;
+            shotBoltPulse = 0f;
+            swayLagX = 0f;
+            swayLagY = 0f;
+            sprintBlend = 0f;
+            adsBlend = 0f;
+        }
+
+        private static float SanitizePositive(float v, float fallback = 1f)
+        {
+            if (float.IsNaN(v) || float.IsInfinity(v) || v <= 0f) return fallback;
+            return v;
         }
 
         public void TriggerWeaponInspect()
@@ -89,10 +156,7 @@ namespace DummyWarMod.Weapons
             ArenaTarget player = dir != null && dir.Possessed != null ? dir.Possessed.Body : null;
             if (player == null || player.DeadFor > 0f)
             {
-                RestoreTrackedBasePoses();
-                trackedRifle = null;
-                trackedChildren.Clear();
-                currentMount = new WeaponMountResult { Kind = WeaponMountKind.None, RecoilMultiplier = 1f, SwayMultiplier = 1f };
+                ResetTrackingState();
                 return;
             }
 
@@ -116,9 +180,19 @@ namespace DummyWarMod.Weapons
             }
             else if (!altHeld && Input.GetKeyDown(KeyCode.R))
             {
-                if (TacticalWeaponFeelModel.IsEmergencyDoubleTapReload(now - lastRPressAt))
+                bool emergency = TacticalWeaponFeelModel.IsEmergencyDoubleTapReload(now - lastRPressAt);
+                if (emergency)
                 {
                     PerformEmergencyReloadBoost(player);
+                }
+                CarriedRifle r = player.Rifle;
+                if (r != null && r.Def != null && r.Rounds < r.Def.Magazine && r.Spare != null && r.Spare.Count > 0)
+                {
+                    reloadAnimDuration = emergency ? 1.15f : 1.65f;
+                    reloadAnimStartAt = now;
+                    reloadAnimUntil = now + reloadAnimDuration;
+                    inspectUntil = -100f;
+                    magCheckUntil = -100f;
                 }
                 lastRPressAt = now;
             }
@@ -145,7 +219,14 @@ namespace DummyWarMod.Weapons
 
             if (rifle == null || !rifle.Held || (TacticalVehicleSystem.Instance != null && TacticalVehicleSystem.Instance.IsPlayerInVehicle))
             {
-                RestoreTrackedBasePoses();
+                if (rifle == null || !rifle.Held)
+                {
+                    ResetTrackingState();
+                }
+                else
+                {
+                    RestoreTrackedBasePoses();
+                }
                 return;
             }
 
@@ -153,6 +234,56 @@ namespace DummyWarMod.Weapons
             {
                 RestoreTrackedBasePoses();
                 CacheRifleChildren(rifle);
+                lastObservedRounds = -1;
+                consecutiveBurstShots = 0;
+                lastShotTime = -10f;
+                currentBurstRecoilMult = 1f;
+            }
+            else if (rifle.transform.childCount != trackedChildCount)
+            {
+                // Attachments (extended mag, rebuilt kit pieces) were added or removed while the rifle is held:
+                // refresh the cached pose list so new bolt/magazine children animate and destroyed ones drop out.
+                RestoreTrackedBasePoses();
+                CacheRifleChildren(rifle);
+            }
+            {
+                float nowBurst = Time.unscaledTime;
+                int roundsNow = rifle.Rounds;
+                if (lastObservedRounds < 0 || roundsNow > lastObservedRounds)
+                {
+                    consecutiveBurstShots = 0;
+                }
+                else if (roundsNow < lastObservedRounds)
+                {
+                    int fired = lastObservedRounds - roundsNow;
+                    if ((nowBurst - lastShotTime) > 0.45f)
+                        consecutiveBurstShots = fired;
+                    else
+                        consecutiveBurstShots += fired;
+                    lastShotTime = nowBurst;
+
+                    // Crisp tactile firing kickback & reciprocating bolt cycle
+                    float kickScale = rifle.Def != null && rifle.Def.Pistol ? 0.72f : 1.0f;
+                    float recoilMod = currentMount.Kind != WeaponMountKind.None ? 0.55f : 1.0f;
+                    shotKickZ = Mathf.Min(0.036f, shotKickZ + 0.022f * kickScale * recoilMod);
+                    shotKickPitch = Mathf.Min(7.5f, shotKickPitch + 3.4f * kickScale * recoilMod);
+                    shotKickRoll = Mathf.Clamp(shotKickRoll + ((consecutiveBurstShots % 2 == 0) ? 1.45f : -1.45f) * kickScale, -3.5f, 3.5f);
+                    shotBoltPulse = 1.0f;
+                    reloadAnimUntil = -100f;
+                }
+                else if ((nowBurst - lastShotTime) > 0.45f)
+                {
+                    consecutiveBurstShots = 0;
+                }
+                lastObservedRounds = roundsNow;
+                bool mountedNow = currentMount.Kind != WeaponMountKind.None;
+                bool crouchingOrProne = Input.GetKey(KeyCode.C) || Input.GetKey(KeyCode.LeftControl);
+                float stamina01 = CombatStaminaSystem.Instance != null ? CombatStaminaSystem.Instance.State.Stamina01 : 1f;
+                if (float.IsNaN(stamina01) || float.IsInfinity(stamina01)) stamina01 = 1f;
+                currentBurstRecoilMult = SanitizePositive(
+                    TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(
+                        consecutiveBurstShots, mountedNow, crouchingOrProne, Mathf.Clamp01(stamina01)),
+                    1f);
             }
 
             if (trackedChildren.Count == 0) return;
@@ -160,13 +291,62 @@ namespace DummyWarMod.Weapons
             float now = Time.unscaledTime;
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
 
+            // Decay firing kickback & reciprocating bolt pulse cleanly (frame-rate independent exponential spring)
+            float kickDecay = Mathf.Exp(-dt * 18f);
+            shotKickZ *= kickDecay;
+            shotKickPitch *= Mathf.Exp(-dt * 15f);
+            shotKickRoll *= Mathf.Exp(-dt * 14f);
+            shotBoltPulse *= Mathf.Exp(-dt * 26f);
+
+            // Smooth ADS & mouse-look weapon inertia (supports BOTH Hold-RMB and Toggle ADS!)
+            bool isFirstPersonAds = dir != null && dir.FirstPerson && (dir.AimingDownSights || Input.GetMouseButton(1));
+            bool isAds = isFirstPersonAds || Input.GetMouseButton(1);
+            adsBlend = Mathf.MoveTowards(adsBlend, isAds ? 1f : 0f, dt * 11f);
+            float adsAxisLock = isFirstPersonAds ? (adsBlend >= 0.98f ? 0f : Mathf.Clamp01(1f - adsBlend)) : 1f;
+            float mx = Mathf.Clamp(Input.GetAxisRaw("Mouse X"), -4f, 4f);
+            float my = Mathf.Clamp(Input.GetAxisRaw("Mouse Y"), -4f, 4f);
+            float swayDamp = Mathf.Lerp(1f, 0.18f, adsBlend) * adsAxisLock;
+            swayLagX = Mathf.Lerp(swayLagX, -mx * 0.0042f * swayDamp, 1f - Mathf.Exp(-dt * 14f));
+            swayLagY = Mathf.Lerp(swayLagY, -my * 0.0034f * swayDamp, 1f - Mathf.Exp(-dt * 14f));
+            if (adsAxisLock <= 0.0001f)
+            {
+                swayLagX = 0f;
+                swayLagY = 0f;
+            }
+
             // 1. Compute composite procedural weapon pose (Position + Rotation + Bolt + Magazine)
             Vector3 pivotOffset = Vector3.zero;
             Quaternion pivotRot = Quaternion.identity;
-            float boltPull01 = 0f;
+            float boltPull01 = shotBoltPulse;
             float magDropMeters = 0f;
 
-            if (now < inspectUntil)
+            if (now < reloadAnimUntil)
+            {
+                // 4-phase tactile reload animation:
+                // 0.00-0.22: cant weapon inward to expose magwell
+                // 0.22-0.52: eject/drop spent magazine smoothly
+                // 0.52-0.78: seat fresh magazine with firm upward tap
+                // 0.78-1.00: cycle charging handle / bolt release & snap back on target
+                float t = Mathf.Clamp01((now - reloadAnimStartAt) / Mathf.Max(0.4f, reloadAnimDuration));
+                float cantEnv = SmoothBell(t, 0.0f, 0.18f, 0.80f, 1.0f);
+                float magOutEnv = SmoothBell(t, 0.18f, 0.34f, 0.56f, 0.70f);
+                float seatBump = SmoothBell(t, 0.64f, 0.70f, 0.74f, 0.80f);
+                float rackEnv = SmoothBell(t, 0.76f, 0.83f, 0.89f, 0.96f);
+
+                boltPull01 = Mathf.Max(boltPull01, rackEnv * 0.92f);
+                magDropMeters = magOutEnv * 0.135f;
+
+                float pitch = cantEnv * -14f - seatBump * 4.5f - rackEnv * 3.2f;
+                float yaw = cantEnv * 16f;
+                float roll = cantEnv * -32f + rackEnv * 14f;
+
+                pivotOffset = new Vector3(
+                    cantEnv * -0.028f,
+                    cantEnv * 0.032f + seatBump * 0.016f,
+                    cantEnv * -0.042f - rackEnv * 0.015f);
+                pivotRot = Quaternion.Euler(pitch, yaw, roll);
+            }
+            else if (now < inspectUntil)
             {
                 // 4-phase realistic weapon inspect:
                 // 0.00-0.22: raise & bring closer to eyes
@@ -178,7 +358,7 @@ namespace DummyWarMod.Weapons
                 float rightSideEnv = SmoothBell(t, 0.14f, 0.30f, 0.50f, 0.62f);
                 float leftSideEnv = SmoothBell(t, 0.52f, 0.64f, 0.78f, 0.90f);
 
-                boltPull01 = SmoothBell(t, 0.28f, 0.36f, 0.44f, 0.52f) * 0.62f;
+                boltPull01 = Mathf.Max(boltPull01, SmoothBell(t, 0.28f, 0.36f, 0.44f, 0.52f) * 0.62f);
 
                 float pitch = raiseEnv * -18f + rightSideEnv * -6f;
                 float yaw = raiseEnv * 24f + rightSideEnv * 26f - leftSideEnv * 36f;
@@ -202,24 +382,48 @@ namespace DummyWarMod.Weapons
             }
             else
             {
-                // Subtle organic idle breathing + walk bob (dampened when mounted on cover/bipod)
+                // Organic idle breathing + walk bob + tactical sprint cant + mouse-look inertia + punchy firing kickback
                 float speed = player.Body != null && player.Body.Pelvis != null && player.Body.Pelvis.Body != null
                     ? player.Body.Pelvis.Body.velocity.magnitude
                     : 0f;
-                float swayMult = currentMount.Kind != WeaponMountKind.None ? currentMount.SwayMultiplier : 1f;
+                float swayMult = currentMount.Kind != WeaponMountKind.None ? SanitizePositive(currentMount.SwayMultiplier, 1f) : 1f;
                 if (CombatStaminaSystem.Instance != null)
-                    swayMult *= CombatStaminaSystem.Instance.CurrentSwayMultiplier;
-                bobPhase += dt * (speed > 0.6f ? Mathf.Clamp(speed * 2.4f, 4.5f, 10.5f) : 1.7f);
+                    swayMult *= SanitizePositive(CombatStaminaSystem.Instance.CurrentSwayMultiplier, 1f);
+                swayMult *= SanitizePositive(currentBurstRecoilMult, 1f);
+                swayMult *= Mathf.Lerp(1f, 0.28f, adsBlend) * adsAxisLock;
+
+                bool sprinting = !isAds && Input.GetKey(KeyCode.LeftShift) && speed > 2.6f && (now - lastShotTime) > 0.22f;
+                sprintBlend = Mathf.MoveTowards(sprintBlend, sprinting ? 1f : 0f, dt * (sprinting ? 6.5f : 11f));
+
+                if (float.IsNaN(bobPhase) || float.IsInfinity(bobPhase)) bobPhase = 0f;
+                bobPhase += dt * (speed > 0.6f ? Mathf.Clamp(speed * 2.5f, 4.8f, 11.2f) : 1.7f);
 
                 float walkAmt = Mathf.Clamp01((speed - 0.4f) / 3.8f) * swayMult;
                 float idleAmt = (1f - walkAmt * 0.7f) * swayMult;
 
                 float bobX = Mathf.Sin(bobPhase) * (0.0085f * walkAmt + 0.0014f * idleAmt);
                 float bobY = Mathf.Abs(Mathf.Cos(bobPhase)) * (-0.0075f * walkAmt) + Mathf.Sin(bobPhase * 0.5f) * (0.0022f * idleAmt);
-                float roll = Mathf.Sin(bobPhase) * (-1.9f * walkAmt);
+                float walkRoll = Mathf.Sin(bobPhase) * (-1.9f * walkAmt);
 
-                pivotOffset = new Vector3(bobX, bobY, 0f);
-                pivotRot = Quaternion.Euler(0f, 0f, roll);
+                float sprintPitch = sprintBlend * 9.5f * adsAxisLock;
+                float sprintYaw = sprintBlend * -19f * adsAxisLock;
+                float sprintRoll = sprintBlend * 18f * adsAxisLock;
+                Vector3 sprintOff = new Vector3(-0.025f * sprintBlend, -0.022f * sprintBlend, -0.018f * sprintBlend) * adsAxisLock;
+
+                // Keep pure axial -Z kickback in 1st-person ADS while locking X/Y/rotation to exact optical axis!
+                float axialKickZ = shotKickZ * Mathf.Lerp(1f, 0.35f, isFirstPersonAds ? adsBlend : 0f);
+                pivotOffset = new Vector3((bobX + swayLagX) * adsAxisLock, (bobY + swayLagY) * adsAxisLock, -axialKickZ) + sprintOff;
+                if (adsAxisLock <= 0.0001f)
+                {
+                    pivotRot = Quaternion.identity;
+                }
+                else
+                {
+                    pivotRot = Quaternion.Euler(
+                        (-shotKickPitch + swayLagY * 140f) * adsAxisLock + sprintPitch,
+                        sprintYaw + swayLagX * 190f * adsAxisLock,
+                        (walkRoll + shotKickRoll - swayLagX * 220f) * adsAxisLock + sprintRoll);
+                }
             }
 
             // 2. Apply exact offset from cached base local poses (zero cumulative drift!)
@@ -249,6 +453,7 @@ namespace DummyWarMod.Weapons
         {
             trackedRifle = rifle;
             trackedChildren.Clear();
+            trackedChildCount = rifle != null ? rifle.transform.childCount : 0;
             poseModifiedLastFrame = false;
             if (rifle == null) return;
 

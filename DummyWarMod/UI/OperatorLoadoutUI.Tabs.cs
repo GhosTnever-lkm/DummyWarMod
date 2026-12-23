@@ -54,11 +54,12 @@ namespace DummyWarMod.UI
             TacticalTheme.Place(subLbl.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -48f), new Vector2(LeftPanelW - 44f, 18f));
 
             Image hSep = TacticalTheme.CreateHairline(sidebar.transform, "HdrSep", TacticalTheme.BorderHairline);
-            TacticalTheme.Place(hSep.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -72f), new Vector2(LeftPanelW - 36f, 1f));
+            TacticalTheme.Place(hSep.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -72f), new Vector2(LeftPanelW - 44f, 1f));
 
             // Scrollable sidebar body with sleek 4px vertical scrollbar
             RectTransform scrollHost = UIKit.Node(sidebar.transform, "SidebarScrollContainer");
-            TacticalTheme.Fill(scrollHost, 10f, 14f, 6f, 80f);
+            float scrollBottom = Screen.height <= 640 ? 22f : 14f;
+            TacticalTheme.Fill(scrollHost, 12f, scrollBottom, 6f, 80f);
 
             RectTransform scrollVp = UIKit.Node(scrollHost, "SidebarScrollHost");
             TacticalTheme.Fill(scrollVp, 0f, 0f, 8f, 0f);
@@ -112,7 +113,7 @@ namespace DummyWarMod.UI
                     ? $"{wDef.Caliber}  ·  {wDef.Rpm:0} в/м  ·  {ComputeEffectiveMagCapacity(wDef, p)} патр.  ·  {currentStats.TotalMassKg:0.00} кг"
                     : p.PrimaryWeaponId;
                 Text subT = TacticalTheme.CreateText(vp, sub, 13, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false);
-                TacticalTheme.Place(subT.rectTransform, new Vector2(0f, 1f), new Vector2(34f, -60f), new Vector2(560f, 20f));
+                TacticalTheme.Place(subT.rectTransform, new Vector2(0f, 1f), new Vector2(32f, -60f), new Vector2(560f, 20f));
             }
             else
             {
@@ -144,7 +145,8 @@ namespace DummyWarMod.UI
             // Right compact telemetry summary card
             BuildRightShowcaseTelemetryCard(vp, p, wDef, isWpn);
 
-            // Bottom-right contextual CTA buttons
+            // Bottom-right contextual CTA buttons (extra safe bottom margin on compact H<=640 screens like 1024x600)
+            float safeBottom = Screen.height <= 640 ? 34f : 24f;
             if (activeTab == 1)
             {
                 Button modBtn = TacticalTheme.CreateButton(vp, "НАСТРОИТЬ В ОРУЖЕЙНОЙ ▸", TacticalButtonStyle.PrimaryOrange, () =>
@@ -154,7 +156,7 @@ namespace DummyWarMod.UI
                     studio.SetMode(StudioPreviewMode.Weapon, resetCamera: true);
                     RebuildContent();
                 }, 13, bold: true);
-                TacticalTheme.Place((RectTransform)modBtn.transform, new Vector2(1f, 0f), new Vector2(-32f, 24f), new Vector2(268f, 44f));
+                TacticalTheme.Place((RectTransform)modBtn.transform, new Vector2(1f, 0f), new Vector2(-32f, safeBottom), new Vector2(268f, 44f));
             }
             else
             {
@@ -163,7 +165,7 @@ namespace DummyWarMod.UI
                     HideInternal();
                     sys.LaunchFiringRange();
                 }, 13);
-                TacticalTheme.Place((RectTransform)rangeBtn.transform, new Vector2(1f, 0f), new Vector2(-308f, 24f), new Vector2(162f, 44f));
+                TacticalTheme.Place((RectTransform)rangeBtn.transform, new Vector2(1f, 0f), new Vector2(-308f, safeBottom), new Vector2(162f, 44f));
 
                 string ctaLbl = inBattle ? "В БОЙ ЗА БОЙЦА [F10]" : "СОХРАНИТЬ ПРОФИЛЬ";
                 Button ctaBtn = TacticalTheme.CreateButton(vp, ctaLbl, TacticalButtonStyle.PrimaryOrange, () =>
@@ -180,7 +182,7 @@ namespace DummyWarMod.UI
                         RebuildContent();
                     }
                 }, 13, bold: true);
-                TacticalTheme.Place((RectTransform)ctaBtn.transform, new Vector2(1f, 0f), new Vector2(-32f, 24f), new Vector2(268f, 44f));
+                TacticalTheme.Place((RectTransform)ctaBtn.transform, new Vector2(1f, 0f), new Vector2(-32f, safeBottom), new Vector2(268f, 44f));
             }
         }
 
@@ -189,7 +191,8 @@ namespace DummyWarMod.UI
             const float cw = 290f;
             const float ch = 264f;
             Image card = TacticalTheme.CreatePanel(vp, "ShowcaseStatsCard", TacticalTheme.BgPanelSoft, TacticalTheme.BorderSubtle, raycast: false);
-            TacticalTheme.Place(card.rectTransform, new Vector2(1f, 0f), new Vector2(-32f, 82f), new Vector2(cw, ch));
+            float safeBottom = Screen.height <= 640 ? 34f : 24f;
+            TacticalTheme.Place(card.rectTransform, new Vector2(1f, 0f), new Vector2(-32f, safeBottom + 58f), new Vector2(cw, ch));
 
             Text hdr = TacticalTheme.CreateText(card.transform, isWpn ? "БАЛЛИСТИКА И ПАРАМЕТРЫ" : "БОЕГОТОВНОСТЬ ОПЕРАТИВНИКА", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, true);
             TacticalTheme.Place(hdr.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -10f), new Vector2(cw - 28f, 18f));
@@ -390,12 +393,18 @@ namespace DummyWarMod.UI
                     TacticalTheme.Place(bar.rectTransform, new Vector2(0f, 0.5f), Vector2.zero, new Vector2(3f, 58f));
                 }
 
-                Text nameT = TacticalTheme.CreateText(card.transform, wd.Name, 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+                Text nameT = TacticalTheme.CreateText(card.transform, wd.Name, 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true, wrap: true);
+                nameT.resizeTextForBestFit = true;
+                nameT.resizeTextMinSize = 9;
+                nameT.resizeTextMaxSize = 13;
                 TacticalTheme.Place(nameT.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(w - 118f, 22f));
 
                 int cardMag = sel ? ComputeEffectiveMagCapacity(wd, p) : wd.Magazine;
                 float cardMass = sel ? currentStats.TotalMassKg : wd.Mass;
-                Text metaT = TacticalTheme.CreateText(card.transform, $"{wd.Caliber}  ·  {wd.Rpm:0} в/м  ·  {cardMag} патр.  ·  {cardMass:0.00} кг", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false);
+                Text metaT = TacticalTheme.CreateText(card.transform, $"{wd.Caliber}  ·  {wd.Rpm:0} в/м  ·  {cardMag} патр.  ·  {cardMass:0.00} кг", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false, wrap: true);
+                metaT.resizeTextForBestFit = true;
+                metaT.resizeTextMinSize = 8;
+                metaT.resizeTextMaxSize = 11;
                 TacticalTheme.Place(metaT.rectTransform, new Vector2(0f, 0f), new Vector2(12f, 8f), new Vector2(w - 118f, 18f));
 
                 Button pickBtn = TacticalTheme.CreateButton(card.transform, sel ? "АКТИВНО" : "ВЫБРАТЬ",
@@ -445,7 +454,10 @@ namespace DummyWarMod.UI
             Image gCard = TacticalTheme.CreatePanel(parent, "GrenadeCard", TacticalTheme.BgCard, TacticalTheme.BorderSubtle, raycast: true);
             TacticalTheme.Place(gCard.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(w, 54f));
 
-            Text gLbl = TacticalTheme.CreateText(gCard.transform, $"Гранаты Ф-1 / тактические:  {p.GrenadeCount} шт.", 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+            Text gLbl = TacticalTheme.CreateText(gCard.transform, $"Гранаты Ф-1 / тактические:  {p.GrenadeCount} шт.", 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true, wrap: true);
+            gLbl.resizeTextForBestFit = true;
+            gLbl.resizeTextMinSize = 10;
+            gLbl.resizeTextMaxSize = 13;
             TacticalTheme.Place(gLbl.rectTransform, new Vector2(0f, 0.5f), new Vector2(14f, 0f), new Vector2(w - 118f, 26f));
 
             Button minusBtn = TacticalTheme.CreateButton(gCard.transform, "−", TacticalButtonStyle.Secondary, () =>
@@ -467,7 +479,7 @@ namespace DummyWarMod.UI
 
             y = TacticalTheme.CreateSectionHeader(parent, y, w, "СПЕЦСНАРЯЖЕНИЕ (ОТОБРАЖАЕТСЯ НА 3D-БОЙЦЕ)", 8f);
             y = AddSidebarToggleCard(parent, y, w, "Прибор ночного видения (ПНВ Gen-3)", "Активация в бою клавишей [F4] и ИК-подсветка", p.HasNvg, v => { p.HasNvg = v; sys.Save(); RebuildContent(); });
-            y = AddSidebarToggleCard(parent, y, w, "Подствольный гранатомёт ГП-25", "Выстрелы ВОГ-25 / Дым / Зажиг. в бою [Alt+C]", p.HasUnderbarrelGp25, v => { p.HasUnderbarrelGp25 = v; sys.Save(); RebuildContent(); });
+            y = AddSidebarToggleCard(parent, y, w, "Подствольный гранатомёт ГП-25", "Выстрелы ВОГ-25 / Дым / Зажиг. в бою [Alt+C]", p.HasUnderbarrelGp25, v => { p.HasUnderbarrelGp25 = v; if (v) p.Grip = 0; sys.Save(); RebuildContent(); });
             y = AddSidebarToggleCard(parent, y, w, "Штурмовой щит «Вант-ВМ» БР-5", "Экипируется при спавне · [F3] убрать/поднять", p.HasRiotShield, v => { p.HasRiotShield = v; sys.Save(); RebuildContent(); });
             y = AddSidebarToggleCard(parent, y, w, "Ударный FPV-дрон камикадзе", "Запуск и управление FPV в бою [Alt+K]", p.HasFpvDrone, v => { p.HasFpvDrone = v; sys.Save(); RebuildContent(); });
             y = AddSidebarToggleCard(parent, y, w, "Переносной ПТРК (Корнет-М / Javelin)", "Наведение и пуск по технике [Alt+L]", p.HasAtgm, v => { p.HasAtgm = v; sys.Save(); RebuildContent(); });
@@ -562,19 +574,19 @@ namespace DummyWarMod.UI
 
         private float AddSidebarToggleCard(RectTransform parent, float y, float w, string title, string desc, bool value, Action<bool> onChanged)
         {
-            Image card = TacticalTheme.CreatePanel(parent, "Toggle_" + title, value ? TacticalTheme.BgSelected : TacticalTheme.BgCard, value ? TacticalTheme.BorderFocus : TacticalTheme.BorderSubtle, raycast: true);
+            Image card = TacticalTheme.CreatePanel(parent, "Toggle_" + title, value ? TacticalTheme.BgSelected : TacticalTheme.BgCard, value ? TacticalTheme.AccentGold : TacticalTheme.BorderSubtle, raycast: true);
             TacticalTheme.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(w, 56f));
 
             if (value)
             {
-                Image bar = TacticalTheme.CreateHairline(card.transform, "OnBar", TacticalTheme.AccentPositive);
+                Image bar = TacticalTheme.CreateHairline(card.transform, "OnBar", TacticalTheme.AccentGoldHot);
                 TacticalTheme.Place(bar.rectTransform, new Vector2(0f, 0.5f), Vector2.zero, new Vector2(2.5f, 56f));
             }
 
-            Text tLbl = TacticalTheme.CreateText(card.transform, title, 12, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+            Text tLbl = TacticalTheme.CreateText(card.transform, title, 12, value ? TacticalTheme.AccentGoldHot : TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
             TacticalTheme.Place(tLbl.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -7f), new Vector2(w - 78f, 20f));
 
-            Text dLbl = TacticalTheme.CreateText(card.transform, desc, 11, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, false);
+            Text dLbl = TacticalTheme.CreateText(card.transform, desc, 11, value ? TacticalTheme.TextSecondary : TacticalTheme.TextMuted, TextAnchor.MiddleLeft, false);
             TacticalTheme.Place(dLbl.rectTransform, new Vector2(0f, 0f), new Vector2(12f, 8f), new Vector2(w - 78f, 16f));
 
             Button sw = TacticalTheme.CreateCompactSwitch(card.transform, value, onChanged);

@@ -40,6 +40,9 @@ namespace DummyWarMod.UI
         private bool drillPendingMapLoad;
         private bool drillSawWheelOrPing;
         private CombatBrain drillTarget;
+        private float nextDrillRespawnAt;
+        private int drillRespawnFailures;
+        private const int MaxDrillRespawnFailures = 5;
 
         private void Awake()
         {
@@ -51,7 +54,14 @@ namespace DummyWarMod.UI
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            drillPendingMapLoad = false;
             if (hudCanvas != null) Destroy(hudCanvas.gameObject);
+            hudCanvas = null;
+            guideBackdrop = null;
+            bannerRoot = null;
+            bannerTitleText = null;
+            bannerBodyText = null;
+            drillTarget = null;
             if (Instance == this) Instance = null;
         }
 
@@ -61,10 +71,14 @@ namespace DummyWarMod.UI
             onboardingBannerActive = false;
             RefreshBannerVisibility();
 
-            if (drillPendingMapLoad && string.Equals(scene.name, "CombatZone", StringComparison.OrdinalIgnoreCase))
+            if (drillPendingMapLoad)
             {
+                bool isCombatZone = string.Equals(scene.name, "CombatZone", StringComparison.OrdinalIgnoreCase);
                 drillPendingMapLoad = false;
-                StartCoroutine(SetupCqbDrillAfterLoadRoutine());
+                if (isCombatZone)
+                {
+                    StartCoroutine(SetupCqbDrillAfterLoadRoutine());
+                }
             }
             else if (drillStep != RadialDrillStep.Inactive)
             {
@@ -152,10 +166,17 @@ namespace DummyWarMod.UI
                 drillSawWheelOrPing = true;
             }
 
-            // Respawn target if killed accidentally during practice
-            if ((drillTarget == null || !drillTarget.Alive) && drillStep != RadialDrillStep.Completed && dir != null && dir.Possessed != null)
+            // Respawn target if killed accidentally during practice (with cooldown & retry cap)
+            if (drillTarget != null && drillTarget.Alive)
             {
+                drillRespawnFailures = 0;
+            }
+            else if (drillStep != RadialDrillStep.Completed && dir != null && dir.Possessed != null && Time.unscaledTime >= nextDrillRespawnAt && drillRespawnFailures < MaxDrillRespawnFailures)
+            {
+                nextDrillRespawnAt = Time.unscaledTime + 0.75f;
                 SpawnDrillTargetInFrontOfPlayer(dir);
+                if (drillTarget == null || !drillTarget.Alive) drillRespawnFailures++;
+                else drillRespawnFailures = 0;
             }
 
             bool surrendered = drillTarget != null && drillTarget.Alive && drillTarget.Captive != CombatBrain.Captivity.None;
@@ -216,7 +237,7 @@ namespace DummyWarMod.UI
             }
 
             BattleDirector dir = BattleDirector.Instance;
-            if (dir != null && SceneManager.GetActiveScene().name == "CombatZone" && TestRoomBuilder.IsTestRoomActive)
+            if (dir != null && string.Equals(SceneManager.GetActiveScene().name, "CombatZone", StringComparison.OrdinalIgnoreCase) && TestRoomBuilder.IsTestRoomActive)
             {
                 StartCoroutine(SetupDrillInActiveSceneRoutine(dir));
                 return;
@@ -239,9 +260,13 @@ namespace DummyWarMod.UI
                 yield return null;
             }
             yield return null;
-            if (BattleDirector.Instance != null)
+            if (BattleDirector.Instance != null && !LoadingScreen.Busy && TestRoomBuilder.NavMeshReady)
             {
                 yield return SetupDrillInActiveSceneRoutine(BattleDirector.Instance);
+            }
+            else
+            {
+                Plugin.Log?.LogWarning("[FieldGuide] CQB drill aborted: CombatZone or NavMesh not ready after 15s.");
             }
         }
 
@@ -283,6 +308,8 @@ namespace DummyWarMod.UI
             SpawnDrillTargetInFrontOfPlayer(dir);
 
             drillSawWheelOrPing = false;
+            drillRespawnFailures = 0;
+            nextDrillRespawnAt = 0f;
             onboardingBannerActive = false;
             drillStep = RadialDrillStep.OpenWheelOrPing;
             UpdateDrillBannerText();
@@ -519,7 +546,7 @@ namespace DummyWarMod.UI
             drillRt.anchorMax = new Vector2(0f, 0f);
             drillRt.pivot = new Vector2(0f, 0f);
             drillRt.anchoredPosition = new Vector2(24f, 20f);
-            drillRt.sizeDelta = new Vector2(540f, 44f);
+            drillRt.sizeDelta = new Vector2(580f, 44f);
 
             Button closeBtn = TacticalTheme.CreateButton(
                 cardRt,

@@ -39,19 +39,31 @@ namespace DummyWarMod.Simulation
             return TacticalPingKind.MoveRally;
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
         public static TacticalPingEval StepPing(float remainingSec, float dt)
         {
-            if (float.IsNaN(dt) || dt < 0f) dt = 0f;
+            if (!IsFinite(remainingSec) || remainingSec <= 0f)
+            {
+                return new TacticalPingEval { RemainingSec = 0f, Alpha01 = 0f, Expired = true };
+            }
+            if (float.IsPositiveInfinity(dt))
+            {
+                return new TacticalPingEval { RemainingSec = 0f, Alpha01 = 0f, Expired = true };
+            }
+            if (!IsFinite(dt) || dt < 0f) dt = 0f;
             float rem = remainingSec - dt;
-            if (rem <= 0f)
+            if (!IsFinite(rem) || rem <= 0f)
             {
                 return new TacticalPingEval { RemainingSec = 0f, Alpha01 = 0f, Expired = true };
             }
             float alpha = rem < 3.0f ? (rem / 3.0f) : 1f;
+            if (!IsFinite(alpha) || alpha < 0f) alpha = 0f;
+            else if (alpha > 1f) alpha = 1f;
             return new TacticalPingEval
             {
                 RemainingSec = rem,
-                Alpha01 = alpha > 1f ? 1f : alpha,
+                Alpha01 = alpha,
                 Expired = false
             };
         }

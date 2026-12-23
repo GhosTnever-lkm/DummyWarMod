@@ -108,6 +108,8 @@ namespace DummyWarMod.Tactics
         public float SurrenderedAt = -100f;
         public float LiberatedAt = -100f;
         public CarriedRifle AmbushScrambleWeapon;
+        public float AmbushScrambleWeaponSetAt = -100f;
+        public float NextPickupLoopTelemetryAt = -100f;
         public CombatBrain PlayerCaptor;
         public CombatBrain OriginalCaptor;
         public bool CaptorWasAlive;
@@ -213,6 +215,70 @@ namespace DummyWarMod.Tactics
 
         public readonly SpatialGrid<CombatBrain> SoldierGrid = new SpatialGrid<CombatBrain>(14f);
         public readonly SpatialGrid<CoverPoint> CoverGrid = new SpatialGrid<CoverPoint>(16f);
+        public static readonly WeaponPickupArbiterModel AiPickupArbiter = new WeaponPickupArbiterModel();
+
+        public static void NotifyAiWeaponPickup(CombatBrain actor, CarriedRifle picked, CarriedRifle dropped)
+        {
+            if (actor == null || actor.PlayerControlled) return;
+            AiPickupArbiter.RecordBotPickedUpWeapon(
+                actor.GetInstanceID(),
+                picked != null ? picked.GetInstanceID() : 0,
+                dropped != null ? dropped.GetInstanceID() : 0,
+                Time.time);
+        }
+
+        public static void NotifyAiWeaponDropped(CombatBrain actor, CarriedRifle dropped)
+        {
+            if (actor == null || actor.PlayerControlled || dropped == null) return;
+            AiPickupArbiter.RecordBotDroppedWeapon(actor.GetInstanceID(), dropped.GetInstanceID(), Time.time);
+        }
+
+        private static bool HasOwnUsableWeapon(CombatBrain b)
+        {
+            if (b == null || b.Body == null) return false;
+            ArenaTarget body = b.Body;
+            return IsOwnUsableSlotWeapon(b.Primary, body)
+                || IsOwnUsableSlotWeapon(b.Shotgun, body)
+                || IsOwnUsableSlotWeapon(b.Sidearm, body);
+        }
+
+        private static bool IsOwnUsableSlotWeapon(CarriedRifle w, ArenaTarget body)
+        {
+            if (w == null || w.Owner != body || !w.gameObject.activeInHierarchy) return false;
+            if (!w.Stowed && !w.Slung && !w.Held) return false;
+            return w.Loaded > 0 || (w.Spare != null && w.Spare.Count > 0);
+        }
+
+        private static AiPickupEligibilityInput BuildAiPickupEligibility(CombatBrain b, SoldierTacticalState st)
+        {
+            ArenaTarget body = b != null ? b.Body : null;
+            bool dead = body == null || (body.Body != null && body.Body.Dead);
+            return new AiPickupEligibilityInput
+            {
+                IsAlive = b != null && b.Alive && !dead,
+                IsPlayerControlled = b != null && b.PlayerControlled,
+                IsArmed = body != null && body.Armed,
+                IsWalking = body != null && body.Phase == ActiveRagdollPhase.Walking,
+                CanHoldRifle = body != null && body.CanHoldRifle,
+                InVehicle = body != null && body.Vehicle != null,
+                IsCaptive = b != null && b.Captive != CombatBrain.Captivity.None,
+                IsThrowing = body != null && body.Throwing,
+                IsPickingUp = body != null && body.PickingUp,
+                IsHoldingWound = body != null && body.HoldingWound,
+                IsAiding = b != null && b.Aiding,
+                IsTreating = b != null && b.Treating,
+                IsPiloting = b != null && b.Piloting,
+                HasDraggingOrPatient = b != null && (b.Dragging != null || b.Patient != null),
+                HasDroneOrBomber = b != null && (b.Bomber != null || b.Drone != null),
+                HasBlockingWoundOrArmInjury = st != null && (
+                    st.NeckWound.Active
+                    || st.WoundAnim.ActiveKind == WoundAnimKind.FemoralLegArtery
+                    || st.Anatomy.ArmsParalyzed
+                    || st.Anatomy.RightArmBroken),
+                PoseBlocksWeapon = st != null && st.LastPose.WinningState >= ExclusivePoseState.SelfAidBandaging,
+                HasOwnUsableStowedOrSlungWeapon = HasOwnUsableWeapon(b)
+            };
+        }
 
         private readonly Dictionary<int, SoldierTacticalState> states = new Dictionary<int, SoldierTacticalState>(256);
         private readonly List<int> pruneIds = new List<int>(64);
@@ -331,6 +397,9 @@ namespace DummyWarMod.Tactics
             ActiveBrokenArmCount = 0;
             TacticalPatches.ResetObstacleMaterialCache();
             BallisticsVfxPatches.ResetCache();
+            SoldierRoleVisuals.ClearCaches();
+            ClearGrenadeBackoffCache();
+            AiPickupArbiter.Reset();
             ClosePowMenu();
             CloseSquadMenu();
             ActivePlayerSquadOrder = default;
@@ -362,6 +431,7 @@ namespace DummyWarMod.Tactics
                     VoiceProfileId = (Mathf.Abs(id) % 6)
                 };
                 states[id] = st;
+                SoldierRoleVisuals.EnsureRoleMarkers(brain, st.Team, brain.Duty);
             }
             return st;
         }
@@ -741,13 +811,26 @@ namespace DummyWarMod.Tactics
                 {
                     StepPerfidyCheck(b, st, pos);
                 }
-                else if (st.AmbushScrambleWeapon != null && b.Body != null && !b.Body.Armed)
+                else if (st.AmbushScrambleWeapon != null)
                 {
-                    if (st.AmbushScrambleWeapon.Held
+                    int botId = b.GetInstanceID();
+                    int gunId = st.AmbushScrambleWeapon.GetInstanceID();
+                    AiPickupEligibilityInput elig = BuildAiPickupEligibility(b, st);
+                    bool expired = (Time.time - st.AmbushScrambleWeaponSetAt) > WeaponPickupArbiterModel.WeaponClaimDurationSec;
+                    bool invalidTarget = st.AmbushScrambleWeapon.Held
                         || st.AmbushScrambleWeapon.Stowed
-                        || WeaponDropPickupSystem.IsSlungOnLivingOwner(st.AmbushScrambleWeapon))
+                        || WeaponDropPickupSystem.IsSlungOnLivingOwner(st.AmbushScrambleWeapon)
+                        || !st.AmbushScrambleWeapon.gameObject.activeInHierarchy;
+
+                    if (invalidTarget || expired || !AiPickupArbiter.CanBotScavengeFloorWeapon(elig, botId, Time.time) || !AiPickupArbiter.CanBotTargetWeapon(botId, gunId, Time.time))
                     {
+                        AiPickupArbiter.ReleaseWeaponClaim(gunId);
                         st.AmbushScrambleWeapon = null;
+                        if (Time.time >= st.NextPickupLoopTelemetryAt)
+                        {
+                            st.NextPickupLoopTelemetryAt = Time.time + 2.0f;
+                            TacticalTelemetry.AiWeaponPickupLoopsBlocked++;
+                        }
                     }
                     else if (Vector3.Distance(pos, st.AmbushScrambleWeapon.transform.position) < 2.2f)
                     {
@@ -755,16 +838,35 @@ namespace DummyWarMod.Tactics
                         st.AmbushScrambleWeapon = null;
                     }
                 }
-                else if (!hasOwnStuckWeapon && !b.PlayerControlled && b.Body != null && !b.Body.Armed && !st.NeckWound.Active && st.WoundAnim.ActiveKind != WoundAnimKind.FemoralLegArtery)
+                else if (!hasOwnStuckWeapon && !b.PlayerControlled && b.Body != null && !b.Body.Armed)
                 {
-                    // Unarmed living bot opportunistically grabs a nearby dropped gun!
-                    CarriedRifle nearGun = WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 4.5f);
-                    if (nearGun != null)
+                    int botId = b.GetInstanceID();
+                    AiPickupEligibilityInput elig = BuildAiPickupEligibility(b, st);
+                    if (AiPickupArbiter.CanBotScavengeFloorWeapon(elig, botId, Time.time))
                     {
-                        if (Vector3.Distance(pos, nearGun.transform.position) < 1.9f)
-                            WeaponDropPickupSystem.PickupWorldWeapon(b, nearGun);
-                        else
-                            st.AmbushScrambleWeapon = nearGun;
+                        // Unarmed living bot with no usable stowed/slung gun grabs an unclaimed, non-ignored nearby weapon.
+                        CarriedRifle nearGun = WeaponDropPickupSystem.FindNearestLooseWeaponForBot(pos, 4.5f, botId, AiPickupArbiter, Time.time);
+                        if (nearGun != null)
+                        {
+                            int nearId = nearGun.GetInstanceID();
+                            if (AiPickupArbiter.TryClaimWeapon(botId, nearId, Time.time))
+                            {
+                                if (Vector3.Distance(pos, nearGun.transform.position) < 1.9f)
+                                {
+                                    WeaponDropPickupSystem.PickupWorldWeapon(b, nearGun);
+                                }
+                                else
+                                {
+                                    st.AmbushScrambleWeapon = nearGun;
+                                    st.AmbushScrambleWeaponSetAt = Time.time;
+                                }
+                            }
+                        }
+                    }
+                    else if (Time.time >= st.NextPickupLoopTelemetryAt && WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 2.5f, requireAmmo: false) != null)
+                    {
+                        st.NextPickupLoopTelemetryAt = Time.time + 2.5f;
+                        TacticalTelemetry.AiWeaponPickupLoopsBlocked++;
                     }
                 }
                 else if (!b.PlayerControlled && b.Captive == CombatBrain.Captivity.None
@@ -993,10 +1095,21 @@ namespace DummyWarMod.Tactics
                 if (supOn)
                 {
                     st.Suppression.SyncExternalLevel(b.Suppression);
-                    st.LastSuppression = st.Suppression.Step(dt, inCover, cmdNear, st.Morale.Morale * 0.01f);
+                    float morale01 = st.Morale.Morale * 0.01f;
+                    st.LastSuppression = st.Suppression.Step(dt, inCover, cmdNear, morale01);
                     if (st.LastSuppression.Level > b.Suppression)
                     {
                         SetVanillaSuppression(b, st.LastSuppression.Level);
+                    }
+                    else if ((inCover || cmdNear) && b.Suppression > st.LastSuppression.Level)
+                    {
+                        float coverDecayRate = SuppressionModel.ComputeCoverSuppressionDecayRate(inCover, cmdNear, st.Suppression.TimeSinceLastIncoming, morale01);
+                        if (coverDecayRate > 0f && !float.IsNaN(coverDecayRate) && !float.IsInfinity(coverDecayRate) && dt > 0f && !float.IsNaN(dt) && !float.IsInfinity(dt))
+                        {
+                            float targetSup = Mathf.MoveTowards(b.Suppression, st.LastSuppression.Level, coverDecayRate * dt);
+                            if (!float.IsNaN(targetSup) && !float.IsInfinity(targetSup))
+                                SetVanillaSuppression(b, targetSup);
+                        }
                     }
                     bool isPinned = st.LastSuppression.Posture == SuppressionPosture.PinnedProne;
                     if (isPinned && !st.WasPinned)

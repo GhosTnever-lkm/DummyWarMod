@@ -39,9 +39,14 @@ namespace DummyWarMod.Simulation
 
         public int Count { get; private set; }
 
+        private static bool IsFinite(float v)
+        {
+            return !float.IsNaN(v) && !float.IsInfinity(v);
+        }
+
         public SpatialGrid(float cellSize = 14f)
         {
-            this.cellSize = cellSize < 1f ? 1f : cellSize;
+            this.cellSize = (!IsFinite(cellSize) || cellSize < 1f) ? 1f : cellSize;
             this.invCellSize = 1f / this.cellSize;
         }
 
@@ -62,7 +67,11 @@ namespace DummyWarMod.Simulation
 
         private int Coord(float v)
         {
+            if (!IsFinite(v)) return 0;
             float s = v * invCellSize;
+            if (!IsFinite(s)) return 0;
+            if (s < -1e7f) s = -1e7f;
+            else if (s > 1e7f) s = 1e7f;
             int i = (int)s;
             return s < i ? i - 1 : i;
         }
@@ -187,7 +196,7 @@ namespace DummyWarMod.Simulation
 
         private bool ShouldUseLinearForQuery(float x, float z, float radius, out int minX, out int maxX, out int minZ, out int maxZ)
         {
-            if (float.IsInfinity(radius) || radius * invCellSize >= 256f || Math.Abs(x) > 1e7f || Math.Abs(z) > 1e7f)
+            if (!IsFinite(x) || !IsFinite(z) || !IsFinite(radius) || radius * invCellSize >= 256f || Math.Abs(x) > 1e7f || Math.Abs(z) > 1e7f)
             {
                 minX = maxX = minZ = maxZ = 0;
                 return true;
@@ -200,13 +209,14 @@ namespace DummyWarMod.Simulation
 
             long spanX = (long)maxX - minX + 1L;
             long spanZ = (long)maxZ - minZ + 1L;
+            if (spanX <= 0L || spanZ <= 0L || spanX > 256L || spanZ > 256L) return true;
             long cellSpan = spanX * spanZ;
             return cellSpan > 64L && cellSpan > Count;
         }
 
         private bool ShouldUseLinearForAny(float x, float z, float radius, out int minX, out int maxX, out int minZ, out int maxZ)
         {
-            if (Count <= 24 || float.IsInfinity(radius) || radius * invCellSize >= 256f || Math.Abs(x) > 1e7f || Math.Abs(z) > 1e7f)
+            if (Count <= 24 || !IsFinite(x) || !IsFinite(z) || !IsFinite(radius) || radius * invCellSize >= 256f || Math.Abs(x) > 1e7f || Math.Abs(z) > 1e7f)
             {
                 minX = maxX = minZ = maxZ = 0;
                 return true;
@@ -219,15 +229,15 @@ namespace DummyWarMod.Simulation
 
             long spanX = (long)maxX - minX + 1L;
             long spanZ = (long)maxZ - minZ + 1L;
+            if (spanX <= 0L || spanZ <= 0L || spanX > 256L || spanZ > 256L) return true;
             return spanX * spanZ * 3L > Count;
         }
 
         public void QueryRadius(float x, float z, float radius, List<T> results)
         {
-            x = SimMath.Sanitize(x); z = SimMath.Sanitize(z); radius = SimMath.Sanitize(radius);
             if (results == null) return;
             results.Clear();
-            if (Count == 0 || radius <= 0f || float.IsNaN(x) || float.IsNaN(z) || float.IsNaN(radius))
+            if (Count == 0 || !IsFinite(x) || !IsFinite(z) || !IsFinite(radius) || radius <= 0f)
                 return;
 
             float r2 = radius * radius;
@@ -268,7 +278,7 @@ namespace DummyWarMod.Simulation
 
         public bool AnyWithin(float x, float z, float radius, Predicate<T> filter)
         {
-            if (Count == 0 || radius <= 0f || float.IsNaN(x) || float.IsNaN(z) || float.IsNaN(radius))
+            if (Count == 0 || !IsFinite(x) || !IsFinite(z) || !IsFinite(radius) || radius <= 0f)
                 return false;
 
             float r2 = radius * radius;
@@ -310,7 +320,7 @@ namespace DummyWarMod.Simulation
 
         public bool AnyWithin<TState>(float x, float z, float radius, TState state, Func<T, TState, bool> filter)
         {
-            if (Count == 0 || radius <= 0f || float.IsNaN(x) || float.IsNaN(z) || float.IsNaN(radius))
+            if (Count == 0 || !IsFinite(x) || !IsFinite(z) || !IsFinite(radius) || radius <= 0f)
                 return false;
 
             float r2 = radius * radius;

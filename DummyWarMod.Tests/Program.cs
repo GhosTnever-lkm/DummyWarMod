@@ -25,6 +25,23 @@ namespace DummyWarMod.Tests
             Console.WriteLine("  DummyWarMod Pure-Logic & Headless Simulation Test Suite");
             Console.WriteLine("=================================================================");
 
+            Run("Reflex windows and attachment import", TestOpticWindows);
+            Run("Optics: DWM1 calibration alignment & seating invariants", TestOpticCalibrationModelInvariants);
+            Run("Controls: Lean Q/E never triggers weapon pickup", TestPickupKeybindSeparation);
+            Run("AI: WeaponPickupArbiter blocks drop-pickup-drop loops", TestWeaponPickupArbiterNoLoops);
+            Run("Operator: 12-slot customization, gear weight & INI compat", TestOperator12SlotCustomizationAndWeight);
+            Run("Arsenal: models and foreend", ArsenalPass);
+            Run("Sound: weapon banks", TestSoundPassWeaponBanks);
+            Run("Sound: spatial mix", TestSoundPassSpatialMix);
+            Run("Sound: event budget", TestSoundPassEventBudget);
+            Run("Barrier budget", TestPhysicsBarrierBudget);
+            Run("Blast exposure", TestPhysicsBlastExposure);
+            Run("Mission routes and outcomes", MissionPass);
+            Run("Vehicle crew roles", TestVehicleCrewRoles);
+            Run("Vehicle mobility", TestVehicleMobility);
+            Run("X-ray tissue path", TestXrayTissuePath);
+            Run("X-ray grip and recovery", TestXrayGripAndRecovery);
+            Run("Gunsmith: triangle contact, outliers and inverted axes", TestMountSurface);
             Run("Suppression: near-miss builds fear & pins prone", TestSuppressionBuildupAndPinning);
             Run("Suppression: cover dampens suppression & speeds recovery", TestSuppressionCoverAndCommander);
             Run("Suppression: explosion causes immediate high suppression & flinch", TestSuppressionExplosion);
@@ -179,6 +196,24 @@ namespace DummyWarMod.Tests
             Run("v2.6.0 Utility AI: Rebalanced weights (no Flank monopoly) & strong commitment hysteresis (<=4 switches/min)", TestUtilityAiRebalanceNoFlankMonopolyAndLowJitter);
             Run("v2.6.0 Loudness: True post-Clamp01 PCM makeup hierarchy (VSS < AKM < SCAR-H < AWM < Barrett M82 >5x VSS)", TestAudioV26PostClamp01PcmMakeupLoudnessHierarchy);
             Run("v2.6.0 Release Hygiene: Unified 2.6.0 version, NUL-free updated CHANGELOG.md & SoldierBeliefModel wiring", TestVersion260ConsistencyAndChangelogHealth);
+            Run("Sprint 2 T7: Tactical coordinator hysteresis, suppression decay & morale NaN guards", TestSprint2T7TacticsAiHysteresisAndSuppression);
+            Run("Sprint 2 T9/T10/T12: CQB frag attenuation, barrier penetration, balanced waves & acoustics", TestSprint2T9T10T12BallisticsMissionsAndAudio);
+            Run("Sprint 2 T13: Field triage priority, CASEVAC stability & deep physiology NaN guards", TestSprint2T13MedicalTriageCasevacAndPhysiology);
+            Run("Sprint 2 T14: Smoke wind/optics, minefield civilian safety, FPV link & shield fatigue", TestSprint2T14TacticalGearSmokeMinesFpvAndShield);
+            Run("Sprint 2 T8: Prisoner cooldowns, contextual voice priority, civilian cover & radio sitrep", TestSprint2T8PrisonersVoiceCiviliansAndRadio);
+            Run("Sprint 1: Grenade backoff, CASEVAC drag commitment, perf governor & LOD hysteresis", TestSprint1GrenadeDragPerfAndLod);
+            Run("Sprint 2 T15: CAS/Mortar danger-close, airdrop wind safety & ATGM guidance loss", TestSprint2T15AirSupportAirdropAndAtgm);
+            Run("Sprint 2 T16: NVG auto-gating, weather sensor ranges, minimap dedup & radial NaN safety", TestSprint2T16OpticsWeatherMinimapAndRadial);
+            Run("Sprint 4: Perf governor frame ms/path budget, drag stamina & burst recoil NaN guards", TestSprint4PerfGovernorStaminaAndBurstRecoil);
+            Run("Sprint 5: LOD hysteresis, thermal mirage/stress, grenade backoff & radio preemption NaN guards", TestSprint5HysteresisHeatBackoffAndRadio);
+            Run("Sprint 6: TacticalSupportModel.ComputeSafeRadius all RadioSupportKind values & danger-close bounds", TestSprint6TacticalSupportSafeRadius);
+            Run("Sprint 7: BotPersonalityModel sHold rebalance & BulletAcousticModel Mach cone bounds", TestSprint7HoldBiasAndMachCone);
+            Run("Sprint 8: Civilian cover, smoke optics & NVG flash source NaN/boundary guards", TestSprint8BoundaryGuards);
+            Run("Sprint 9: Ragdoll solver floors, governor clamps & extreme weapon heat guards", TestSprint9BoundaryGuards);
+            Run("Sprint 10: Ragdoll +Inf/-Inf/NaN guards, medical CASEVAC & ballistic boundary guards", TestSprint10RagdollAndGuards);
+            Run("Sprint 11: NaN/+Inf/-Inf/overflow fuzz guards across 9 core models", TestSprint11NaNInfFuzzNineModels);
+            Run("Sprint 12: NaN/+Inf/-Inf/overflow hardening guards across 9 models", TestSprint12HardeningGuards);
+            Run("QA T7: .dwmesh assets (DWM1/DWM2) integrity, barrel-muzzle sync & zero empty catch", TestQaDwMeshIntegrityAndBarrelMuzzleSync);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
@@ -214,6 +249,62 @@ namespace DummyWarMod.Tests
         private static void Assert(bool condition, string message)
         {
             if (!condition) throw new Exception(message);
+        }
+
+        private static void TestQaDwMeshIntegrityAndBarrelMuzzleSync()
+        {
+            string baseDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+            if (!Directory.Exists(Path.Combine(baseDir, "src", "DummyWarMod")))
+            {
+                baseDir = @"D:\Games\DummyWar_Alpha_0.0.5_Hotfix1";
+            }
+
+            string assetsRoot = Path.Combine(baseDir, "DummyWar Alpha 0.0.5 Hotfix1", "BepInEx", "plugins", "DummyWarMod", "Assets");
+            Assert(Directory.Exists(assetsRoot), "Assets root missing: " + assetsRoot);
+
+            string[] folders = { "Weapons", "Attachments", "Gear", "Vehicles" };
+            int totalChecked = 0;
+            foreach (string folder in folders)
+            {
+                string dir = Path.Combine(assetsRoot, folder);
+                Assert(Directory.Exists(dir), "Missing asset dir: " + dir);
+                string[] files = Directory.GetFiles(dir, "*.dwmesh");
+                Assert(files.Length > 0, "No .dwmesh files in " + folder);
+                foreach (string file in files)
+                {
+                    byte[] data = File.ReadAllBytes(file);
+                    Assert(data.Length > 16, "Truncated .dwmesh: " + Path.GetFileName(file));
+                    string magic = System.Text.Encoding.ASCII.GetString(data, 0, 4);
+                    Assert(magic == "DWM1" || magic == "DWM2", $"Invalid magic '{magic}' in {Path.GetFileName(file)}");
+                    totalChecked++;
+                }
+            }
+            Assert(totalChecked >= 45, $"Expected >=45 .dwmesh assets, found {totalChecked}");
+
+            // Verify barrel->muzzle effective position wiring in both combat and studio
+            string wms = File.ReadAllText(Path.Combine(baseDir, "src", "DummyWarMod", "Weapons", "WeaponModSystem.cs"));
+            Assert(wms.Contains("effectiveMuzzlePos = muzzlePos + new Vector3(0f, 0f, barrelAddLen)"),
+                "WeaponModSystem missing effectiveMuzzlePos barrel shift");
+            Assert(wms.Contains("AttachmentMeshFactory.BuildMuzzle(root.transform, cfg.MuzzleEnum, effectiveMuzzlePos"),
+                "WeaponModSystem BuildMuzzle must use effectiveMuzzlePos");
+
+            string ops = File.ReadAllText(Path.Combine(baseDir, "src", "DummyWarMod", "UI", "OperatorPreviewStudio.cs"));
+            Assert(ops.Contains("effectiveMuzzle = muzzlePos + new Vector3(0f, 0f, barrelExt)"),
+                "OperatorPreviewStudio missing effectiveMuzzle barrel shift");
+            Assert(ops.Contains("AttachmentMeshFactory.BuildMuzzle(outMuzzle, (MuzzleType)p.Muzzle, effectiveMuzzle"),
+                "OperatorPreviewStudio BuildMuzzle must use effectiveMuzzle");
+
+            // Zero empty catch blocks in Weapons & Tactics
+            var emptyCatchRe = new Regex(@"catch\s*(\([^)]*\))?\s*\{\s*\}", RegexOptions.Multiline);
+            foreach (string sub in new[] { "Weapons", "Tactics" })
+            {
+                string srcDir = Path.Combine(baseDir, "src", "DummyWarMod", sub);
+                foreach (string cs in Directory.GetFiles(srcDir, "*.cs"))
+                {
+                    string txt = File.ReadAllText(cs);
+                    Assert(!emptyCatchRe.IsMatch(txt), "Empty catch found in " + Path.GetFileName(cs));
+                }
+            }
         }
 
     }

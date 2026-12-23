@@ -19,7 +19,8 @@ namespace DummyWarMod.Weapons
         Leupold_3_12x = 9,
         Nightforce_4_16x = 10,
         FLIR_Thermal_2_8x = 11,
-        NVG_1PN93_1_6x = 12
+        NVG_1PN93_1_6x = 12,
+        HaloCompact = 13
     }
 
     public enum MuzzleType
@@ -51,7 +52,9 @@ namespace DummyWarMod.Weapons
         None = 0,
         Vertical_Grip = 1,
         Angled_AFG = 2,
-        Bipod = 3
+        Bipod = 3,
+        Stubby = 4,
+        HandStop = 5
     }
 
     public enum MagAmmoType
@@ -111,11 +114,11 @@ namespace DummyWarMod.Weapons
         public bool FlashlightOn = false;
         public int ThermalPalette = 0;
 
-        private const int MaxOpticIndex = (int)OpticType.NVG_1PN93_1_6x;
+        private const int MaxOpticIndex = (int)OpticType.HaloCompact;
         private const int MaxMuzzleIndex = (int)MuzzleType.FlashHider;
         private const int MaxLaserIndex = (int)LaserType.IR_Tactical;
         private const int MaxFlashlightIndex = (int)FlashlightType.HighPower_Flood;
-        private const int MaxGripIndex = (int)GripType.Bipod;
+        private const int MaxGripIndex = (int)GripType.HandStop;
         private const int MaxMagAmmoIndex = (int)MagAmmoType.Subsonic_Stealth;
         private const int MaxBarrelIndex = (int)BarrelType.Fluted_Match;
         private const int MaxStockIndex = (int)StockType.Sniper_CheekRest;
@@ -150,9 +153,24 @@ namespace DummyWarMod.Weapons
             ThermalPalette = SafeEnumIndex(ThermalPalette, MaxThermalPaletteIndex);
         }
 
+        internal void FitTo(WeaponDef weapon)
+        {
+            Sanitize();
+            if (!AttachmentCatalog.IsOpticCompatible(weapon, OpticEnum)) Optic = 0;
+            if (!AttachmentCatalog.IsMuzzleCompatible(weapon, MuzzleEnum)) Muzzle = 0;
+            if (!AttachmentCatalog.IsBarrelCompatible(weapon, BarrelEnum)) Barrel = 0;
+            Underbarrel &= AttachmentCatalog.IsGripCompatible(weapon, GripType.Vertical_Grip);
+            if (Underbarrel || !AttachmentCatalog.IsGripCompatible(weapon, GripEnum)) Grip = 0;
+            if (!AttachmentCatalog.IsHandguardCompatible(weapon, HandguardEnum)) Handguard = 0;
+            if (!AttachmentCatalog.IsStockCompatible(weapon, StockEnum)) Stock = 0;
+        }
+
+        // Operator equipment, not part of a transferable weapon preset.
+        [NonSerialized] public bool Underbarrel;
+
         public bool IsStock()
         {
-            return OpticEnum == OpticType.Stock
+            return !Underbarrel && OpticEnum == OpticType.Stock
                 && MuzzleEnum == MuzzleType.Stock
                 && LaserEnum == LaserType.None
                 && FlashlightEnum == FlashlightType.None
@@ -196,18 +214,19 @@ namespace DummyWarMod.Weapons
         public static readonly OpticSpec[] Optics =
         {
             new OpticSpec { Type = OpticType.Stock, NameRu = "Штатный (Сток)", NameEn = "Stock Sight", SightKind = SightKind.Iron, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.09f },
-            new OpticSpec { Type = OpticType.IronTritium, NameRu = "Тритиевая мушка", NameEn = "Tritium Glow Irons", ModelKey = "optic_tritium", SightKind = SightKind.Iron, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.09f, SightRiseY = 0.016f, ReticleColor = new Color(0.2f, 1f, 0.35f) },
+            new OpticSpec { Type = OpticType.IronTritium, NameRu = "Тритиевая мушка", NameEn = "Tritium Glow Irons", ModelKey = "optic_tritium", SightKind = SightKind.Iron, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.135f, SightRiseY = 0.0185f, ReticleColor = new Color(0.2f, 1f, 0.35f) },
             new OpticSpec { Type = OpticType.MicroT2_RedDot, NameRu = "Aimpoint Micro T-2 (1×)", NameEn = "Aimpoint Micro T-2 (1x)", ModelKey = "optic_microt2", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.19f, LensRadius = 0.013f, SightRiseY = 0.031f, Length = 0.062f, IsReflex = true, ReticleColor = new Color(1f, 0.12f, 0.08f) },
             new OpticSpec { Type = OpticType.EOTech_Holo, NameRu = "EOTech EXPS3 Голограф (1×)", NameEn = "EOTech EXPS3 Holo (1x)", ModelKey = "optic_eotech", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.21f, LensRadius = 0.015f, SightRiseY = 0.034f, Length = 0.078f, IsReflex = true, ReticleColor = new Color(1f, 0.15f, 0.08f) },
             new OpticSpec { Type = OpticType.OKP7_Green, NameRu = "ОКП-7 Шеврон (1×)", NameEn = "OKP-7 Green Reflex (1x)", ModelKey = "optic_okp7", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.20f, LensRadius = 0.014f, SightRiseY = 0.030f, Length = 0.068f, IsReflex = true, ReticleColor = new Color(0.18f, 1f, 0.3f) },
-            new OpticSpec { Type = OpticType.Trijicon_RMR, NameRu = "Trijicon RMR Мини (1×)", NameEn = "Trijicon RMR Mini (1x)", ModelKey = "optic_rmr", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.28f, LensRadius = 0.010f, SightRiseY = 0.022f, Length = 0.042f, IsReflex = true, ReticleColor = new Color(1f, 0.22f, 0.1f) },
-            new OpticSpec { Type = OpticType.ACOG_4x, NameRu = "Trijicon ACOG TA31 (4×)", NameEn = "Trijicon ACOG 4x", ModelKey = "optic_acog", SightKind = SightKind.Scope, Reticle = Reticle.Razor, MinZoom = 4f, MaxZoom = 4f, EyeRelief = 0.068f, LensRadius = 0.0135f, SightRiseY = 0.034f, Length = 0.135f },
-            new OpticSpec { Type = OpticType.Vortex_Razor_1_6x, NameRu = "Vortex Razor LPVO (1–6×)", NameEn = "Vortex Razor LPVO 1-6x", ModelKey = "optic_razor", SightKind = SightKind.Scope, Reticle = Reticle.Razor, MinZoom = 1f, MaxZoom = 6f, EyeRelief = 0.088f, LensRadius = 0.0145f, SightRiseY = 0.036f, Length = 0.215f },
+            new OpticSpec { Type = OpticType.Trijicon_RMR, NameRu = "Trijicon RMR Мини (1×)", NameEn = "Trijicon RMR Mini (1x)", ModelKey = "optic_rmr", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.28f, LensRadius = 0.010f, SightRiseY = 0.022f, Length = 0.042f, IsReflex = true, ReticleColor = new Color(1f, 0.06f, 0.04f) },
+            new OpticSpec { Type = OpticType.ACOG_4x, NameRu = "Trijicon ACOG TA31 (4×)", NameEn = "Trijicon ACOG 4x", ModelKey = "optic_acog", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 4f, MaxZoom = 4f, EyeRelief = 0.068f, LensRadius = 0.0135f, SightRiseY = 0.034f, Length = 0.135f },
+            new OpticSpec { Type = OpticType.Vortex_Razor_1_6x, NameRu = "Vortex Razor LPVO (1–6×)", NameEn = "Vortex Razor LPVO 1-6x", ModelKey = "optic_razor", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 1f, MaxZoom = 6f, EyeRelief = 0.088f, LensRadius = 0.0145f, SightRiseY = 0.036f, Length = 0.215f },
             new OpticSpec { Type = OpticType.PSO1_4x, NameRu = "ПСО-1 Снайперский (4×)", NameEn = "PSO-1 4x Scope", ModelKey = "optic_pso1", SightKind = SightKind.Scope, Reticle = Reticle.PSO, MinZoom = 4f, MaxZoom = 4f, EyeRelief = 0.070f, LensRadius = 0.0135f, SightRiseY = 0.036f, Length = 0.215f },
             new OpticSpec { Type = OpticType.Leupold_3_12x, NameRu = "Leupold Mk4 Mil-Dot (3–12×)", NameEn = "Leupold Mk4 3-12x", ModelKey = "optic_leupold", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 3f, MaxZoom = 12f, EyeRelief = 0.090f, LensRadius = 0.0155f, SightRiseY = 0.037f, Length = 0.265f },
             new OpticSpec { Type = OpticType.Nightforce_4_16x, NameRu = "Nightforce ATACR (4–16×)", NameEn = "Nightforce ATACR 4-16x", ModelKey = "optic_nightforce", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 4f, MaxZoom = 16f, EyeRelief = 0.092f, LensRadius = 0.0165f, SightRiseY = 0.038f, Length = 0.295f },
             new OpticSpec { Type = OpticType.FLIR_Thermal_2_8x, NameRu = "FLIR ТЕПЛОВИЗОР (2–8×)", NameEn = "FLIR Thermal Scope 2-8x", ModelKey = "optic_thermal", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2f, MaxZoom = 8f, EyeRelief = 0.082f, LensRadius = 0.0155f, SightRiseY = 0.037f, Length = 0.195f, IsThermal = true },
-            new OpticSpec { Type = OpticType.NVG_1PN93_1_6x, NameRu = "1ПН93 НОЧНОЙ ПНВ (2–6×)", NameEn = "1PN93 NVG Scope 2-6x", ModelKey = "optic_nvg", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2f, MaxZoom = 6f, EyeRelief = 0.080f, LensRadius = 0.0150f, SightRiseY = 0.036f, Length = 0.190f, IsNvg = true }
+            new OpticSpec { Type = OpticType.NVG_1PN93_1_6x, NameRu = "1ПН93 НОЧНОЙ ПНВ (2–6×)", NameEn = "1PN93 NVG Scope 2-6x", ModelKey = "optic_nvg", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2f, MaxZoom = 6f, EyeRelief = 0.080f, LensRadius = 0.0150f, SightRiseY = 0.036f, Length = 0.190f, IsNvg = true },
+            new OpticSpec { Type = OpticType.HaloCompact, NameRu = "Кольцо К-1 (1×)", NameEn = "Halo K-1 (1x)", ModelKey = "optic_halo", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.18f, LensRadius = 0.012f, SightRiseY = 0.028f, Length = 0.049f, IsReflex = true, ReticleColor = new Color(0.26f, 1f, 0.40f) }
         };
 
         public static OpticSpec GetOptic(OpticType t)
@@ -230,8 +249,8 @@ namespace DummyWarMod.Weapons
         public static readonly string[] FlashlightNamesRu = { "Нет", "SureFire Тактический фонарь", "Мощный прожектор (70м)" };
         public static readonly string[] FlashlightNamesEn = { "None", "SureFire Tactical Light", "High-Power Floodlight (70m)" };
 
-        public static readonly string[] GripNamesRu = { "Нет", "Вертикальная (-20% отд.)", "Угловая AFG (+скор. приц.)", "Тактические сошки (-40% лёжа)" };
-        public static readonly string[] GripNamesEn = { "None", "Vertical Grip (-20% recoil)", "Angled AFG (+ADS speed)", "Tactical Bipod (-40% prone)" };
+        public static readonly string[] GripNamesRu = { "Нет", "Вертикальная (-20% отд.)", "Угловая AFG (+скор. приц.)", "Тактические сошки (-40% лёжа)", "Короткая рукоятка", "Упор для ладони" };
+        public static readonly string[] GripNamesEn = { "None", "Vertical Grip (-20% recoil)", "Angled AFG (+ADS speed)", "Tactical Bipod (-40% prone)", "Stubby grip", "Hand stop" };
 
         public static readonly string[] MagAmmoNamesRu = { "Штатный", "Увеличенный магазин (+50%)", "Красные трассеры (все)", "Зелёные трассеры (все)", "Дозвуковые (Тихие)" };
         public static readonly string[] MagAmmoNamesEn = { "Stock", "Extended Mag (+50%)", "Full Red Tracers", "Full Green Tracers", "Subsonic Stealth" };
@@ -281,17 +300,50 @@ namespace DummyWarMod.Weapons
             "Carbon Free-Float (+Acc / +Ergo)"
         };
 
+        private static bool HasIdToken(WeaponDef w, string token)
+        {
+            return w != null && !string.IsNullOrEmpty(w.Id)
+                && w.Id.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsLauncher(WeaponDef w)
+        {
+            return HasIdToken(w, "rpg") || HasIdToken(w, "rgm");
+        }
+
+        private static bool IsCompactSmgOrPdw(WeaponDef w)
+        {
+            return HasIdToken(w, "p90") || HasIdToken(w, "mp7")
+                || HasIdToken(w, "vector") || HasIdToken(w, "vityaz")
+                || HasIdToken(w, "mp5sd");
+        }
+
+        private static bool IsMonolithBullpup(WeaponDef w)
+        {
+            return HasIdToken(w, "p90");
+        }
+
         /// <summary>
-        /// Real weapon-class compatibility checks (prevents nonsensical combos like sniper scopes on pistols or grips on handguns).
+        /// Real weapon-class compatibility checks (prevents nonsensical combos like sniper scopes on pistols/SMGs,
+        /// double suppressors on integrally suppressed platforms, or incompatible furniture on bullpups/launchers).
         /// </summary>
         public static bool IsOpticCompatible(WeaponDef w, OpticType optic)
         {
             if (w == null || optic == OpticType.Stock) return true;
             if (w.Pistol)
             {
+                // Keep slide-mounted pistol optics compact; rifle-sized Micro T2 overhangs pistol slides.
+                return optic == OpticType.IronTritium
+                    || optic == OpticType.Trijicon_RMR;
+            }
+            if (IsCompactSmgOrPdw(w) || IsLauncher(w))
+            {
                 return optic == OpticType.IronTritium
                     || optic == OpticType.Trijicon_RMR
-                    || optic == OpticType.MicroT2_RedDot;
+                    || optic == OpticType.MicroT2_RedDot
+                    || optic == OpticType.EOTech_Holo
+                    || optic == OpticType.OKP7_Green
+                    || optic == OpticType.HaloCompact;
             }
             if (w.Class == WeaponClass.Shotgun)
             {
@@ -300,17 +352,27 @@ namespace DummyWarMod.Weapons
             return true;
         }
 
+        /// <summary>
+        /// True for platforms with an integral built-in suppressor (AS VAL, VSS, MP5SD, DVL-10).
+        /// </summary>
+        public static bool IsIntegralSuppressed(WeaponDef w)
+        {
+            if (w == null || !w.Suppressed || string.IsNullOrEmpty(w.Id)) return false;
+            return w.Id.IndexOf("val", StringComparison.OrdinalIgnoreCase) >= 0
+                || w.Id.IndexOf("vss", StringComparison.OrdinalIgnoreCase) >= 0
+                || w.Id.IndexOf("mp5sd", StringComparison.OrdinalIgnoreCase) >= 0
+                || w.Id.IndexOf("dvl", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         public static bool IsMuzzleCompatible(WeaponDef w, MuzzleType muzzle)
         {
             if (w == null || muzzle == MuzzleType.Stock) return true;
-            // Integral-suppressor platforms keep their built-in suppressor
-            if (w.Suppressed && !string.IsNullOrEmpty(w.Id) &&
-                (w.Id.IndexOf("val", StringComparison.OrdinalIgnoreCase) >= 0
-                 || w.Id.IndexOf("vss", StringComparison.OrdinalIgnoreCase) >= 0
-                 || w.Id.IndexOf("mp5sd", StringComparison.OrdinalIgnoreCase) >= 0))
-            {
-                return muzzle == MuzzleType.Suppressor_Heavy;
-            }
+            // Integral-suppressor platforms keep their built-in suppressor with no double-stacked external cans/muzzles.
+            if (IsIntegralSuppressed(w)) return false;
+            // Launchers cannot mount rifle suppressors or muzzle brakes.
+            if (IsLauncher(w)) return false;
+            // 23mm KS-23 barrel is wider than standard 21-23mm rifle brakes/flash hiders/SOCOM cans.
+            if (HasIdToken(w, "ks23") && muzzle != MuzzleType.Suppressor_Heavy) return false;
             if (w.Pistol && muzzle == MuzzleType.Suppressor_Heavy) return false;
             return true;
         }
@@ -318,13 +380,14 @@ namespace DummyWarMod.Weapons
         public static bool IsGripCompatible(WeaponDef w, GripType grip)
         {
             if (w == null || grip == GripType.None) return true;
-            if (w.Pistol) return false;
+            if (w.Pistol || IsLauncher(w) || IsMonolithBullpup(w)) return false;
             return true;
         }
 
         public static bool IsBarrelCompatible(WeaponDef w, BarrelType barrel)
         {
             if (w == null || barrel == BarrelType.Stock) return true;
+            if (IsLauncher(w) || IsIntegralSuppressed(w)) return false;
             if (w.Pistol) return barrel == BarrelType.Fluted_Match;
             return true;
         }
@@ -332,14 +395,15 @@ namespace DummyWarMod.Weapons
         public static bool IsStockCompatible(WeaponDef w, StockType stock)
         {
             if (w == null || stock == StockType.Stock) return true;
-            if (w.Pistol) return false;
+            if (HasIdToken(w, "x95")) return false; // Integral buttplate, independent lower rail.
+            if (w.Pistol || IsLauncher(w) || IsMonolithBullpup(w)) return false;
             return true;
         }
 
         public static bool IsHandguardCompatible(WeaponDef w, HandguardType hg)
         {
             if (w == null || hg == HandguardType.Stock) return true;
-            if (w.Pistol) return false;
+            if (w.Pistol || IsLauncher(w) || IsMonolithBullpup(w)) return false;
             return true;
         }
     }

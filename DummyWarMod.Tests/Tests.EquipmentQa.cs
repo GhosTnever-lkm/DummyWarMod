@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -858,6 +858,52 @@ namespace DummyWarMod.Tests
                 Assert(hdr.Length > 64 && hdr[0] == (byte)'D' && hdr[1] == (byte)'W' && hdr[2] == (byte)'M' && hdr[3] == (byte)'1',
                     $"Invalid DWM1 header in {Path.GetFileName(f)}");
             }
+
+            // 3. T64 regression checks: attachment compatibility & default preset cleanliness (T60-T63)
+            string attDefSrc = File.ReadAllText(Path.Combine(modDir, "Weapons", "AttachmentDefinitions.cs"));
+            Assert(attDefSrc.Contains("IsIntegralSuppressed(WeaponDef w)")
+                && attDefSrc.Contains("val") && attDefSrc.Contains("vss")
+                && attDefSrc.Contains("mp5sd") && attDefSrc.Contains("dvl"),
+                "IsIntegralSuppressed must cover asval, vss, mp5sd, and dvl10");
+            Assert(attDefSrc.Contains("if (IsIntegralSuppressed(w)) return false;"),
+                "IsMuzzleCompatible must forbid mounting external suppressors/muzzles over integral suppressors");
+            Assert(attDefSrc.Contains("p90") && attDefSrc.Contains("mp7") && attDefSrc.Contains("vector")
+                && attDefSrc.Contains("rpg") && attDefSrc.Contains("rgm"),
+                "AttachmentDefinitions must define SMG/PDW and launcher compatibility filters");
+            Assert(attDefSrc.Contains("if (IsCompactSmgOrPdw(w) || IsLauncher(w))")
+                && !attDefSrc.Substring(
+                    attDefSrc.IndexOf("if (IsCompactSmgOrPdw(w) || IsLauncher(w))", StringComparison.Ordinal),
+                    280).Contains("Nightforce_4_16x")
+                && !attDefSrc.Substring(
+                    attDefSrc.IndexOf("if (IsCompactSmgOrPdw(w) || IsLauncher(w))", StringComparison.Ordinal),
+                    280).Contains("Leupold_3_12x"),
+                "SMG/PDW and launchers must forbid sniper optics (Nightforce 4-16x / Leupold 3-12x)");
+
+            OperatorProfile[] defaults = OperatorLoadoutModel.CreateDefaultPresets();
+            OperatorProfile FindPreset(string name)
+            {
+                foreach (var p in defaults)
+                {
+                    if (p != null && string.Equals(p.PresetName, name, StringComparison.Ordinal)) return p;
+                }
+                return null;
+            }
+
+            OperatorProfile assault = FindPreset("1. Штурм Альфа");
+            Assert(assault != null && !(assault.HasUnderbarrelGp25 && assault.Grip == 1),
+                "Preset '1. Штурм Альфа' must not mount GP-25 and Vertical_Grip (Grip=1) simultaneously on AK-12");
+
+            OperatorProfile stealth = FindPreset("2. Спецназ Тихий");
+            Assert(stealth != null && stealth.Muzzle == 0 && stealth.Barrel == 0,
+                "Preset '2. Спецназ Тихий' (asval) must keep integral suppressor (Muzzle=0, Barrel=0)");
+
+            OperatorProfile gunner = FindPreset("4. Пулемётчик");
+            Assert(gunner != null && gunner.Grip == 0 && gunner.Stock == 0 && gunner.Handguard == 0 && gunner.Barrel == 0,
+                $"Preset '4. Пулемётчик' (pkp) must have no double bipod, AR stock, Quad-Rail, or non-stock barrel (G={gunner?.Grip}, S={gunner?.Stock}, H={gunner?.Handguard}, B={gunner?.Barrel})");
+
+            OperatorProfile shield = FindPreset("5. CQB Щитовик");
+            Assert(shield != null && shield.Handguard == 0 && shield.Stock == 0 && shield.Grip == 0 && shield.Barrel == 0,
+                $"Preset '5. CQB Щитовик' (mp7) must keep clean stock chassis/stock/grip/barrel (H={shield?.Handguard}, S={shield?.Stock}, G={shield?.Grip}, B={shield?.Barrel})");
         }
     }
 }

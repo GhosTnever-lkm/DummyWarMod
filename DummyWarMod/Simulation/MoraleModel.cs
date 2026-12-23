@@ -42,38 +42,40 @@ namespace DummyWarMod.Simulation
     {
         private float bravery = 0.65f;
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
         public float Morale { get; private set; } = 85f;
         public float Bravery
         {
             get => bravery;
-            set => bravery = float.IsNaN(value) ? 0.65f : SimMath.Clamp(value, 0.2f, 0.98f);
+            set => bravery = (float.IsNaN(value) || float.IsInfinity(value)) ? 0.65f : SimMath.Clamp(value, 0.2f, 0.98f);
         }
         public float PanicCooldown { get; private set; }
         public float LastShockAge { get; private set; } = 99f;
 
         public MoraleModel(float initialMorale = 85f, float bravery = 0.65f)
         {
-            Morale = float.IsNaN(initialMorale) ? 85f : SimMath.Clamp(initialMorale, 0f, 100f);
+            Morale = (float.IsNaN(initialMorale) || float.IsInfinity(initialMorale)) ? 85f : SimMath.Clamp(initialMorale, 0f, 100f);
             Bravery = bravery;
         }
 
         public void Reset(float initialMorale = 85f)
         {
-            Morale = float.IsNaN(initialMorale) ? 85f : SimMath.Clamp(initialMorale, 0f, 100f);
+            Morale = (float.IsNaN(initialMorale) || float.IsInfinity(initialMorale)) ? 85f : SimMath.Clamp(initialMorale, 0f, 100f);
             PanicCooldown = 0f;
             LastShockAge = 99f;
         }
 
         public void OnWounded(float severityDelta)
         {
-            if (float.IsNaN(severityDelta) || severityDelta <= 0f) return;
+            if (float.IsNaN(severityDelta) || float.IsInfinity(severityDelta) || severityDelta <= 0f) return;
             float loss = SimMath.Clamp(severityDelta * 42f, 4f, 38f) * SimMath.Lerp(1.25f, 0.7f, Bravery);
             ApplyShock(loss);
         }
 
         public void OnAllyKilledNearby(float distanceMeters, bool wasCommander)
         {
-            if (float.IsNaN(distanceMeters)) return;
+            if (float.IsNaN(distanceMeters) || float.IsInfinity(distanceMeters)) return;
             float safeDist = Math.Max(0f, distanceMeters);
             if (safeDist > 35f && !wasCommander) return;
             float prox = wasCommander ? 1.0f : SimMath.Clamp01(1f - safeDist / 35f);
@@ -83,7 +85,7 @@ namespace DummyWarMod.Simulation
 
         public void OnExplosionShock(float intensity01)
         {
-            if (float.IsNaN(intensity01) || intensity01 <= 0f) return;
+            if (float.IsNaN(intensity01) || float.IsInfinity(intensity01) || intensity01 <= 0f) return;
             ApplyShock(SimMath.Clamp01(intensity01) * 18f * SimMath.Lerp(1.25f, 0.75f, Bravery));
         }
 
@@ -104,32 +106,40 @@ namespace DummyWarMod.Simulation
 
         public void OnSurrenderDemand(float pressure)
         {
-            if (float.IsNaN(pressure) || pressure <= 0f) return;
+            if (float.IsNaN(pressure) || float.IsInfinity(pressure) || pressure <= 0f) return;
             ApplyShock(SimMath.Clamp(pressure * 16f, 4f, 28f));
         }
 
         private void ApplyShock(float amount)
         {
-            if (float.IsNaN(amount) || amount <= 0f) return;
+            if (float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return;
             Morale = SimMath.Clamp(Morale - amount, 0f, 100f);
             LastShockAge = 0f;
         }
 
         public MoraleSnapshot Step(float dt, in MoraleContext ctx)
         {
-            if (!float.IsNaN(dt) && dt > 0f)
-            {
-                LastShockAge += dt;
-                PanicCooldown = Math.Max(0f, PanicCooldown - dt);
+            if (!IsFinite(Morale)) Morale = 85f;
+            if (!IsFinite(PanicCooldown)) PanicCooldown = 0f;
+            if (!IsFinite(LastShockAge)) LastShockAge = 99f;
 
-                float sup = float.IsNaN(ctx.Suppression) ? 0f : SimMath.Clamp01(ctx.Suppression);
-                float inj = float.IsNaN(ctx.InjurySeverity) ? 0f : SimMath.Clamp01(ctx.InjurySeverity);
+            if (IsFinite(dt) && dt > 0f)
+            {
+                LastShockAge = Math.Min(999f, LastShockAge + dt);
+                PanicCooldown = Math.Max(0f, PanicCooldown - dt);
+                int allies = ctx.NearbyAliveAllies < 0 ? 0 : ctx.NearbyAliveAllies;
+                int enemies = ctx.NearbyVisibleEnemies < 0 ? 0 : ctx.NearbyVisibleEnemies;
+
+                float sup = (float.IsNaN(ctx.Suppression) || float.IsInfinity(ctx.Suppression)) ? 0f : SimMath.Clamp01(ctx.Suppression);
+                float inj = (float.IsNaN(ctx.InjurySeverity) || float.IsInfinity(ctx.InjurySeverity)) ? 0f : SimMath.Clamp01(ctx.InjurySeverity);
                 float deltaPerSec = 0f;
 
                 // Negative pressures
                 if (sup > 0.35f)
                 {
-                    deltaPerSec -= (sup - 0.35f) * 14f;
+                    float supDrain = (sup - 0.35f) * 14f;
+                    if (ctx.InCover && ctx.CommanderAliveNearby) supDrain *= 0.92f;
+                    deltaPerSec -= supDrain;
                 }
                 if (inj > 0.25f)
                 {
@@ -145,20 +155,23 @@ namespace DummyWarMod.Simulation
                 {
                     deltaPerSec -= 5.0f;
                 }
-                if (ctx.NearbyVisibleEnemies > ctx.NearbyAliveAllies + 1)
+                if (enemies > allies && (enemies - allies) > 1)
                 {
-                    int deficit = ctx.NearbyVisibleEnemies - (ctx.NearbyAliveAllies + 1);
+                    int deficit = (enemies - allies) - 1;
                     deltaPerSec -= Math.Min(12f, deficit * 2.8f);
                 }
-                if (ctx.NearbyAliveAllies == 0 && ctx.NearbyVisibleEnemies > 0)
+                if (allies == 0 && enemies > 0)
                 {
                     deltaPerSec -= 4.5f; // Isolation dread
                 }
 
-                // Scale negative pressure by courage
+                // Scale negative pressure by courage and squad/commander cohesion
                 if (deltaPerSec < 0f)
                 {
                     deltaPerSec *= SimMath.Lerp(1.30f, 0.65f, Bravery);
+                    if (ctx.CommanderAliveNearby && ctx.NearbyAliveAllies >= 2) deltaPerSec *= 0.92f;
+                    else if (ctx.CommanderAliveNearby) deltaPerSec *= 0.95f;
+                    else if (ctx.NearbyAliveAllies >= 2) deltaPerSec *= 0.97f;
                 }
 
                 // Positive rally / recovery pressures
@@ -178,16 +191,25 @@ namespace DummyWarMod.Simulation
 
                 // Squad cohesion pull: positive morale rally requires allies/commander nearby (no telepathic boost when isolated!),
                 // while contagious rout (diff < 0) still depresses isolated survivors.
-                if (!float.IsNaN(ctx.SquadAverageMorale) && ctx.SquadAverageMorale >= 0f)
+                if (IsFinite(ctx.SquadAverageMorale) && ctx.SquadAverageMorale >= 0f)
                 {
-                    float diff = ctx.SquadAverageMorale - Morale;
-                    if (diff < 0f || ctx.NearbyAliveAllies > 0 || ctx.CommanderAliveNearby)
+                    float safeAvg = SimMath.Clamp(ctx.SquadAverageMorale, 0f, 100f);
+                    float diff = safeAvg - Morale;
+                    if (diff < 0f || allies > 0 || ctx.CommanderAliveNearby)
                     {
                         deltaPerSec += SimMath.Clamp(diff * 0.08f, -4f, 4f);
                     }
                 }
 
-                Morale = SimMath.Clamp(Morale + deltaPerSec * dt, 0f, 100f);
+                float stepDelta = deltaPerSec * dt;
+                if (IsFinite(stepDelta))
+                {
+                    Morale = SimMath.Clamp(Morale + stepDelta, 0f, 100f);
+                }
+                else
+                {
+                    Morale = deltaPerSec > 0f ? 100f : (deltaPerSec < 0f ? 0f : Morale);
+                }
 
                 if (Morale < 16f)
                 {

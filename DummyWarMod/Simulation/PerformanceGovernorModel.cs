@@ -73,5 +73,33 @@ namespace DummyWarMod.Simulation
             if (prevEma <= 0f) return clamped;
             return prevEma * 0.90f + clamped * 0.10f;
         }
+
+        /// <summary>
+        /// Smoothly tracks frame time in milliseconds (clamped [1..250 ms]) for spike detection.
+        /// </summary>
+        public static float StepEmaFrameMs(float prevEmaMs, float instantMs)
+        {
+            prevEmaMs = SimMath.Sanitize(prevEmaMs); instantMs = SimMath.Sanitize(instantMs);
+            float clamped = SimMath.Clamp(instantMs, 1f, 250f);
+            if (prevEmaMs <= 0f) return clamped;
+            return prevEmaMs * 0.85f + clamped * 0.15f;
+        }
+
+        /// <summary>
+        /// Adaptively throttles per-frame NavMesh pathfinding budget when frame spikes (&gt;33ms / &gt;50ms)
+        /// or low FPS tiers occur on Intel UHD / 8 GB RAM systems, preventing cascading P1-Low drops.
+        /// </summary>
+        public static int EvaluateSpikeAdaptivePathBudget(int baseMaxPathsPerFrame, float lastFrameMs, float emaFps, GovernorTier tier)
+        {
+            int safeBase = SimMath.Clamp(baseMaxPathsPerFrame, 2, 16);
+            float ms = (float.IsNaN(lastFrameMs) || float.IsInfinity(lastFrameMs) || lastFrameMs < 0f) ? 16.6f : lastFrameMs;
+            float fps = (float.IsNaN(emaFps) || float.IsInfinity(emaFps) || emaFps <= 0f) ? 60f : emaFps;
+
+            if (ms >= 50f || tier == GovernorTier.EmergencyLow || fps < 28f)
+                return Math.Min(safeBase, 2);
+            if (ms >= 33f || tier == GovernorTier.Performance || fps < LowFpsThreshold)
+                return Math.Max(2, Math.Min(safeBase, (safeBase + 1) / 2));
+            return safeBase;
+        }
     }
 }

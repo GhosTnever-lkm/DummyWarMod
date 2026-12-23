@@ -17,6 +17,7 @@ namespace DummyWarMod.Simulation
         public float NearestCivilianToTargetDist;
         public BotArchetype Archetype;
         public float Rng01;
+        public int ConsecutiveBlockedChecks;
     }
 
     public struct GrenadeThrowDecision
@@ -46,6 +47,24 @@ namespace DummyWarMod.Simulation
         public const float DefaultTeamCooldownSec = 7.5f;
         public const float DefaultSectorCooldownSec = 14.0f;
         public const float FlashbangMaxRadiusM = 10.5f;
+        public const float MaxBlockedBackoffDelaySec = 14.0f;
+
+        /// <summary>
+        /// Scales repeated blocked grenade-check delays to prevent CQB/trench tick spam
+        /// when allies, civilians, or tight walls repeatedly disallow a throw.
+        /// </summary>
+        public static float ComputeBlockedBackoffDelay(float baseDelaySec, int consecutiveBlockedChecks)
+        {
+            float safeBase = (float.IsNaN(baseDelaySec) || float.IsInfinity(baseDelaySec) || baseDelaySec <= 0f)
+                ? 2.5f
+                : (baseDelaySec > MaxBlockedBackoffDelaySec ? MaxBlockedBackoffDelaySec : baseDelaySec);
+            if (consecutiveBlockedChecks <= 0)
+                return SimMath.Clamp(safeBase, 1.5f, MaxBlockedBackoffDelaySec);
+
+            int streak = consecutiveBlockedChecks > 6 ? 6 : consecutiveBlockedChecks;
+            float mult = 1.0f + 0.35f * streak;
+            return SimMath.Clamp(safeBase * mult, safeBase, MaxBlockedBackoffDelaySec);
+        }
 
         /// <summary>
         /// Pure simulation evaluation of non-lethal flashbang ("Zarya-2") detonation impact.
@@ -120,7 +139,7 @@ namespace DummyWarMod.Simulation
                 : 18f;
             if (!(input.MatchElapsedSec >= holdUntil))
             {
-                float rem = float.IsNaN(input.MatchElapsedSec) ? holdUntil : (holdUntil - input.MatchElapsedSec);
+                float rem = (float.IsNaN(input.MatchElapsedSec) || float.IsInfinity(input.MatchElapsedSec)) ? holdUntil : (holdUntil - input.MatchElapsedSec);
                 return new GrenadeThrowDecision
                 {
                     AllowThrow = false,
@@ -170,12 +189,13 @@ namespace DummyWarMod.Simulation
             }
 
             // 4. Range & friendly/civilian blast safety (NaN fails safe -> blocked!)
+            int blockedStreak = input.ConsecutiveBlockedChecks > 0 ? input.ConsecutiveBlockedChecks : 0;
             if (!(input.TargetDist >= 10.5f && input.TargetDist <= 29f))
             {
                 return new GrenadeThrowDecision
                 {
                     AllowThrow = false,
-                    NextCheckDelaySec = 2.5f,
+                    NextCheckDelaySec = ComputeBlockedBackoffDelay(2.5f, blockedStreak),
                     Reason = "bad_range"
                 };
             }
@@ -184,7 +204,7 @@ namespace DummyWarMod.Simulation
                 return new GrenadeThrowDecision
                 {
                     AllowThrow = false,
-                    NextCheckDelaySec = 3f,
+                    NextCheckDelaySec = ComputeBlockedBackoffDelay(3f, blockedStreak),
                     Reason = "friendly_danger_close"
                 };
             }
@@ -193,7 +213,7 @@ namespace DummyWarMod.Simulation
                 return new GrenadeThrowDecision
                 {
                     AllowThrow = false,
-                    NextCheckDelaySec = 4f,
+                    NextCheckDelaySec = ComputeBlockedBackoffDelay(4f, blockedStreak),
                     Reason = "civilian_danger_close"
                 };
             }
@@ -204,7 +224,7 @@ namespace DummyWarMod.Simulation
                 return new GrenadeThrowDecision
                 {
                     AllowThrow = false,
-                    NextCheckDelaySec = 3.5f,
+                    NextCheckDelaySec = ComputeBlockedBackoffDelay(3.5f, blockedStreak),
                     Reason = "no_enemies_at_target"
                 };
             }
@@ -213,7 +233,7 @@ namespace DummyWarMod.Simulation
                 return new GrenadeThrowDecision
                 {
                     AllowThrow = false,
-                    NextCheckDelaySec = 3.5f,
+                    NextCheckDelaySec = ComputeBlockedBackoffDelay(3.5f, blockedStreak),
                     Reason = "no_cluster_or_cover_target"
                 };
             }
@@ -225,7 +245,7 @@ namespace DummyWarMod.Simulation
             else if (input.Archetype == BotArchetype.Cautious || input.Archetype == BotArchetype.Rookie) chance -= 0.12f;
             chance = SimMath.Clamp(chance, 0.10f, 0.60f);
 
-            float safeRng = float.IsNaN(input.Rng01) ? 1f : SimMath.Clamp01(input.Rng01);
+            float safeRng = (float.IsNaN(input.Rng01) || float.IsInfinity(input.Rng01)) ? 1f : SimMath.Clamp01(input.Rng01);
             if (safeRng > chance)
             {
                 return new GrenadeThrowDecision

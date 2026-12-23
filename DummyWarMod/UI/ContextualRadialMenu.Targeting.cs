@@ -222,6 +222,7 @@ namespace DummyWarMod.UI
         {
             Vector3 diff = targetPos - eye;
             float dist = diff.magnitude;
+            if (float.IsNaN(dist) || float.IsInfinity(dist)) return false;
             if (dist <= 0.65f) return true;
             return !Physics.Raycast(eye + (diff / dist) * 0.25f, diff / dist, dist - 0.45f, LosObstacleMask, QueryTriggerInteraction.Ignore);
         }
@@ -253,7 +254,7 @@ namespace DummyWarMod.UI
                         Type = CandidateType.Door,
                         DoorObj = aimHit.collider.gameObject,
                         Distance = aimHit.distance,
-                        Score = RadialInteractionModel.ScoreTargetCandidate(0f, aimHit.distance, isPrisoner: false, isDoor: true),
+                        Score = RadialInteractionModel.ScoreTargetCandidateSafe(0f, float.IsNaN(aimHit.distance) || float.IsInfinity(aimHit.distance) ? 999f : aimHit.distance, 30f, 3.2f, isPrisoner: false, isDoor: true),
                         WorldPos = aimHit.point
                     });
                 }
@@ -273,8 +274,9 @@ namespace DummyWarMod.UI
                 Vector3 chestPos = basePos + Vector3.up * 1.05f;
                 Vector3 headPos = basePos + Vector3.up * 1.52f;
                 Vector3 toC = chestPos - camPos;
-                float dist = toC.magnitude;
-                if (dist < 0.4f || dist > 24f) continue;
+                float distSq = toC.sqrMagnitude;
+                if (distSq < 0.16f || distSq > 576f) continue;
+                float dist = Mathf.Sqrt(distSq);
 
                 float ang = Vector3.Angle(camFwd, toC / dist);
                 float maxAng = c.Team != player.Team ? 24f : 22f;
@@ -285,7 +287,8 @@ namespace DummyWarMod.UI
                     continue;
 
                 bool isPow = c.Captive != CombatBrain.Captivity.None;
-                float score = RadialInteractionModel.ScoreTargetCandidate(ang, dist, isPow);
+                float score = RadialInteractionModel.ScoreTargetCandidateSafe(ang, dist, maxAng, 24f, isPow);
+                if (float.IsNaN(score) || float.IsInfinity(score)) continue;
                 candidates.Add(new TargetCandidate
                 {
                     Type = CandidateType.Actor,
@@ -300,17 +303,19 @@ namespace DummyWarMod.UI
             CarriedRifle hoveredWpn = WeaponDropPickupSystem.Instance != null ? WeaponDropPickupSystem.Instance.HoveredWeapon : null;
             if (hoveredWpn != null && hoveredWpn.Def != null && !hoveredWpn.Held)
             {
-                float wDist = Vector3.Distance(playerPos, hoveredWpn.transform.position);
-                if (wDist <= 3.4f)
+                float wDistSq = (hoveredWpn.transform.position - playerPos).sqrMagnitude;
+                if (wDistSq <= 11.56f)
                 {
+                    float wDist = Mathf.Sqrt(wDistSq);
                     Vector3 toW = hoveredWpn.transform.position - camPos;
-                    float wAng = toW.sqrMagnitude > 0.01f ? Vector3.Angle(camFwd, toW.normalized) : 0f;
+                    float toWSq = toW.sqrMagnitude;
+                    float wAng = toWSq > 0.01f ? Vector3.Angle(camFwd, toW / Mathf.Sqrt(toWSq)) : 0f;
                     candidates.Add(new TargetCandidate
                     {
                         Type = CandidateType.GroundWeapon,
                         Weapon = hoveredWpn,
                         Distance = wDist,
-                        Score = RadialInteractionModel.ScoreTargetCandidate(wAng, wDist, isPrisoner: false) - 1.5f,
+                        Score = RadialInteractionModel.ScoreTargetCandidateSafe(wAng, wDist, 180f, 3.4f, isPrisoner: false) - 1.5f,
                         WorldPos = hoveredWpn.transform.position
                     });
                 }
@@ -326,8 +331,9 @@ namespace DummyWarMod.UI
                     if (v == null) continue;
                     Vector3 vPos = v.Body != null ? v.Body.position : v.transform.position;
                     Vector3 toV = vPos - camPos;
-                    float dist = toV.magnitude;
-                    if (dist > 9.5f || dist < 0.5f) continue;
+                    float distSq = toV.sqrMagnitude;
+                    if (distSq > 90.25f || distSq < 0.25f) continue;
+                    float dist = Mathf.Sqrt(distSq);
                     float ang = Vector3.Angle(camFwd, toV / dist);
                     if (ang > 30f) continue;
                     if (!HasClearLineOfSight(camPos, vPos + Vector3.up * 1.1f)) continue;
@@ -336,13 +342,13 @@ namespace DummyWarMod.UI
                         Type = CandidateType.Vehicle,
                         Vehicle = v,
                         Distance = dist,
-                        Score = RadialInteractionModel.ScoreTargetCandidate(ang, dist, isPrisoner: false),
+                        Score = RadialInteractionModel.ScoreTargetCandidateSafe(ang, dist, 30f, 9.5f, isPrisoner: false),
                         WorldPos = vPos + Vector3.up * 1.5f
                     });
                 }
             }
 
-            candidates.Sort((a, b) => a.Score.CompareTo(b.Score));
+            candidates.Sort((a, b) => (float.IsNaN(a.Score) ? 1 : (float.IsNaN(b.Score) ? -1 : a.Score.CompareTo(b.Score))));
             if (candidates.Count > 6) candidates.RemoveRange(6, candidates.Count - 6);
         }
 
@@ -350,13 +356,14 @@ namespace DummyWarMod.UI
         {
             if (player == null) return 0;
             Vector3 pPos = TacticalCombatManager.SafePos(player);
+            float radiusSq = radius * radius;
             int n = 0;
             var all = CombatBrain.All;
             for (int i = 0; i < all.Count; i++)
             {
                 CombatBrain c = all[i];
                 if (c == null || !c.Alive || c.Team == player.Team || c.Captive == CombatBrain.Captivity.None) continue;
-                if (Vector3.Distance(pPos, TacticalCombatManager.SafePos(c)) <= radius) n++;
+                if ((TacticalCombatManager.SafePos(c) - pPos).sqrMagnitude <= radiusSq) n++;
             }
             return n;
         }

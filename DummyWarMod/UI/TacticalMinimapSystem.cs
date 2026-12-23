@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Audio;
@@ -52,6 +53,8 @@ namespace DummyWarMod.UI
         private const int MaxIntelBlips = 16;
         private readonly CachedBlip[] blips = new CachedBlip[MaxBlips];
         private readonly InterrogationBlip[] intelBlips = new InterrogationBlip[MaxIntelBlips];
+        private readonly List<MinimapContact> rawContactsScratch = new List<MinimapContact>(MaxBlips);
+        private readonly List<MinimapContact> filteredContactsScratch = new List<MinimapContact>(MaxBlips);
         private int intelBlipCount;
         private int blipCount;
         private float nextScanAt;
@@ -72,13 +75,20 @@ namespace DummyWarMod.UI
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                ClearAll();
+                TacticalTheme.ClearCaches();
+                Instance = null;
+            }
         }
 
         public void ClearAll()
         {
             blipCount = 0;
             intelBlipCount = 0;
+            rawContactsScratch.Clear();
+            filteredContactsScratch.Clear();
         }
 
         /// <summary>
@@ -147,9 +157,11 @@ namespace DummyWarMod.UI
             Vector3 pPos = cam.transform.position;
             float maxRange = TacticalMinimapModel.GetRangeMeters(DisplayMode);
 
-            // 1. Soldiers (friendlies + fog-of-war enemies)
+            // 1. Soldiers (friendlies + fog-of-war enemies) deduplicated & freshness-filtered via T16 model
+            float scanNow = Time.time;
+            rawContactsScratch.Clear();
             var brains = CombatBrain.All;
-            for (int i = 0; i < brains.Count && blipCount < MaxBlips; i++)
+            for (int i = 0; i < brains.Count && rawContactsScratch.Count < MaxBlips; i++)
             {
                 CombatBrain b = brains[i];
                 if (b == null || !b.Alive || b == playerBrain) continue;
@@ -157,20 +169,63 @@ namespace DummyWarMod.UI
 
                 Vector3 bp = b.Body.Body.Pelvis.Body.position;
                 bool isFriendly = b.Team == playerTeam;
+                bool hasLos = true;
+                float confidence = 1.0f;
                 if (!isFriendly)
                 {
-                    float dist = Vector3.Distance(pPos, bp);
-                    if (dist > maxRange * 1.15f) continue;
-                    bool hasLos = dist < 42f && !Physics.Raycast(pPos, (bp + Vector3.up * 0.9f - pPos).normalized, dist - 0.8f, ~((1 << 2) | (1 << 8) | (1 << 29)));
+                    float cullRange = maxRange * 1.15f;
+                    Vector3 delta = bp - pPos;
+                    float distSq = delta.sqrMagnitude;
+                    if (distSq > cullRange * cullRange) continue;
+                    float dist = Mathf.Sqrt(distSq);
+                    if (dist < 42f)
+                    {
+                        if (dist <= 0.85f)
+                        {
+                            hasLos = true;
+                        }
+                        else
+                        {
+                            Vector3 losDir = bp + Vector3.up * 0.9f - pPos;
+                            float losLenSq = losDir.sqrMagnitude;
+                            hasLos = losLenSq <= 0.0001f || !Physics.Raycast(pPos, losDir / Mathf.Sqrt(losLenSq), dist - 0.8f, ~((1 << 2) | (1 << 8) | (1 << 29)));
+                        }
+                    }
+                    else
+                    {
+                        hasLos = false;
+                    }
                     if (!TacticalMinimapModel.ShouldShowEnemyBlip(dist, hasLos, false))
                         continue;
+                    confidence = hasLos ? 1.0f : 0.65f;
                 }
 
-                blips[blipCount++] = new CachedBlip
+                rawContactsScratch.Add(new MinimapContact
                 {
+                    Id = b.GetInstanceID(),
                     WorldX = bp.x,
                     WorldZ = bp.z,
-                    Kind = isFriendly ? BlipKind.Friendly : BlipKind.Enemy
+                    LastSeenSec = scanNow,
+                    Confidence01 = confidence,
+                    IsHostile = !isFriendly,
+                    HasLineOfSight = hasLos
+                });
+            }
+
+            int keptContacts = TacticalMinimapModel.FilterAndDeduplicateContacts(
+                rawContactsScratch,
+                scanNow,
+                filteredContactsScratch,
+                TacticalMinimapModel.DefaultStaleContactSec,
+                TacticalMinimapModel.DefaultDedupRadiusM);
+            for (int i = 0; i < keptContacts && blipCount < MaxBlips; i++)
+            {
+                MinimapContact c = filteredContactsScratch[i];
+                blips[blipCount++] = new CachedBlip
+                {
+                    WorldX = c.WorldX,
+                    WorldZ = c.WorldZ,
+                    Kind = c.IsHostile ? BlipKind.Enemy : BlipKind.Friendly
                 };
             }
 

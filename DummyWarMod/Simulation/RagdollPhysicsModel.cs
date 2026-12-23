@@ -307,10 +307,10 @@ namespace DummyWarMod.Simulation
             float segmentMassKg,
             bool recentlyDisturbed)
         {
-            float safeMass = (float.IsNaN(segmentMassKg) || segmentMassKg <= 0.1f) ? 2.0f : segmentMassKg;
-            float safeDeadFor = (float.IsNaN(deadForSeconds) || deadForSeconds < 0f) ? 0f : deadForSeconds;
-            float safeLin = (float.IsNaN(linearSpeed) || linearSpeed < 0f) ? 0f : linearSpeed;
-            float safeAng = (float.IsNaN(angularSpeed) || angularSpeed < 0f) ? 0f : angularSpeed;
+            float safeMass = (float.IsNaN(segmentMassKg) || float.IsInfinity(segmentMassKg) || segmentMassKg <= 0.1f) ? 2.0f : segmentMassKg;
+            float safeDeadFor = (float.IsNaN(deadForSeconds) || float.IsInfinity(deadForSeconds) || deadForSeconds < 0f) ? 0f : deadForSeconds;
+            float safeLin = (float.IsNaN(linearSpeed) || float.IsInfinity(linearSpeed) || linearSpeed < 0f) ? 0f : linearSpeed;
+            float safeAng = (float.IsNaN(angularSpeed) || float.IsInfinity(angularSpeed) || angularSpeed < 0f) ? 0f : angularSpeed;
 
             if (recentlyDisturbed || safeDeadFor < CorpseFreeFallWindowSec)
             {
@@ -352,14 +352,14 @@ namespace DummyWarMod.Simulation
 
         public static ImpulseTransferSpec EvaluateImpulseTransfer(float energy, float hitMassKg, float parentMassKg, bool isDead)
         {
-            float safeHit = (float.IsNaN(hitMassKg) || hitMassKg < 0.5f) ? 1.6f : hitMassKg;
-            float safeParent = (float.IsNaN(parentMassKg) || parentMassKg < 1.0f) ? 15.0f : parentMassKg;
+            float safeHit = (float.IsNaN(hitMassKg) || float.IsInfinity(hitMassKg) || hitMassKg < 0.5f) ? 1.6f : hitMassKg;
+            float safeParent = (float.IsNaN(parentMassKg) || float.IsInfinity(parentMassKg) || parentMassKg < 1.0f) ? 15.0f : parentMassKg;
             float ratio = Clamp01(safeHit / (safeHit + safeParent));
 
             // Lighter limbs pass more follow-through into their parent segment so they don't whip unnaturally
             float direct = 0.52f + 0.36f * ratio;
             float parent = (1f - direct) * (isDead ? 0.75f : 0.60f);
-            float safeEnergy = (float.IsNaN(energy) || energy < 0f) ? 0.5f : energy;
+            float safeEnergy = (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f) ? 0.5f : energy;
             float maxDv = isDead ? (3.2f + Clamp01(safeEnergy / 6.0f) * 3.8f) : (2.2f + Clamp01(safeEnergy / 6.0f) * 2.4f);
 
             return new ImpulseTransferSpec
@@ -372,7 +372,7 @@ namespace DummyWarMod.Simulation
 
         private static float Clamp01(float v)
         {
-            if (v <= 0f) return 0f;
+            if (float.IsNaN(v) || v <= 0f) return 0f;
             if (v >= 1f) return 1f;
             return v;
         }

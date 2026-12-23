@@ -368,6 +368,15 @@ namespace DummyWarMod.Maps
             AddTreeProp("Tree_SE", new Vector3(25.5f, 0f, -17.5f), 1.20f);
             AddTreeProp("Tree_NMid", new Vector3(-12.5f, 0f, 19.4f), 1.05f);
             AddTreeProp("Tree_SMid", new Vector3(-12.5f, 0f, -19.4f), 1.05f);
+            // Courtyard tactical grass patches & concealment shrubs
+            AddGrassPatch("Grass_NW", new Vector3(-22.0f, 0f, 15.0f), 3.4f, 7);
+            AddGrassPatch("Grass_SW", new Vector3(-22.0f, 0f, -15.0f), 3.4f, 7);
+            AddGrassPatch("Grass_NE", new Vector3(21.0f, 0f, 14.0f), 3.2f, 6);
+            AddGrassPatch("Grass_SE", new Vector3(21.0f, 0f, -14.0f), 3.2f, 6);
+            AddBushCluster("Bush_N1", new Vector3(-18.5f, 0f, 18.2f), 1.05f);
+            AddBushCluster("Bush_S1", new Vector3(-18.5f, 0f, -18.2f), 1.05f);
+            AddBushCluster("Bush_NE1", new Vector3(17.5f, 0f, 16.5f), 0.95f);
+            AddBushCluster("Bush_SE1", new Vector3(17.5f, 0f, -16.5f), 0.95f);
 
             // --- 56 TACTICAL COVER POINTS (Yard + 9 GF Rooms + 2nd Floor HQ & Posts) ---
             AddCover(new Vector3(-16.6f, 0f, 0f), Vector3.right, low: true);
@@ -539,6 +548,15 @@ namespace DummyWarMod.Maps
             AddTreeProp("RoadTree_NE", new Vector3(28.5f, 0f, 15.5f), 1.20f);
             AddTreeProp("RoadTree_SW", new Vector3(-28.5f, 0f, -15.5f), 1.20f);
             AddTreeProp("RoadTree_SE", new Vector3(28.5f, 0f, -15.5f), 1.25f);
+            // Roadside grass verges & concealment bushes
+            AddGrassPatch("RoadGrass_NW", new Vector3(-20.0f, 0f, 11.5f), 3.8f, 8);
+            AddGrassPatch("RoadGrass_NE", new Vector3(20.0f, 0f, 11.5f), 3.8f, 8);
+            AddGrassPatch("RoadGrass_SW", new Vector3(-20.0f, 0f, -11.5f), 3.8f, 8);
+            AddGrassPatch("RoadGrass_SE", new Vector3(20.0f, 0f, -11.5f), 3.8f, 8);
+            AddBushCluster("RoadBush_N1", new Vector3(-12.0f, 0f, 12.8f), 1.15f);
+            AddBushCluster("RoadBush_N2", new Vector3(12.0f, 0f, 12.8f), 1.15f);
+            AddBushCluster("RoadBush_S1", new Vector3(-12.0f, 0f, -12.8f), 1.15f);
+            AddBushCluster("RoadBush_S2", new Vector3(12.0f, 0f, -12.8f), 1.15f);
 
             // CoverPoints across highway, 4-room guardhouse, pillbox, tower, cafe & container terminal
             AddCover(new Vector3(-16.5f, 0f, 2.4f), Vector3.right, low: true);

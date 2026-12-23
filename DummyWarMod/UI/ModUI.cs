@@ -55,6 +55,14 @@ namespace DummyWarMod.UI
         private Text labHudText;
         private GameObject physHudObj;
         private Text physHudText;
+        private RectTransform xrayPanel;
+        internal bool XrayPanelVisible => xrayPanel != null && xrayPanel.gameObject.activeInHierarchy;
+        private Text xraySubject;
+        private readonly Text[] xrayKeys = new Text[4];
+        private readonly Text[] xrayValues = new Text[4];
+        private AnatomyModel shownAnatomy;
+        private int shownNumber, shownHits;
+        private string shownEffect;
         private GameObject missionHudObj;
         private Text missionHudTitle;
         private Text missionHudBody;
@@ -85,11 +93,40 @@ namespace DummyWarMod.UI
             BuildBaseCanvas();
         }
 
+        private static float SafeFinite(float v, float fallback = 0f)
+        {
+            return (float.IsNaN(v) || float.IsInfinity(v)) ? fallback : v;
+        }
+
+        private void OnDisable()
+        {
+            RestoreCursor();
+        }
+
         private void OnDestroy()
         {
             RestoreCursor();
-            if (canvas != null) Destroy(canvas.gameObject);
-            if (Instance == this) Instance = null;
+            showMenu = false;
+            showWorkbench = false;
+            lastWorkbenchRifle = null;
+            lastStartBarMissionId = null;
+            lastResultMissionId = null;
+            lastResultStatus = MissionStatus.NotStarted;
+            menuPanelObj = null;
+            workbenchPanelObj = null;
+            missionStartBarObj = null;
+            missionResultObj = null;
+            if (canvas != null)
+            {
+                Destroy(canvas.gameObject);
+                canvas = null;
+            }
+            root = null;
+            if (Instance == this)
+            {
+                Instance = null;
+                TacticalTheme.ClearCaches();
+            }
         }
 
         private static Image CreateHudBox(Transform parent, string name, Vector2 anchor, Vector2 pos, Vector2 size, Color leftStripe)
@@ -130,6 +167,7 @@ namespace DummyWarMod.UI
             Place(physHudText.rectTransform, new Vector2(1f, 0.5f), new Vector2(-10f, 0f), new Vector2(658f, 22f));
             physHudObj = physBox.gameObject;
             physHudObj.SetActive(false);
+            BuildXrayPanel();
 
             // 2. Autopilot Tactical Status Banner (Top-Center)
             Image banBox = CreateHudBox(root, "BotBanner", new Vector2(0.5f, 1f), new Vector2(0f, -50f), new Vector2(780f, 34f), TacticalTheme.AccentPositive);
@@ -203,7 +241,7 @@ namespace DummyWarMod.UI
 
             if (flashOverlayImg != null)
             {
-                float fa = FlashbangSystem.CurrentPlayerFlashAlpha;
+                float fa = SafeFinite(FlashbangSystem.CurrentPlayerFlashAlpha, 0f);
                 bool activeFlash = fa > 0.002f;
                 if (flashOverlayImg.gameObject.activeSelf != activeFlash)
                     flashOverlayImg.gameObject.SetActive(activeFlash);
@@ -251,6 +289,9 @@ namespace DummyWarMod.UI
                 }
             }
 
+            if (xrayPanel != null && xrayPanel.gameObject.activeSelf && (GameMenu.Blocking || OperatorLoadoutUI.IsOpen || IsAnyWindowOpen))
+                xrayPanel.gameObject.SetActive(false);
+
             // Immediately suppress PerfHud on Pause / Menus / ModUI / Gunsmith (zero 0.20s lag!)
             if (perfHudObj != null && (GameMenu.Blocking || OperatorLoadoutUI.IsOpen || showMenu || showWorkbench))
             {
@@ -272,13 +313,13 @@ namespace DummyWarMod.UI
             {
                 bool showPerf = ModConfig.ShowPerfHud.Value && !gunsmithOpen && !GameMenu.Blocking && !showMenu && !showWorkbench && BattleDirector.Instance != null;
                 if (perfHudObj.activeSelf != showPerf) perfHudObj.SetActive(showPerf);
-                if (showPerf && OptimizationManager.Instance != null)
+                if (showPerf && perfHudText != null && OptimizationManager.Instance != null)
                 {
-                    float fps = OptimizationManager.Instance.CurrentFps;
-                    float ms = OptimizationManager.Instance.FrameMs;
+                    float fps = SafeFinite(OptimizationManager.Instance.CurrentFps, 0f);
+                    float ms = SafeFinite(OptimizationManager.Instance.FrameMs, 0f);
                     int w3d = RenderScaleSystem.Instance != null ? RenderScaleSystem.Instance.Current3DWidth : Screen.width;
                     int h3d = RenderScaleSystem.Instance != null ? RenderScaleSystem.Instance.Current3DHeight : Screen.height;
-                    float ramMb = OptimizationManager.Instance.CurrentRamMb;
+                    float ramMb = SafeFinite(OptimizationManager.Instance.CurrentRamMb, 0f);
                     string god = PlayerSandboxController.GodModeEnabled ? " | GOD" : "";
                     string inf = PlayerSandboxController.InfiniteAmmoEnabled ? " | ∞" : "";
                     string vehStr = "";
@@ -286,8 +327,9 @@ namespace DummyWarMod.UI
                     if (vs != null && vs.IsPlayerInVehicle && vs.DrivenVehicle != null)
                     {
                         TacticalVehicle dv = vs.DrivenVehicle;
-                        int hpPct = Mathf.Clamp(Mathf.RoundToInt((dv.CurrentHp / Mathf.Max(1f, dv.Spec.MaxHp)) * 100f), 0, 100);
-                        int kmh = Mathf.RoundToInt(Mathf.Abs(dv.CurrentSpeedMps) * 3.6f);
+                        float maxHp = Mathf.Max(1f, SafeFinite(dv.Spec.MaxHp, 100f));
+                        int hpPct = Mathf.Clamp(Mathf.RoundToInt((SafeFinite(dv.CurrentHp, 0f) / maxHp) * 100f), 0, 100);
+                        int kmh = Mathf.RoundToInt(Mathf.Abs(SafeFinite(dv.CurrentSpeedMps, 0f)) * 3.6f);
                         string fireTag = dv.EngineOnFire ? " [ОГОНЬ!]" : "";
                         vehStr = $" | [{dv.Spec.DisplayNameRu}: {hpPct}% | {kmh} км/ч | {dv.Spec.CannonCaliberMm:0.#}мм | WASD+ЛКМ+ПКМ | F выход]{fireTag}";
                     }
@@ -304,24 +346,22 @@ namespace DummyWarMod.UI
 
             if (physHudObj != null)
             {
-                bool xrayOn = DeepAnatomyVisualSystem.Instance != null && DeepAnatomyVisualSystem.Instance.XRayEnabled;
                 HemodynamicsState ps = HemodynamicsState.CreateHealthy();
                 bool hasPhys = DeepPhysiologyRuntime.Instance != null
                     && DeepPhysiologyRuntime.Instance.TryGetPlayerState(out ps, out _);
                 bool injured = hasPhys && (ps.BloodVolumeMl < 4950f || ps.Shock != ShockStage.None
                     || ps.PneumothoraxSeverity01 > 0.05f || ps.SpinalLevel != SpinalInjuryLevel.None
                     || ps.LimbBleedMlPerSec > 0.1f || ps.TorsoBleedMlPerSec > 0.1f);
-                bool showPhys = !gunsmithOpen && (xrayOn || injured) && (labHudObj == null || !labHudObj.activeSelf);
+                bool showPhys = !gunsmithOpen && injured && (labHudObj == null || !labHudObj.activeSelf);
                 if (physHudObj.activeSelf != showPhys) physHudObj.SetActive(showPhys);
-                if (showPhys)
+                if (showPhys && physHudText != null)
                 {
                     string shockLbl = ps.Shock == ShockStage.None ? "Норма"
                         : (ps.Shock == ShockStage.Stage1_Compensated ? "Шок I"
                         : (ps.Shock == ShockStage.Stage2_Decompensated ? "Шок II"
                         : (ps.Shock == ShockStage.Stage3_Critical ? "Шок III!" : "ТЕРМИН. IV!")));
                     string extra = ps.PneumothoraxSeverity01 > 0.05f && !ps.ChestSealApplied ? " | ПНЕВМОТОРАКС" : "";
-                    if (xrayOn) extra += " | [X-RAY ON]";
-                    physHudText.text = $"Кровь: {ps.BloodVolumeMl:0}мл | АД: {ps.SystolicBp:0}/{ps.DiastolicBp:0} | ЧСС: {ps.HeartRateBpm:0} | SpO2: {ps.SpO2Percent:0}% | {shockLbl}{extra}";
+                    physHudText.text = $"Кровь: {SafeFinite(ps.BloodVolumeMl, 0f):0}мл | АД: {SafeFinite(ps.SystolicBp, 0f):0}/{SafeFinite(ps.DiastolicBp, 0f):0} | ЧСС: {SafeFinite(ps.HeartRateBpm, 0f):0} | SpO2: {SafeFinite(ps.SpO2Percent, 0f):0}% | {shockLbl}{extra}";
                     physHudText.color = ps.Shock >= ShockStage.Stage3_Critical ? TacticalTheme.AccentNegative : (ps.Shock >= ShockStage.Stage1_Compensated ? TacticalTheme.AccentBrass : TacticalTheme.AccentPositive);
                 }
             }
@@ -424,6 +464,123 @@ namespace DummyWarMod.UI
             }
 
             RefreshMissionHudAndResultCard(gunsmithOpen);
+            RefreshXrayPanel();
+        }
+
+        private void BuildXrayPanel()
+        {
+            var corner = new Vector2(0f, 1f);
+            xrayPanel = TacticalTheme.CreatePanel(root, "XRayHud", TacticalTheme.BgPanelOpaque, TacticalTheme.BorderSubtle, false).rectTransform;
+            var title = TacticalTheme.CreateText(xrayPanel, "РЕНТГЕН", 13, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, true);
+            Place(title.rectTransform, corner, new Vector2(12f, -9f), new Vector2(84f, 20f));
+            xraySubject = TacticalTheme.CreateText(xrayPanel, "", 14, TacticalTheme.TextPrimary, TextAnchor.MiddleRight);
+            Place(xraySubject.rectTransform, corner, new Vector2(96f, -9f), new Vector2(180f, 20f));
+            var line = TacticalTheme.CreateHairline(xrayPanel, "Divider", TacticalTheme.BorderSubtle);
+            Place(line.rectTransform, corner, new Vector2(1f, -38f), new Vector2(286f, 1f));
+            string[] labels = { "Кость", "Орган", "Путь", "Эффект" };
+            for (int i = 0; i < labels.Length; i++)
+            {
+                xrayKeys[i] = TacticalTheme.CreateText(xrayPanel, labels[i], 14, TacticalTheme.TextSecondary, TextAnchor.UpperLeft);
+                xrayValues[i] = TacticalTheme.CreateText(xrayPanel, "", 14, TacticalTheme.TextPrimary, TextAnchor.UpperLeft, wrap: true);
+            }
+            xrayPanel.gameObject.SetActive(false);
+        }
+
+        private void RefreshXrayPanel()
+        {
+            var view = DeepAnatomyVisualSystem.Instance;
+            bool show = view != null && view.XRayEnabled && !GameMenu.Blocking && !OperatorLoadoutUI.IsOpen && !IsAnyWindowOpen;
+            bool wasVisible = xrayPanel.gameObject.activeSelf;
+            if (wasVisible != show) xrayPanel.gameObject.SetActive(show);
+            if (!show) { shownAnatomy = null; return; }
+
+            float top = missionHudObj.activeSelf ? 180f : gunCamHudObj.activeSelf ? 112f : 20f;
+            var target = view.SelectedTarget;
+            int number = target != null ? view.SelectedNumber : 0;
+            var model = ModConfig.EnableDeepAnatomy.Value ? TacticalCombatManager.Instance?.InspectAnatomy(target) : null;
+            int hits = model?.PathCount ?? 0;
+            string effect = model == null ? "Нет данных" : XrayEffect(model.GetSnapshot(), hits);
+            if (target != null && DeepPhysiologyRuntime.Instance != null
+                && DeepPhysiologyRuntime.Instance.TryGetState(target, out var vital, out _))
+            {
+                if (vital.SpO2Percent < 90f) effect = "Нехватка кислорода";
+                else if (vital.PneumothoraxSeverity01 > 0.05f && !vital.ChestSealApplied) effect = "Дыхание затруднено";
+                else if (vital.LimbBleedMlPerSec + vital.TorsoBleedMlPerSec > 0.1f)
+                    effect = hits == 0 || effect == "Без ограничений" ? "Кровопотеря" : effect;
+            }
+            if (wasVisible && model == shownAnatomy && number == shownNumber && hits == shownHits && effect == shownEffect
+                && xrayPanel.anchoredPosition.y == -top) return;
+            shownAnatomy = model;
+            shownHits = hits;
+            shownNumber = number;
+            shownEffect = effect;
+            xraySubject.text = number == 0 ? "Цель не выбрана" : $"Боец № {number:00}";
+            var corner = new Vector2(0f, 1f);
+            if (number == 0)
+            {
+                for (int i = 0; i < xrayKeys.Length; i++) xrayKeys[i].enabled = xrayValues[i].enabled = false;
+                Place(xrayPanel, corner, new Vector2(20f, -top), new Vector2(288f, 39f));
+                return;
+            }
+
+            AnatomyPath path = model?.LastPath ?? default;
+            string bone = FlagName((int)path.FirstBone, BoneLabels);
+            string organ = FlagName((int)path.FirstOrgan, OrganLabels);
+            string route = hits == 0 ? "—" : RegionLabels[(int)path.Region];
+            if (path.OrganFirst) route += " → " + organ;
+            if (path.FirstBone != 0) route += " → " + bone;
+            if (path.FirstOrgan != 0 && !path.OrganFirst) route += " → " + organ;
+            if (hits > 0 && path.FirstBone == 0 && path.FirstOrgan == 0) route += " → мягкие ткани";
+            if (path.Stopped) route += " → стоп";
+            if (hits > 1) route = $"#{hits}  {route}";
+            if (path.Fractures != 0) bone = "Перелом: " + FlagName((int)path.Fractures, BoneLabels);
+            float y = 48f;
+            void Row(int index, string value)
+            {
+                xrayKeys[index].enabled = xrayValues[index].enabled = true;
+                xrayValues[index].text = value;
+                Place(xrayKeys[index].rectTransform, corner, new Vector2(12f, -y), new Vector2(68f, 20f));
+                var rect = xrayValues[index].rectTransform;
+                Place(rect, corner, new Vector2(80f, -y), new Vector2(196f, 20f));
+                float height = Mathf.Max(20f, Mathf.Ceil(xrayValues[index].preferredHeight));
+                rect.sizeDelta = new Vector2(196f, height);
+                y += height + 3f;
+            }
+            Row(0, bone);
+            Row(1, organ);
+            Row(2, route);
+            Row(3, effect);
+            Place(xrayPanel, corner, new Vector2(20f, -top), new Vector2(288f, y + 8f));
+        }
+
+        private static string XrayEffect(AnatomySnapshot state, int hits)
+        {
+            if (state.BreathingParalyzed) return "Дыхание остановлено";
+            if (state.LegsParalyzed) return "Паралич ног";
+            if (state.ArmsParalyzed) return "Паралич рук";
+            if (state.Blinded) return "Зрение потеряно";
+            if (state.LungDamaged || state.WindKnockedOut || state.ThroatDamaged) return "Дыхание затруднено";
+            if (state.AimSwayMult > 1.01f) return "Хват ослаблен";
+            if (state.MoveSpeedMult < 0.99f) return "Движение замедлено";
+            if (state.ExtraInternalBleedRate > 0f) return "Кровопотеря";
+            return hits == 0 && state.AllInjuries == 0 && state.AllFractures == 0 ? "Ранений нет" : "Без ограничений";
+        }
+
+        // Index by region or bit position, matching the simulation enums.
+        private static readonly string[] RegionLabels = { "Голова", "Грудь", "Таз", "Бедро", "Голень", "Плечо", "Предплечье", "Кисть", "Стопа" };
+        private static readonly string[] BoneLabels = { "череп", "челюсть", "шейный отдел", "грудной отдел", "поясница", "рёбра / грудина", "таз",
+            "левая ключица", "правая ключица", "левая рука", "правая рука", "левое бедро", "правое бедро", "левое колено", "правое колено",
+            "левая голень", "правая голень", "левый локоть", "правый локоть", "левый голеностоп", "правый голеностоп", "лопатка" };
+        private static readonly string[] OrganLabels = { "мозг", "глаза", "челюсть", "трахея", "сонная артерия", "шейный отдел", "грудной отдел",
+            "поясница", "сердце", "левое лёгкое", "правое лёгкое", "диафрагма", "аорта", "печень", "селезёнка", "ЖКТ", "почки", "таз",
+            "бедренная артерия", "бедро", "плечевая артерия", "плечо", "подключичная артерия", "подвздошная артерия", "подколенная артерия",
+            "лучевая артерия", "полая вена" };
+
+        private static string FlagName(int mask, string[] names)
+        {
+            for (int i = 0; i < names.Length; i++)
+                if ((mask & (1 << i)) != 0) return names[i];
+            return "—";
         }
 
         private void RefreshMissionHudAndResultCard(bool gunsmithOpen)
@@ -435,12 +592,13 @@ namespace DummyWarMod.UI
             {
                 bool showHud = !gunsmithOpen && active && !md.IsAwaitingStart && !showMenu && !showWorkbench;
                 if (missionHudObj.activeSelf != showHud) missionHudObj.SetActive(showHud);
-                if (showHud)
+                if (showHud && missionHudTitle != null && missionHudBody != null)
                 {
                     MissionDefinition def = md.ActiveDef;
                     MissionRuntimeState st = md.State;
-                    int mins = Mathf.FloorToInt(st.ElapsedSec / 60f);
-                    int secs = Mathf.FloorToInt(st.ElapsedSec % 60f);
+                    float elapsed = Mathf.Max(0f, SafeFinite(st.ElapsedSec, 0f));
+                    int mins = Mathf.FloorToInt(elapsed / 60f);
+                    int secs = Mathf.FloorToInt(elapsed % 60f);
                     string badge = st.Status == MissionStatus.Victory ? " [ПОБЕДА]"
                         : (st.Status == MissionStatus.Defeat ? " [ПОРАЖЕНИЕ]" : "");
                     missionHudTitle.color = st.Status == MissionStatus.Victory ? TacticalTheme.AccentPositive
@@ -467,7 +625,7 @@ namespace DummyWarMod.UI
                 lastStartBarMissionId = null;
             }
 
-            bool wantResult = md != null && md.IsResultCardVisible;
+            bool wantResult = md != null && md.IsResultCardVisible && md.ActiveDef != null;
             if (wantResult)
             {
                 string curId = md.ActiveDef.Id;
@@ -489,6 +647,7 @@ namespace DummyWarMod.UI
 
         private void RebuildMissionStartBar(MissionDefinition def)
         {
+            if (root == null || def == null) return;
             if (missionStartBarObj != null) Destroy(missionStartBarObj);
 
             Image bar = TacticalTheme.CreatePanel(root, "MissionStartBar", TacticalTheme.BgPanel, TacticalTheme.BorderSubtle, raycast: true);
@@ -542,6 +701,7 @@ namespace DummyWarMod.UI
 
         private void RebuildMissionResultCard(MissionDefinition def, MissionRuntimeState st)
         {
+            if (root == null || def == null) return;
             DestroyMissionResultCard();
 
             bool win = st.Status == MissionStatus.Victory;
@@ -566,8 +726,9 @@ namespace DummyWarMod.UI
             Image sep = TacticalTheme.CreateHairline(card.transform, "ResSep", TacticalTheme.BorderHairline);
             Place(sep.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -88f), new Vector2(490f, 1f));
 
-            int mins = Mathf.FloorToInt(st.ElapsedSec / 60f);
-            int secs = Mathf.FloorToInt(st.ElapsedSec % 60f);
+            float elapsedRes = Mathf.Max(0f, SafeFinite(st.ElapsedSec, 0f));
+            int mins = Mathf.FloorToInt(elapsedRes / 60f);
+            int secs = Mathf.FloorToInt(elapsedRes % 60f);
             string summary = $"{st.ResultReasonRu}\nВремя: {mins:00}:{secs:00}  ·  Карта: {def.MapNameRu}";
             Text body = TacticalTheme.CreateText(card.transform, summary, 13, TacticalTheme.TextSecondary, TextAnchor.UpperCenter, false, wrap: true);
             Place(body.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -98f), new Vector2(490f, 76f));
@@ -680,7 +841,7 @@ namespace DummyWarMod.UI
             Place(hdrSep.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -52f), new Vector2(728f, 1f));
 
             // 5 unified tactical tabs
-            string[] tabNames = { "Оптимизация", "Бой / Тесты", "Миссии (10)", $"Автопилот ({ModConfig.AutopilotKey.Value})", "Клавиши" };
+            string[] tabNames = { "Оптимизация", "Бой / Тесты", $"Миссии ({MissionCatalog.All.Length})", $"Автопилот ({ModConfig.AutopilotKey.Value})", "Клавиши" };
             for (int t = 0; t < 5; t++)
             {
                 int idx = t;
@@ -752,8 +913,8 @@ namespace DummyWarMod.UI
                     if (hv == 0) ModConfig.RenderScale.Value = 1.0f;
                     ModConfig.NotifyOptimizationChanged();
                     RebuildMenu();
-                }, 13, bold: sel);
-                Place((RectTransform)hb.transform, new Vector2(0f, 1f), new Vector2(8f + i * 117f, y), new Vector2(111f, 34f));
+                }, 12, bold: sel);
+                Place((RectTransform)hb.transform, new Vector2(0f, 1f), new Vector2(8f + i * 104f, y), new Vector2(98f, 34f));
             }
             y -= 44f;
 
@@ -1158,6 +1319,7 @@ namespace DummyWarMod.UI
             string kWb = ModConfig.WorkbenchKey.Value.ToString();
             string kBot = ModConfig.AutopilotKey.Value.ToString();
             string kDrop = ModConfig.DropWeaponKey.Value.ToString();
+            string kPick = DummyWarMod.Weapons.WeaponDropPickupSystem.GetEffectivePickupKeyLabel();
             string kPow = ModConfig.PrisonerCommandKey.Value.ToString();
             string kSq = ModConfig.SquadCommandKey.Value.ToString();
             string kLight = ModConfig.FlashlightKey.Value.ToString();
@@ -1172,7 +1334,7 @@ namespace DummyWarMod.UI
                 $"{kWb,-6} —  Полевой арсенал: выбор оружия, быстрые обвесы, лечение, гранаты, God Mode и спавн",
                 $"{kBot,-6} —  Включить / Выключить Умного Автопилот-Бота (блокировка ввода до повторного нажатия)",
                 $"V      —  Переключить вид камеры: 3-е лицо → 1-е лицо → Шлем → КАМЕРА ОТ АВТОМАТА (Alt+V — крепление)",
-                $"{kDrop} / E  —  Выбросить текущее оружие ({kDrop}) / Подобрать с земли (E) / Alt+E — забрать патроны",
+                $"{kDrop} / {kPick}  —  Выбросить оружие ({kDrop}) / Подобрать с земли ({kPick}, не конфликтует с наклоном E/Q) / Alt+{kPick} — патроны",
                 $"Alt+G  —  Бросить светошумовую гранату «Заря-2» (нелетальна, стена защищает, ослепляет ИИ)",
                 $"R      —  Перезарядка оружия / Устранить механический клин (при перегреве и заклинивании)",
                 $"{kPow,-6} —  Радиальное меню / приказы пленному ([1-6], [4] обыск от ложной сдачи)",
@@ -1187,6 +1349,19 @@ namespace DummyWarMod.UI
                 Place(t.rectTransform, new Vector2(0f, 1f), new Vector2(12f, y), new Vector2(688f, 34f));
                 y -= 36f;
             }
+
+            y = AddSection(content, y, "КЛАВИША ПОДБОРА ОРУЖИЯ (ЗАЩИТА НАКЛОНА Q/E)");
+            KeyCode[] pickChoices = { KeyCode.T, KeyCode.F, KeyCode.G, KeyCode.None };
+            int pickIdx = System.Array.IndexOf(pickChoices, ModConfig.PickupWeaponKey.Value);
+            if (pickIdx < 0) pickIdx = 0;
+            y = AddSelectRow(content, y, "Подобрать оружие / ящик снабжения",
+                new[] { "T (Реком., без E)", "F", "G", "Авто (Keys.Use, кроме E/Q)" },
+                pickIdx,
+                i =>
+                {
+                    ModConfig.PickupWeaponKey.Value = pickChoices[i];
+                    RebuildMenu();
+                });
 
             y -= 8f;
             Button gunsmithBtn = TacticalTheme.CreateButton(content, "ОТКРЫТЬ 3D ОРУЖЕЙНУЮ (GUNSMITH / БОЕЦ)", TacticalButtonStyle.PrimaryOrange, () =>
@@ -1497,11 +1672,11 @@ namespace DummyWarMod.UI
             }, 584f);
 
             bool xrayEnabled = DeepAnatomyVisualSystem.Instance != null && DeepAnatomyVisualSystem.Instance.XRayEnabled;
-            y = AddSwitchRow(content, y, "РЕНТГЕН АНАТОМИИ (X-Ray — скелет, 27 органов, сосуды и 3D-треки пуль)", xrayEnabled, b =>
+            y = AddSwitchRow(content, y, "РЕНТГЕН — боец в центре обзора (до 32 м)", xrayEnabled, b =>
             {
                 DeepAnatomyVisualSystem.Instance?.SetXRayEnabled(b);
                 BattleDirector.Instance?.Notice?.Invoke(b
-                    ? "РЕНТГЕН АНАТОМИИ ВКЛЮЧЕН — видны скелет, органы, сосуды и 3D-треки пуль!"
+                    ? (DeepAnatomyVisualSystem.Instance?.SelectedTarget != null ? "Рентген: цель выбрана" : "Цель не выбрана. Наведите на бойца и включите рентген заново")
                     : "Рентген анатомии выключен");
                 RebuildWorkbench();
             }, 584f);

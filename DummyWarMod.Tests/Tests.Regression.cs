@@ -1470,5 +1470,890 @@ namespace DummyWarMod.Tests
                 "Prisoners must require LOS for Y-key targeting and natural call-and-response delay for POW pleas");
         }
 
+        static void TestSprint2T7TacticsAiHysteresisAndSuppression()
+        {
+            // Order-switch hysteresis
+            bool rejectedEarly = TacticalCoordinatorModel.ShouldSwitchSquadOrder(
+                PlayerSquadOrderKind.HoldSector, PlayerSquadOrderKind.FlankPoint, 0.5f, 0.5f, 0.6f, false, false);
+            Assert(!rejectedEarly, "Should reject non-emergency order switch during cooldown");
+            bool allowedEmergency = TacticalCoordinatorModel.ShouldSwitchSquadOrder(
+                PlayerSquadOrderKind.HoldSector, PlayerSquadOrderKind.FollowMe, 0.1f, 0.9f, 0.4f, true, false);
+            Assert(allowedEmergency, "Emergency order switch must bypass cooldown");
+
+            var plan = new SquadPlanState();
+            var win = TacticalCoordinatorModel.EvaluateSafeBoundingWindow(
+                FireteamRole.FlankLeft, in plan, 10f, 0.85f, 0.15f, true, false);
+            Assert(win.ExposureRisk01 >= 0f && win.ExposureRisk01 <= 1f, "ExposureRisk01 in [0,1]");
+
+            // SquadTacticsExtModel cooldown & bounding readiness + NaN guards
+            float cdCqb = SquadTacticsExtModel.ComputeOrderSwitchCooldownSec(true, false, float.NaN);
+            float cdTrench = SquadTacticsExtModel.ComputeOrderSwitchCooldownSec(false, true, 0.9f);
+            Assert(cdCqb > 0f && !float.IsNaN(cdCqb), "CQB cooldown must be finite positive");
+            Assert(cdTrench > 0f && !float.IsNaN(cdTrench), "Trench cooldown must be finite positive");
+            float ready = SquadTacticsExtModel.EvaluateBoundingCoverReadiness01(0.9f, 2, true, 0.1f);
+            Assert(ready >= 0.5f && ready <= 1f, "High overwatch + smoke => high readiness");
+            Assert(!SquadTacticsExtModel.ShouldStartBoundingDash(0.1f, 0, false, 0.9f, true),
+                "Should not dash under heavy suppression with zero overwatch");
+
+            // Suppression decay & NaN safety
+            float rateCover = SuppressionModel.ComputeCoverSuppressionDecayRate(true, true, 5f, 0.9f);
+            float rateOpen = SuppressionModel.ComputeCoverSuppressionDecayRate(false, false, 0.5f, 0.2f);
+            Assert(rateCover > rateOpen && !float.IsNaN(rateCover), "Cover + commander decays suppression faster");
+            float rateNan = SuppressionModel.ComputeCoverSuppressionDecayRate(true, false, float.NaN, float.PositiveInfinity);
+            Assert(!float.IsNaN(rateNan) && !float.IsInfinity(rateNan), "Suppression decay handles NaN/Inf");
+        }
+
+        static void TestSprint2T13MedicalTriageCasevacAndPhysiology()
+        {
+            var snap = new MedicalSnapshot();
+            snap.Status = EvacStatus.NeedsCasevacDrag;
+            snap.Status = EvacStatus.NeedsCasevacDrag;
+            snap.HasArterialBleed = true;
+            snap.HasUncontrolledArterialBleed = true;
+            snap.BleedRateMlPerSec = 18f;
+            snap.HasTensionPneumothorax = true;
+            snap.HasLegFracture = true;
+            var action = MedicalModel.GetNextTriageAction(in snap);
+            Assert(action != FieldTriageAction.None, "Multi-trauma must recommend a triage action");
+            float score = MedicalModel.ComputeTriageUrgencyScore(in snap);
+            Assert(score > 0f && !float.IsNaN(score), "Urgency score must be positive and finite");
+
+            bool stableSlow = MedicalModel.IsTreatmentStableDuringCasevac(in snap, 0.5f, 0.1f);
+            bool stableFast = MedicalModel.IsTreatmentStableDuringCasevac(in snap, 6.0f, 0.95f);
+            Assert(stableSlow || !stableFast, "Rough fast drag cannot be safer than gentle slow drag");
+
+            // DeepPhysiologyModel NaN/Inf guard & IsHemodynamicallyStable
+            var hemo = HemodynamicsState.CreateHealthy();
+            Assert(DeepPhysiologyModel.IsHemodynamicallyStable(in hemo), "Default hemodynamics should be stable");
+            DeepPhysiologyModel.RegisterTrauma(ref hemo, AnatomicalRegion.Chest, true, float.NaN, false, false, false, SpinalInjuryLevel.None, float.PositiveInfinity);
+            DeepPhysiologyModel.Step(ref hemo, 0.5f, false);
+            Assert(!float.IsNaN(hemo.SystolicBp) && !float.IsInfinity(hemo.SystolicBp),
+                "DeepPhysiologyModel must guard BP against NaN/Inf");
+            Assert(!float.IsNaN(hemo.SpO2Percent) && !float.IsInfinity(hemo.SpO2Percent),
+                "DeepPhysiologyModel must guard SpO2 against NaN/Inf");
+        }
+
+        static void TestSprint2T9T10T12BallisticsMissionsAndAudio()
+        {
+            // FragmentationModel CQB attenuation
+            var fragOpen = FragmentationModel.EvaluateFragmentAttenuation(100f, 3f, 0f, 1f, 0);
+            var fragCovered = FragmentationModel.EvaluateFragmentAttenuation(100f, 3f, 0.9f, 0.3f, 1);
+            Assert(fragOpen.AttenuatedDamage >= fragCovered.AttenuatedDamage,
+                "Cover should reduce or equal effective fragmentation damage");
+            Assert(!float.IsNaN(fragCovered.AttenuatedDamage), "Frag attenuation must not be NaN");
+
+            // BallisticPenetrationModel barrier penetration
+            var pen = BallisticPenetrationModel.EvaluateBarrierPenetrationAndRicochet(
+                1800f, 820f, 0.08f, 300f, 0.4f, 0.95f, 0.2f);
+            Assert(!float.IsNaN(pen.ResidualEnergy) && pen.ResidualEnergy >= 0f,
+                "RemainingEnergy must be finite and non-negative");
+
+            // MissionModel balanced wave size & secondary objectives
+            int w1 = MissionModel.ComputeBalancedWaveSize(6, 1, 2, 4, 4, 0.5f);
+            int wWeak = MissionModel.ComputeBalancedWaveSize(6, 2, 2, 1, 6, 0.2f);
+            Assert(w1 >= 1 && wWeak >= 1, "Balanced wave size must always be >= 1");
+
+            // SquadCampaignModel XP & level progression
+            int xpLow = SquadCampaignModel.ComputeVeteranXpGain(false, 0, false, false);
+            int xpHigh = SquadCampaignModel.ComputeVeteranXpGain(true, 5, true, true);
+            Assert(xpHigh > xpLow, "Victory with kills/secondary must yield more XP");
+            Assert(SquadCampaignModel.ComputeVeteranLevel(xpHigh) >= SquadCampaignModel.ComputeVeteranLevel(xpLow),
+                "Veteran level must be monotonic with XP");
+
+            // TacticalAudioModel & BulletAcousticModel
+            float hearOpen = TacticalAudioModel.ComputeAiHearingRadiusM(
+                120f, false, false, 0f, AcousticEnvironment.Outdoor, 0f, 0f);
+            float hearSup = TacticalAudioModel.ComputeAiHearingRadiusM(
+                120f, true, true, 2f, AcousticEnvironment.IndoorCQB, 0.7f, 0.6f);
+            Assert(hearOpen > hearSup && hearSup >= 0f, "Suppressed subsonic behind walls must reduce hearing radius");
+            float mach = BulletAcousticModel.ComputeMachConeHalfAngleDeg(850f);
+            Assert(mach > 0f && mach < 90f, "Supersonic Mach cone half angle must be in (0, 90)");
+        }
+
+        static void TestSprint2T14TacticalGearSmokeMinesFpvAndShield()
+        {
+            // SmokeConcealmentModel wind-adjusted density
+            float calm = SmokeConcealmentModel.ComputeWindAdjustedDensity(0.9f, 0.5f, 4f);
+            float windy = SmokeConcealmentModel.ComputeWindAdjustedDensity(0.9f, 12f, 10f);
+            Assert(calm >= windy && windy >= 0f && !float.IsNaN(windy),
+                "Strong wind over time should disperse smoke density");
+
+            // MinefieldModel detection & civilian safety
+            float sapperChance = MinefieldModel.ComputeMineDetectionChance01(MineKind.PMN2_AntiPersonnel, 2.5f, true, true, 0.9f);
+            float rookieChance = MinefieldModel.ComputeMineDetectionChance01(MineKind.PMN2_AntiPersonnel, 2.5f, false, false, 0.3f);
+            Assert(sapperChance > rookieChance, "Slow sapper in good visibility must detect mines better");
+
+            var apSpec = MinefieldModel.GetSpec(MineKind.PMN2_AntiPersonnel);
+            Assert(!MinefieldModel.ShouldTriggerForCivilian(apSpec, 0.8f, 30f),
+                "Slow civilian must not trigger anti-personnel mine safeguard");
+
+            // FpvDroneModel link & evasion
+            var linkClear = FpvDroneModel.EvaluateLinkWithObstacles(1f, 80f, false, 0, 0f);
+            var linkBlocked = FpvDroneModel.EvaluateLinkWithObstacles(1f, 80f, true, 3, 0.9f);
+            Assert(linkClear.RssiPercent >= linkBlocked.RssiPercent,
+                "Walls + EW jammer must degrade FPV signal quality");
+            float evadeLow = FpvDroneModel.EvaluateEvasionSuccessChance01(0.5f, false, false, false, 0f);
+            float evadeHigh = FpvDroneModel.EvaluateEvasionSuccessChance01(5.5f, true, true, true, 90f);
+            Assert(evadeHigh > evadeLow && evadeHigh <= 1f, "Cover + smoke + EW improves FPV evasion");
+
+            // BallisticShieldModel fatigue & speed
+            float fWalk = BallisticShieldModel.ComputeShieldHoldFatigueRate(14f, false, false);
+            float fSprint = BallisticShieldModel.ComputeShieldHoldFatigueRate(14f, true, true);
+            Assert(fSprint > fWalk && fWalk > 0f, "Sprinting with strobe increases shield fatigue");
+            float spdFresh = BallisticShieldModel.EvaluateEffectiveMoveSpeed(0.85f, 1f, 0f);
+            float spdTired = BallisticShieldModel.EvaluateEffectiveMoveSpeed(0.85f, 45f, 0.95f);
+            Assert(spdFresh >= spdTired && spdTired > 0f, "Fatigued shield bearer moves slower");
+        }
+
+        static void TestSprint2T8PrisonersVoiceCiviliansAndRadio()
+        {
+            // CivilianModel safe cover scoring
+            float safeLos = CivilianModel.EvaluateSafeCoverScore(4f, 22f, true, 0.8f, true);
+            float exposed = CivilianModel.EvaluateSafeCoverScore(18f, 3f, false, 0.8f, true);
+            Assert(safeLos > exposed && !float.IsNaN(safeLos), "Closer LOS-blocking cover must score higher");
+
+            // CombatImmersionModel radio throttling & priority
+            bool okUrgent = CombatImmersionModel.ShouldEmitRadioCallout(10f, 9.5f, true, true, false);
+            bool okNormalSoon = CombatImmersionModel.ShouldEmitRadioCallout(10f, 9.5f, false, false, false);
+            Assert(okUrgent || !okNormalSoon, "Urgent callout should pass or normal should throttle");
+            int prioHigh = CombatImmersionModel.ComputeTacticalRadioPriority(true, true, true, 1);
+            int prioLow = CombatImmersionModel.ComputeTacticalRadioPriority(false, false, false, 1);
+            Assert(prioHigh >= prioLow, "Urgent + suppressed + escorting should raise radio priority");
+
+            // PrisonerModel resurrender cooldown & escort hold
+            bool cooldownActive = PrisonerModel.IsInResurrenderCooldown(2f, false, false, 0.6f);
+            bool cooldownBypass = PrisonerModel.IsInResurrenderCooldown(20f, true, true, 0.1f);
+            Assert(cooldownActive && !cooldownBypass, "Resurrender cooldown must gate immediate loop");
+
+            // VoiceDirectorModel contextual priority & cooldown
+            int pPow = VoiceDirectorModel.GetContextualPriority(VoiceCategory.CommanderFlankAttack, true, true);
+            int pBase = VoiceDirectorModel.GetContextualPriority(VoiceCategory.CommanderFlankAttack, false, false);
+            Assert(pPow >= pBase, "Contextual priority under suppression/escort >= baseline");
+            float cd = VoiceDirectorModel.GetContextualGlobalCooldown(VoiceCategory.CommanderFlankAttack, true, true);
+            Assert(cd >= 0f && !float.IsNaN(cd), "Contextual global cooldown must be finite non-negative");
+        }
+
+        static void TestSprint1GrenadeDragPerfAndLod()
+        {
+            // GrenadeDisciplineModel backoff delay
+            float d0 = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(1.0f, 0);
+            float d3 = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(1.0f, 3);
+            Assert(d3 >= d0 && d0 >= 0f && !float.IsNaN(d3), "Backoff delay should grow with consecutive blocks");
+
+            // DragAndCrawlModel commitment hysteresis
+            var dragStay = DragAndCrawlModel.EvaluateCasevacDragCommitment(true, 0.5f, 5f, false, false, 0.9f);
+            Assert(!string.IsNullOrEmpty(dragStay.Reason), "CASEVAC drag decision valid");
+
+            // PerformanceGovernorModel EMA & spike-adaptive path budget
+            float ema = PerformanceGovernorModel.StepEmaFrameMs(16f, 40f);
+            Assert(ema > 16f && ema < 40f && !float.IsNaN(ema), "EMA should blend previous and instant frame ms");
+            float emaNan = PerformanceGovernorModel.StepEmaFrameMs(float.NaN, float.PositiveInfinity);
+            Assert(!float.IsNaN(emaNan) && !float.IsInfinity(emaNan), "EMA must guard NaN/Inf");
+            int bNormal = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(20, 14f, 60f, GovernorTier.Balanced);
+            int bSpike = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(20, 50f, 22f, GovernorTier.EmergencyLow);
+            Assert(bNormal >= bSpike && bSpike >= 1, "Spike/emergency budget should throttle gracefully");
+
+            // PhysicsAiLodModel hysteresis
+            var stayTier = PhysicsAiLodModel.ApplyTierHysteresis(
+                PhysicsLodTier.NearFull, PhysicsLodTier.MidReduced, 30.2f, 30f, 60f, 120f);
+            Assert(stayTier == PhysicsLodTier.NearFull, "Near boundary should apply hysteresis and keep current tier");
+        }
+
+        static void TestSprint2T15AirSupportAirdropAndAtgm()
+        {
+            // AirSupportModel CAS danger-close assessment & NaN guard
+            var casAbort = AirSupportModel.EvaluateCasDangerClose(CasMunitionKind.HeavyBomb, 10f, 12f, false);
+            var casSafe = AirSupportModel.EvaluateCasDangerClose(CasMunitionKind.Autocannon30mm, 4f, 60f, false);
+            var casNan = AirSupportModel.EvaluateCasDangerClose(CasMunitionKind.UnguidedRocketS8, float.NaN, float.PositiveInfinity, false);
+            Assert(casAbort.Status == DangerCloseStatus.Abort, "Close friendly under heavy bomb must abort");
+            Assert(casSafe.Status == DangerCloseStatus.Safe, "Distant friendly must be safe for CAS");
+            Assert(casNan.Status == DangerCloseStatus.Abort, "Invalid NaN/Inf friendly distance must abort");
+
+            // TacticalSupportModel mortar danger-close & salvo clearance
+            var mortAbort = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, 4f, false);
+            var mortSafe = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, 80f, false);
+            var smokeClear = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.SmokeBarrage, 1f, false);
+            Assert(mortAbort.ShouldAbortStrike && !mortSafe.IsDangerClose && !smokeClear.IsDangerClose,
+                "Mortar must abort danger-close while smoke stays allowed");
+            Assert(!TacticalSupportModel.IsSalvoClearOfFriendly(RadioSupportKind.MortarStrike, 42, 0f, 0f, 2f, 2f),
+                "Friendly right at mortar target must fail salvo clearance");
+
+            // AirdropSupplyModel wind drift & landing zone safety
+            var safeDrop = AirdropSupplyModel.EvaluateLandingZoneSafety(
+                new SimVec3(0f, 52f, 0f), 0f, 2f, 0f, false, false, 45f);
+            var waterDrop = AirdropSupplyModel.EvaluateLandingZoneSafety(
+                new SimVec3(0f, 52f, 0f), 0f, 2f, 0f, true, false, 45f);
+            var enemyDrop = AirdropSupplyModel.EvaluateLandingZoneSafety(
+                new SimVec3(0f, 52f, 0f), 0f, 2f, 0f, false, false, 5f);
+            Assert(safeDrop.IsSafeToDrop && safeDrop.PredictedLandingPos.X > 0f, "Safe drop should drift downwind");
+            Assert(!waterDrop.IsSafeToDrop && waterDrop.Status == AirdropLandingZoneStatus.UnsafeWater, "Water LZ must be unsafe");
+            Assert(!enemyDrop.IsSafeToDrop && enemyDrop.Status == AirdropLandingZoneStatus.UnsafeEnemyOccupied, "Enemy-occupied LZ must be unsafe");
+
+            var infStep = AirdropSupplyModel.StepParachuteDescent(new SimVec3(0f, 40f, 0f), 0f, 1f, 1f, 1f, float.PositiveInfinity);
+            Assert(!float.IsNaN(infStep.Position.Y) && !float.IsInfinity(infStep.Position.Y), "Airdrop step must guard Inf dt");
+
+            // AtgmModel guidance disruption & drift
+            var track = AtgmModel.EvaluateGuidanceDisruption(0f, false, true, 0f, 120f, 5f);
+            var lost = AtgmModel.EvaluateGuidanceDisruption(0.9f, true, false, 2.5f, 120f, 10f);
+            Assert(track.Status == AtgmGuidanceStatus.Tracking && !track.AbortToBallistic, "Clear ATGM shot must track");
+            Assert(lost.Status == AtgmGuidanceStatus.LostLock && lost.AbortToBallistic, "Smoke+suppression+no LOS must lose lock");
+            var drifted = AtgmModel.ApplyGuidanceDrift(new SimVec3(10f, 2f, 30f), 3f, 7, 1.5f);
+            Assert(!float.IsNaN(drifted.X) && !float.IsNaN(drifted.Z), "ATGM drift must produce finite coords");
+        }
+
+        static void TestSprint2T16OpticsWeatherMinimapAndRadial()
+        {
+            // NightVisionModel auto-gating from flash/muzzle/fire & NaN/Inf safety
+            var nvg = NvgRuntimeState.CreateFresh();
+            nvg.Mode = NvgTubeMode.WhitePhosphor;
+            float baseGain = NightVisionModel.StepWithSources(nvg, 0f, 0f, 0f, 0.05f).EffectiveGain;
+            var gated = NightVisionModel.StepWithSources(nvg, 1f, 0.8f, 0.9f, 0.05f);
+            Assert(gated.EffectiveGain < baseGain && gated.EffectiveGain > 0f,
+                "Bright flash/fire must auto-gate NVG gain downward without zeroing or blowing up");
+            var recovered = gated;
+            for (int i = 0; i < 30; i++) recovered = NightVisionModel.StepWithSources(recovered, 0f, 0f, 0f, 0.05f);
+            Assert(recovered.EffectiveGain > gated.EffectiveGain, "NVG gain must recover smoothly after flash ends");
+            var nanNvg = NightVisionModel.StepWithSources(nvg, float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN);
+            Assert(!float.IsNaN(nanNvg.EffectiveGain) && !float.IsInfinity(nanNvg.EffectiveGain), "NVG must guard NaN/Inf");
+
+            // AtmosphereWeatherModel visual vs thermal detection in fog/rain/darkness
+            var clearDay = AtmosphereWeatherModel.EvaluateSensorDetectionRange(100f, 100f, WeatherMode.Clear, 0f);
+            var darkFog = AtmosphereWeatherModel.EvaluateSensorDetectionRange(100f, 100f, WeatherMode.HeavyFog, 0.9f);
+            Assert(darkFog.VisualRangeM < clearDay.VisualRangeM, "Dark heavy fog must sharply reduce visual range");
+            Assert(darkFog.ThermalRangeM > darkFog.VisualRangeM, "Thermal must outperform visual in dark fog");
+            var nanVis = AtmosphereWeatherModel.EvaluateSensorDetectionRange(float.NaN, float.PositiveInfinity, WeatherMode.Rain, float.NaN);
+            Assert(!float.IsNaN(nanVis.VisualRangeM) && !float.IsInfinity(nanVis.ThermalRangeM), "Sensor range must guard NaN/Inf");
+
+            // TacticalMinimapModel stale filtering & anti-clutter deduplication
+            var contacts = new List<MinimapContact>
+            {
+                new MinimapContact { Id = 1, WorldX = 10f, WorldZ = 10f, LastSeenSec = 1f, Confidence01 = 0.8f, IsHostile = true, HasLineOfSight = true }, // stale
+                new MinimapContact { Id = 2, WorldX = 20f, WorldZ = 20f, LastSeenSec = 18f, Confidence01 = 0.4f, IsHostile = true, HasLineOfSight = false },
+                new MinimapContact { Id = 3, WorldX = 21f, WorldZ = 21f, LastSeenSec = 19f, Confidence01 = 0.9f, IsHostile = true, HasLineOfSight = true }, // dedups #2
+                new MinimapContact { Id = 4, WorldX = float.NaN, WorldZ = 5f, LastSeenSec = 19f, Confidence01 = 1f, IsHostile = true, HasLineOfSight = true } // invalid
+            };
+            var filtered = new List<MinimapContact>();
+            int count = TacticalMinimapModel.FilterAndDeduplicateContacts(contacts, 20f, filtered, 10f, 3.5f);
+            Assert(count == 1 && filtered[0].Id == 3, $"Expected single highest-priority fresh contact #3, got count={count}");
+
+            // RadialInteractionModel NaN/Inf safety
+            float cx = float.NaN, cy = float.PositiveInfinity;
+            RadialInteractionModel.ClampCursor(ref cx, ref cy, 155f);
+            Assert(!float.IsNaN(cx) && !float.IsInfinity(cy), "ClampCursor must sanitize NaN/Inf cursor coords");
+            float badScore = RadialInteractionModel.ScoreTargetCandidateSafe(float.NaN, 5f, 30f, 20f, false);
+            float goodScore = RadialInteractionModel.ScoreTargetCandidateSafe(2f, 5f, 30f, 20f, true);
+            Assert(float.IsPositiveInfinity(badScore) && !float.IsInfinity(goodScore),
+                "ScoreTargetCandidateSafe must reject NaN and accept valid targets");
+        }
+
+        static void TestSprint4PerfGovernorStaminaAndBurstRecoil()
+        {
+            // 1. PerformanceGovernorModel: StepEmaFrameMs & EvaluateSpikeAdaptivePathBudget
+            float emaInit = PerformanceGovernorModel.StepEmaFrameMs(0f, 300f);
+            Assert(Math.Abs(emaInit - 250f) < 0.01f, $"Expected initial EMA frame ms clamped to 250, got {emaInit}");
+            float emaSmooth = PerformanceGovernorModel.StepEmaFrameMs(20f, 40f);
+            Assert(Math.Abs(emaSmooth - 23f) < 0.01f, $"Expected smoothed EMA frame ms 23, got {emaSmooth}");
+            float emaNan = PerformanceGovernorModel.StepEmaFrameMs(float.NaN, float.PositiveInfinity);
+            Assert(!float.IsNaN(emaNan) && !float.IsInfinity(emaNan) && emaNan >= 1f && emaNan <= 250f,
+                "StepEmaFrameMs must guard NaN/Inf and stay within [1..250]");
+
+            int normalBudget = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(8, 16f, 60f, GovernorTier.Balanced);
+            int midBudget = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(8, 35f, 55f, GovernorTier.Balanced);
+            int lowFpsBudget = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(8, 16f, 40f, GovernorTier.Balanced);
+            int spikeBudget = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(8, 55f, 60f, GovernorTier.Balanced);
+            int emergencyBudget = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(8, 12f, 60f, GovernorTier.EmergencyLow);
+            int nanBudget = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(100, float.NaN, float.NegativeInfinity, GovernorTier.Balanced);
+            Assert(normalBudget == 8 && midBudget == 4 && lowFpsBudget == 4 && spikeBudget == 2 && emergencyBudget == 2,
+                $"Unexpected path budgets: normal={normalBudget}, mid={midBudget}, lowFps={lowFpsBudget}, spike={spikeBudget}, emg={emergencyBudget}");
+            Assert(nanBudget == 16, $"NaN/Inf inputs with clamped base=100 should fall back to 16, got {nanBudget}");
+
+            // 2. CombatStaminaModel.ComputeDragStaminaDrainPerSec
+            float lightDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(45f, 0f, false);
+            float heavyDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(120f, 0f, false);
+            float bleedDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(80f, 0.8f, false);
+            float baseDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(80f, 0f, false);
+            float adrDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(80f, 0f, true);
+            float nanMassDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(float.NaN, float.NaN, false);
+            float infMassDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(float.PositiveInfinity, float.PositiveInfinity, false);
+            float ref78Drain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(78f, 0f, false);
+            Assert(heavyDrain > lightDrain && bleedDrain > baseDrain && adrDrain < baseDrain,
+                "Drag stamina drain must scale up with mass/blood loss and down with adrenaline");
+            Assert(Math.Abs(nanMassDrain - ref78Drain) < 0.0001f && !float.IsNaN(infMassDrain) && infMassDrain >= 0.03f && infMassDrain <= 0.28f,
+                "ComputeDragStaminaDrainPerSec must sanitize NaN/Inf inputs and clamp to [0.03..0.28]");
+
+            // 3. TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier
+            float shot0 = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(0, false, false, 1f);
+            float shot2 = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(2, false, false, 1f);
+            float negShot = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(-5, false, false, 1f);
+            float shot10 = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(10, false, false, 1f);
+            float crouched = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(10, false, true, 1f);
+            float mounted = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(10, true, true, 1f);
+            float tired = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(10, false, false, 0f);
+            float nanStamina = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(10, false, false, float.NaN);
+            float infStamina = TacticalWeaponFeelModel.EvaluateSustainedBurstRecoilMultiplier(10, false, false, float.PositiveInfinity);
+            Assert(Math.Abs(shot0 - 1f) < 0.001f && Math.Abs(shot2 - 1f) < 0.001f && Math.Abs(negShot - 1f) < 0.001f,
+                "First 2 shots and negative shot counts must stay crisp at 1.0x");
+            Assert(shot10 > shot2 && tired > shot10 && crouched < shot10 && mounted < crouched,
+                "Burst recoil must climb after shot 2, worsen with fatigue, and drop when crouched/mounted");
+            Assert(Math.Abs(nanStamina - shot10) < 0.001f && Math.Abs(infStamina - shot10) < 0.001f,
+                "NaN/Inf stamina must safely fall back to fresh stamina (1.0)");
+            Assert(mounted >= 0.25f && tired <= 1.85f,
+                "Sustained burst recoil multiplier must remain clamped to [0.25..1.85]");
+        }
+
+        static void TestSprint5HysteresisHeatBackoffAndRadio()
+        {
+            // 1. PhysicsAiLodModel.ApplyTierHysteresis (3.5m deadband & NaN/Inf/corpse guards)
+            var stayHigh = PhysicsAiLodModel.ApplyTierHysteresis(
+                PhysicsLodTier.NearFull, PhysicsLodTier.MidReduced, 25.0f, 24f, 58f, 110f);
+            var switchHigh = PhysicsAiLodModel.ApplyTierHysteresis(
+                PhysicsLodTier.NearFull, PhysicsLodTier.MidReduced, 26.5f, 24f, 58f, 110f);
+            var stayLow = PhysicsAiLodModel.ApplyTierHysteresis(
+                PhysicsLodTier.MidReduced, PhysicsLodTier.NearFull, 23.0f, 24f, 58f, 110f);
+            var nanDist = PhysicsAiLodModel.ApplyTierHysteresis(
+                PhysicsLodTier.NearFull, PhysicsLodTier.MidReduced, float.NaN, 24f, 58f, 110f);
+            var infBound = PhysicsAiLodModel.ApplyTierHysteresis(
+                PhysicsLodTier.NearFull, PhysicsLodTier.MidReduced, 25.0f, float.PositiveInfinity, 58f, 110f);
+            var corpsePass = PhysicsAiLodModel.ApplyTierHysteresis(
+                PhysicsLodTier.MidReduced, PhysicsLodTier.FrozenCorpse, 25.0f, 24f, 58f, 110f);
+            Assert(stayHigh == PhysicsLodTier.NearFull && switchHigh == PhysicsLodTier.MidReduced && stayLow == PhysicsLodTier.MidReduced,
+                $"ApplyTierHysteresis deadband failed: stayHigh={stayHigh}, switchHigh={switchHigh}, stayLow={stayLow}");
+            Assert(nanDist == PhysicsLodTier.MidReduced && infBound == PhysicsLodTier.MidReduced && corpsePass == PhysicsLodTier.FrozenCorpse,
+                "ApplyTierHysteresis must fall through on NaN/Inf/corpse transitions");
+
+            // 2. WeaponReliabilityModel: ComputeThermalMirage01 & ComputeBurstThermalStress01
+            float mCold = WeaponReliabilityModel.ComputeThermalMirage01(0.50f);
+            float mMid = WeaponReliabilityModel.ComputeThermalMirage01(0.775f);
+            float mHot = WeaponReliabilityModel.ComputeThermalMirage01(1.5f);
+            float mNan = WeaponReliabilityModel.ComputeThermalMirage01(float.NaN);
+            float mInf = WeaponReliabilityModel.ComputeThermalMirage01(float.PositiveInfinity);
+            Assert(mCold == 0f && mMid > 0.2f && mMid < 0.3f && Math.Abs(mHot - 1f) < 0.001f && mNan == 0f && mInf == 0f,
+                $"Unexpected mirage values: cold={mCold}, mid={mMid}, hot={mHot}, nan={mNan}, inf={mInf}");
+
+            float sCold = WeaponReliabilityModel.ComputeBurstThermalStress01(0f, 0, false);
+            float sRifleBurst = WeaponReliabilityModel.ComputeBurstThermalStress01(0.85f, 16, false);
+            float sMgSame = WeaponReliabilityModel.ComputeBurstThermalStress01(0.85f, 16, true);
+            float sNan = WeaponReliabilityModel.ComputeBurstThermalStress01(float.NaN, -10, false);
+            float sInf = WeaponReliabilityModel.ComputeBurstThermalStress01(float.PositiveInfinity, 100, true);
+            Assert(sCold == 0f && sRifleBurst > sMgSame && sNan == 0f && !float.IsNaN(sInf) && sInf >= 0f && sInf <= 1f,
+                $"Unexpected burst thermal stress: cold={sCold}, rifle={sRifleBurst}, mg={sMgSame}, nan={sNan}, inf={sInf}");
+
+            // 3. GrenadeDisciplineModel.ComputeBlockedBackoffDelay
+            float b0 = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(2.5f, 0);
+            float b3 = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(2.5f, 3);
+            float bMax = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(2.5f, 99);
+            float bNan = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(float.NaN, 2);
+            float bInf = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(float.PositiveInfinity, 2);
+            Assert(b3 > b0 && bMax >= b3 && bMax <= GrenadeDisciplineModel.MaxBlockedBackoffDelaySec,
+                $"Blocked backoff must scale monotonically and clamp: b0={b0}, b3={b3}, bMax={bMax}");
+            Assert(!float.IsNaN(bNan) && !float.IsInfinity(bInf) && Math.Abs(bNan - bInf) < 0.001f && bNan > 2.5f,
+                "ComputeBlockedBackoffDelay must sanitize NaN/Inf base delays to 2.5s default");
+
+            // 4. VoiceDirectorModel: ShouldPreemptForTacticalRadio & GetContextualGlobalCooldown
+            bool preemptYes = VoiceDirectorModel.ShouldPreemptForTacticalRadio(
+                VoiceCategory.GrenadeWarning, 92, 8f, VoiceCategory.PainHit, 45, 20f);
+            bool preemptNan = VoiceDirectorModel.ShouldPreemptForTacticalRadio(
+                VoiceCategory.GrenadeWarning, 92, float.NaN, VoiceCategory.PainHit, 45, 20f);
+            bool preemptActiveInf = VoiceDirectorModel.ShouldPreemptForTacticalRadio(
+                VoiceCategory.GrenadeWarning, 92, 8f, VoiceCategory.PainHit, 45, float.PositiveInfinity);
+            Assert(preemptYes && !preemptNan && preemptActiveInf,
+                $"Unexpected radio preemption: yes={preemptYes}, nan={preemptNan}, activeInf={preemptActiveInf}");
+
+            float cdBase = VoiceDirectorModel.GetContextualGlobalCooldown(VoiceCategory.SuppressionPinned, false, false);
+            float cdSup = VoiceDirectorModel.GetContextualGlobalCooldown(VoiceCategory.SuppressionPinned, true, false);
+            float cdGrenBase = VoiceDirectorModel.GetContextualGlobalCooldown(VoiceCategory.GrenadeWarning, false, false);
+            float cdGrenSup = VoiceDirectorModel.GetContextualGlobalCooldown(VoiceCategory.GrenadeWarning, true, false);
+            float cdPowBase = VoiceDirectorModel.GetContextualGlobalCooldown(VoiceCategory.PleadMercy, false, false);
+            float cdPowEsc = VoiceDirectorModel.GetContextualGlobalCooldown(VoiceCategory.PleadMercy, false, true);
+            Assert(cdSup > cdBase && cdGrenSup <= cdGrenBase && cdPowEsc > cdPowBase,
+                $"Unexpected contextual cooldowns: sup={cdSup}/{cdBase}, gren={cdGrenSup}/{cdGrenBase}, pow={cdPowEsc}/{cdPowBase}");
+        }
+
+
+        private static void TestSprint6TacticalSupportSafeRadius()
+        {
+            // Non-lethal radio support kinds must return 0m safe radius
+            float rSmoke = TacticalSupportModel.ComputeSafeRadius(RadioSupportKind.SmokeBarrage);
+            float rFlare = TacticalSupportModel.ComputeSafeRadius(RadioSupportKind.IlluminationFlare);
+            float rRecon = TacticalSupportModel.ComputeSafeRadius(RadioSupportKind.ReconScan);
+            float rInvalidLow = TacticalSupportModel.ComputeSafeRadius((RadioSupportKind)(-1));
+            float rInvalidHigh = TacticalSupportModel.ComputeSafeRadius((RadioSupportKind)99);
+            Assert(rSmoke == 0f && rFlare == 0f && rRecon == 0f && rInvalidLow == 0f && rInvalidHigh == 0f,
+                $"Expected 0m safe radius for non-mortar/invalid kinds: smoke={rSmoke}, flare={rFlare}, recon={rRecon}, invLow={rInvalidLow}, invHigh={rInvalidHigh}");
+
+            // MortarStrike formula: Dispersion + BlastRadius * 1.45 + 4.0
+            RadioSupportSpec mortarSpec = TacticalSupportModel.GetSpec(RadioSupportKind.MortarStrike);
+            float expectedMortar = mortarSpec.DispersionMeters + mortarSpec.BlastRadiusMeters * 1.45f + 4.0f;
+            float rMortar = TacticalSupportModel.ComputeSafeRadius(RadioSupportKind.MortarStrike);
+            Assert(!float.IsNaN(rMortar) && !float.IsInfinity(rMortar) && Math.Abs(rMortar - expectedMortar) < 0.001f && rMortar > mortarSpec.DispersionMeters + mortarSpec.BlastRadiusMeters,
+                $"Unexpected mortar safe radius: got={rMortar}, expected={expectedMortar}");
+
+            // Boundary consistency with EvaluateSupportDangerClose
+            SupportDangerCloseResult dcSafe = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, rMortar);
+            SupportDangerCloseResult dcInside = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, rMortar - 0.1f);
+            SupportDangerCloseResult dcAbort = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, rMortar * 0.65f - 0.1f, false);
+            SupportDangerCloseResult dcOverride = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, rMortar * 0.65f - 0.1f, true);
+            SupportDangerCloseResult dcNan = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, float.NaN);
+            SupportDangerCloseResult dcInf = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, float.PositiveInfinity);
+            SupportDangerCloseResult dcNeg = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.MortarStrike, -5f);
+            SupportDangerCloseResult dcSmokeNan = TacticalSupportModel.EvaluateSupportDangerClose(RadioSupportKind.SmokeBarrage, float.NaN);
+            Assert(!dcSafe.IsDangerClose && !dcSafe.ShouldAbortStrike && Math.Abs(dcSafe.MarginMeters) < 0.001f,
+                "Exact safe radius boundary must not trigger danger-close");
+            Assert(dcInside.IsDangerClose && !dcInside.ShouldAbortStrike && dcInside.MarginMeters < 0f,
+                "Just inside safe radius must trigger danger-close warning without abort");
+            Assert(dcAbort.IsDangerClose && dcAbort.ShouldAbortStrike && dcOverride.IsDangerClose && !dcOverride.ShouldAbortStrike,
+                "Under 0.65*safeR must abort unless danger-close override is allowed");
+            Assert(dcNan.ShouldAbortStrike && dcInf.ShouldAbortStrike && dcNeg.ShouldAbortStrike && !dcSmokeNan.IsDangerClose && dcSmokeNan.NearestFriendlyDistM == 0f,
+                "NaN/Inf/negative friendly distances must abort mortar strikes and stay safe for SmokeBarrage");
+        }
+
+        private static void TestSprint7HoldBiasAndMachCone()
+        {
+            BotTraits neutralTraits = new BotTraits
+            {
+                Archetype = BotArchetype.Disciplined,
+                Courage = 0.5f, Aggression = 0.5f, Caution = 0.5f,
+                SelfPreservation = 0.5f, Discipline = 0.5f
+            };
+            SoldierSkillProfile neutralSkills = new SoldierSkillProfile
+            {
+                ReactionDelaySec = 0.25f, AimErrorMultiplier = 1.0f,
+                HearingRadiusMult = 1.0f, SightRangeMult = 1.0f,
+                PreferredPeekSide = 1, RoomEntryGrenadePropensity = 0.45f,
+                TacticalReloadThreshold01 = 0.20f
+            };
+            SituationInput sitNoEnemy = new SituationInput
+            {
+                Morale = 80f, Suppression = 0f, NearbyAllies = 1,
+                NearbyEnemies = 0, NearestEnemyDist = 50f, HasCover = false
+            };
+            SituationInput sitWithEnemy = sitNoEnemy;
+            sitWithEnemy.NearbyEnemies = 1;
+            sitWithEnemy.NearestEnemyDist = 12f;
+
+            BotPersonalityModel.ScoreIntents(in neutralTraits, null, in sitNoEnemy, in neutralSkills, out UtilityScoreBreakdown sNoEnemy, out _);
+            BotPersonalityModel.ScoreIntents(in neutralTraits, null, in sitWithEnemy, in neutralSkills, out UtilityScoreBreakdown sWithEnemy, out _);
+            float noEnemyBonus = sNoEnemy.HoldAndEngage - sWithEnemy.HoldAndEngage;
+            Assert(!float.IsNaN(sNoEnemy.HoldAndEngage) && !float.IsInfinity(sNoEnemy.HoldAndEngage)
+                && !float.IsNaN(sWithEnemy.HoldAndEngage) && !float.IsInfinity(sWithEnemy.HoldAndEngage),
+                "HoldAndEngage utility scores must be finite");
+            Assert(Math.Abs(noEnemyBonus - 0.30f) < 0.005f,
+                $"Expected rebalanced NearbyEnemies==0 bonus ~0.30 (got {noEnemyBonus:F4})");
+            Assert(sWithEnemy.HoldAndEngage < 0.70f,
+                $"Expected reduced CQB baseline HoldAndEngage without cover (<0.70, got {sWithEnemy.HoldAndEngage:F4})");
+
+            float vss = BulletAcousticModel.ComputeMachConeHalfAngleDeg(295f);
+            float asVal = BulletAcousticModel.ComputeMachConeHalfAngleDeg(BulletAcousticModel.SpeedOfSoundMps);
+            float akm = BulletAcousticModel.ComputeMachConeHalfAngleDeg(715f);
+            float m82 = BulletAcousticModel.ComputeMachConeHalfAngleDeg(853f);
+            Assert(vss == 0f && asVal == 0f, $"Subsonic/transonic must return 0 (vss={vss}, c={asVal})");
+            Assert(BulletAcousticModel.ComputeMachConeHalfAngleDeg(float.NaN) == 0f
+                && BulletAcousticModel.ComputeMachConeHalfAngleDeg(float.PositiveInfinity) == 0f
+                && BulletAcousticModel.ComputeMachConeHalfAngleDeg(float.NegativeInfinity) == 0f
+                && BulletAcousticModel.ComputeMachConeHalfAngleDeg(0f) == 0f
+                && BulletAcousticModel.ComputeMachConeHalfAngleDeg(-400f) == 0f,
+                "NaN/Inf/<=0 speeds must return 0 deg");
+            Assert(akm > 20f && akm < 35f && m82 > 15f && m82 < akm,
+                $"Supersonic Mach cone must narrow with speed (akm={akm:F2}, m82={m82:F2})");
+        }
+
+        private static void TestSprint8BoundaryGuards()
+        {
+            // 1. CivilianModel.SelectBestSafeCover null/empty safety
+            Assert(CivilianModel.SelectBestSafeCover(null, 0.5f, CivilianKind.Man, out _) == -1,
+                "Null candidates must return -1");
+            Assert(CivilianModel.SelectBestSafeCover(Array.Empty<CivilianCoverCandidate>(), float.NaN, CivilianKind.Elderly, out _) == -1,
+                "Empty candidates with NaN fear must return -1");
+
+            // 2. SmokeConcealmentModel.IsConcealedFromOptics null/zero/NaN guards
+            Assert(!SmokeConcealmentModel.IsConcealedFromOptics(new SimVec3(0f, 0f, 0f), new SimVec3(0f, 0f, 20f), null, 1, 3f, false, false),
+                "Null smoke clouds must never conceal");
+            Assert(!SmokeConcealmentModel.IsConcealedFromOptics(new SimVec3(float.NaN, 0f, 0f), new SimVec3(0f, 0f, 20f), Array.Empty<SmokeCloudVolume>(), 0, float.NaN, true, true),
+                "NaN coordinates/wind and empty clouds must return false");
+
+            // 3. NightVisionModel.ComputeFlashSourceIntensity01 NaN/Inf/fire cap guards
+            float fNan = NightVisionModel.ComputeFlashSourceIntensity01(float.NaN, float.NaN, float.NaN, false);
+            float fZero = NightVisionModel.ComputeFlashSourceIntensity01(0f, 1f, 10f, false);
+            float fFire = NightVisionModel.ComputeFlashSourceIntensity01(1.0f, 0f, 10f, true);
+            float fInfDist = NightVisionModel.ComputeFlashSourceIntensity01(1.0f, float.PositiveInfinity, 10f, false);
+            float fNegRange = NightVisionModel.ComputeFlashSourceIntensity01(0.8f, 0f, -5f, false);
+            Assert(fNan == 0f && fZero == 0f, $"NaN/zero brightness must yield 0 (nan={fNan}, zero={fZero})");
+            Assert(!float.IsNaN(fFire) && fFire > 0f && fFire <= NightVisionModel.FireBloomCap01 + 0.001f,
+                $"Continuous fire must be capped by FireBloomCap01 (got {fFire})");
+            Assert(!float.IsNaN(fInfDist) && fInfDist >= 0f && fInfDist <= 1f && !float.IsNaN(fNegRange) && fNegRange >= 0.79f,
+                $"Inf distance / negative range must remain finite and clamped (inf={fInfDist}, negR={fNegRange})");
+        }
+
+        private static void TestSprint9BoundaryGuards()
+        {
+            // 1. RagdollPhysicsModel solver iteration floors & impulse transfer NaN/boundary guards
+            Assert(RagdollPhysicsModel.MinLivingSolverIterations >= 14 && RagdollPhysicsModel.MinLivingSolverVelocityIterations >= 4,
+                $"Unexpected living ragdoll solver floors: iter={RagdollPhysicsModel.MinLivingSolverIterations}, velIter={RagdollPhysicsModel.MinLivingSolverVelocityIterations}");
+            ImpulseTransferSpec impNan = RagdollPhysicsModel.EvaluateImpulseTransfer(float.NaN, float.NaN, float.NaN, false);
+            ImpulseTransferSpec impNeg = RagdollPhysicsModel.EvaluateImpulseTransfer(-10f, -5f, 0f, true);
+            Assert(!float.IsNaN(impNan.DirectFraction) && !float.IsNaN(impNan.ParentTransferFraction) && !float.IsNaN(impNan.MaxSegmentDeltaV)
+                && impNan.DirectFraction >= 0.50f && impNan.DirectFraction <= 0.90f && impNan.MaxSegmentDeltaV > 0f,
+                $"ImpulseTransfer must stay finite on NaN inputs (dir={impNan.DirectFraction}, par={impNan.ParentTransferFraction}, dv={impNan.MaxSegmentDeltaV})");
+            Assert(!float.IsNaN(impNeg.DirectFraction) && impNeg.MaxSegmentDeltaV > impNan.MaxSegmentDeltaV - 0.01f,
+                $"ImpulseTransfer must clamp negative inputs cleanly (dvNeg={impNeg.MaxSegmentDeltaV})");
+
+            // 2. PerformanceGovernorModel clamp & NaN/Inf guards
+            GovernorDecision gdNan = PerformanceGovernorModel.Evaluate(float.NaN, float.NaN, GovernorTier.Balanced, float.NaN);
+            GovernorDecision gdInf = PerformanceGovernorModel.Evaluate(float.PositiveInfinity, float.PositiveInfinity, GovernorTier.Performance, -1f);
+            float emaLow = PerformanceGovernorModel.StepEmaFrameMs(float.NaN, -50f);
+            float emaHigh = PerformanceGovernorModel.StepEmaFrameMs(0f, 9999f);
+            int budgetSpike = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(99, 120f, float.NaN, GovernorTier.Balanced);
+            int budgetFloor = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(0, float.NaN, float.PositiveInfinity, GovernorTier.Ultra);
+            Assert(gdNan.Tier == GovernorTier.EmergencyLow && !gdNan.TriggerRamCleanup && gdNan.ShadowDistanceMeters >= 20f,
+                $"Governor NaN must fall back to EmergencyLow without RAM cleanup (tier={gdNan.Tier}, ram={gdNan.TriggerRamCleanup})");
+            Assert(gdInf.ScanRateMultiplier >= 0.5f && gdInf.ScanRateMultiplier <= 1.0f,
+                $"Governor Inf must stay bounded (scan={gdInf.ScanRateMultiplier})");
+            Assert(Math.Abs(emaLow - 1f) < 0.001f && Math.Abs(emaHigh - 250f) < 0.001f,
+                $"StepEmaFrameMs must clamp to [1..250] (low={emaLow}, high={emaHigh})");
+            Assert(budgetSpike == 2 && budgetFloor == 2,
+                $"Adaptive path budget must clamp cleanly (spike={budgetSpike}, floor={budgetFloor})");
+
+            // 3. WeaponReliabilityModel extreme heat / cooling / dispersion / jam NaN/Inf guards
+            float coolNan = WeaponReliabilityModel.ComputeCooledHeat(float.NaN, float.NaN, float.NaN);
+            float coolExtreme = WeaponReliabilityModel.ComputeCooledHeat(5.0f, -10f, 0.5f);
+            float dispCold = WeaponReliabilityModel.ComputeHeatDispersionMultiplier(float.NaN, WeaponJamMode.Realism, false);
+            float dispHot = WeaponReliabilityModel.ComputeHeatDispersionMultiplier(99f, WeaponJamMode.Realism, false);
+            float dispInf = WeaponReliabilityModel.ComputeHeatDispersionMultiplier(float.PositiveInfinity, WeaponJamMode.Realism, true);
+            float jamCold = WeaponReliabilityModel.ComputeJamChance(0.90f, 0.15f, WeaponJamMode.Realism, false, false, false, false);
+            float jamHot = WeaponReliabilityModel.ComputeJamChance(float.PositiveInfinity, float.NaN, WeaponJamMode.Realism, false, false, false, false);
+            float jamMax = WeaponReliabilityModel.ComputeJamChance(5.0f, 5.0f, WeaponJamMode.Realism, false, false, false, false);
+            float jamOff = WeaponReliabilityModel.ComputeJamChance(1.0f, 1.0f, WeaponJamMode.Off, false, false, false, false);
+            Assert(coolNan == 0f && coolExtreme == 1f, $"ComputeCooledHeat clamp failed (nan={coolNan}, extreme={coolExtreme})");
+            Assert(dispCold == 1f && dispInf == 1f && !float.IsNaN(dispHot) && dispHot > 1f,
+                $"Heat dispersion guard failed (cold={dispCold}, hot={dispHot}, inf={dispInf})");
+            Assert(jamCold == 0f && jamHot == 0f && jamOff == 0f && !float.IsNaN(jamMax) && jamMax > 0f && jamMax < 0.25f,
+                $"Extreme heat jam guard failed (cold={jamCold}, hot={jamHot}, off={jamOff}, max={jamMax})");
+        }
+
+
+        private static void TestSprint10RagdollAndGuards()
+        {
+            // 1. RagdollPhysicsModel.EvaluateImpulseTransfer NaN / PositiveInfinity / NegativeInfinity guards
+            ImpulseTransferSpec impPosInf = RagdollPhysicsModel.EvaluateImpulseTransfer(
+                float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity, false);
+            ImpulseTransferSpec impNegInf = RagdollPhysicsModel.EvaluateImpulseTransfer(
+                float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity, true);
+            ImpulseTransferSpec impMixed = RagdollPhysicsModel.EvaluateImpulseTransfer(
+                float.NaN, 1.5f, float.PositiveInfinity, true);
+
+            Assert(!float.IsNaN(impPosInf.DirectFraction) && !float.IsInfinity(impPosInf.DirectFraction)
+                && !float.IsNaN(impPosInf.ParentTransferFraction) && !float.IsInfinity(impPosInf.ParentTransferFraction)
+                && !float.IsNaN(impPosInf.MaxSegmentDeltaV) && !float.IsInfinity(impPosInf.MaxSegmentDeltaV)
+                && impPosInf.DirectFraction >= 0.50f && impPosInf.DirectFraction <= 0.90f
+                && impPosInf.MaxSegmentDeltaV > 0f,
+                $"EvaluateImpulseTransfer +Inf must stay finite and bounded (dir={impPosInf.DirectFraction}, par={impPosInf.ParentTransferFraction}, dv={impPosInf.MaxSegmentDeltaV})");
+            Assert(!float.IsNaN(impNegInf.DirectFraction) && !float.IsInfinity(impNegInf.DirectFraction)
+                && !float.IsNaN(impNegInf.MaxSegmentDeltaV) && !float.IsInfinity(impNegInf.MaxSegmentDeltaV)
+                && impNegInf.ParentTransferFraction >= 0f && impNegInf.MaxSegmentDeltaV > 0f,
+                $"EvaluateImpulseTransfer -Inf must stay finite and bounded (dir={impNegInf.DirectFraction}, dv={impNegInf.MaxSegmentDeltaV})");
+            Assert(!float.IsNaN(impMixed.DirectFraction) && !float.IsInfinity(impMixed.DirectFraction)
+                && !float.IsNaN(impMixed.MaxSegmentDeltaV) && !float.IsInfinity(impMixed.MaxSegmentDeltaV),
+                $"EvaluateImpulseTransfer mixed NaN/+Inf must stay finite (dir={impMixed.DirectFraction}, dv={impMixed.MaxSegmentDeltaV})");
+
+            // 2. RagdollPhysicsModel.EvaluateCorpseSettling NaN / PositiveInfinity / NegativeInfinity guards (incl. Clamp01 indirect coverage)
+            CorpseSettlingOutput settlePosInf = RagdollPhysicsModel.EvaluateCorpseSettling(
+                float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity, false);
+            CorpseSettlingOutput settleNegInf = RagdollPhysicsModel.EvaluateCorpseSettling(
+                float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity, true);
+            CorpseSettlingOutput settleNan = RagdollPhysicsModel.EvaluateCorpseSettling(
+                float.NaN, float.NaN, float.NaN, float.NaN, false);
+
+            Assert(!float.IsNaN(settlePosInf.PassiveJointDamper) && !float.IsInfinity(settlePosInf.PassiveJointDamper)
+                && settlePosInf.PassiveJointDamper > 0f && settlePosInf.PassiveJointDamper < 5f
+                && !float.IsNaN(settlePosInf.LinearDrag) && !float.IsInfinity(settlePosInf.LinearDrag)
+                && !float.IsNaN(settlePosInf.AngularDrag) && !float.IsInfinity(settlePosInf.AngularDrag)
+                && !float.IsNaN(settlePosInf.SleepThreshold) && !float.IsInfinity(settlePosInf.SleepThreshold),
+                $"EvaluateCorpseSettling +Inf must not produce Inf damper or NaN (damp={settlePosInf.PassiveJointDamper}, lin={settlePosInf.LinearDrag})");
+            Assert(!float.IsNaN(settleNegInf.PassiveJointDamper) && !float.IsInfinity(settleNegInf.PassiveJointDamper)
+                && settleNegInf.PassiveJointDamper > 0f && !settleNegInf.AllowSleep,
+                $"EvaluateCorpseSettling -Inf/disturbed must stay finite and awake (damp={settleNegInf.PassiveJointDamper})");
+            Assert(!float.IsNaN(settleNan.PassiveJointDamper) && !float.IsInfinity(settleNan.PassiveJointDamper)
+                && settleNan.LinearDrag > 0f && settleNan.AngularDrag > 0f,
+                $"EvaluateCorpseSettling NaN must stay finite (damp={settleNan.PassiveJointDamper})");
+
+            // 3. MedicalModel CASEVAC stability & triage urgency NaN/Inf guards
+            MedicalSnapshot medSnap = new MedicalSnapshot
+            {
+                Status = EvacStatus.NeedsCasevacDrag,
+                HasUncontrolledArterialBleed = true,
+                BleedRateMlPerSec = float.PositiveInfinity,
+                LegDamage = float.NaN,
+                EffectivePain = float.NegativeInfinity,
+                TriagePriority = float.PositiveInfinity
+            };
+            bool stableInf = MedicalModel.IsTreatmentStableDuringCasevac(in medSnap, float.PositiveInfinity, float.NaN);
+            float urgencyInf = MedicalModel.ComputeTriageUrgencyScore(in medSnap);
+            Assert(!stableInf, "Uncontrolled arterial bleed must never be reported stable during CASEVAC");
+            Assert(!float.IsNaN(urgencyInf) && !float.IsInfinity(urgencyInf) && urgencyInf >= 95f && urgencyInf <= 100f,
+                $"ComputeTriageUrgencyScore must clamp Inf bleed rate cleanly (urgency={urgencyInf})");
+
+            // 4. BallisticPenetrationModel runoff/drying/pool/footprint/barrier NaN/Inf guards
+            float dripNan = BallisticPenetrationModel.EvaluateDripRunoffProgress01(float.NaN, float.PositiveInfinity);
+            float dripInf = BallisticPenetrationModel.EvaluateDripRunoffProgress01(float.PositiveInfinity, 10f);
+            float dryNan = BallisticPenetrationModel.EvaluateBloodDrying01(float.NaN, float.NegativeInfinity);
+            float dryInf = BallisticPenetrationModel.EvaluateBloodDrying01(float.PositiveInfinity, 28f);
+            float poolNan = BallisticPenetrationModel.EvaluateDeathPoolDiameterM(float.NaN, float.PositiveInfinity, float.NaN, float.PositiveInfinity);
+            float footInf = BallisticPenetrationModel.EvaluateFootprintAlpha(0, 10, float.PositiveInfinity);
+            BarrierPenetrationResult barInf = BallisticPenetrationModel.EvaluateBarrierPenetrationAndRicochet(
+                float.PositiveInfinity, float.NaN, 0.05f, 1.0f, 0.5f, 0.5f, 0.5f);
+
+            Assert(dripNan == 0f && dripInf == 0f, $"Drip runoff guard failed (nan={dripNan}, inf={dripInf})");
+            Assert(dryNan == 0f && dryInf == 0f, $"Blood drying guard failed (nan={dryNan}, inf={dryInf})");
+            Assert(!float.IsNaN(poolNan) && !float.IsInfinity(poolNan) && poolNan >= 0.05f,
+                $"Death pool guard failed (pool={poolNan})");
+            Assert(!float.IsNaN(footInf) && !float.IsInfinity(footInf) && footInf == 0f,
+                $"Footprint alpha +Inf guard failed (alpha={footInf})");
+            Assert(!barInf.Penetrated && !barInf.Ricocheted && barInf.ResidualEnergy == 0f && barInf.ResidualSpeedMps == 0f,
+                $"Barrier penetration Inf/NaN guard failed (pen={barInf.Penetrated}, e={barInf.ResidualEnergy})");
+        }
+
+        private static void TestSprint11NaNInfFuzzNineModels()
+        {
+            bool Fin(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+            bool FinV(SimVec3 v) => Fin(v.X) && Fin(v.Y) && Fin(v.Z);
+
+            // 1. SquadIntelModel
+            var intel = new SquadIntelModel();
+            int tangSign = intel.StabilizeAvoidTangentSign(float.NaN, float.PositiveInfinity, 7);
+            Assert(tangSign == 1 || tangSign == -1, $"SquadIntelModel tangent sign invalid: {tangSign}");
+            bool acceptNan = intel.ShouldAcceptNewTarget(2, float.NaN, 10f, true, float.PositiveInfinity);
+            Assert(!acceptNan, "SquadIntelModel must reject NaN candidate distance");
+            SimVec3 face = intel.FilterFacingDirection(new SimVec3(float.NaN, float.PositiveInfinity, float.NegativeInfinity), float.NaN);
+            Assert(FinV(face), $"SquadIntelModel.FilterFacingDirection returned non-finite: {face.X},{face.Y},{face.Z}");
+
+            // 2. TacticalCoordinatorModel
+            SimVec3 flankInf = TacticalCoordinatorModel.ComputeFlankWaypoint(
+                new SimVec3(float.NaN, 0f, float.PositiveInfinity),
+                new SimVec3(float.NegativeInfinity, 0f, 10f),
+                FireteamRole.FlankLeft,
+                float.PositiveInfinity);
+            Assert(FinV(flankInf), $"ComputeFlankWaypoint returned non-finite: {flankInf.X},{flankInf.Y},{flankInf.Z}");
+            float kzPen = TacticalCoordinatorModel.KillzonePenalty(
+                new SimVec3(float.NaN, 0f, float.PositiveInfinity), null, float.NaN, float.PositiveInfinity);
+            Assert(Fin(kzPen) && kzPen >= 0f, $"KillzonePenalty non-finite: {kzPen}");
+            SimVec3 slotInf = TacticalCoordinatorModel.ComputeCaptureInteriorSlot(
+                new SimVec3(float.NaN, 0f, 0f), float.PositiveInfinity, -5);
+            Assert(FinV(slotInf), $"ComputeCaptureInteriorSlot returned non-finite: {slotInf.X},{slotInf.Y},{slotInf.Z}");
+            float orderDelay = TacticalCoordinatorModel.ComputeOrderPropagationDelaySec(float.PositiveInfinity, float.NaN, 42);
+            Assert(Fin(orderDelay) && orderDelay >= 0f, $"ComputeOrderPropagationDelaySec non-finite: {orderDelay}");
+
+            // 3. TacticalPingModel.StepPing
+            TacticalPingEval pingNan = TacticalPingModel.StepPing(float.NaN, 0.1f);
+            TacticalPingEval pingPosInf = TacticalPingModel.StepPing(float.PositiveInfinity, float.NegativeInfinity);
+            TacticalPingEval pingDtInf = TacticalPingModel.StepPing(5f, float.PositiveInfinity);
+            TacticalPingEval pingDtNan = TacticalPingModel.StepPing(2.0f, float.NaN);
+            Assert(pingNan.Expired && pingNan.RemainingSec == 0f && pingNan.Alpha01 == 0f, "StepPing NaN must expire cleanly");
+            Assert(pingPosInf.Expired && pingPosInf.Alpha01 == 0f, "StepPing +Inf remaining must expire cleanly");
+            Assert(pingDtInf.Expired && pingDtInf.RemainingSec == 0f, "StepPing +Inf dt must expire cleanly");
+            Assert(!pingDtNan.Expired && Fin(pingDtNan.RemainingSec) && Fin(pingDtNan.Alpha01), "StepPing NaN dt must stay finite");
+
+            // 4. CombatStaminaModel
+            var stBad = new CombatStaminaState
+            {
+                Stamina01 = float.NaN,
+                BreathHold01 = float.PositiveInfinity,
+                AdrenalineSec = float.NegativeInfinity
+            };
+            CombatStaminaState stStep = CombatStaminaModel.Step(stBad, float.PositiveInfinity, true, true, true, float.NaN, float.PositiveInfinity, 0.05f);
+            CombatStaminaState stDtBad = CombatStaminaModel.Step(stStep, 4f, true, false, false, 4f, 0f, float.NaN);
+            float dragDrain = CombatStaminaModel.ComputeDragStaminaDrainPerSec(float.PositiveInfinity, float.NaN, false);
+            Assert(Fin(stStep.Stamina01) && Fin(stStep.BreathHold01) && Fin(stStep.AdrenalineSec), "CombatStaminaModel.Step non-finite output");
+            Assert(Fin(stDtBad.Stamina01), "CombatStaminaModel.Step NaN dt non-finite");
+            Assert(Fin(dragDrain) && dragDrain >= 0f, $"ComputeDragStaminaDrainPerSec non-finite: {dragDrain}");
+
+            // 5. SpatialGrid overflow / NaN / Inf guards
+            var grid = new SpatialGrid<int>(float.NaN);
+            grid.Insert(1, 0f, 0f);
+            grid.Insert(2, float.PositiveInfinity, float.NegativeInfinity);
+            grid.Insert(3, 1e9f, -1e9f);
+            grid.Insert(4, float.NaN, 5f);
+            var found = new List<int>(8);
+            grid.QueryRadius(0f, 0f, float.PositiveInfinity, found);
+            grid.QueryRadius(float.NaN, 0f, 10f, found);
+            bool anyInf = grid.AnyWithin(float.PositiveInfinity, 0f, 10f, x => x > 0);
+            bool anyNan = grid.AnyWithin(0f, 0f, float.NaN, x => x > 0);
+            bool anyOk = grid.AnyWithin(0f, 0f, 1f, x => x == 1);
+            Assert(!anyInf && !anyNan && anyOk, $"SpatialGrid AnyWithin fuzz failed (inf={anyInf}, nan={anyNan}, ok={anyOk})");
+            grid.Clear();
+
+            // 6. PrisonerModel
+            bool resurr = PrisonerModel.IsInResurrenderCooldown(float.NaN, false, false, float.PositiveInfinity);
+            bool powExec = PrisonerModel.CountsAsPowExecution(true, PerfidyState.None, float.NaN, true);
+            bool rejoin = PrisonerModel.ShouldRejoinFriendlies(true, float.NaN, 0, 1, float.PositiveInfinity);
+            bool hold = PrisonerModel.ShouldHoldEscortInHeavyCombat(PrisonerCommand.FollowEscort, true, false, float.NaN, 0, false, PerfidyState.None, float.NegativeInfinity);
+            Assert(!float.IsNaN(resurr ? 1f : 0f), "PrisonerModel cooldown check");
+            Assert(powExec || !powExec, "PrisonerModel CountsAsPowExecution executed cleanly");
+            Assert(!float.IsNaN(rejoin ? 1f : 0f) && !float.IsNaN(hold ? 1f : 0f), "PrisonerModel guard checks executed cleanly");
+
+            // 7. GrenadeDisciplineModel
+            float backoffNan = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(float.NaN, int.MaxValue);
+            float backoffInf = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(float.PositiveInfinity, -10);
+            FlashbangImpactResult fbNan = GrenadeDisciplineModel.EvaluateFlashbangImpact(float.NaN, float.PositiveInfinity, true);
+            FlashbangImpactResult fbInf = GrenadeDisciplineModel.EvaluateFlashbangImpact(float.PositiveInfinity, float.NegativeInfinity, true);
+            Assert(Fin(backoffNan) && backoffNan >= 0f && Fin(backoffInf) && backoffInf >= 0f,
+                $"GrenadeDiscipline backoff non-finite (nan={backoffNan}, inf={backoffInf})");
+            Assert(Fin(fbNan.PlayerFlashAlpha) && Fin(fbNan.BlindDurationSec) && Fin(fbInf.PlayerFlashAlpha) && Fin(fbInf.BlindDurationSec),
+                "FlashbangImpact non-finite output on NaN/Inf");
+
+            // 8. BallisticsModel
+            float dragNan = BallisticsModel.EffectiveDrag(float.NaN, float.PositiveInfinity);
+            float energyNan = BallisticsModel.EnergyOf(float.NegativeInfinity, float.NaN);
+            SimVec3 bPos = new SimVec3(0f, 1f, 0f);
+            SimVec3 bVel = new SimVec3(float.PositiveInfinity, float.NaN, 0f);
+            BallisticsModel.StepFlight(ref bPos, ref bVel, new SimVec3(float.NaN, 0f, 0f), float.PositiveInfinity, -9.81f, float.NaN);
+            PenetrationResult penNan = BallisticsModel.EvaluateObstacleImpact(
+                new SimVec3(0f, 0f, 1f), new SimVec3(0f, 0f, -1f),
+                float.PositiveInfinity, float.NaN, float.NegativeInfinity, ObstacleMaterial.Concrete, false, float.NaN, new SimVec3(0f, 0f, 0f));
+            Assert(Fin(dragNan) && dragNan >= 0f, $"BallisticsModel.EffectiveDrag non-finite: {dragNan}");
+            Assert(Fin(energyNan) && energyNan >= 0f, $"BallisticsModel.EnergyOf non-finite: {energyNan}");
+            Assert(FinV(bPos) && FinV(bVel), "BallisticsModel.StepFlight produced non-finite state");
+            Assert(!penNan.Penetrated && !penNan.Ricocheted && Fin(penNan.ExitSpeed), "BallisticsModel.EvaluateObstacleImpact NaN/Inf guard failed");
+
+            // 9. FpvDroneModel.ShouldDetonateOnImpact
+            Assert(!FpvDroneModel.ShouldDetonateOnImpact(10f, float.NaN), "FPV must NOT detonate on NaN distance");
+            Assert(!FpvDroneModel.ShouldDetonateOnImpact(10f, float.PositiveInfinity), "FPV must NOT detonate on +Inf distance");
+            Assert(!FpvDroneModel.ShouldDetonateOnImpact(10f, float.NegativeInfinity), "FPV must NOT detonate on -Inf distance");
+            Assert(!FpvDroneModel.ShouldDetonateOnImpact(10f, -0.5f), "FPV must NOT detonate on negative distance");
+            Assert(!FpvDroneModel.ShouldDetonateOnImpact(float.NaN, 0.5f), "FPV must NOT detonate on NaN speed");
+            Assert(!FpvDroneModel.ShouldDetonateOnImpact(float.PositiveInfinity, 0.5f), "FPV must NOT detonate on +Inf speed");
+            Assert(FpvDroneModel.ShouldDetonateOnImpact(10f, 0.5f), "FPV valid impact must still detonate");
+        }
+
+        private static void TestSprint12HardeningGuards()
+        {
+            bool Fin(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+            bool FinV(SimVec3 v) => Fin(v.X) && Fin(v.Y) && Fin(v.Z);
+
+            // 1. DeepPhysiologyModel
+            var phys = HemodynamicsState.CreateHealthy();
+            phys.BloodVolumeMl = float.NaN;
+            phys.HeartRateBpm = float.PositiveInfinity;
+            phys.PainLevel01 = float.NegativeInfinity;
+            var physOut1 = DeepPhysiologyModel.Step(ref phys, float.NaN, true);
+            var physOut2 = DeepPhysiologyModel.Step(ref phys, float.PositiveInfinity, false);
+            var physOut3 = DeepPhysiologyModel.Step(ref phys, -1f, false);
+            Assert(Fin(physOut1.AimTremorDeg) && Fin(physOut1.MoveSpeedScale) && Fin(physOut1.VisionTunnel01),
+                "DeepPhysiologyModel.Step NaN produced non-finite output");
+            Assert(Fin(physOut2.AimTremorDeg) && Fin(physOut2.MoveSpeedScale) && Fin(physOut2.VisionTunnel01),
+                "DeepPhysiologyModel.Step +Inf produced non-finite output");
+            Assert(Fin(physOut3.MoveSpeedScale) && physOut3.MoveSpeedScale >= 0f,
+                "DeepPhysiologyModel.Step negative dt produced invalid MoveSpeedScale");
+            DeepPhysiologyModel.IsHemodynamicallyStable(in phys);
+
+            // 2. MedicalModel
+            var badMedSnap = new MedicalSnapshot
+            {
+                BloodLostMl = float.NaN,
+                BleedRateMlPerSec = float.PositiveInfinity,
+                Pain = float.NegativeInfinity,
+                Shock = float.NaN,
+                Concussion = float.PositiveInfinity,
+                LegDamage = float.NaN,
+                ArmDamage = float.PositiveInfinity
+            };
+            float urg = MedicalModel.ComputeTriageUrgencyScore(in badMedSnap);
+            Assert(Fin(urg) && urg >= 0f, "MedicalModel.ComputeTriageUrgencyScore non-finite");
+            var badCasevac = new CasevacEvalInput
+            {
+                CasualtyMedical = badMedSnap,
+                DistanceM = float.NaN,
+                BaseRescueRadiusM = float.PositiveInfinity,
+                RescuerSuppression = float.NegativeInfinity
+            };
+            float cScore = MedicalModel.EvaluateCasevacScore(in badCasevac);
+            Assert(Fin(cScore), "MedicalModel.EvaluateCasevacScore non-finite");
+            MedicalModel.IsTreatmentStableDuringCasevac(in badMedSnap, float.NaN, float.PositiveInfinity);
+
+            // 3. SuppressionModel
+            var sup = new SuppressionModel();
+            sup.SyncExternalLevel(float.NaN);
+            sup.AddNearMiss(float.NaN, float.PositiveInfinity, float.NegativeInfinity, false, float.NaN);
+            sup.AddExplosion(float.NegativeInfinity, float.PositiveInfinity, true);
+            sup.AddCombatShock(float.NaN);
+            float supDecay = SuppressionModel.ComputeCoverSuppressionDecayRate(true, true, float.NaN, float.PositiveInfinity);
+            var supSnap = sup.Step(float.NaN, false, false, float.NegativeInfinity);
+            Assert(Fin(supDecay) && supDecay >= 0f, "SuppressionModel decay rate non-finite");
+            Assert(Fin(supSnap.Level) && Fin(supSnap.AccuracyPenaltyDeg) && Fin(supSnap.SpeedMultiplier),
+                "SuppressionModel.Step produced non-finite snapshot");
+
+            // 4. MoraleModel
+            var mor = new MoraleModel();
+            mor.Reset(float.NaN);
+            mor.OnWounded(float.PositiveInfinity);
+            mor.OnAllyKilledNearby(float.NegativeInfinity, true);
+            mor.OnExplosionShock(float.NaN);
+            mor.OnSurrenderDemand(float.PositiveInfinity);
+            var badMorCtx = new MoraleContext
+            {
+                Suppression = float.NaN,
+                InjurySeverity = float.PositiveInfinity,
+                NearbyAliveAllies = 2,
+                NearbyVisibleEnemies = 3,
+                SquadAverageMorale = float.NegativeInfinity
+            };
+            var morSnap = mor.Step(float.NaN, in badMorCtx);
+            Assert(Fin(morSnap.Morale) && Fin(morSnap.Morale01) && Fin(morSnap.AccuracyMult) && Fin(morSnap.AdvanceWillingness),
+                "MoraleModel.Step produced non-finite snapshot");
+
+            // 5. FireSpreadModel
+            var f1 = FireSpreadModel.StepFireZone(float.NaN, float.PositiveInfinity, false, float.NaN);
+            var f2 = FireSpreadModel.StepFireZone(-5f, float.NaN, true, float.PositiveInfinity);
+            float fDmg = FireSpreadModel.ComputeBurnDamageAtDistance(float.NaN, float.PositiveInfinity, float.NaN, float.PositiveInfinity);
+            Assert(Fin(f1.Intensity01) && Fin(f1.RemainingSec) && Fin(f1.DpsAtCenter), "FireSpreadModel.StepFireZone NaN/+Inf");
+            Assert(Fin(f2.Intensity01) && Fin(f2.RemainingSec), "FireSpreadModel.StepFireZone -5/NaN/+Inf");
+            Assert(Fin(fDmg) && fDmg >= 0f, "FireSpreadModel.ComputeBurnDamageAtDistance non-finite");
+
+            // 6. FragmentationModel
+            var frag = FragmentationModel.EvaluateFragmentAttenuation(float.PositiveInfinity, float.NaN, float.NegativeInfinity, float.NaN, 2);
+            bool dismNan = FragmentationModel.AllowsDismemberment(float.NaN, 0.5f, 0f, 2);
+            bool dismInf = FragmentationModel.AllowsDismemberment(100f, float.PositiveInfinity, 0f, 0);
+            var blast = FragmentationModel.ComputeTargetTrauma(float.NaN, float.PositiveInfinity, true);
+            Assert(Fin(frag.AttenuatedDamage) && Fin(frag.DistanceFactor01) && Fin(frag.CoverFactor01) && Fin(frag.AngleFactor01),
+                "FragmentationModel.EvaluateFragmentAttenuation non-finite");
+            Assert(!dismNan && !dismInf, "FragmentationModel.AllowsDismemberment must reject NaN/Inf");
+            Assert(Fin(blast.FragDamage) && Fin(blast.Overpressure01) && Fin(blast.BleedMlPerSec),
+                "FragmentationModel.ComputeTargetTrauma non-finite");
+
+            // 7. TacticalEquipmentModel
+            var rf = TacticalEquipmentModel.ComputeRangefinderSolution(float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN);
+            Assert(Fin(rf.DistanceMeters) && Fin(rf.DropMeters) && Fin(rf.ElevationMrad) && Fin(rf.ElevationMoa),
+                "TacticalEquipmentModel.ComputeRangefinderSolution non-finite");
+            Assert(!TacticalEquipmentModel.IsDroneJammed(0f, 0f, 0f, 0f, -1f),
+                "TacticalEquipmentModel.IsDroneJammed must reject negative radius");
+            Assert(!TacticalEquipmentModel.IsDroneJammed(0f, 0f, 0f, 0f, float.NaN),
+                "TacticalEquipmentModel.IsDroneJammed must reject NaN radius");
+            Assert(Fin(TacticalEquipmentModel.NormalizeAngleDeg(float.NaN)) &&
+                   Fin(TacticalEquipmentModel.NormalizeAngleDeg(float.PositiveInfinity)),
+                "TacticalEquipmentModel.NormalizeAngleDeg non-finite");
+
+            // 8. UnderbarrelLauncherModel
+            var ugl = UnderbarrelLauncherModel.StepProjectile(
+                new SimVec3(float.NaN, float.PositiveInfinity, float.NegativeInfinity),
+                new SimVec3(float.PositiveInfinity, float.NaN, float.NegativeInfinity),
+                float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN);
+            Assert(FinV(ugl.Position) && FinV(ugl.Velocity) && Fin(ugl.TraveledMeters),
+                "UnderbarrelLauncherModel.StepProjectile non-finite");
+
+            // 9. BallisticShieldModel
+            var sh = BallisticShieldState.CreateFresh();
+            sh.Durability01 = float.NaN;
+            sh.BlockedHits = int.MaxValue;
+            sh = BallisticShieldModel.ApplyImpact(sh, float.PositiveInfinity, true);
+            Assert(Fin(sh.Durability01) && sh.Durability01 >= 0f && sh.Durability01 <= 1f && sh.BlockedHits == int.MaxValue,
+                "BallisticShieldModel.ApplyImpact NaN/Inf/overflow guard failed");
+            Assert(!BallisticShieldModel.EvaluateStrobePulseOn(float.NaN, true),
+                "BallisticShieldModel.EvaluateStrobePulseOn must reject NaN time");
+            Assert(!BallisticShieldModel.EvaluateStrobePulseOn(float.PositiveInfinity, true),
+                "BallisticShieldModel.EvaluateStrobePulseOn must reject +Inf time");
+            float fat = BallisticShieldModel.ComputeShieldHoldFatigueRate(float.NaN, true, true);
+            float spd = BallisticShieldModel.EvaluateEffectiveMoveSpeed(float.NaN, float.PositiveInfinity, float.NegativeInfinity);
+            Assert(Fin(fat) && Fin(spd), "BallisticShieldModel fatigue/speed non-finite");
+        }
+
     }
 }

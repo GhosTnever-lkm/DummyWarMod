@@ -18,6 +18,12 @@ namespace DummyWarMod.Simulation
         public bool EmitBloodSmear;
     }
 
+    public struct CasevacDragDecision
+    {
+        public bool ShouldDrag;
+        public string Reason;
+    }
+
     /// <summary>
     /// Pure simulation math for physical body/wounded dragging (Hold Y -> Drag)
     /// and rhythmic arm-pull wounded crawling with smeared blood trails.
@@ -26,6 +32,8 @@ namespace DummyWarMod.Simulation
     {
         public const float MaxTetherMeters = 3.25f;
         public const float IdealDragDistanceM = 1.10f;
+        public const float MinDragCommitSec = 2.0f;
+        public const float MinReleaseCooldownSec = 3.5f;
 
         public static DragPullSpec EvaluateDragPull(
             float currentDistMeters,
@@ -34,16 +42,20 @@ namespace DummyWarMod.Simulation
             bool carrierAlive,
             bool targetValid)
         {
-            if (!carrierAlive || !targetValid || float.IsNaN(currentDistMeters) || currentDistMeters > MaxTetherMeters)
+            if (!carrierAlive || !targetValid
+                || float.IsNaN(currentDistMeters) || float.IsInfinity(currentDistMeters)
+                || currentDistMeters < 0f || currentDistMeters > MaxTetherMeters)
             {
                 return new DragPullSpec { ShouldRelease = true, PlayerSpeedMultiplier = 1f };
             }
 
-            float mass = SimMath.Clamp(targetMassKg <= 1f ? 78f : targetMassKg, 35f, 130f);
+            float safeClosing = (float.IsNaN(closingSpeedMps) || float.IsInfinity(closingSpeedMps)) ? 0f : closingSpeedMps;
+            float rawMass = (float.IsNaN(targetMassKg) || float.IsInfinity(targetMassKg) || targetMassKg <= 1f) ? 78f : targetMassKg;
+            float mass = SimMath.Clamp(rawMass, 35f, 130f);
             float stretch = Math.Max(0f, currentDistMeters - IdealDragDistanceM);
             float springK = mass * 16.5f;
             float force = SimMath.Clamp(stretch * springK, 0f, mass * 28f);
-            float damp = SimMath.Clamp(-closingSpeedMps * mass * 3.8f, -mass * 12f, mass * 12f);
+            float damp = SimMath.Clamp(-safeClosing * mass * 3.8f, -mass * 12f, mass * 12f);
 
             // Heavier bodies slow carrier naturally (0.56..0.72x speed)
             float speedMult = SimMath.Clamp(0.76f - (mass - 50f) * 0.0025f, 0.52f, 0.74f);
@@ -55,6 +67,45 @@ namespace DummyWarMod.Simulation
                 DampingForce = damp,
                 PlayerSpeedMultiplier = speedMult
             };
+        }
+
+        /// <summary>
+        /// Hysteresis gate for AI CASEVAC dragging to prevent rapid grab/release "drag carousels".
+        /// Enforces a minimum post-release cooldown and minimum hold commitment unless safe cover is reached,
+        /// the carrier is pinned by heavy fire, or stamina is critically depleted.
+        /// </summary>
+        public static CasevacDragDecision EvaluateCasevacDragCommitment(
+            bool currentlyDragging,
+            float dragElapsedSec,
+            float timeSinceLastReleaseSec,
+            bool casualtyInSafeCover,
+            bool carrierUnderHeavyFire,
+            float carrierStamina01)
+        {
+            float elapsed = (float.IsNaN(dragElapsedSec) || float.IsInfinity(dragElapsedSec) || dragElapsedSec < 0f) ? 0f : dragElapsedSec;
+            float sinceRelease = (float.IsNaN(timeSinceLastReleaseSec) || float.IsInfinity(timeSinceLastReleaseSec) || timeSinceLastReleaseSec < 0f) ? 0f : timeSinceLastReleaseSec;
+            float stamina = (float.IsNaN(carrierStamina01) || float.IsInfinity(carrierStamina01)) ? 1f : SimMath.Clamp01(carrierStamina01);
+
+            if (casualtyInSafeCover)
+                return new CasevacDragDecision { ShouldDrag = false, Reason = "casualty_in_safe_cover" };
+
+            if (currentlyDragging)
+            {
+                if (stamina < 0.12f)
+                    return new CasevacDragDecision { ShouldDrag = false, Reason = "carrier_exhausted" };
+                if (carrierUnderHeavyFire && elapsed >= MinDragCommitSec)
+                    return new CasevacDragDecision { ShouldDrag = false, Reason = "carrier_under_heavy_fire" };
+                return new CasevacDragDecision { ShouldDrag = true, Reason = elapsed < MinDragCommitSec ? "commit_hold" : "continue_evac" };
+            }
+
+            if (sinceRelease < MinReleaseCooldownSec)
+                return new CasevacDragDecision { ShouldDrag = false, Reason = "release_cooldown" };
+            if (carrierUnderHeavyFire)
+                return new CasevacDragDecision { ShouldDrag = false, Reason = "blocked_by_heavy_fire" };
+            if (stamina < 0.25f)
+                return new CasevacDragDecision { ShouldDrag = false, Reason = "insufficient_stamina" };
+
+            return new CasevacDragDecision { ShouldDrag = true, Reason = "start_evac" };
         }
 
         public static CrawlStepSpec EvaluateWoundedCrawl(

@@ -27,6 +27,10 @@ namespace DummyWarMod.Optimization
             results = new NativeArray<RaycastHit>(capacity, Allocator.Persistent);
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+        private static bool IsFinite(in Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
         public void Clear()
         {
             queuedCount = 0;
@@ -34,7 +38,9 @@ namespace DummyWarMod.Optimization
 
         public int Enqueue(Vector3 origin, Vector3 direction, float distance, int layerMask)
         {
-            if (disposed || queuedCount >= capacity) return -1;
+            if (disposed || !commands.IsCreated || queuedCount >= capacity) return -1;
+            if (!IsFinite(in origin) || !IsFinite(in direction) || !IsFinite(distance) || distance <= 0f) return -1;
+            if (direction.sqrMagnitude < 1e-8f) return -1;
             int idx = queuedCount++;
             commands[idx] = new RaycastCommand(origin, direction, new QueryParameters(layerMask), distance);
             return idx;
@@ -42,16 +48,16 @@ namespace DummyWarMod.Optimization
 
         public void ExecuteBatch(int minCommandsPerJob = 8)
         {
-            if (disposed || queuedCount <= 0) return;
+            if (disposed || !commands.IsCreated || !results.IsCreated || queuedCount <= 0) return;
             var cmdSlice = commands.GetSubArray(0, queuedCount);
             var hitSlice = results.GetSubArray(0, queuedCount);
-            JobHandle handle = RaycastCommand.ScheduleBatch(cmdSlice, hitSlice, Mathf.Max(1, minCommandsPerJob), 1);
+            JobHandle handle = RaycastCommand.ScheduleBatch(cmdSlice, hitSlice, Mathf.Clamp(minCommandsPerJob, 1, 64), 1);
             handle.Complete();
         }
 
         public RaycastHit GetHit(int index)
         {
-            if (disposed || index < 0 || index >= queuedCount) return default;
+            if (disposed || !results.IsCreated || index < 0 || index >= queuedCount) return default;
             return results[index];
         }
 
@@ -59,6 +65,7 @@ namespace DummyWarMod.Optimization
         {
             if (disposed) return;
             disposed = true;
+            queuedCount = 0;
             if (commands.IsCreated) commands.Dispose();
             if (results.IsCreated) results.Dispose();
         }

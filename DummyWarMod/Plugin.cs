@@ -25,7 +25,7 @@ namespace DummyWarMod
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.dummywar.ultimatemod";
-        public const string PluginName = "DummyWar Ultimate Pack (Optimization + 39 Weapons + Bone/Organ Anatomy + Through-Holes + Real Audio + Tactical AI + TestLab)";
+        public const string PluginName = "DummyWar Ultimate Pack (Optimization + Arsenal + Bone/Organ Anatomy + Through-Holes + Real Audio + Tactical AI + TestLab)";
         public const string PluginVersion = "2.6.0";
 
         public static ManualLogSource Log { get; private set; }
@@ -80,6 +80,7 @@ namespace DummyWarMod
                 });
 
                 RunStartupStep("Plugin.RegisterTestRoomMap", TestRoomBuilder.RegisterInSceneFlowMaps);
+                RunStartupStep("Plugin.RegisterCustomVehicles", NativeCustomVehiclePatches.EnsureRegisteredInEditor);
 
                 harmony = new Harmony(PluginGuid);
                 harmony.PatchAll(typeof(Plugin).Assembly);
@@ -164,7 +165,7 @@ namespace DummyWarMod
                 string rustSummary = DummyWarMod.Simulation.NativeRustBridge.IsAvailable
                     ? $"NativeRust=ON(v{DummyWarMod.Simulation.NativeRustBridge.NativeVersion})"
                     : "NativeRust=FALLBACK(C#)";
-                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} {reflSummary} {rustSummary} Lighting={ModConfig.LightingMode.Value} JamMode={ModConfig.WeaponJamMode.Value} | Keys: {ModConfig.MenuKey.Value}=Menu, {ModConfig.WorkbenchKey.Value}=Arsenal/Mods/Cheats, {ModConfig.AutopilotKey.Value}=Autopilot, {ModConfig.PrisonerCommandKey.Value}=Prisoners, {ModConfig.SquadCommandKey.Value}=Squad, V=GunCam, {ModConfig.DropWeaponKey.Value}=DropGun, E=PickupGun, R=ClearJam, {ModConfig.FlashlightKey.Value}=Light, {ModConfig.LaserKey.Value}=Laser, {ModConfig.ThermalModeKey.Value}=Thermal");
+                Log.LogInfo($"{PluginName} v{PluginVersion} loaded! Headless={TestLabConfig.IsHeadless} AutoTest={TestLabConfig.AutoRunEnabled} {reflSummary} {rustSummary} Lighting={ModConfig.LightingMode.Value} JamMode={ModConfig.WeaponJamMode.Value} | Keys: {ModConfig.MenuKey.Value}=Menu, {ModConfig.WorkbenchKey.Value}=Arsenal/Mods/Cheats, {ModConfig.AutopilotKey.Value}=Autopilot, {ModConfig.PrisonerCommandKey.Value}=Prisoners, {ModConfig.SquadCommandKey.Value}=Squad, V=GunCam, {ModConfig.DropWeaponKey.Value}=DropGun, {ModConfig.PickupWeaponKey.Value}=PickupGun, R=ClearJam, {ModConfig.FlashlightKey.Value}=Light, {ModConfig.LaserKey.Value}=Laser, {ModConfig.ThermalModeKey.Value}=Thermal");
             }
             catch (Exception ex)
             {

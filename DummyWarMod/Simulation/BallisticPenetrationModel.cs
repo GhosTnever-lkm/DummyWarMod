@@ -43,6 +43,18 @@ namespace DummyWarMod.Simulation
         public float DripDurationSec;
     }
 
+    public struct BarrierPenetrationResult
+    {
+        public bool Penetrated;
+        public bool Ricocheted;
+        public float RicochetProbability01;
+        public float EffectiveThicknessM;
+        public float ResidualEnergy;
+        public float ResidualSpeedMps;
+        public float EnergyLost;
+        public float ExitDeflectionDeg;
+    }
+
     /// <summary>
     /// Pure ballistic penetration, bone deflection, collateral exit-power budgeting,
     /// analytical backface-free exit-point geometry, and exit wall blood splatter model.
@@ -57,6 +69,9 @@ namespace DummyWarMod.Simulation
         public const float MaxWallRayDistM = 3.00f;
 
         private const float Deg2Rad = 0.0174532925f;
+
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(SimVec3 v) => IsFinite(v.X) && IsFinite(v.Y) && IsFinite(v.Z);
 
         /// <summary>
         /// Computes initial ballistic penetration power pool from mass (kg), muzzle/current speed (m/s),
@@ -96,7 +111,7 @@ namespace DummyWarMod.Simulation
             float speedIn = (float.IsNaN(input.IncomingSpeedMps) || float.IsInfinity(input.IncomingSpeedMps)) ? 0f : SimMath.Max(0f, input.IncomingSpeedMps);
             float energyIn = (float.IsNaN(input.IncomingEnergy) || float.IsInfinity(input.IncomingEnergy)) ? 0f : SimMath.Max(0f, input.IncomingEnergy);
 
-            SimVec3 dir = input.Direction.Normalized();
+            SimVec3 dir = IsFinite(input.Direction) ? input.Direction.Normalized() : new SimVec3(0f, 0f, 1f);
             if (dir.SqrMagnitude < 1e-6f) dir = new SimVec3(0f, 0f, 1f);
 
             if (remIn <= 1e-4f || speedIn <= 1f || energyIn <= 1e-4f)
@@ -120,13 +135,15 @@ namespace DummyWarMod.Simulation
                 ? 0f
                 : SimMath.Max(0f, input.ArmorCostPenalty);
 
-            float rawCost = SimMath.Max(0.05f, input.Tissue.PenetrationCost) * thick + armorPen;
+            float tissueCost = IsFinite(input.Tissue.PenetrationCost) ? SimMath.Max(0.05f, input.Tissue.PenetrationCost) : 0.05f;
+            float rawCost = tissueCost * thick + armorPen;
 
             // Glance angle against bone increases effective path length & deflection probability
-            SimVec3 nrm = input.HitNormal.Normalized();
+            SimVec3 nrm = IsFinite(input.HitNormal) ? input.HitNormal.Normalized() : default;
             float cosImpact = nrm.SqrMagnitude > 1e-5f ? Math.Abs(SimVec3.Dot(dir, nrm)) : 1f;
             float glance01 = SimMath.Clamp01(1f - cosImpact);
-            bool isBone = input.Tissue.BoneDeflectionMaxDeg > 0.5f;
+            float boneDeflMax = IsFinite(input.Tissue.BoneDeflectionMaxDeg) ? input.Tissue.BoneDeflectionMaxDeg : 0f;
+            bool isBone = boneDeflMax > 0.5f;
             if (isBone && glance01 > 0.25f)
             {
                 rawCost *= 1f + glance01 * 0.45f;
@@ -154,8 +171,8 @@ namespace DummyWarMod.Simulation
             }
 
             // Bullet exits with remaining energy; EnergyLost is strictly proportional to dissipated energy!
-            float energyAfter = energyIn * powerRatio;
-            float energyLost = SimMath.Max(0.02f, energyIn - energyAfter);
+            float energyAfter = SimMath.Clamp(energyIn * powerRatio, 0f, energyIn);
+            float energyLost = SimMath.Clamp(energyIn - energyAfter, 0f, energyIn);
 
             // Bone deflection alters exit trajectory when round clips/punches bone
             SimVec3 outDir = dir;
@@ -167,7 +184,7 @@ namespace DummyWarMod.Simulation
                 // Heavy high-power rounds (.338/.50) resist deflection much more than 5.45/9mm
                 float powerResistance = SimMath.Clamp(1.6f / SimMath.Max(0.8f, remIn), 0.22f, 1.15f);
                 float glanceBoost = 0.35f + 0.65f * glance01;
-                deflDeg = SimMath.Clamp(input.Tissue.BoneDeflectionMaxDeg * glanceBoost * powerResistance, 1.5f, input.Tissue.BoneDeflectionMaxDeg);
+                deflDeg = SimMath.Clamp(boneDeflMax * glanceBoost * powerResistance, 1.5f, boneDeflMax);
                 if (deflDeg >= 1.5f)
                 {
                     outDir = ApplyBoneDeflection(dir, nrm, deflDeg, seed);
@@ -240,6 +257,13 @@ namespace DummyWarMod.Simulation
             out SimVec3 exitNormalLocal,
             out float chordLength)
         {
+            if (!IsFinite(entryLocal) || !IsFinite(dirLocal) || !IsFinite(boxCenter) || !IsFinite(halfExtents))
+            {
+                exitLocal = default;
+                exitNormalLocal = new SimVec3(0f, 0f, 1f);
+                chordLength = 0f;
+                return false;
+            }
             exitLocal = entryLocal;
             exitNormalLocal = dirLocal.Normalized();
             chordLength = 0f;
@@ -264,7 +288,7 @@ namespace DummyWarMod.Simulation
             CheckSlabExit(p.Y, d.Y, boxCenter.Y - hy, boxCenter.Y + hy, new SimVec3(0f, 1f, 0f), ref tExit, ref nOut);
             CheckSlabExit(p.Z, d.Z, boxCenter.Z - hz, boxCenter.Z + hz, new SimVec3(0f, 0f, 1f), ref tExit, ref nOut);
 
-            if (tExit == float.MaxValue || tExit < 0f || float.IsNaN(tExit))
+            if (tExit == float.MaxValue || tExit < 0f || !IsFinite(tExit))
                 return false;
 
             chordLength = SimMath.Clamp(tExit, 0.02f, 0.90f);
@@ -297,7 +321,14 @@ namespace DummyWarMod.Simulation
             out SimVec3 exitNormalLocal,
             out float chordLength)
         {
-            if (float.IsNaN(radius) || float.IsInfinity(radius)) radius = 0f;
+            if (!IsFinite(entryLocal) || !IsFinite(dirLocal) || !IsFinite(center))
+            {
+                exitLocal = default;
+                exitNormalLocal = new SimVec3(0f, 0f, 1f);
+                chordLength = 0f;
+                return false;
+            }
+            if (!IsFinite(radius)) radius = 0f;
             radius = SimMath.Sanitize(radius);
             exitLocal = entryLocal;
             exitNormalLocal = dirLocal.Normalized();
@@ -311,6 +342,7 @@ namespace DummyWarMod.Simulation
             float b = SimVec3.Dot(oc, d);
             float c = oc.SqrMagnitude - r * r;
             float disc = b * b - c;
+            if (!IsFinite(disc)) return false;
             if (disc < 0f)
             {
                 // Entry slightly outside radius -> project through sphere center chord
@@ -345,7 +377,8 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(exitEnergy) || float.IsInfinity(exitEnergy) || exitEnergy <= 0.05f)
                 return default;
 
-            float bleedMult = SimMath.Clamp(strongestBleed.WallSplatterMultiplier > 0.1f ? strongestBleed.WallSplatterMultiplier : 1.0f, 0.6f, 2.4f);
+            float rawBleedMult = IsFinite(strongestBleed.WallSplatterMultiplier) ? strongestBleed.WallSplatterMultiplier : 1.0f;
+            float bleedMult = SimMath.Clamp(rawBleedMult > 0.1f ? rawBleedMult : 1.0f, 0.6f, 2.4f);
             float energyNorm = SimMath.Clamp01(exitEnergy / 2.2f);
 
             // Ray length strictly within [1.5 .. 3.0] m: arterial/high-energy exit sprays farther!
@@ -466,6 +499,111 @@ namespace DummyWarMod.Simulation
 
             float frac = 1f - (float)stepIndex / maxSteps;
             return SimMath.Clamp01(baseAlpha * (0.20f + 0.80f * frac * frac));
+        }
+
+        /// <summary>
+        /// Evaluates material barrier penetration, residual projectile kinetic energy,
+        /// and shallow-angle ricochet probability with strict NaN/Infinity guards.
+        /// </summary>
+        public static BarrierPenetrationResult EvaluateBarrierPenetrationAndRicochet(
+            float incomingEnergy,
+            float incomingSpeedMps,
+            float barrierThicknessM,
+            float materialResistance,
+            float materialHardness01,
+            float incidenceCos,
+            float rng01)
+        {
+            if (float.IsNaN(incomingEnergy) || float.IsInfinity(incomingEnergy) || incomingEnergy <= 0f
+                || float.IsNaN(incomingSpeedMps) || float.IsInfinity(incomingSpeedMps) || incomingSpeedMps <= 1f)
+            {
+                return default;
+            }
+
+            float thick = (float.IsNaN(barrierThicknessM) || float.IsInfinity(barrierThicknessM))
+                ? 0.05f : SimMath.Clamp(barrierThicknessM, 0.005f, 2.0f);
+            float resist = (float.IsNaN(materialResistance) || float.IsInfinity(materialResistance))
+                ? 1.0f : SimMath.Clamp(materialResistance, 0.05f, 25.0f);
+            float hardness = (float.IsNaN(materialHardness01) || float.IsInfinity(materialHardness01))
+                ? 0.5f : SimMath.Clamp01(materialHardness01);
+            float cosAngle = (float.IsNaN(incidenceCos) || float.IsInfinity(incidenceCos))
+                ? 1.0f : SimMath.Clamp(Math.Abs(incidenceCos), 0.05f, 1.0f);
+            float u = (float.IsNaN(rng01) || float.IsInfinity(rng01))
+                ? 0.5f : SimMath.Clamp01(rng01);
+
+            float effectiveThick = thick / SimMath.Max(0.18f, cosAngle);
+            float grazing01 = SimMath.Clamp01((0.46f - cosAngle) / 0.36f);
+            float speedFactor = SimMath.Clamp01((incomingSpeedMps - 90f) / 450f);
+            float ricochetProb = SimMath.Clamp01(grazing01 * grazing01 * (0.28f + 0.68f * hardness) * (0.55f + 0.45f * speedFactor));
+
+            float ricRetain = SimMath.Clamp(0.28f + 0.36f * hardness + 0.16f * grazing01, 0.25f, 0.78f);
+            if (incomingEnergy * ricRetain <= 0.04f || incomingSpeedMps * incomingSpeedMps * ricRetain < MinExitSpeedMps * MinExitSpeedMps)
+                ricochetProb = 0f;
+            if (cosAngle <= 0.46f && u < ricochetProb)
+            {
+                float ricEnergy = SimMath.Clamp(incomingEnergy * ricRetain, 0f, incomingEnergy);
+                float ricSpeed = incomingSpeedMps * (float)Math.Sqrt(ricEnergy / incomingEnergy);
+                float angleDeg = (float)(Math.Acos(cosAngle) / Deg2Rad);
+                return new BarrierPenetrationResult
+                {
+                    Penetrated = false,
+                    Ricocheted = true,
+                    RicochetProbability01 = ricochetProb,
+                    EffectiveThicknessM = effectiveThick,
+                    ResidualEnergy = ricEnergy,
+                    ResidualSpeedMps = ricSpeed,
+                    EnergyLost = SimMath.Clamp(incomingEnergy - ricEnergy, 0f, incomingEnergy),
+                    ExitDeflectionDeg = SimMath.Clamp(90f - angleDeg, 6f, 45f)
+                };
+            }
+
+            float energyCost = effectiveThick * resist * 4.0f;
+            float residualEnergy = incomingEnergy - energyCost;
+            if (residualEnergy <= 0.04f)
+            {
+                return new BarrierPenetrationResult
+                {
+                    Penetrated = false,
+                    Ricocheted = false,
+                    RicochetProbability01 = ricochetProb,
+                    EffectiveThicknessM = effectiveThick,
+                    ResidualEnergy = 0f,
+                    ResidualSpeedMps = 0f,
+                    EnergyLost = incomingEnergy,
+                    ExitDeflectionDeg = 0f
+                };
+            }
+
+            residualEnergy = SimMath.Clamp(residualEnergy, 0f, incomingEnergy);
+            float ratio = SimMath.Clamp01(residualEnergy / incomingEnergy);
+            float residualSpeed = incomingSpeedMps * (float)Math.Sqrt(ratio);
+            if (residualSpeed < MinExitSpeedMps)
+            {
+                return new BarrierPenetrationResult
+                {
+                    Penetrated = false,
+                    Ricocheted = false,
+                    RicochetProbability01 = ricochetProb,
+                    EffectiveThicknessM = effectiveThick,
+                    ResidualEnergy = 0f,
+                    ResidualSpeedMps = 0f,
+                    EnergyLost = incomingEnergy,
+                    ExitDeflectionDeg = 0f
+                };
+            }
+
+            float defl = SimMath.Clamp((1f - ratio) * 14f * (0.4f + 0.6f * (1f - cosAngle)), 0f, 16f);
+            return new BarrierPenetrationResult
+            {
+                Penetrated = true,
+                Ricocheted = false,
+                RicochetProbability01 = ricochetProb,
+                EffectiveThicknessM = effectiveThick,
+                ResidualEnergy = residualEnergy,
+                ResidualSpeedMps = residualSpeed,
+                EnergyLost = SimMath.Clamp(incomingEnergy - residualEnergy, 0f, incomingEnergy),
+                ExitDeflectionDeg = defl
+            };
         }
     }
 }

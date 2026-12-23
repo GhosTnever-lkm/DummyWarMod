@@ -15,38 +15,32 @@ namespace DummyWarMod.Tactics
     /// 1. Cranial/skull fracture cavities with splintered skull plates &amp; exposed brain tissue (zero yellow).
     /// 2. Deep chest/abdomen cavities with curved broken ribs &amp; dark-crimson internal organs (lungs/heart/liver).
     /// 3. Open compound limb fractures with jagged cortical bone shards piercing through torn flesh/cloth.
-    /// 4. Live sandbox X-Ray mode (toggleable in [O]) revealing the 3D skeleton, 27 organs/vessels inside up to
-    ///    16 nearby soldiers + 3D bullet penetration trace beams through struck organs.
+    /// 4. Manual X-Ray inspection of one soldier and the latest wound track.
     /// </summary>
     public sealed class DeepAnatomyVisualSystem : MonoBehaviour
     {
         public static DeepAnatomyVisualSystem Instance { get; private set; }
 
         private const int MaxTraumaDecorations = 28;
-        private const int MaxXRayBodies = 16;
-        private const int MaxXRayTraces = 24;
-        private const float XRayMaxRangeSq = 32f * 32f;
-
+        private const float XRayRange = 32f;
         public bool XRayEnabled { get; private set; }
+        public ArenaTarget SelectedTarget => selectedRig?.Target;
+        public int SelectedNumber { get; private set; }
 
         private readonly List<GameObject> activeTraumaObjects = new List<GameObject>(MaxTraumaDecorations + 4);
-        private readonly Dictionary<int, XRayRig> xrayRigs = new Dictionary<int, XRayRig>(MaxXRayBodies + 4);
-        private readonly List<int> xrayRemoveScratch = new List<int>(8);
         private readonly List<Renderer> rendererScratch = new List<Renderer>(32);
-
-        private struct BulletTraceEntry
-        {
-            public GameObject Go;
-            public float ExpireAt;
-        }
-        private readonly List<BulletTraceEntry> activeTraces = new List<BulletTraceEntry>(MaxXRayTraces + 4);
+        private readonly RaycastHit[] selectionHits = new RaycastHit[48];
+        private XRayRig selectedRig;
 
         private sealed class XRayRig
         {
             public ArenaTarget Target;
-            public readonly List<GameObject> RigRoots = new List<GameObject>(16);
+            public RagdollBody Body;
+            public readonly List<GameObject> RigRoots = new List<GameObject>(48);
             public readonly List<Renderer> HiddenRenderers = new List<Renderer>(24);
-            public readonly Dictionary<AnatomicalRegion, List<MeshRenderer>> RegionRenderers = new Dictionary<AnatomicalRegion, List<MeshRenderer>>(8);
+            public GameObject Beam;
+            public GameObject Marker;
+            public int DisplayedPath;
         }
 
         // Shared procedural materials (clinical deep colors, ZERO yellow!)
@@ -86,7 +80,43 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                ReleaseSharedAssets();
+                Instance = null;
+            }
+        }
+
+        public static void ReleaseSharedAssets()
+        {
+            DestroyAndNull(ref matBoneCool);
+            DestroyAndNull(ref matBrainTissue);
+            DestroyAndNull(ref matLungTissue);
+            DestroyAndNull(ref matLiverTissue);
+            DestroyAndNull(ref matHeartTissue);
+            DestroyAndNull(ref matDarkCavity);
+            DestroyAndNull(ref matArteryRed);
+            DestroyAndNull(ref matVeinDark);
+            DestroyAndNull(ref matCartilage);
+            DestroyAndNull(ref matDamagedHighlight);
+            DestroyAndNull(ref matTraceBeam);
+
+            DestroyAndNull(ref meshCurvedRib);
+            DestroyAndNull(ref meshBoneShard);
+
+            // Built-in Unity resources: null references only, never Destroy.
+            meshSphere = null;
+            meshCyl = null;
+            meshCube = null;
+        }
+
+        private static void DestroyAndNull<T>(ref T asset) where T : UnityEngine.Object
+        {
+            if (asset != null)
+            {
+                Destroy(asset);
+                asset = null;
+            }
         }
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
@@ -98,15 +128,60 @@ namespace DummyWarMod.Tactics
         {
             if (XRayEnabled == enabled) return;
             XRayEnabled = enabled;
-            if (!enabled)
+            ClearSelection();
+            if (!enabled || DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode) return;
+
+            // Acquire exactly once on the rising edge. Never follow the reticle in Update.
+            Camera cam = ModCameraUtil.GetActiveCamera();
+            var demo = ReconstructionDemo.Instance;
+            if (cam == null || demo == null || demo.Targets == null) return;
+            int count = Physics.RaycastNonAlloc(cam.transform.position, cam.transform.forward,
+                selectionHits, XRayRange, -5, QueryTriggerInteraction.Ignore);
+            if (count == selectionHits.Length) return; // A truncated, unordered hit list cannot prove visibility.
+            float nearest = float.PositiveInfinity;
+            RagdollBody body = null;
+            for (int i = 0; i < count; i++)
             {
-                TearDownAllXRayRigs();
+                var hit = selectionHits[i];
+                if (hit.collider == null || hit.distance >= nearest) continue;
+                HitZone zone = ShotQuery.ZoneOf(hit.collider);
+                var candidate = zone != null && zone.Owner != null ? zone.Owner.GetComponent<ArenaTarget>()
+                    : hit.collider.GetComponentInParent<ArenaTarget>();
+                if (candidate != null && candidate.Brain != null && candidate.Brain.PlayerControlled) continue;
+                nearest = hit.distance; // Walls also win this comparison, with no candidate.
+                body = candidate != null && (zone == null || !zone.Lost) ? candidate.Body : null;
             }
-            else
+            if (body == null) return;
+            for (int i = 0; i < demo.Targets.Count; i++)
             {
-                nextXRaySyncAt = 0f;
+                var target = demo.Targets[i];
+                if (target == null || target.Body != body || !CanInspect(target, cam)) continue;
+                EnsureAssets();
+                if (meshSphere == null || meshCyl == null || meshCube == null) return;
+                SelectedNumber = i + 1;
+                selectedRig = new XRayRig { Target = target, Body = body };
+                try
+                {
+                    BuildXRayRigForSoldier(selectedRig);
+                    RefreshTrack();
+                }
+                catch (Exception ex)
+                {
+                    ClearSelection();
+                    ModDiagnostics.LogCaught("Anatomy.Select", ex);
+                }
+                return;
             }
         }
+
+        private static bool CanInspect(ArenaTarget target, Camera cam)
+        {
+            return cam != null && target != null && target.gameObject.activeInHierarchy && target.Brain != null
+                && !target.Brain.PlayerControlled && target.Body != null && !target.Body.Dead && target.Body.Chest != null
+                && (target.Body.Chest.transform.position - cam.transform.position).sqrMagnitude <= XRayRange * XRayRange;
+        }
+
+        private void OnDisable() => SetXRayEnabled(false);
 
         public void ClearAll()
         {
@@ -115,60 +190,35 @@ namespace DummyWarMod.Tactics
                 if (activeTraumaObjects[i] != null) Destroy(activeTraumaObjects[i]);
             }
             activeTraumaObjects.Clear();
-
-            for (int i = 0; i < activeTraces.Count; i++)
-            {
-                if (activeTraces[i].Go != null) Destroy(activeTraces[i].Go);
-            }
-            activeTraces.Clear();
-
-            TearDownAllXRayRigs();
+            SetXRayEnabled(false);
         }
 
-        private void TearDownAllXRayRigs()
+        private void ClearSelection()
         {
-            foreach (var kv in xrayRigs)
-            {
-                RestoreAndDestroyXRayRig(kv.Value);
-            }
-            xrayRigs.Clear();
-        }
-
-        private static void RestoreAndDestroyXRayRig(XRayRig rig)
-        {
+            var rig = selectedRig;
+            selectedRig = null;
+            SelectedNumber = 0;
+            rendererScratch.Clear();
             if (rig == null) return;
-            for (int i = 0; i < rig.HiddenRenderers.Count; i++)
-            {
-                Renderer r = rig.HiddenRenderers[i];
-                if (r != null) r.forceRenderingOff = false;
-            }
-            for (int i = 0; i < rig.RigRoots.Count; i++)
-            {
-                if (rig.RigRoots[i] != null) Destroy(rig.RigRoots[i]);
-            }
+            foreach (Renderer r in rig.HiddenRenderers)
+                if (r != null) r.enabled = true;
+            foreach (GameObject root in rig.RigRoots)
+                if (root != null) Destroy(root);
+            if (rig.Beam != null) Destroy(rig.Beam);
+            if (rig.Marker != null) Destroy(rig.Marker);
         }
 
         private void Update()
         {
-            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode) return;
-
-            float now = Time.time;
-
-            // Expire 3D X-Ray bullet trace beams
-            for (int i = activeTraces.Count - 1; i >= 0; i--)
+            if (selectedRig == null || Time.unscaledTime < nextXRaySyncAt) return;
+            nextXRaySyncAt = Time.unscaledTime + 0.1f;
+            var target = selectedRig.Target;
+            if (!CanInspect(target, ModCameraUtil.GetActiveCamera()) || target.Body != selectedRig.Body)
             {
-                if (activeTraces[i].Go == null || now >= activeTraces[i].ExpireAt)
-                {
-                    if (activeTraces[i].Go != null) Destroy(activeTraces[i].Go);
-                    activeTraces.RemoveAt(i);
-                }
+                ClearSelection();
+                return;
             }
-
-            if (!XRayEnabled) return;
-            if (now < nextXRaySyncAt) return;
-            nextXRaySyncAt = now + 0.35f;
-
-            SyncXRayRigs();
+            RefreshTrack();
         }
 
         private static void EnsureAssets()
@@ -190,17 +240,17 @@ namespace DummyWarMod.Tactics
                 return m;
             }
 
-            matBoneCool = MakeMat("Mod_AnatBoneCool", new Color(0.76f, 0.72f, 0.70f), 0.38f);
-            matBrainTissue = MakeMat("Mod_AnatBrain", new Color(0.68f, 0.42f, 0.46f), 0.65f);
-            matLungTissue = MakeMat("Mod_AnatLung", new Color(0.46f, 0.14f, 0.18f), 0.72f);
-            matLiverTissue = MakeMat("Mod_AnatLiver", new Color(0.32f, 0.055f, 0.085f), 0.78f);
-            matHeartTissue = MakeMat("Mod_AnatHeart", new Color(0.54f, 0.045f, 0.075f), 0.84f);
-            matDarkCavity = MakeMat("Mod_AnatDarkCavity", new Color(0.08f, 0.008f, 0.012f), 0.68f);
-            matArteryRed = MakeMat("Mod_AnatArtery", new Color(0.78f, 0.03f, 0.05f), 0.88f, new Color(0.28f, 0.01f, 0.02f));
-            matVeinDark = MakeMat("Mod_AnatVein", new Color(0.18f, 0.04f, 0.26f), 0.78f);
-            matCartilage = MakeMat("Mod_AnatCartilage", new Color(0.58f, 0.42f, 0.45f), 0.58f);
-            matDamagedHighlight = MakeMat("Mod_AnatDamaged", new Color(0.95f, 0.10f, 0.12f), 0.85f, new Color(0.75f, 0.06f, 0.06f));
-            matTraceBeam = MakeMat("Mod_AnatTraceBeam", new Color(1.0f, 0.18f, 0.12f), 0.9f, new Color(0.95f, 0.15f, 0.08f));
+            matBoneCool = MakeMat("Mod_AnatBoneCool", new Color(0.76f, 0.72f, 0.70f), 0.34f);
+            matBrainTissue = MakeMat("Mod_AnatBrain", new Color(0.68f, 0.42f, 0.46f), 0.48f);
+            matLungTissue = MakeMat("Mod_AnatLung", new Color(0.46f, 0.14f, 0.18f), 0.52f);
+            matLiverTissue = MakeMat("Mod_AnatLiver", new Color(0.32f, 0.055f, 0.085f), 0.56f);
+            matHeartTissue = MakeMat("Mod_AnatHeart", new Color(0.54f, 0.045f, 0.075f), 0.60f);
+            matDarkCavity = MakeMat("Mod_AnatDarkCavity", new Color(0.11f, 0.018f, 0.022f), 0.30f);
+            matArteryRed = MakeMat("Mod_AnatArtery", new Color(0.78f, 0.03f, 0.05f), 0.62f, new Color(0.28f, 0.01f, 0.02f));
+            matVeinDark = MakeMat("Mod_AnatVein", new Color(0.18f, 0.04f, 0.26f), 0.54f);
+            matCartilage = MakeMat("Mod_AnatCartilage", new Color(0.58f, 0.42f, 0.45f), 0.44f);
+            matDamagedHighlight = MakeMat("Mod_AnatDamaged", UI.TacticalTheme.AccentOrange, 0.72f, UI.TacticalTheme.AccentOrange);
+            matTraceBeam = MakeMat("Mod_AnatTraceBeam", UI.TacticalTheme.AccentOrangeHot, 0.78f, UI.TacticalTheme.AccentOrangeHot);
 
             meshCurvedRib = BuildCurvedRibMesh();
             meshBoneShard = BuildJaggedBoneShardMesh();
@@ -442,92 +492,42 @@ namespace DummyWarMod.Tactics
         // =========================================================================
         public void RecordXRayBulletTrace(ArenaTarget target, Vector3 entryWorld, Vector3 exitWorld, AnatomicalRegion struckRegion)
         {
-            if (!XRayEnabled || DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode) return;
-            EnsureAssets();
-            if (meshCyl == null || matTraceBeam == null) return;
-
-            // Highlight struck region in X-Ray rig immediately
-            if (target != null && xrayRigs.TryGetValue(target.GetInstanceID(), out XRayRig rig))
-            {
-                if (rig.RegionRenderers.TryGetValue(struckRegion, out List<MeshRenderer> mrs))
-                {
-                    for (int i = 0; i < mrs.Count; i++)
-                    {
-                        if (mrs[i] != null) mrs[i].sharedMaterial = matDamagedHighlight;
-                    }
-                }
-            }
-
-            Vector3 delta = exitWorld - entryWorld;
-            float len = delta.magnitude;
-            if (len < 0.03f || len > 1.8f) return;
-
-            while (activeTraces.Count >= MaxXRayTraces)
-            {
-                if (activeTraces[0].Go != null) Destroy(activeTraces[0].Go);
-                activeTraces.RemoveAt(0);
-            }
-
-            var beam = new GameObject("ModAnat_XRayTrace");
-            beam.transform.position = (entryWorld + exitWorld) * 0.5f;
-            beam.transform.rotation = Quaternion.FromToRotation(Vector3.up, delta / len);
-            beam.transform.localScale = new Vector3(0.006f, len * 0.5f, 0.006f);
-            beam.AddComponent<MeshFilter>().sharedMesh = meshCyl;
-            var mr = beam.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = matTraceBeam;
-            mr.shadowCastingMode = ShadowCastingMode.Off;
-            activeTraces.Add(new BulletTraceEntry { Go = beam, ExpireAt = Time.time + 4.5f });
+            if (selectedRig == null || target == null || selectedRig.Target != target) return;
+            // Use the same wound as the readout, not an unrelated world-space trail.
+            RefreshTrack();
         }
 
-        private void SyncXRayRigs()
+        private void RefreshTrack()
         {
-            ReconstructionDemo demo = ReconstructionDemo.Instance;
-            if (demo == null || demo.Targets == null) return;
-            Camera cam = ModCameraUtil.GetActiveCamera();
-            Vector3 camPos = cam != null ? cam.transform.position : Vector3.zero;
-
-            EnsureAssets();
-            if (meshSphere == null || meshCyl == null) return;
-
-            // Prune dead/far rigs
-            xrayRemoveScratch.Clear();
-            foreach (var kv in xrayRigs)
+            var rig = selectedRig;
+            var model = TacticalCombatManager.Instance?.InspectAnatomy(rig.Target);
+            int count = model?.PathCount ?? 0;
+            if (rig.DisplayedPath == count) return;
+            rig.DisplayedPath = count;
+            if (rig.Beam != null) Destroy(rig.Beam);
+            if (rig.Marker != null) Destroy(rig.Marker);
+            if (count == 0) return;
+            var path = model.LastPath;
+            foreach (HitZone zone in UniformSkin.Zones(rig.Body))
             {
-                ArenaTarget t = kv.Value.Target;
-                if (t == null || t.Body == null || t.Body.Chest == null
-                    || (t.Body.Chest.transform.position - camPos).sqrMagnitude > XRayMaxRangeSq * 1.4f)
-                {
-                    xrayRemoveScratch.Add(kv.Key);
-                }
-            }
-            for (int i = 0; i < xrayRemoveScratch.Count; i++)
-            {
-                int id = xrayRemoveScratch[i];
-                if (xrayRigs.TryGetValue(id, out XRayRig rig))
-                {
-                    RestoreAndDestroyXRayRig(rig);
-                    xrayRigs.Remove(id);
-                }
-            }
-
-            // Attach X-Ray rigs to up to MaxXRayBodies nearby soldiers
-            IReadOnlyList<ArenaTarget> targets = demo.Targets;
-            for (int i = 0; i < targets.Count && xrayRigs.Count < MaxXRayBodies; i++)
-            {
-                ArenaTarget t = targets[i];
-                if (t == null || t.Body == null || t.Body.Chest == null) continue;
-                int id = t.GetInstanceID();
-                if (xrayRigs.ContainsKey(id)) continue;
-                if ((t.Body.Chest.transform.position - camPos).sqrMagnitude > XRayMaxRangeSq) continue;
-
-                xrayRigs[id] = BuildXRayRigForSoldier(t);
+                if (zone == null || zone.Lost || BodyDeformationSystem.MapRegion(zone.Region) != path.Region
+                    || TacticalCombatManager.GetLimbSide(rig.Body, zone) != path.Side) continue;
+                var start = new Vector3(path.Entry.X, path.Entry.Y, path.Entry.Z);
+                var end = new Vector3(path.End.X, path.End.Y, path.End.Z);
+                Vector3 delta = end - start;
+                if (delta.sqrMagnitude < 1e-8f) return;
+                rig.Beam = AddPart(zone.transform, "ModAnat_XRayTrace", (start + end) * 0.5f,
+                    Quaternion.FromToRotation(Vector3.up, delta.normalized), new Vector3(0.009f, delta.magnitude * 0.5f, 0.009f), meshCyl, matTraceBeam);
+                rig.Marker = AddPart(zone.transform, "ModAnat_XRayEntry", start, Quaternion.identity,
+                    Vector3.one * 0.025f, meshSphere, matDamagedHighlight);
+                return;
             }
         }
 
-        private XRayRig BuildXRayRigForSoldier(ArenaTarget target)
+        private void BuildXRayRigForSoldier(XRayRig rig)
         {
-            var rig = new XRayRig { Target = target };
-            RagdollBody rag = target.Body;
+            var target = rig.Target;
+            var rag = rig.Body;
 
             // Hide outer uniform/skin renderers cleanly (restored 100% when X-Ray is turned off)
             rendererScratch.Clear();
@@ -535,17 +535,19 @@ namespace DummyWarMod.Tactics
             for (int i = 0; i < rendererScratch.Count; i++)
             {
                 Renderer r = rendererScratch[i];
-                if (r == null) continue;
+                // The stripped player has only a setter for forceRenderingOff. Leave that
+                // flag alone and remember precisely which enabled renderers we changed.
+                if (r == null || !r.enabled) continue;
                 string n = r.gameObject.name;
                 if (n.StartsWith("ModAnat_") || n.StartsWith("ModSeveredStump") || n.StartsWith("ModThroughHole")) continue;
                 if (r is SkinnedMeshRenderer || n.Contains("Surface"))
                 {
-                    r.forceRenderingOff = true;
+                    r.enabled = false;
                     rig.HiddenRenderers.Add(r);
                 }
             }
 
-            void AddXRayPart(HitZone hz, AnatomicalRegion reg, string name, Vector3 pos, Quaternion rot, Vector3 scale, Mesh mesh, Material mat)
+            void AddXRayPart(HitZone hz, string name, Vector3 pos, Quaternion rot, Vector3 scale, Mesh mesh, Material mat)
             {
                 if (hz == null || hz.Lost) return;
                 var go = new GameObject("ModAnat_XRay_" + name);
@@ -558,42 +560,44 @@ namespace DummyWarMod.Tactics
                 mr.sharedMaterial = mat;
                 mr.shadowCastingMode = ShadowCastingMode.Off;
                 rig.RigRoots.Add(go);
-                if (!rig.RegionRenderers.TryGetValue(reg, out List<MeshRenderer> list))
-                {
-                    list = new List<MeshRenderer>(6);
-                    rig.RegionRenderers[reg] = list;
-                }
-                list.Add(mr);
             }
 
             // Head: skull + brain + trachea + carotids
             if (rag.Head != null)
             {
-                AddXRayPart(rag.Head, AnatomicalRegion.Head, "Brain", new Vector3(0f, 0.02f, 0f), Quaternion.identity, new Vector3(0.12f, 0.11f, 0.13f), meshSphere, matBrainTissue);
-                AddXRayPart(rag.Head, AnatomicalRegion.Head, "Jaw", new Vector3(0f, -0.06f, 0.03f), Quaternion.identity, new Vector3(0.08f, 0.035f, 0.07f), meshCube, matBoneCool);
-                AddXRayPart(rag.Head, AnatomicalRegion.Head, "Trachea", new Vector3(0f, -0.10f, 0.02f), Quaternion.identity, new Vector3(0.024f, 0.055f, 0.024f), meshCyl, matCartilage);
-                AddXRayPart(rag.Head, AnatomicalRegion.Head, "CarotidL", new Vector3(-0.024f, -0.09f, 0.01f), Quaternion.identity, new Vector3(0.010f, 0.055f, 0.010f), meshCyl, matArteryRed);
-                AddXRayPart(rag.Head, AnatomicalRegion.Head, "CarotidR", new Vector3(0.024f, -0.09f, 0.01f), Quaternion.identity, new Vector3(0.010f, 0.055f, 0.010f), meshCyl, matArteryRed);
+                AddXRayPart(rag.Head, "Brain", new Vector3(0f, 0.02f, 0f), Quaternion.identity, new Vector3(0.12f, 0.11f, 0.13f), meshSphere, matBrainTissue);
+                AddXRayPart(rag.Head, "Jaw", new Vector3(0f, -0.06f, 0.03f), Quaternion.identity, new Vector3(0.08f, 0.035f, 0.07f), meshCube, matBoneCool);
+                AddXRayPart(rag.Head, "Trachea", new Vector3(0f, -0.10f, 0.02f), Quaternion.identity, new Vector3(0.024f, 0.055f, 0.024f), meshCyl, matCartilage);
+                AddXRayPart(rag.Head, "CarotidL", new Vector3(-0.024f, -0.09f, 0.01f), Quaternion.identity, new Vector3(0.010f, 0.055f, 0.010f), meshCyl, matArteryRed);
+                AddXRayPart(rag.Head, "CarotidR", new Vector3(0.024f, -0.09f, 0.01f), Quaternion.identity, new Vector3(0.010f, 0.055f, 0.010f), meshCyl, matArteryRed);
             }
 
             // Chest: spine, heart, lungs, aorta, vena cava, curved ribs
             if (rag.Chest != null)
             {
-                AddXRayPart(rag.Chest, AnatomicalRegion.Chest, "Spine", new Vector3(0f, 0f, -0.055f), Quaternion.identity, new Vector3(0.042f, 0.18f, 0.042f), meshCyl, matBoneCool);
-                AddXRayPart(rag.Chest, AnatomicalRegion.Chest, "Heart", new Vector3(0.025f, 0.03f, 0.035f), Quaternion.identity, new Vector3(0.085f, 0.105f, 0.078f), meshSphere, matHeartTissue);
-                AddXRayPart(rag.Chest, AnatomicalRegion.Chest, "LungL", new Vector3(-0.075f, 0.04f, -0.005f), Quaternion.identity, new Vector3(0.095f, 0.19f, 0.10f), meshSphere, matLungTissue);
-                AddXRayPart(rag.Chest, AnatomicalRegion.Chest, "LungR", new Vector3(0.075f, 0.04f, -0.005f), Quaternion.identity, new Vector3(0.095f, 0.19f, 0.10f), meshSphere, matLungTissue);
-                AddXRayPart(rag.Chest, AnatomicalRegion.Chest, "Aorta", new Vector3(0.012f, -0.02f, -0.01f), Quaternion.identity, new Vector3(0.020f, 0.16f, 0.020f), meshCyl, matArteryRed);
-                AddXRayPart(rag.Chest, AnatomicalRegion.Chest, "VenaCava", new Vector3(-0.016f, -0.02f, -0.014f), Quaternion.identity, new Vector3(0.022f, 0.16f, 0.022f), meshCyl, matVeinDark);
-                AddXRayPart(rag.Chest, AnatomicalRegion.Chest, "Liver", new Vector3(-0.055f, -0.10f, 0.02f), Quaternion.identity, new Vector3(0.11f, 0.075f, 0.085f), meshSphere, matLiverTissue);
+                for (int rib = 0; rib < 6; rib++)
+                {
+                    var level = new Vector3(0f, 0.115f - rib * 0.036f, -0.01f);
+                    var size = new Vector3(0.15f, 0.085f, 0.115f);
+                    AddXRayPart(rag.Chest, "RibR", level, Quaternion.identity, size, meshCurvedRib, matBoneCool);
+                    AddXRayPart(rag.Chest, "RibL", level, Quaternion.Euler(0f, -90f, 0f),
+                        new Vector3(size.z, size.y, size.x), meshCurvedRib, matBoneCool);
+                }
+                AddXRayPart(rag.Chest, "Spine", new Vector3(0f, 0f, -0.055f), Quaternion.identity, new Vector3(0.042f, 0.18f, 0.042f), meshCyl, matBoneCool);
+                AddXRayPart(rag.Chest, "Heart", new Vector3(-0.035f, -0.005f, 0.045f), Quaternion.identity, new Vector3(0.085f, 0.105f, 0.078f), meshSphere, matHeartTissue);
+                AddXRayPart(rag.Chest, "LungL", new Vector3(-0.075f, 0.04f, -0.005f), Quaternion.identity, new Vector3(0.095f, 0.19f, 0.10f), meshSphere, matLungTissue);
+                AddXRayPart(rag.Chest, "LungR", new Vector3(0.075f, 0.04f, -0.005f), Quaternion.identity, new Vector3(0.095f, 0.19f, 0.10f), meshSphere, matLungTissue);
+                AddXRayPart(rag.Chest, "Aorta", new Vector3(0.012f, -0.02f, -0.01f), Quaternion.identity, new Vector3(0.020f, 0.16f, 0.020f), meshCyl, matArteryRed);
+                AddXRayPart(rag.Chest, "VenaCava", new Vector3(-0.016f, -0.02f, -0.014f), Quaternion.identity, new Vector3(0.022f, 0.16f, 0.022f), meshCyl, matVeinDark);
+                AddXRayPart(rag.Chest, "Liver", new Vector3(0.075f, -0.155f, 0.022f), Quaternion.identity, new Vector3(0.11f, 0.075f, 0.085f), meshSphere, matLiverTissue);
             }
 
             // Pelvis: pelvic bone + iliac arteries
             if (rag.Pelvis != null)
             {
-                AddXRayPart(rag.Pelvis, AnatomicalRegion.Pelvis, "PelvisBone", Vector3.zero, Quaternion.identity, new Vector3(0.21f, 0.095f, 0.12f), meshSphere, matBoneCool);
-                AddXRayPart(rag.Pelvis, AnatomicalRegion.Pelvis, "IliacL", new Vector3(-0.05f, -0.02f, 0.01f), Quaternion.Euler(0f, 0f, -22f), new Vector3(0.015f, 0.08f, 0.015f), meshCyl, matArteryRed);
-                AddXRayPart(rag.Pelvis, AnatomicalRegion.Pelvis, "IliacR", new Vector3(0.05f, -0.02f, 0.01f), Quaternion.Euler(0f, 0f, 22f), new Vector3(0.015f, 0.08f, 0.015f), meshCyl, matArteryRed);
+                AddXRayPart(rag.Pelvis, "PelvisBone", Vector3.zero, Quaternion.identity, new Vector3(0.21f, 0.095f, 0.12f), meshSphere, matBoneCool);
+                AddXRayPart(rag.Pelvis, "IliacL", new Vector3(-0.05f, -0.02f, 0.01f), Quaternion.Euler(0f, 0f, -22f), new Vector3(0.015f, 0.08f, 0.015f), meshCyl, matArteryRed);
+                AddXRayPart(rag.Pelvis, "IliacR", new Vector3(0.05f, -0.02f, 0.01f), Quaternion.Euler(0f, 0f, 22f), new Vector3(0.015f, 0.08f, 0.015f), meshCyl, matArteryRed);
             }
 
             // Limbs: long bones + dual Tibia/Fibula & Radius/Ulna + femoral/brachial arteries
@@ -605,16 +609,16 @@ namespace DummyWarMod.Tactics
                     if (arr[i] == null || arr[i].Lost) continue;
                     if (dual)
                     {
-                        AddXRayPart(arr[i], reg, reg + "_B1", new Vector3(-rBone * 0.7f, 0f, 0f), Quaternion.identity, new Vector3(rBone, hBone, rBone), meshCyl, matBoneCool);
-                        AddXRayPart(arr[i], reg, reg + "_B2", new Vector3(rBone * 0.7f, 0f, -rBone * 0.3f), Quaternion.identity, new Vector3(rBone * 0.65f, hBone * 0.94f, rBone * 0.65f), meshCyl, matBoneCool);
+                        AddXRayPart(arr[i], reg + "_B1", new Vector3(-rBone * 0.7f, 0f, 0f), Quaternion.identity, new Vector3(rBone, hBone, rBone), meshCyl, matBoneCool);
+                        AddXRayPart(arr[i], reg + "_B2", new Vector3(rBone * 0.7f, 0f, -rBone * 0.3f), Quaternion.identity, new Vector3(rBone * 0.65f, hBone * 0.94f, rBone * 0.65f), meshCyl, matBoneCool);
                     }
                     else
                     {
-                        AddXRayPart(arr[i], reg, reg + "_B", Vector3.zero, Quaternion.identity, new Vector3(rBone, hBone, rBone), meshCyl, matBoneCool);
+                        AddXRayPart(arr[i], reg + "_B", Vector3.zero, Quaternion.identity, new Vector3(rBone, hBone, rBone), meshCyl, matBoneCool);
                     }
                     if (withArtery)
                     {
-                        AddXRayPart(arr[i], reg, reg + "_Art", new Vector3(rBone * 0.65f, 0f, rBone * 0.55f), Quaternion.identity, new Vector3(0.012f, hBone * 0.92f, 0.012f), meshCyl, matArteryRed);
+                        AddXRayPart(arr[i], reg + "_Art", new Vector3(rBone * 0.65f, 0f, rBone * 0.55f), Quaternion.identity, new Vector3(0.012f, hBone * 0.92f, 0.012f), meshCyl, matArteryRed);
                     }
                 }
             }
@@ -622,9 +626,8 @@ namespace DummyWarMod.Tactics
             AddLimbPair(rag.Thighs, AnatomicalRegion.Thigh, 0.040f, 0.18f, dual: false, withArtery: true);
             AddLimbPair(rag.Shins, AnatomicalRegion.Shin, 0.030f, 0.17f, dual: true, withArtery: true);
             AddLimbPair(rag.UpperArms, AnatomicalRegion.UpperArm, 0.030f, 0.13f, dual: false, withArtery: true);
-            AddLimbPair(rag.Forearms, AnatomicalRegion.Forearm, 0.022f, 0.12f, dual: true, withArtery: false);
+            AddLimbPair(rag.Forearms, AnatomicalRegion.Forearm, 0.022f, 0.12f, dual: true, withArtery: true);
 
-            return rig;
         }
     }
 }

@@ -97,6 +97,30 @@ namespace DummyWarMod.UI
                 11);
             TacticalTheme.Place((RectTransform)centerBtn.transform, new Vector2(0f, 1f), new Vector2(680f, -94f), new Vector2(72f, 26f));
 
+            Button toOpBtn = TacticalTheme.CreateButton(
+                viewportRt,
+                "← К БОЙЦУ",
+                TacticalButtonStyle.Selected,
+                () =>
+                {
+                    activeTab = 0;
+                    openPopoverSlot = null;
+                    showBuildsDropdown = false;
+                    studio.SetHoverAttachmentPreview(GunsmithSlot.None, -1);
+                    studio.SetMode(StudioPreviewMode.Operator, resetCamera: true);
+                    RebuildContent();
+                },
+                11, bold: true);
+            TacticalTheme.Place((RectTransform)toOpBtn.transform, new Vector2(0f, 1f), new Vector2(760f, -94f), new Vector2(96f, 26f));
+
+            Button photoBenchBtn = TacticalTheme.CreateButton(
+                viewportRt,
+                "ФОТО [SPACE]",
+                TacticalButtonStyle.Ghost,
+                () => { hideUiOverlay = true; RebuildContent(); },
+                10);
+            TacticalTheme.Place((RectTransform)photoBenchBtn.transform, new Vector2(0f, 1f), new Vector2(864f, -94f), new Vector2(104f, 26f));
+
             // 2. TOP-RIGHT: BUILDS DROPDOWN + SHAREABLE BUILD CODE (Exact Reference Layout!)
             BuildTopRightBuildsCluster(viewportRt, p, store, sys);
 
@@ -230,6 +254,7 @@ namespace DummyWarMod.UI
                     p.Optic = pr.Config.Optic;
                     p.Muzzle = pr.Config.Muzzle;
                     p.Grip = pr.Config.Grip;
+                    p.HasUnderbarrelGp25 = false;
                     p.Laser = pr.Config.Laser;
                     p.Flashlight = pr.Config.Flashlight;
                     p.MagAmmo = pr.Config.MagAmmo;
@@ -275,6 +300,13 @@ namespace DummyWarMod.UI
             container.transform.SetParent(parent, false);
             RectTransform rt = (RectTransform)container.transform;
             TacticalTheme.Place(rt, new Vector2(0f, 0f), new Vector2(leftX, botY), new Vector2(panelW, 470f));
+
+            // In ADS preview, give stats a dark translucent backing so values never lose contrast against bright metallic scope rims.
+            if (studio.AdsPreview)
+            {
+                Image adsStatsBg = TacticalTheme.CreatePanel(rt, "AdsStatsScrim", new Color(0.03f, 0.04f, 0.05f, 0.80f), TacticalTheme.BorderHairline, raycast: false);
+                TacticalTheme.Fill(adsStatsBg.rectTransform, -10f, -8f, -10f, -10f);
+            }
 
             hoverHintText = TacticalTheme.CreateText(rt, "ХАРАКТЕРИСТИКИ ОРУЖИЯ", 11, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, true);
             TacticalTheme.Place(hoverHintText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(panelW, 18f));
@@ -495,7 +527,7 @@ namespace DummyWarMod.UI
             RectTransform pillsLayer = UIKit.Node(parent, "CalloutPillsLayer");
             TacticalTheme.Fill(pillsLayer);
 
-            const float tileW = 122f;
+            const float tileW = 142f;
             const float tileH = 78f;
 
             for (int i = 0; i < slots.Length; i++)
@@ -508,8 +540,8 @@ namespace DummyWarMod.UI
                 bool isSel = openPopoverSlot.HasValue && openPopoverSlot.Value == slot;
 
                 Color lineCol = isSel
-                    ? new Color(0.91f, 0.39f, 0.13f, 0.94f)
-                    : (isEquipped ? new Color(0.76f, 0.80f, 0.86f, 0.54f) : new Color(0.52f, 0.57f, 0.64f, 0.36f));
+                    ? new Color(0.961f, 0.827f, 0.600f, 0.94f)
+                    : (isEquipped ? new Color(0.875f, 0.816f, 0.643f, 0.50f) : new Color(0.52f, 0.57f, 0.60f, 0.34f));
 
                 // Crisp 1.3px leader line BEHIND tiles
                 Image line = TacticalTheme.CreateHairline(linesLayer, "Line_" + slot, lineCol);
@@ -566,21 +598,24 @@ namespace DummyWarMod.UI
                 TacticalTheme.Place(titleTxt.rectTransform, new Vector2(0f, 1f), new Vector2(6f, -2f), new Vector2(tileW - 20f, 16f));
 
                 // Bottom-left equipped module short name
-                string shortVal = Truncate(GetSlotValueShort(p, slot), 15);
-                Text valTxt = TacticalTheme.CreateText(tileRt, shortVal, 11, isEquipped ? TacticalTheme.TextPrimary : TacticalTheme.TextMuted, TextAnchor.LowerLeft, false);
-                TacticalTheme.Place(valTxt.rectTransform, new Vector2(0f, 0f), new Vector2(6f, 2f), new Vector2(tileW - (slot == GunsmithSlot.MagAmmo ? 30f : 10f), 16f));
+                string shortVal = Truncate(GetSlotValueShort(p, slot), 24);
+                Text valTxt = TacticalTheme.CreateText(tileRt, shortVal, 10, isEquipped ? TacticalTheme.TextPrimary : TacticalTheme.TextMuted, TextAnchor.LowerLeft, false);
+                TacticalTheme.Place(valTxt.rectTransform, new Vector2(0f, 0f), new Vector2(6f, 2f), new Vector2(tileW - (slot == GunsmithSlot.MagAmmo ? 34f : 12f), 16f));
 
                 // Bottom-right capacity or status badge (like "50" on P90 magazine in reference!)
                 if (slot == GunsmithSlot.MagAmmo)
                 {
                     int cap = ComputeEffectiveMagCapacity(wDef, p);
-                    Text capTxt = TacticalTheme.CreateText(tileRt, cap.ToString(), 11, TacticalTheme.TextSecondary, TextAnchor.LowerRight, false);
-                    TacticalTheme.Place(capTxt.rectTransform, new Vector2(1f, 0f), new Vector2(-6f, 2f), new Vector2(26f, 16f));
+                    Text capTxt = TacticalTheme.CreateText(tileRt, cap.ToString(), 11, TacticalTheme.AccentGold, TextAnchor.LowerRight, true);
+                    TacticalTheme.Place(capTxt.rectTransform, new Vector2(1f, 0f), new Vector2(-8f, 2f), new Vector2(28f, 16f));
                 }
                 else if (isEquipped)
                 {
-                    Image eqDot = TacticalTheme.CreatePanel(tileRt, "EqDot", TacticalTheme.AccentOrange, null, raycast: false);
-                    TacticalTheme.Place(eqDot.rectTransform, new Vector2(1f, 1f), new Vector2(-5f, -5f), new Vector2(5f, 5f));
+                    Image eqChk = new GameObject("EqCheck", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                    eqChk.transform.SetParent(tileRt, false);
+                    eqChk.sprite = TacticalTheme.CornerCheckSprite;
+                    eqChk.raycastTarget = false;
+                    TacticalTheme.Place(eqChk.rectTransform, new Vector2(1f, 1f), Vector2.zero, new Vector2(18f, 18f));
                 }
 
                 GunsmithSlot capturedSlot = slot;
@@ -614,8 +649,8 @@ namespace DummyWarMod.UI
                 hRelay.OnEnter = () =>
                 {
                     tileBg.color = TacticalTheme.BgHover;
-                    borderImg.color = TacticalTheme.AccentOrange;
-                    line.color = new Color(0.91f, 0.39f, 0.13f, 0.90f);
+                    borderImg.color = TacticalTheme.AccentGold;
+                    line.color = new Color(0.961f, 0.827f, 0.600f, 0.92f);
                     ShowSlotTooltip(tipTitle, tipBody, tileRt.anchoredPosition);
                 };
                 hRelay.OnExit = () =>
@@ -704,8 +739,11 @@ namespace DummyWarMod.UI
             // Clamp top row strictly BELOW top-left toolbar (y=-120 from top, plus 18px gap + 39px halfH = 178px from top)
             // so Дульник / Ствол / Фонарь NEVER collide with ВИД В ПРИЦЕЛ, ФОН: СТУДИЯ, or ЦЕНТР!
             float maxSafeTopY = vpH * 0.5f - 178f;
-            float topY = Mathf.Clamp(Mathf.Max(vpH * 0.25f, wpnTopY + 56f), 205f, maxSafeTopY);
-            float botY = Mathf.Clamp(Mathf.Min(-vpH * 0.27f, wpnBotY - 56f), -vpH * 0.5f + 132f, -205f);
+            float minSafeTopY = Mathf.Min(205f, maxSafeTopY);
+            float topY = Mathf.Clamp(Mathf.Max(vpH * 0.25f, wpnTopY + 56f), minSafeTopY, maxSafeTopY);
+            float minSafeBotY = -vpH * 0.5f + 132f;
+            float maxSafeBotY = Mathf.Max(-205f, minSafeBotY);
+            float botY = Mathf.Clamp(Mathf.Min(-vpH * 0.27f, wpnBotY - 56f), minSafeBotY, maxSafeBotY);
 
             float topMinX = Mathf.Max(-vpW * 0.5f + 220f, -420f);
             float topMaxX = Mathf.Min(rightDrawerEdgeX - 66f, 460f);
@@ -813,7 +851,7 @@ namespace DummyWarMod.UI
             const float drawerW = 382f;
             const float drawerH = 688f;
 
-            Image drawer = TacticalTheme.CreatePanel(parent, "CompatiblePartsDrawer", TacticalTheme.BgPanel, TacticalTheme.BorderFocus, raycast: true);
+            Image drawer = TacticalTheme.CreatePanel(parent, "CompatiblePartsDrawer", TacticalTheme.BgBenchDrawer, TacticalTheme.BorderFocus, raycast: true);
             TacticalTheme.Place(drawer.rectTransform, new Vector2(1f, 1f), new Vector2(-36f, -108f), new Vector2(drawerW, drawerH));
             drawer.gameObject.AddComponent<TacticalCanvasFade>();
 
@@ -871,6 +909,7 @@ namespace DummyWarMod.UI
                 y = AddPartPreviewCard(content, y, cardW, slot, idx, name, price, selected, p, wDef, () =>
                 {
                     SetSlotOptionIndex(p, slot, idx);
+                    studio.SetExplodedView(false);
                     sys.Save();
                     studio.SyncProfile(p, forceRebuild: true);
                     RebuildContent();
@@ -954,8 +993,13 @@ namespace DummyWarMod.UI
 
             if (selected)
             {
-                Image bar = TacticalTheme.CreateHairline(rt, "SelBar", TacticalTheme.AccentOrange);
+                Image bar = TacticalTheme.CreateHairline(rt, "SelBar", TacticalTheme.AccentGold);
                 TacticalTheme.Place(bar.rectTransform, new Vector2(0f, 0.5f), Vector2.zero, new Vector2(3f, cardH));
+                Image chk = new GameObject("CornerCheck", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+                chk.transform.SetParent(rt, false);
+                chk.sprite = TacticalTheme.CornerCheckSprite;
+                chk.raycastTarget = false;
+                TacticalTheme.Place(chk.rectTransform, new Vector2(1f, 1f), Vector2.zero, new Vector2(20f, 20f));
             }
 
             // Left 3D thumbnail box (58x54) with slate backdrop so dark-metal silhouettes pop
@@ -1012,23 +1056,25 @@ namespace DummyWarMod.UI
                 onEquip?.Invoke();
             });
 
-            // Live hover comparison on left 8-bar telemetry panel!
+            // Live hover comparison on left 8-bar telemetry panel + green 3D Ghost Preview!
             SlotHoverRelay relay = cardGo.AddComponent<SlotHoverRelay>();
             relay.OnEnter = () =>
             {
                 bg.color = TacticalTheme.BgHover;
-                border.color = TacticalTheme.AccentOrange;
+                border.color = TacticalTheme.AccentGold;
                 hoverStats = candS;
                 hoverLabel = name;
                 hasHoverStats = true;
+                if (!selected) studio?.SetHoverAttachmentPreview(slot, optionIdx);
                 RefreshTelemetryDisplay();
             };
             relay.OnExit = () =>
             {
                 bg.color = selected ? TacticalTheme.BgSelected : TacticalTheme.BgCard;
-                border.color = selected ? TacticalTheme.AccentOrange : TacticalTheme.BorderSubtle;
+                border.color = selected ? TacticalTheme.AccentGold : TacticalTheme.BorderSubtle;
                 hasHoverStats = false;
                 hoverLabel = "";
+                studio?.SetHoverAttachmentPreview(GunsmithSlot.None, -1);
                 RefreshTelemetryDisplay();
             };
 
@@ -1153,6 +1199,8 @@ namespace DummyWarMod.UI
             p.Optic = 0;
             p.Muzzle = 0;
             p.Grip = 0;
+            p.HasUnderbarrelGp25 = false;
+            p.LaserOn = p.FlashlightOn = false;
             p.Laser = 0;
             p.Flashlight = 0;
             p.MagAmmo = 0;
@@ -1232,7 +1280,7 @@ namespace DummyWarMod.UI
             {
                 case GunsmithSlot.Optic: p.Optic = idx; break;
                 case GunsmithSlot.Muzzle: p.Muzzle = idx; break;
-                case GunsmithSlot.Grip: p.Grip = idx; break;
+                case GunsmithSlot.Grip: p.Grip = idx; if (idx > 0) p.HasUnderbarrelGp25 = false; break;
                 case GunsmithSlot.Laser: p.Laser = idx; p.LaserOn = idx > 0; break;
                 case GunsmithSlot.Flashlight: p.Flashlight = idx; p.FlashlightOn = idx > 0; break;
                 case GunsmithSlot.MagAmmo: p.MagAmmo = idx; break;
@@ -1273,6 +1321,9 @@ namespace DummyWarMod.UI
             if (string.IsNullOrEmpty(raw)) return "Нет";
             int paren = raw.IndexOf(" (");
             if (paren > 2) raw = raw.Substring(0, paren).Trim();
+            raw = raw.Replace("Каннелированный ", "")
+                     .Replace("Перст-4 Зелёный ", "Перст-4 ")
+                     .Replace("Увеличенный магазин", "Увелич. маг.");
             return raw;
         }
 

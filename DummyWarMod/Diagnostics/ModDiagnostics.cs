@@ -32,11 +32,26 @@ namespace DummyWarMod.Diagnostics
         }
 
         private static readonly object sync = new object();
+        private const int MaxTrackedSites = 256;
+        private const string OverflowSiteKey = "__OverflowSites__";
         private static readonly Dictionary<string, SiteEntry> sites = new Dictionary<string, SiteEntry>(64);
         private static readonly long ThrottleIntervalTicks = TimeSpan.FromSeconds(15).Ticks;
 
         public static int TotalCaughtExceptions { get; private set; }
         public static int UniqueCaughtSites { get; private set; }
+
+        /// <summary>
+        /// Clears per-site throttle entries (safe to call on scene transitions/unloads).
+        /// </summary>
+        public static void ResetCaughtStats()
+        {
+            lock (sync)
+            {
+                sites.Clear();
+                TotalCaughtExceptions = 0;
+                UniqueCaughtSites = 0;
+            }
+        }
 
         public static bool ReflectionHealthy { get; private set; }
         public static bool CriticalHealthy { get; private set; }
@@ -67,11 +82,42 @@ namespace DummyWarMod.Diagnostics
                 TotalCaughtExceptions++;
                 if (!sites.TryGetValue(key, out SiteEntry entry))
                 {
-                    entry = new SiteEntry { TotalCount = 1, SuppressedSinceLastLog = 0, NextLogTicks = nowTicks + ThrottleIntervalTicks };
-                    sites[key] = entry;
-                    UniqueCaughtSites = sites.Count;
-                    shouldLog = true;
-                    totalForSite = 1;
+                    if (sites.Count >= MaxTrackedSites)
+                    {
+                        key = OverflowSiteKey;
+                        if (sites.TryGetValue(key, out entry))
+                        {
+                            entry.TotalCount++;
+                            totalForSite = entry.TotalCount;
+                            if (nowTicks >= entry.NextLogTicks)
+                            {
+                                suppressed = entry.SuppressedSinceLastLog;
+                                entry.SuppressedSinceLastLog = 0;
+                                entry.NextLogTicks = nowTicks + ThrottleIntervalTicks;
+                                shouldLog = true;
+                            }
+                            else
+                            {
+                                entry.SuppressedSinceLastLog++;
+                            }
+                        }
+                        else
+                        {
+                            entry = new SiteEntry { TotalCount = 1, SuppressedSinceLastLog = 0, NextLogTicks = nowTicks + ThrottleIntervalTicks };
+                            sites[key] = entry;
+                            UniqueCaughtSites = sites.Count;
+                            shouldLog = true;
+                            totalForSite = 1;
+                        }
+                    }
+                    else
+                    {
+                        entry = new SiteEntry { TotalCount = 1, SuppressedSinceLastLog = 0, NextLogTicks = nowTicks + ThrottleIntervalTicks };
+                        sites[key] = entry;
+                        UniqueCaughtSites = sites.Count;
+                        shouldLog = true;
+                        totalForSite = 1;
+                    }
                 }
                 else
                 {

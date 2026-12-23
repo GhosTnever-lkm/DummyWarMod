@@ -81,8 +81,17 @@ namespace DummyWarMod.Tactics
             Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
             if (sh != null)
             {
-                matFlame = new Material(sh) { color = new Color(1.0f, 0.42f, 0.06f), hideFlags = HideFlags.HideAndDontSave };
-                matEmber = new Material(sh) { color = new Color(0.95f, 0.18f, 0.04f), hideFlags = HideFlags.HideAndDontSave };
+                matFlame = new Material(sh) { color = new Color(1.0f, 0.44f, 0.08f), hideFlags = HideFlags.HideAndDontSave };
+                matFlame.SetFloat("_Metallic", 0f);
+                matFlame.SetFloat("_Glossiness", 0.05f);
+                matFlame.EnableKeyword("_EMISSION");
+                matFlame.SetColor("_EmissionColor", new Color(1.75f, 0.70f, 0.12f));
+
+                matEmber = new Material(sh) { color = new Color(0.92f, 0.18f, 0.04f), hideFlags = HideFlags.HideAndDontSave };
+                matEmber.SetFloat("_Metallic", 0f);
+                matEmber.SetFloat("_Glossiness", 0.05f);
+                matEmber.EnableKeyword("_EMISSION");
+                matEmber.SetColor("_EmissionColor", new Color(1.15f, 0.24f, 0.04f));
             }
         }
 
@@ -122,7 +131,10 @@ namespace DummyWarMod.Tactics
                 core.transform.localPosition = new Vector3(0f, 0.35f, 0f);
                 core.transform.localScale = new Vector3(radius * 0.9f, 0.75f, radius * 0.9f);
                 core.AddComponent<MeshFilter>().sharedMesh = meshSphere;
-                core.AddComponent<MeshRenderer>().sharedMaterial = matFlame;
+                MeshRenderer flameMr = core.AddComponent<MeshRenderer>();
+                flameMr.sharedMaterial = matFlame;
+                flameMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                flameMr.receiveShadows = false;
                 flameVisual = core.transform;
 
                 var ember = new GameObject("EmberBase");
@@ -130,7 +142,10 @@ namespace DummyWarMod.Tactics
                 ember.transform.localPosition = new Vector3(0f, 0.06f, 0f);
                 ember.transform.localScale = new Vector3(radius * 1.35f, 0.12f, radius * 1.35f);
                 ember.AddComponent<MeshFilter>().sharedMesh = meshSphere;
-                ember.AddComponent<MeshRenderer>().sharedMaterial = matEmber;
+                MeshRenderer emberMr = ember.AddComponent<MeshRenderer>();
+                emberMr.sharedMaterial = matEmber;
+                emberMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                emberMr.receiveShadows = false;
 
                 fireLight = root.AddComponent<Light>();
                 fireLight.type = LightType.Point;

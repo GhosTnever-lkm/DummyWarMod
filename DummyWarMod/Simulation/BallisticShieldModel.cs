@@ -64,7 +64,7 @@ namespace DummyWarMod.Simulation
                 Deployed = state.Deployed && nextDur > 0.01f,
                 StrobeActive = state.StrobeActive && nextDur > 0.01f,
                 Durability01 = nextDur,
-                BlockedHits = state.BlockedHits + 1,
+                BlockedHits = state.BlockedHits < 0 ? 1 : (state.BlockedHits < int.MaxValue ? state.BlockedHits + 1 : int.MaxValue),
                 CrackTier = tier
             };
         }
@@ -72,9 +72,28 @@ namespace DummyWarMod.Simulation
         public static bool EvaluateStrobePulseOn(float timeSec, bool strobeActive)
         {
             if (!strobeActive || float.IsNaN(timeSec) || float.IsInfinity(timeSec)) return false;
-            float phase = (timeSec * StrobeFrequencyHz) % 1f;
-            if (phase < 0f) phase += 1f;
-            return phase < 0.45f;
+            double phase = ((double)timeSec * StrobeFrequencyHz) % 1.0;
+            if (phase < 0.0) phase += 1.0;
+            return phase < 0.45;
+        }
+
+        public static float ComputeShieldHoldFatigueRate(float shieldWeightKg, bool isSprinting, bool isStrobeActive)
+        {
+            float w = (float.IsNaN(shieldWeightKg) || float.IsInfinity(shieldWeightKg) || shieldWeightKg <= 0f) ? 24f : shieldWeightKg;
+            float rate = 0.012f * (w / 24f);
+            if (isSprinting) rate *= 1.85f;
+            if (isStrobeActive) rate += 0.002f;
+            return SimMath.Clamp(rate, 0.005f, 0.08f);
+        }
+
+        public static float EvaluateEffectiveMoveSpeed(float baseSpeedMultiplier, float holdDurationSec, float fatigue01)
+        {
+            float baseMult = (float.IsNaN(baseSpeedMultiplier) || float.IsInfinity(baseSpeedMultiplier)) ? ShieldMoveSpeedMultiplier : SimMath.Clamp(baseSpeedMultiplier, 0.35f, 1.0f);
+            float hold = (float.IsNaN(holdDurationSec) || float.IsInfinity(holdDurationSec)) ? 0f : Math.Max(0f, holdDurationSec);
+            float fat = (float.IsNaN(fatigue01) || float.IsInfinity(fatigue01)) ? 0f : SimMath.Clamp01(fatigue01);
+            float holdPenalty = Math.Min(0.16f, hold * 0.0022f);
+            float fatPenalty = fat * 0.22f;
+            return SimMath.Clamp(baseMult - holdPenalty - fatPenalty, 0.42f, 1.0f);
         }
     }
 }

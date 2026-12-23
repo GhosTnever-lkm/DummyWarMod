@@ -110,12 +110,15 @@ namespace DummyWarMod.Tactics
                 if (__instance.Suppression > (isMedic ? 0.86f : 0.76f)) return;
 
                 Vector3 here = TacticalCombatManager.SafePos(__instance);
+                if (float.IsNaN(here.x) || float.IsInfinity(here.x) || float.IsNaN(here.z) || float.IsInfinity(here.z)) return;
                 float radius = isMedic ? Mathf.Max(__instance.RescueRadius, 38f) : Mathf.Max(__instance.RescueRadius, 30f);
                 mgr.SoldierGrid.QueryRadius(here.x, here.z, radius, scratchBrains);
 
                 CombatBrain best = null;
                 float bestScore = 0f;
-                for (int i = 0; i < scratchBrains.Count; i++)
+                try
+                {
+                    for (int i = 0; i < scratchBrains.Count; i++)
                 {
                     CombatBrain c = scratchBrains[i];
                     if (c == null || c == __instance || c.Team != __instance.Team || !c.Alive) continue;
@@ -131,7 +134,7 @@ namespace DummyWarMod.Tactics
                     if (existingRescuer != null && existingRescuer != __instance && existingRescuer.Alive) continue;
 
                     float d = Flat(TacticalCombatManager.SafePos(c) - here).magnitude;
-                    if (d > radius) continue;
+                    if (float.IsNaN(d) || float.IsInfinity(d) || d > radius) continue;
 
                     // Check if casualty is already in cover
                     bool inCov = false;
@@ -161,11 +164,30 @@ namespace DummyWarMod.Tactics
                         RescuerSuppression = __instance.Suppression,
                         RescuerSeverity = __instance.Severity
                     });
-                    if (score > bestScore)
+                    if (score > 0f)
+                    {
+                        FieldTriageAction nextAction = MedicalModel.GetNextTriageAction(in cSt.LastMedical);
+                        float urgency = MedicalModel.ComputeTriageUrgencyScore(in cSt.LastMedical);
+                        if (!float.IsNaN(urgency) && !float.IsInfinity(urgency)) score += urgency * 0.35f;
+                        if (nextAction == FieldTriageAction.TourniquetOrPacking) score += 20f;
+                        else if (nextAction == FieldTriageAction.ChestSealOrDecompress) score += 12f;
+                        if (DeepPhysiologyRuntime.Instance != null && c.Body != null && c.Body.Body != null
+                            && DeepPhysiologyRuntime.Instance.TryGetState(c.Body, out HemodynamicsState hemo, out _)
+                            && !DeepPhysiologyModel.IsHemodynamicallyStable(in hemo))
+                        {
+                            score += 18f;
+                        }
+                    }
+                    if (!float.IsNaN(score) && !float.IsInfinity(score) && score > bestScore)
                     {
                         bestScore = score;
                         best = c;
                     }
+                    }
+                }
+                finally
+                {
+                    scratchBrains.Clear();
                 }
                 if (best != null) __result = best;
             }
@@ -306,7 +328,7 @@ namespace DummyWarMod.Tactics
             private static void Prefix(CombatBrain __instance, float dt, out bool __state)
             {
                 __state = false;
-                if (__instance == null
+                if (__instance == null || float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f
                     || TacticalReflectionCache.BrainAidTimeRef == null || TacticalReflectionCache.BrainAidDurRef == null) return;
                 try
                 {
@@ -347,6 +369,8 @@ namespace DummyWarMod.Tactics
             private static bool Prefix(ArenaTarget __instance, HitZone zone, Vector3 point, Vector3 direction, float energy, ref ArenaTarget.Protection __result)
             {
                 if (!ModConfig.EnableRealisticLethality.Value || __instance == null || __instance.Body == null || zone == null)
+                    return true;
+                if (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f)
                     return true;
                 if (PlayerSandboxController.IsProtectedPlayer(__instance))
                     return true;
@@ -411,15 +435,20 @@ namespace DummyWarMod.Tactics
                     if (isHead && eval.HelmetDamageAdded > 0)
                         st.HelmetDamage += eval.HelmetDamageAdded;
                 }
+                float safeBackface = (!float.IsNaN(eval.BackfaceTrauma) && !float.IsInfinity(eval.BackfaceTrauma) && eval.BackfaceTrauma > 0f) ? eval.BackfaceTrauma : 0f;
+                if (eval.Outcome != ArmorOutcome.NoArmor)
+                {
+                    LocalFlinchController.NotifyArmorOutcome(__instance, eval.Outcome, safeBackface);
+                }
 
                 if (eval.Outcome == ArmorOutcome.StoppedByPlate)
                 {
                     // Localized armor plate dent deformation + realistic backface trauma & knockdown + metallic plate thud!
                     TacticalAcousticsEngine.Instance?.PlayMaterialImpact(point, ImpactSurfaceKind.ArmorPlate, energy);
                     BodyDeformationSystem.Instance?.DeformAtImpact(__instance, zone, point, direction, energy, isBluntArmorDent: true, boneFractured: false);
-                    if (TacticalReflectionCache.TargetTraumaRef != null && eval.BackfaceTrauma > 0f)
+                    if (TacticalReflectionCache.TargetTraumaRef != null && safeBackface > 0f)
                     {
-                        TacticalReflectionCache.TargetTraumaRef(__instance) += eval.BackfaceTrauma;
+                        TacticalReflectionCache.TargetTraumaRef(__instance) += safeBackface;
                     }
                     if (eval.KnockdownForce && __instance.Phase == ActiveRagdollPhase.Walking && TacticalReflectionCache.TargetEnterPhase != null)
                     {
@@ -481,7 +510,9 @@ namespace DummyWarMod.Tactics
             bool inCover = cp != null && (cp.Position - pos).sqrMagnitude < 2.6f * 2.6f;
             bool underFire = brain.Suppression > 0.14f || (brain.Body != null && Time.time - brain.Body.LastAttackTime < underFireWindowSec);
             bool onGround = brain.Body != null && brain.Body.Phase == ActiveRagdollPhase.OnGround;
-            float enemyDist = brain.Enemy != null ? Vector3.Distance(pos, TacticalCombatManager.SafePos(brain.Enemy)) : 999f;
+            float enemyDist = (brain.Enemy != null && brain.Enemy.Body != null) ? Vector3.Distance(pos, TacticalCombatManager.SafePos(brain.Enemy)) : 999f;
+            if (float.IsNaN(enemyDist) || float.IsInfinity(enemyDist) || enemyDist < 0f) enemyDist = 999f;
+            if (float.IsNaN(openBleed) || float.IsInfinity(openBleed) || openBleed < 0f) openBleed = 0f;
 
             return !BotPersonalityModel.CanSafelySelfBandage(
                 inCover,
@@ -584,6 +615,7 @@ namespace DummyWarMod.Tactics
                 {
                     return false;
                 }
+                if (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f) energy = 0f;
                 // BP-005: Apply post-penetration ResidualEnergy when the bullet just defeated a plate or helmet!
                 if (__instance != null && __instance.Brain != null && TacticalCombatManager.Instance != null)
                 {

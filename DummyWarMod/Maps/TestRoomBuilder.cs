@@ -324,13 +324,20 @@ namespace DummyWarMod.Maps
             ModConfig.OnOptimizationChanged += ApplyArenaLighting;
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ModConfig.OnOptimizationChanged -= ApplyArenaLighting;
             CleanupRoom();
             DestroyMaterials();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                ExternalMapLoader.ClearCaches();
+                Instance = null;
+            }
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -505,16 +512,19 @@ namespace DummyWarMod.Maps
             if (arenaLights.Count == 0)
             {
                 Vector3[] offsets = GetArenaLightOffsets(ActiveArenaKind);
-
-                for (int i = 0; i < offsets.Length; i++)
+                if (offsets != null)
                 {
-                    var go = new GameObject("TestRoom_ArenaLight_" + i);
-                    go.transform.SetParent(roomRoot.transform, false);
-                    go.transform.localPosition = offsets[i];
-                    Light l = go.AddComponent<Light>();
-                    l.type = LightType.Point;
-                    l.shadows = LightShadows.None;
-                    arenaLights.Add(l);
+                    for (int i = 0; i < offsets.Length; i++)
+                    {
+                        if (!IsFinite(offsets[i])) continue;
+                        var go = new GameObject("TestRoom_ArenaLight_" + i);
+                        go.transform.SetParent(roomRoot.transform, false);
+                        go.transform.localPosition = offsets[i];
+                        Light l = go.AddComponent<Light>();
+                        l.type = LightType.Point;
+                        l.shadows = LightShadows.None;
+                        arenaLights.Add(l);
+                    }
                 }
             }
 
@@ -1226,12 +1236,15 @@ namespace DummyWarMod.Maps
 
         private GameObject AddRamp(string name, Vector3 pBot, Vector3 pTop, float width, float thickness, Material mat)
         {
+            if (roomRoot == null || !IsFinite(pBot) || !IsFinite(pTop) || !IsFinite(width) || !IsFinite(thickness) || width <= 0f || thickness <= 0f)
+                return null;
             Vector3 delta = pTop - pBot;
             float slopeLen = delta.magnitude;
-            if (slopeLen < 0.05f) return null;
+            if (!IsFinite(slopeLen) || slopeLen < 0.05f) return null;
 
             Vector3 fwd = delta / slopeLen;
-            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+            Vector3 right = Vector3.Cross(Vector3.up, fwd);
+            right = right.sqrMagnitude < 1e-6f ? Vector3.right : right.normalized;
             Vector3 up = Vector3.Cross(fwd, right).normalized;
             Vector3 topMid = (pBot + pTop) * 0.5f;
 
@@ -1277,7 +1290,8 @@ namespace DummyWarMod.Maps
             float waited = 0f;
             while (op != null && !op.isDone && waited < 4f)
             {
-                waited += Time.unscaledDeltaTime;
+                float dt = Time.unscaledDeltaTime;
+                waited += (IsFinite(dt) && dt >= 0f) ? dt : 0.016f;
                 yield return null;
                 if (gen != buildGeneration || roomRoot == null) yield break;
             }
@@ -1392,6 +1406,8 @@ namespace DummyWarMod.Maps
 
         private GameObject AddBox(string name, Vector3 localPos, Vector3 size, Material mat, bool withCollider = true, float yawDeg = 0f)
         {
+            if (roomRoot == null || !IsFinite(localPos) || !IsFinite(size) || !IsFinite(yawDeg))
+                return null;
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
             go.layer = 0; // Default layer -> bullets, physics ragdolls, blood drops, and NavMesh all hit it cleanly!
@@ -1428,6 +1444,8 @@ namespace DummyWarMod.Maps
 
         private void AddCover(Vector3 localPos, Vector3 facing, bool low)
         {
+            if (roomRoot == null || !IsFinite(localPos) || !IsFinite(facing))
+                return;
             GameObject go = new GameObject("RoomCover");
             go.transform.SetParent(roomRoot.transform, false);
             go.transform.localPosition = localPos;

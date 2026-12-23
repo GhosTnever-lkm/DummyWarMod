@@ -29,6 +29,40 @@ namespace DummyWarMod.Maps
 
         private static Texture2D mapGrainTex;
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+        private static float SanitizeUnit01(float v, float fallback) => IsFinite(v) ? Mathf.Clamp01(v) : fallback;
+
+        private static bool TryResolveSafeMapPath(string relativeName, out string fullPath)
+        {
+            fullPath = null;
+            if (string.IsNullOrWhiteSpace(relativeName) || string.IsNullOrEmpty(MapsDir))
+                return false;
+            if (relativeName.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || Path.IsPathRooted(relativeName))
+                return false;
+            try
+            {
+                string baseFull = Path.GetFullPath(MapsDir);
+                string sep = Path.DirectorySeparatorChar.ToString();
+                string baseWithSep = baseFull.EndsWith(sep, StringComparison.Ordinal) ? baseFull : baseFull + sep;
+                string candidate = Path.GetFullPath(Path.Combine(baseFull, relativeName));
+                if (!candidate.StartsWith(baseWithSep, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                fullPath = candidate;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("ExternalMapLoader.TryResolveSafeMapPath", ex);
+                return false;
+            }
+        }
+
+        public static void ClearCaches()
+        {
+            if (mapGrainTex != null) { UnityEngine.Object.Destroy(mapGrainTex); mapGrainTex = null; }
+        }
+
         public static string MapsDir =>
             string.IsNullOrEmpty(ExternalWeaponMeshLoader.AssetsRootDir)
                 ? ""
@@ -68,13 +102,19 @@ namespace DummyWarMod.Maps
             if (root == null || string.IsNullOrEmpty(dwmapFileName) || string.IsNullOrEmpty(MapsDir))
                 return null;
 
-            string fullPath = Path.Combine(MapsDir, dwmapFileName);
+            if (!TryResolveSafeMapPath(dwmapFileName, out string fullPath))
+            {
+                Plugin.Log?.LogWarning($"[ExternalMap] Rejected unsafe map path: {dwmapFileName}");
+                return null;
+            }
             if (!File.Exists(fullPath))
             {
                 Plugin.Log?.LogWarning($"[ExternalMap] File not found: {fullPath}");
                 return null;
             }
 
+            LoadedMapInfo info = null;
+            Dictionary<string, Texture2D> texCache = null;
             try
             {
                 byte[] bytes = File.ReadAllBytes(fullPath);
@@ -86,8 +126,8 @@ namespace DummyWarMod.Maps
                 }
 
                 Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse") ?? Shader.Find("Unlit/Color");
-                var texCache = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
-                var info = new LoadedMapInfo();
+                texCache = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
+                info = new LoadedMapInfo();
 
                 using (var ms = new MemoryStream(bytes, writable: false))
                 using (var br = new BinaryReader(ms))
@@ -95,22 +135,36 @@ namespace DummyWarMod.Maps
                     br.ReadBytes(4); // DWM2
                     Vector3 bMin = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
                     Vector3 bMax = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
-                    info.LocalBounds = new Bounds((bMin + bMax) * 0.5f, bMax - bMin);
+                    if (IsFinite(bMin) && IsFinite(bMax) && bMin.sqrMagnitude < 2.5e7f && bMax.sqrMagnitude < 2.5e7f)
+                        info.LocalBounds = new Bounds((bMin + bMax) * 0.5f, new Vector3(Mathf.Clamp(bMax.x - bMin.x, 0f, 2000f), Mathf.Clamp(bMax.y - bMin.y, 0f, 2000f), Mathf.Clamp(bMax.z - bMin.z, 0f, 2000f)));
+                    else
+                        info.LocalBounds = new Bounds(Vector3.zero, Vector3.one);
 
                     uint chunkCount = br.ReadUInt32();
-                    if (chunkCount == 0 || chunkCount > 256) return null;
+                    if (chunkCount == 0 || chunkCount > 256) { Dispose(info); return null; }
+                    int sanVerts = 0, sanNorms = 0, sanUvs = 0;
 
                     for (int c = 0; c < chunkCount; c++)
                     {
+                        if (ms.Position + 2L > ms.Length)
+                        {
+                            Plugin.Log?.LogWarning($"[ExternalMap] Truncated chunk header {c} in {dwmapFileName}");
+                            break;
+                        }
                         ushort texLen = br.ReadUInt16();
+                        if (texLen > 256 || ms.Position + (long)texLen + 28L > ms.Length)
+                        {
+                            Plugin.Log?.LogWarning($"[ExternalMap] Invalid texLen={texLen} or truncated chunk {c} in {dwmapFileName}");
+                            break;
+                        }
                         string texName = texLen > 0 ? Encoding.ASCII.GetString(br.ReadBytes(texLen)) : "";
 
-                        float r = br.ReadSingle();
-                        float g = br.ReadSingle();
-                        float b = br.ReadSingle();
-                        float a = br.ReadSingle();
-                        float metallic = br.ReadSingle();
-                        float gloss = br.ReadSingle();
+                        float r = SanitizeUnit01(br.ReadSingle(), 1f);
+                        float g = SanitizeUnit01(br.ReadSingle(), 1f);
+                        float b = SanitizeUnit01(br.ReadSingle(), 1f);
+                        float a = SanitizeUnit01(br.ReadSingle(), 1f);
+                        float metallic = SanitizeUnit01(br.ReadSingle(), 0f);
+                        float gloss = SanitizeUnit01(br.ReadSingle(), 0f);
                         uint vCount = br.ReadUInt32();
 
                         if (vCount < 3 || vCount > 65000 || (vCount % 3) != 0)
@@ -119,17 +173,27 @@ namespace DummyWarMod.Maps
                             continue;
                         }
 
+                        if (ms.Position + (long)vCount * 32L > ms.Length) { Plugin.Log?.LogWarning($"[ExternalMap] Truncated chunk {c} in {dwmapFileName}"); break; }
                         var verts = new Vector3[vCount];
-                        for (int i = 0; i < vCount; i++)
-                            verts[i] = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
-
+                        for (int i = 0; i < vCount; i++) {
+                            Vector3 vv = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
+                            if (!IsFinite(vv)) { vv = Vector3.zero; sanVerts++; }
+                            verts[i] = vv;
+                        }
                         var norms = new Vector3[vCount];
-                        for (int i = 0; i < vCount; i++)
-                            norms[i] = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
-
+                        int chunkSanNorms = 0;
+                        for (int i = 0; i < vCount; i++) {
+                            Vector3 nn = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
+                            if (!IsFinite(nn) || nn.sqrMagnitude < 1e-8f) { nn = Vector3.up; sanNorms++; chunkSanNorms++; }
+                            else if (Mathf.Abs(nn.sqrMagnitude - 1f) > 0.01f) { nn = nn.normalized; }
+                            norms[i] = nn;
+                        }
                         var uvs = new Vector2[vCount];
-                        for (int i = 0; i < vCount; i++)
-                            uvs[i] = new Vector2(br.ReadSingle(), br.ReadSingle());
+                        for (int i = 0; i < vCount; i++) {
+                            float u = br.ReadSingle(), v = br.ReadSingle();
+                            if (!IsFinite(u) || !IsFinite(v)) { uvs[i] = Vector2.zero; sanUvs++; }
+                            else uvs[i] = new Vector2(u, v);
+                        }
 
                         var tris = new int[vCount];
                         for (int i = 0; i < vCount; i++) tris[i] = i;
@@ -143,18 +207,29 @@ namespace DummyWarMod.Maps
                         mesh.normals = norms;
                         mesh.uv = uvs;
                         mesh.triangles = tris;
+                        if (chunkSanNorms > vCount / 4)
+                            mesh.RecalculateNormals();
                         mesh.RecalculateBounds();
                         info.Meshes.Add(mesh);
+
+                        float safeR = r, safeG = g, safeB = b;
+                        if (!string.IsNullOrEmpty(texName) && Mathf.Max(safeR, Mathf.Max(safeG, safeB)) < 0.02f)
+                        {
+                            safeR = 1f; safeG = 1f; safeB = 1f;
+                        }
+                        float safeMetal = Mathf.Clamp(metallic, 0f, 0.78f);
+                        float maxGloss = (a > 0.95f && safeMetal < 0.35f) ? 0.55f : 0.75f;
+                        float safeGloss = Mathf.Clamp(gloss, 0.04f, maxGloss);
 
                         Material mat = new Material(std)
                         {
                             name = $"{dwmapFileName}_Mat{c}",
-                            color = new Color(Mathf.Clamp01(r), Mathf.Clamp01(g), Mathf.Clamp01(b), Mathf.Clamp01(a)),
+                            color = new Color(Mathf.Clamp01(safeR), Mathf.Clamp01(safeG), Mathf.Clamp01(safeB), Mathf.Clamp01(a)),
                             enableInstancing = true,
                             hideFlags = HideFlags.HideAndDontSave
                         };
-                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", Mathf.Clamp01(metallic));
-                        if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", Mathf.Clamp01(gloss));
+                        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", safeMetal);
+                        if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", safeGloss);
 
                         if (!string.IsNullOrEmpty(texName))
                         {
@@ -196,6 +271,7 @@ namespace DummyWarMod.Maps
                         info.ChunkCount++;
                         info.TotalTris += (int)(vCount / 3);
                     }
+                    if (sanVerts > 0 || sanNorms > 0 || sanUvs > 0) Plugin.Log?.LogWarning($"[ExternalMap] Sanitized non-finite data in '{dwmapFileName}': verts={sanVerts}, norms={sanNorms}, uvs={sanUvs}");
                 }
 
                 // Add invisible safety catch-floor below lowest map geometry so no ragdoll or soldier falls into void
@@ -214,17 +290,18 @@ namespace DummyWarMod.Maps
             }
             catch (Exception ex)
             {
+                Dispose(info);
                 ModDiagnostics.LogCaught("ExternalMapLoader.BuildMapIntoRoot", ex);
                 return null;
             }
+            finally { texCache?.Clear(); }
         }
 
         private static System.Reflection.MethodInfo miLoadImage;
 
         private static Texture2D LoadMapTexture(string texName, bool pointFilter)
         {
-            string texPath = Path.Combine(MapsDir, texName);
-            if (!File.Exists(texPath)) return null;
+            if (!TryResolveSafeMapPath(texName, out string texPath) || !File.Exists(texPath)) return null;
             try
             {
                 if (miLoadImage == null)
@@ -264,10 +341,11 @@ namespace DummyWarMod.Maps
         /// </summary>
         public static int GenerateTacticalCovers(Transform root, Vector3 origin, Bounds localBounds, int maxCovers = 44)
         {
-            if (root == null) return 0;
+            if (root == null || maxCovers <= 0 || !IsFinite(origin) || !IsFinite(localBounds.extents)) return 0;
 
             float halfX = Mathf.Min(localBounds.extents.x * 0.85f, 44f);
             float halfZ = Mathf.Min(localBounds.extents.z * 0.85f, 44f);
+            if (!IsFinite(halfX) || !IsFinite(halfZ) || halfX <= 0.1f || halfZ <= 0.1f) return 0;
             float step = Mathf.Max(4.2f, Mathf.Max(halfX, halfZ) / 7.5f);
 
             Vector3[] dirs = { Vector3.forward, Vector3.back, Vector3.right, Vector3.left };

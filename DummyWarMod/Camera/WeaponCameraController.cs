@@ -43,6 +43,8 @@ namespace DummyWarMod.CameraFx
         private static Camera nearClipCam;
         private static float savedNearClip;
         private static bool nearClipSaved;
+        private static float smoothFov = 68f;
+        private static bool smoothFovPrimed;
 
         private static AccessTools.FieldRef<BattleDirector, bool> BindAimOnRef()
         {
@@ -62,7 +64,12 @@ namespace DummyWarMod.CameraFx
         {
             if (nearClipSaved)
             {
-                if (nearClipCam != null) nearClipCam.nearClipPlane = savedNearClip;
+                if (nearClipCam != null)
+                {
+                    nearClipCam.nearClipPlane = (!float.IsNaN(savedNearClip) && !float.IsInfinity(savedNearClip))
+                        ? Mathf.Clamp(savedNearClip, 0.01f, 0.5f)
+                        : 0.05f;
+                }
                 nearClipCam = null;
                 nearClipSaved = false;
             }
@@ -86,6 +93,7 @@ namespace DummyWarMod.CameraFx
         {
             GunCamActive = false;
             smoothPrimed = false;
+            smoothFovPrimed = false;
             lastTrackedRifle = null;
             lastPossessedBrain = null;
             droppedGraceUntil = 0f;
@@ -318,7 +326,14 @@ namespace DummyWarMod.CameraFx
                 cam.nearClipPlane = 0.012f;
 
                 bool aiming = refAimOn != null ? refAimOn(__instance) : (fiAimOn != null && (bool)fiAimOn.GetValue(__instance));
-                cam.fieldOfView = aiming ? 46f : 68f;
+                float targetFov = aiming ? 46f : 68f;
+                if (!smoothFovPrimed || float.IsNaN(smoothFov) || float.IsInfinity(smoothFov))
+                {
+                    smoothFov = Mathf.Clamp(cam.fieldOfView, 30f, 95f);
+                    smoothFovPrimed = true;
+                }
+                smoothFov = Mathf.Lerp(smoothFov, targetFov, 1f - Mathf.Exp(-dt * 14f));
+                cam.fieldOfView = smoothFov;
 
                 // Ensure HelmetCam overlay is turned off & own hands/head stay cleanly visible from weapon angle
                 if (cam != cachedCam)

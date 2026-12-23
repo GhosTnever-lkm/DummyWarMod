@@ -32,10 +32,10 @@ namespace DummyWarMod.Simulation
 
         public static float EvaluateCloudOpticalDepth(SimVec3 from, SimVec3 to, in SmokeCloudVolume cloud)
         {
-            if (cloud.RadiusM <= 0.1f || cloud.Density01 <= 0.02f) return 0f;
+            if (float.IsNaN(cloud.RadiusM) || float.IsInfinity(cloud.RadiusM) || float.IsNaN(cloud.Density01) || float.IsInfinity(cloud.Density01) || cloud.RadiusM <= 0.1f || cloud.Density01 <= 0.02f) return 0f;
             SimVec3 d = to - from;
             float segLen = d.Magnitude;
-            if (segLen < 0.05f) return 0f;
+            if (float.IsNaN(segLen) || float.IsInfinity(segLen) || segLen < 0.05f) return 0f;
 
             SimVec3 dir = d * (1f / segLen);
             SimVec3 m = from - cloud.Center;
@@ -43,7 +43,7 @@ namespace DummyWarMod.Simulation
             float c = SimVec3.Dot(m, m) - cloud.RadiusM * cloud.RadiusM;
 
             float disc = b * b - c;
-            if (disc <= 0f) return 0f;
+            if (float.IsNaN(b) || float.IsInfinity(b) || float.IsNaN(c) || float.IsInfinity(c) || float.IsNaN(disc) || float.IsInfinity(disc) || disc <= 0f) return 0f;
 
             float sqrtD = (float)Math.Sqrt(disc);
             float t0 = SimMath.Clamp(-b - sqrtD, 0f, segLen);
@@ -53,7 +53,8 @@ namespace DummyWarMod.Simulation
 
             // Normalized chord fraction across sphere diameter * density
             float pathFrac = SimMath.Clamp(chord / (cloud.RadiusM * 1.15f), 0f, 1.4f);
-            return pathFrac * cloud.Density01;
+            float result = pathFrac * cloud.Density01;
+            return (float.IsNaN(result) || float.IsInfinity(result)) ? 0f : result;
         }
 
         public static bool IsLineOfSightBlocked(
@@ -66,7 +67,7 @@ namespace DummyWarMod.Simulation
             if (clouds == null || cloudCount <= 0) return false;
             float dist = SimVec3.Distance(from, to);
             // Point-blank silhouette still visible inside smoke (< 3.2 m)
-            if (dist < 3.2f) return false;
+            if (float.IsNaN(dist) || float.IsInfinity(dist) || dist < 3.2f) return false;
 
             float totalOpacity = 0f;
             int n = Math.Min(cloudCount, clouds.Length);
@@ -78,6 +79,37 @@ namespace DummyWarMod.Simulation
 
             // Thermal optics can pierce thin/medium smoke but heavy multi-layered smoke still attenuates
             float threshold = viewerHasThermal ? 1.35f : DefaultBlockThreshold;
+            return totalOpacity >= threshold;
+        }
+
+        public static float ComputeWindAdjustedDensity(float baseDensity01, float windSpeedMs, float ageSec)
+        {
+            float d = (float.IsNaN(baseDensity01) || float.IsInfinity(baseDensity01)) ? 0f : SimMath.Clamp01(baseDensity01);
+            float w = (float.IsNaN(windSpeedMs) || float.IsInfinity(windSpeedMs)) ? 0f : Math.Max(0f, windSpeedMs);
+            float age = (float.IsNaN(ageSec) || float.IsInfinity(ageSec)) ? 0f : Math.Max(0f, ageSec);
+            float dispersion = 1f + Math.Min(1.5f, w * 0.065f) * Math.Min(1f, age / 12f);
+            return SimMath.Clamp01(d / dispersion);
+        }
+
+        public static bool IsConcealedFromOptics(
+            SimVec3 from, SimVec3 to, SmokeCloudVolume[] clouds, int cloudCount,
+            float windSpeedMs, bool hasNvg, bool hasFlirThermal)
+        {
+            if (clouds == null || cloudCount <= 0) return false;
+            float dist = SimVec3.Distance(from, to);
+            if (float.IsNaN(dist) || float.IsInfinity(dist) || dist < 3.2f) return false;
+
+            float totalOpacity = 0f;
+            int n = Math.Min(cloudCount, clouds.Length);
+            for (int i = 0; i < n; i++)
+            {
+                SmokeCloudVolume adj = clouds[i];
+                adj.Density01 = ComputeWindAdjustedDensity(adj.Density01, windSpeedMs, 6f);
+                totalOpacity += EvaluateCloudOpticalDepth(from, to, in adj);
+                if (totalOpacity >= 1.6f) break;
+            }
+
+            float threshold = hasFlirThermal ? 1.35f : (hasNvg ? 0.42f : DefaultBlockThreshold);
             return totalOpacity >= threshold;
         }
     }

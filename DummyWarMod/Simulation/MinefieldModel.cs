@@ -111,24 +111,27 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(elapsedSincePlantedSec) || float.IsInfinity(elapsedSincePlantedSec)) elapsedSincePlantedSec = 0f;
             elapsedSincePlantedSec = SimMath.Sanitize(elapsedSincePlantedSec);
             var none = new MineTriggerResult { Detonated = false };
-            if (elapsedSincePlantedSec < spec.ArmDelaySec) return none;
+            if (float.IsNaN(spec.ArmDelaySec) || float.IsInfinity(spec.ArmDelaySec) || float.IsNaN(spec.TriggerRadiusM) || float.IsInfinity(spec.TriggerRadiusM) || elapsedSincePlantedSec < spec.ArmDelaySec) return none;
             if (!isHostileOrNeutral) return none;
             if (isVehicle && !spec.TriggersOnVehicle) return none;
             if (!isVehicle && !spec.TriggersOnInfantry) return none;
 
             SimVec3 delta = entityPos - minePos;
             // Ignore targets far above/below (different building floors)
-            if (Math.Abs(delta.Y) > 2.2f) return none;
+            if (float.IsNaN(delta.Y) || float.IsInfinity(delta.Y) || Math.Abs(delta.Y) > 2.2f) return none;
 
             float horizDist = (float)Math.Sqrt(delta.X * delta.X + delta.Z * delta.Z);
+            if (float.IsNaN(horizDist) || float.IsInfinity(horizDist)) return none;
             if (spec.IsDirectionalCone)
             {
                 if (horizDist > spec.TriggerRadiusM || horizDist < 0.05f) return none;
                 float fLen = (float)Math.Sqrt(mineForward.X * mineForward.X + mineForward.Z * mineForward.Z);
-                if (fLen < 1e-4f) return none;
-                float dot = (delta.X * mineForward.X + delta.Z * mineForward.Z) / (horizDist * fLen);
+                if (float.IsNaN(fLen) || float.IsInfinity(fLen) || fLen < 1e-4f || float.IsNaN(spec.ConeHalfAngleDeg) || float.IsInfinity(spec.ConeHalfAngleDeg)) return none;
+                float denom = horizDist * fLen;
+                if (float.IsNaN(denom) || float.IsInfinity(denom) || denom < 1e-4f) return none;
+                float dot = (delta.X * mineForward.X + delta.Z * mineForward.Z) / denom;
                 float cosHalf = (float)Math.Cos(spec.ConeHalfAngleDeg * Math.PI / 180.0);
-                if (dot < cosHalf) return none;
+                if (float.IsNaN(dot) || float.IsInfinity(dot) || dot < cosHalf) return none;
             }
             else
             {
@@ -157,12 +160,39 @@ namespace DummyWarMod.Simulation
             maxRangeM = SimMath.Sanitize(maxRangeM); halfAngleDeg = SimMath.Sanitize(halfAngleDeg);
             SimVec3 delta = targetPos - minePos;
             float dist = delta.Magnitude;
-            if (dist < 0.05f || dist > maxRangeM) return false;
+            if (float.IsNaN(dist) || float.IsInfinity(dist) || dist < 0.05f || dist > maxRangeM) return false;
             float fLen = mineForward.Magnitude;
-            if (fLen < 1e-4f) return false;
-            float dot = SimVec3.Dot(delta, mineForward) / (dist * fLen);
+            if (float.IsNaN(fLen) || float.IsInfinity(fLen) || fLen < 1e-4f) return false;
+            float denom = dist * fLen;
+            if (float.IsNaN(denom) || float.IsInfinity(denom) || denom < 1e-4f) return false;
+            float dot = SimVec3.Dot(delta, mineForward) / denom;
             float cosHalf = (float)Math.Cos(halfAngleDeg * Math.PI / 180.0);
-            return dot >= cosHalf;
+            return !float.IsNaN(dot) && !float.IsInfinity(dot) && dot >= cosHalf;
+        }
+
+        public static float ComputeMineDetectionChance01(
+            MineKind kind, float distanceM, bool isSapper, bool isMovingSlowly, float visibility01)
+        {
+            float d = (float.IsNaN(distanceM) || float.IsInfinity(distanceM)) ? 999f : Math.Max(0f, distanceM);
+            float vis = (float.IsNaN(visibility01) || float.IsInfinity(visibility01)) ? 0.5f : SimMath.Clamp01(visibility01);
+            float maxRange = (isSapper ? 9.5f : 4.2f) * (0.45f + 0.55f * vis);
+            if (isMovingSlowly) maxRange *= 1.25f;
+            if (d >= maxRange) return 0f;
+
+            float prox = SimMath.Clamp01(1f - d / Math.Max(0.1f, maxRange));
+            float baseSpot = kind == MineKind.MON50_Directional ? 0.90f : (kind == MineKind.TM62M_AntiTank ? 0.72f : 0.52f);
+            float roleMult = isSapper ? 1.35f : 0.85f;
+            return SimMath.Clamp01(prox * baseSpot * roleMult * (0.5f + 0.5f * vis));
+        }
+
+        public static bool ShouldTriggerForCivilian(MineSpec spec, float civilianSpeedMs, float elapsedSincePlantedSec)
+        {
+            float spd = (float.IsNaN(civilianSpeedMs) || float.IsInfinity(civilianSpeedMs)) ? 0f : Math.Max(0f, civilianSpeedMs);
+            float elapsed = (float.IsNaN(elapsedSincePlantedSec) || float.IsInfinity(elapsedSincePlantedSec)) ? 0f : Math.Max(0f, elapsedSincePlantedSec);
+            if (float.IsNaN(spec.ArmDelaySec) || float.IsInfinity(spec.ArmDelaySec) || elapsed < spec.ArmDelaySec || !spec.TriggersOnInfantry) return false;
+            // Slow cautious civilians notice and avoid low-pressure mines/tripwires
+            if (spd < 1.35f) return false;
+            return true;
         }
     }
 }

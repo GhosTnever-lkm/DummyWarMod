@@ -29,42 +29,53 @@ namespace DummyWarMod.UI
     public static class TacticalTheme
     {
         // =====================================================================
-        // 1. COLOR TOKENS (Tarkov / Arena Breakout Matte Tactical Graphite)
+        // 1. COLOR TOKENS (OPERATOR Matte Charcoal + Sand-Gold Design System)
         // =====================================================================
-        public static readonly Color BgVoid          = new Color(0.043f, 0.051f, 0.063f, 1.00f); // #0B0D10 (100% opaque, zero bleed-through)
-        public static readonly Color BgDock          = new Color(0.047f, 0.055f, 0.067f, 1.00f); // #0C0E11
-        public static readonly Color BgPanelOpaque   = new Color(0.075f, 0.086f, 0.102f, 1.00f); // #13161A (100% opaque sidebars)
-        public static readonly Color BgPanel         = new Color(0.075f, 0.086f, 0.102f, 0.96f); // #13161A
-        public static readonly Color BgPanelSoft     = new Color(0.067f, 0.078f, 0.094f, 0.88f); // #111418
-        public static readonly Color BgCard          = new Color(0.102f, 0.116f, 0.137f, 0.94f); // #1A1E23
-        public static readonly Color BgCardTranslucent = new Color(0.092f, 0.106f, 0.125f, 0.88f); // #171B20
-        public static readonly Color BgThumbWell     = new Color(0.114f, 0.133f, 0.161f, 0.98f); // #1D2229 (clear dark-metal thumbnail contrast)
-        public static readonly Color BgHover         = new Color(0.141f, 0.161f, 0.188f, 0.96f); // #242930
-        public static readonly Color BgSelected      = new Color(0.165f, 0.188f, 0.220f, 0.96f); // #2A3038
-        public static readonly Color BgInput         = new Color(0.055f, 0.063f, 0.075f, 0.96f); // #0E1013
+        public static readonly Color BgVoid          = new Color(0.031f, 0.035f, 0.031f, 1.00f); // #080908 Operator Studio matte charcoal
+        public static readonly Color BgBenchVoid     = new Color(0.020f, 0.075f, 0.106f, 1.00f); // #05131B Weapon Bench deep slate-blue
+        public static readonly Color BgBenchDrawer   = new Color(0.067f, 0.102f, 0.122f, 0.86f); // #111A1F Weapon Bench translucent drawer
+        public static readonly Color BgDock          = new Color(0.047f, 0.051f, 0.043f, 1.00f); // #0C0D0B
+        public static readonly Color BgPanelOpaque   = new Color(0.055f, 0.059f, 0.051f, 1.00f); // #0E0F0D
+        public static readonly Color BgPanel         = new Color(0.071f, 0.075f, 0.059f, 0.94f); // #12130F
+        public static readonly Color BgPanelSoft     = new Color(0.086f, 0.086f, 0.059f, 0.86f); // #16160F Operator translucent bottom drawer
+        public static readonly Color BgCard          = new Color(0.102f, 0.106f, 0.086f, 0.92f); // #1A1B16
+        public static readonly Color BgCardTranslucent = new Color(0.086f, 0.094f, 0.078f, 0.86f); // #161814
+        public static readonly Color BgThumbWell     = new Color(0.118f, 0.125f, 0.106f, 0.96f); // #1E201B
+        public static readonly Color BgHover         = new Color(0.157f, 0.188f, 0.110f, 0.94f); // #28301C Tactical olive-khaki hover
+        public static readonly Color BgSelected      = new Color(0.188f, 0.157f, 0.078f, 0.95f); // #302814 Warm khaki-gold active surface
+        public static readonly Color BgInput         = new Color(0.055f, 0.059f, 0.047f, 0.96f); // #0E0F0C
 
-        public static readonly Color BorderSubtle    = new Color(0.180f, 0.204f, 0.239f, 0.88f); // #2E343D
-        public static readonly Color BorderHairline  = new Color(0.145f, 0.165f, 0.196f, 0.80f); // #252A32
-        public static readonly Color BorderFocus     = new Color(0.365f, 0.408f, 0.467f, 0.95f); // #5D6877
+        public static readonly Color BorderSubtle    = new Color(0.251f, 0.259f, 0.212f, 0.90f); // #404236
+        public static readonly Color BorderHairline  = new Color(0.180f, 0.188f, 0.141f, 0.85f); // #2E3024
+        public static readonly Color BorderFocus     = new Color(0.961f, 0.827f, 0.600f, 0.72f); // #F5D399 subtle gold focus
 
-        public static readonly Color TextPrimary     = new Color(0.922f, 0.937f, 0.953f, 1.00f); // #EBEFF3
-        public static readonly Color TextSecondary   = new Color(0.620f, 0.655f, 0.702f, 1.00f); // #9EA7B3
-        public static readonly Color TextMuted       = new Color(0.427f, 0.463f, 0.510f, 1.00f); // #6D7682
+        public static readonly Color TextPrimary     = new Color(0.949f, 0.949f, 0.933f, 1.00f); // #F2F2EE
+        public static readonly Color TextSecondary   = new Color(0.722f, 0.722f, 0.690f, 1.00f); // #B8B8B0
+        public static readonly Color TextMuted       = new Color(0.510f, 0.510f, 0.478f, 1.00f); // #82827A
+        public static readonly Color TextOnGold      = new Color(0.078f, 0.078f, 0.063f, 1.00f); // #141410 crisp ink on Sand-Gold
 
-        public static readonly Color AccentOrange    = new Color(0.910f, 0.388f, 0.125f, 1.00f); // #E86320
-        public static readonly Color AccentOrangeHot = new Color(0.965f, 0.471f, 0.204f, 1.00f); // #F67834
-        public static readonly Color AccentOrangeDim = new Color(0.910f, 0.388f, 0.125f, 0.24f);
-        public static readonly Color AccentBrass     = new Color(0.796f, 0.651f, 0.369f, 1.00f); // #CBA65E
-        public static readonly Color AccentBrassDim  = new Color(0.796f, 0.651f, 0.369f, 0.22f);
-        public static readonly Color AccentPositive  = new Color(0.282f, 0.729f, 0.486f, 1.00f); // #48BA7C
-        public static readonly Color AccentPosDim    = new Color(0.282f, 0.729f, 0.486f, 0.20f);
-        public static readonly Color AccentNegative  = new Color(0.855f, 0.314f, 0.290f, 1.00f); // #DA504A
-        public static readonly Color AccentNegDim    = new Color(0.855f, 0.314f, 0.290f, 0.22f);
-        public static readonly Color AccentSteel     = new Color(0.455f, 0.600f, 0.722f, 1.00f); // #7499B8
-        public static readonly Color AccentSteelDim  = new Color(0.455f, 0.600f, 0.722f, 0.22f);
+        // Signature OPERATOR Sand-Gold / Champagne accents (mapped onto AccentOrange/AccentBrass for unified adoption)
+        public static readonly Color AccentGold      = new Color(0.961f, 0.827f, 0.600f, 1.00f); // #F5D399
+        public static readonly Color AccentGoldHot   = new Color(1.000f, 0.859f, 0.608f, 1.00f); // #FFDB9B
+        public static readonly Color AccentGoldDim   = new Color(0.961f, 0.827f, 0.600f, 0.20f);
+        public static readonly Color AccentOrange    = new Color(0.961f, 0.827f, 0.600f, 1.00f); // #F5D399 Sand-Gold primary CTA
+        public static readonly Color AccentOrangeHot = new Color(1.000f, 0.859f, 0.608f, 1.00f); // #FFDB9B
+        public static readonly Color AccentOrangeDim = new Color(0.961f, 0.827f, 0.600f, 0.22f);
+        public static readonly Color AccentBrass     = new Color(0.875f, 0.816f, 0.643f, 1.00f); // #DFD0A4
+        public static readonly Color AccentBrassDim  = new Color(0.875f, 0.816f, 0.643f, 0.20f);
+        public static readonly Color AccentSnapGreen = new Color(0.247f, 0.718f, 0.424f, 1.00f); // #3FB76C ghost/snap preview
+        public static readonly Color AccentEyeBlue   = new Color(0.027f, 0.671f, 0.918f, 1.00f); // #07ABEA optic eye-relief line
+        public static readonly Color AccentCoral     = new Color(0.898f, 0.522f, 0.435f, 1.00f); // #E5856F secondary slot ring
+        public static readonly Color AccentWarning   = new Color(0.784f, 0.353f, 0.196f, 1.00f); // #C85A32
+        public static readonly Color AccentPositive  = new Color(0.247f, 0.718f, 0.424f, 1.00f); // #3FB76C
+        public static readonly Color AccentPosDim    = new Color(0.247f, 0.718f, 0.424f, 0.20f);
+        public static readonly Color AccentNegative  = new Color(0.784f, 0.353f, 0.196f, 1.00f); // #C85A32
+        public static readonly Color AccentNegDim    = new Color(0.784f, 0.353f, 0.196f, 0.22f);
+        public static readonly Color AccentSteel     = new Color(0.365f, 0.580f, 0.686f, 1.00f); // #5D94AF
+        public static readonly Color AccentSteelDim  = new Color(0.365f, 0.580f, 0.686f, 0.22f);
 
-        public static readonly Color BarTrack        = new Color(0.180f, 0.204f, 0.235f, 0.85f);
-        public static readonly Color BarFillNeutral  = new Color(0.820f, 0.847f, 0.878f, 0.95f);
+        public static readonly Color BarTrack        = new Color(0.180f, 0.188f, 0.145f, 0.85f);
+        public static readonly Color BarFillNeutral  = new Color(0.875f, 0.855f, 0.790f, 0.95f);
 
         // =====================================================================
         // 2. PROCEDURAL CRISP SPRITES & TEXTURES (Cached once, 0 ongoing GC)
@@ -72,6 +83,8 @@ namespace DummyWarMod.UI
         private static Sprite sWhiteSprite;
         private static Sprite sBorderFrameSprite;
         private static Sprite sBorderOutlineSprite;
+        private static Sprite sDashedBorderSprite;
+        private static Sprite sCornerCheckSprite;
         private static Sprite sDotSprite;
         private static Texture2D sLeftScrimTex;
         private static Texture2D sRightScrimTex;
@@ -85,8 +98,9 @@ namespace DummyWarMod.UI
         {
             get
             {
-                if (sWhiteSprite == null)
+                if (sWhiteSprite == null || sWhiteSprite.texture == null)
                 {
+                    DestroySpriteAndTexture(ref sWhiteSprite);
                     var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
                     var px = new Color32[4];
                     for (int i = 0; i < 4; i++) px[i] = new Color32(255, 255, 255, 255);
@@ -106,8 +120,9 @@ namespace DummyWarMod.UI
         {
             get
             {
-                if (sBorderOutlineSprite == null)
+                if (sBorderOutlineSprite == null || sBorderOutlineSprite.texture == null)
                 {
+                    DestroySpriteAndTexture(ref sBorderOutlineSprite);
                     const int S = 16;
                     var tex = new Texture2D(S, S, TextureFormat.RGBA32, false)
                     {
@@ -137,8 +152,9 @@ namespace DummyWarMod.UI
         {
             get
             {
-                if (sBorderFrameSprite == null)
+                if (sBorderFrameSprite == null || sBorderFrameSprite.texture == null)
                 {
+                    DestroySpriteAndTexture(ref sBorderFrameSprite);
                     const int S = 16;
                     var tex = new Texture2D(S, S, TextureFormat.RGBA32, false)
                     {
@@ -165,12 +181,99 @@ namespace DummyWarMod.UI
             }
         }
 
+        /// <summary>
+        /// Crisp 9-sliced dashed tactical border sprite for 2D-to-3D body-zone highlight boxes (OPERATOR style).
+        /// </summary>
+        public static Sprite DashedBorderSprite
+        {
+            get
+            {
+                if (sDashedBorderSprite == null || sDashedBorderSprite.texture == null)
+                {
+                    DestroySpriteAndTexture(ref sDashedBorderSprite);
+                    const int S = 32;
+                    var tex = new Texture2D(S, S, TextureFormat.RGBA32, false)
+                    {
+                        filterMode = FilterMode.Point,
+                        wrapMode = TextureWrapMode.Clamp,
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+                    var px = new Color32[S * S];
+                    for (int y = 0; y < S; y++)
+                    {
+                        for (int x = 0; x < S; x++)
+                        {
+                            bool edgeY = y < 2 || y >= S - 2;
+                            bool edgeX = x < 2 || x >= S - 2;
+                            bool corner = (x < 6 || x >= S - 6) && (y < 6 || y >= S - 6);
+                            bool dashX = ((x / 4) % 2) == 0;
+                            bool dashY = ((y / 4) % 2) == 0;
+                            bool on = (edgeY && (corner || dashX)) || (edgeX && (corner || dashY));
+                            px[y * S + x] = on ? new Color32(255, 255, 255, 255) : new Color32(0, 0, 0, 0);
+                        }
+                    }
+                    tex.SetPixels32(px);
+                    tex.Apply(false, false);
+                    sDashedBorderSprite = Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(6, 6, 6, 6));
+                    sDashedBorderSprite.hideFlags = HideFlags.HideAndDontSave;
+                }
+                return sDashedBorderSprite;
+            }
+        }
+
+        /// <summary>
+        /// Top-right triangular Sand-Gold corner selection badge with dark checkmark (OPERATOR card style).
+        /// </summary>
+        public static Sprite CornerCheckSprite
+        {
+            get
+            {
+                if (sCornerCheckSprite == null || sCornerCheckSprite.texture == null)
+                {
+                    DestroySpriteAndTexture(ref sCornerCheckSprite);
+                    const int S = 24;
+                    var tex = new Texture2D(S, S, TextureFormat.RGBA32, false)
+                    {
+                        filterMode = FilterMode.Bilinear,
+                        wrapMode = TextureWrapMode.Clamp,
+                        hideFlags = HideFlags.HideAndDontSave
+                    };
+                    var px = new Color32[S * S];
+                    Color32 gold = new Color32(255, 219, 155, 255);
+                    Color32 ink = new Color32(20, 20, 16, 255);
+                    for (int y = 0; y < S; y++)
+                    {
+                        for (int x = 0; x < S; x++)
+                        {
+                            // Top-right corner triangle (Unity texture y=0 is bottom, y=S-1 is top)
+                            if (x + y >= S - 1)
+                            {
+                                bool c1 = Math.Abs((x - 13) - (16 - y)) <= 1 && x >= 12 && x <= 16 && y >= 13 && y <= 17;
+                                bool c2 = Math.Abs((x - 15) - (y - 14)) <= 1 && x >= 15 && x <= 21 && y >= 13 && y <= 20;
+                                px[y * S + x] = (c1 || c2) ? ink : gold;
+                            }
+                            else
+                            {
+                                px[y * S + x] = new Color32(0, 0, 0, 0);
+                            }
+                        }
+                    }
+                    tex.SetPixels32(px);
+                    tex.Apply(false, false);
+                    sCornerCheckSprite = Sprite.Create(tex, new Rect(0, 0, S, S), new Vector2(1f, 1f));
+                    sCornerCheckSprite.hideFlags = HideFlags.HideAndDontSave;
+                }
+                return sCornerCheckSprite;
+            }
+        }
+
         public static Sprite CircleDotSprite
         {
             get
             {
-                if (sDotSprite == null)
+                if (sDotSprite == null || sDotSprite.texture == null)
                 {
+                    DestroySpriteAndTexture(ref sDotSprite);
                     const int S = 24;
                     var tex = new Texture2D(S, S, TextureFormat.RGBA32, false)
                     {
@@ -239,13 +342,59 @@ namespace DummyWarMod.UI
                 float t = x / (float)(W - 1);
                 if (!leftToRight) t = 1f - t;
                 float a = Mathf.Pow(1f - t, 1.55f) * 0.78f;
-                var c = new Color32(11, 13, 16, (byte)Mathf.RoundToInt(a * 255f));
+                var c = new Color32(8, 9, 8, (byte)Mathf.RoundToInt(a * 255f));
                 px[x] = c;
                 px[W + x] = c;
             }
             tex.SetPixels32(px);
             tex.Apply(false, false);
             return tex;
+        }
+
+        private static void DestroySpriteAndTexture(ref Sprite sprite)
+        {
+            if (sprite == null) return;
+            Texture2D tex = sprite.texture;
+            UnityEngine.Object.Destroy(sprite);
+            sprite = null;
+            if (tex != null) UnityEngine.Object.Destroy(tex);
+        }
+
+        private static void DestroyTexture(ref Texture2D tex)
+        {
+            if (tex == null) return;
+            UnityEngine.Object.Destroy(tex);
+            tex = null;
+        }
+
+        private static bool IsFiniteRect(Rect r)
+        {
+            return r.width > 0f && r.height > 0f
+                && !float.IsNaN(r.x) && !float.IsInfinity(r.x)
+                && !float.IsNaN(r.y) && !float.IsInfinity(r.y)
+                && !float.IsNaN(r.width) && !float.IsInfinity(r.width)
+                && !float.IsNaN(r.height) && !float.IsInfinity(r.height);
+        }
+
+        private static float SafeClamp01(float v, float fallback = 0f)
+        {
+            return (float.IsNaN(v) || float.IsInfinity(v)) ? fallback : Mathf.Clamp01(v);
+        }
+
+        public static void ClearCaches()
+        {
+            DestroySpriteAndTexture(ref sWhiteSprite);
+            DestroySpriteAndTexture(ref sBorderFrameSprite);
+            DestroySpriteAndTexture(ref sBorderOutlineSprite);
+            DestroySpriteAndTexture(ref sDashedBorderSprite);
+            DestroySpriteAndTexture(ref sCornerCheckSprite);
+            DestroySpriteAndTexture(ref sDotSprite);
+            DestroyTexture(ref sLeftScrimTex);
+            DestroyTexture(ref sRightScrimTex);
+            DestroyTexture(ref sImGuiPixel);
+            sHudLabelLeft = null;
+            sHudLabelCenter = null;
+            sHudLabelRight = null;
         }
 
         // =====================================================================
@@ -412,43 +561,43 @@ namespace DummyWarMod.UI
             switch (style)
             {
                 case TacticalButtonStyle.PrimaryOrange:
-                    normalBg  = AccentOrange;
-                    hoverBg   = AccentOrangeHot;
-                    pressBg   = new Color(0.76f, 0.30f, 0.08f, 1f);
-                    borderCol = new Color(1f, 0.56f, 0.32f, 0.55f);
-                    textCol   = new Color(0.06f, 0.06f, 0.07f, 1f);
+                    normalBg  = AccentGold;
+                    hoverBg   = AccentGoldHot;
+                    pressBg   = new Color(0.82f, 0.68f, 0.44f, 1f);
+                    borderCol = AccentGoldHot;
+                    textCol   = TextOnGold;
                     break;
                 case TacticalButtonStyle.Selected:
                     normalBg  = BgSelected;
-                    hoverBg   = new Color(0.20f, 0.23f, 0.27f, 0.98f);
+                    hoverBg   = BgHover;
                     pressBg   = BgCard;
-                    borderCol = BorderFocus;
+                    borderCol = AccentGold;
                     textCol   = TextPrimary;
                     break;
                 case TacticalButtonStyle.Tab:
                     normalBg  = new Color(0f, 0f, 0f, 0f);
-                    hoverBg   = new Color(0.13f, 0.15f, 0.18f, 0.72f);
+                    hoverBg   = new Color(0.157f, 0.188f, 0.110f, 0.72f);
                     pressBg   = BgSelected;
                     borderCol = new Color(0f, 0f, 0f, 0f);
                     textCol   = TextSecondary;
                     break;
                 case TacticalButtonStyle.TabActive:
-                    normalBg  = new Color(0.165f, 0.188f, 0.220f, 0.96f);
-                    hoverBg   = new Color(0.190f, 0.215f, 0.250f, 0.98f);
+                    normalBg  = BgSelected;
+                    hoverBg   = BgHover;
                     pressBg   = BgSelected;
-                    borderCol = BorderSubtle;
-                    textCol   = TextPrimary;
+                    borderCol = AccentGold;
+                    textCol   = AccentGoldHot;
                     break;
                 case TacticalButtonStyle.Danger:
-                    normalBg  = new Color(0.20f, 0.085f, 0.085f, 0.94f);
-                    hoverBg   = new Color(0.32f, 0.12f, 0.12f, 0.98f);
-                    pressBg   = new Color(0.16f, 0.07f, 0.07f, 0.98f);
-                    borderCol = new Color(0.78f, 0.28f, 0.26f, 0.65f);
-                    textCol   = new Color(0.96f, 0.68f, 0.66f, 1f);
+                    normalBg  = new Color(0.20f, 0.085f, 0.065f, 0.94f);
+                    hoverBg   = new Color(0.32f, 0.125f, 0.085f, 0.98f);
+                    pressBg   = new Color(0.16f, 0.065f, 0.050f, 0.98f);
+                    borderCol = new Color(0.784f, 0.353f, 0.196f, 0.72f);
+                    textCol   = new Color(0.96f, 0.72f, 0.64f, 1f);
                     break;
                 case TacticalButtonStyle.Ghost:
-                    normalBg  = new Color(0.08f, 0.095f, 0.115f, 0.55f);
-                    hoverBg   = new Color(0.14f, 0.16f, 0.19f, 0.85f);
+                    normalBg  = new Color(0.06f, 0.065f, 0.05f, 0.56f);
+                    hoverBg   = BgHover;
                     pressBg   = BgSelected;
                     borderCol = BorderHairline;
                     textCol   = TextSecondary;
@@ -456,7 +605,7 @@ namespace DummyWarMod.UI
                 default: // Secondary
                     normalBg  = BgCard;
                     hoverBg   = BgHover;
-                    pressBg   = new Color(0.08f, 0.09f, 0.11f, 0.98f);
+                    pressBg   = new Color(0.07f, 0.075f, 0.06f, 0.98f);
                     borderCol = BorderSubtle;
                     textCol   = TextPrimary;
                     break;
@@ -558,10 +707,10 @@ namespace DummyWarMod.UI
             go.transform.SetParent(parent, false);
             Image track = go.GetComponent<Image>();
             track.sprite = WhiteSprite;
-            track.color = isOn ? new Color(0.22f, 0.44f, 0.32f, 0.92f) : new Color(0.14f, 0.16f, 0.19f, 0.95f);
-            AddBorder(go.transform, isOn ? AccentPositive : BorderSubtle);
+            track.color = isOn ? new Color(0.42f, 0.34f, 0.18f, 0.96f) : new Color(0.14f, 0.15f, 0.13f, 0.95f);
+            AddBorder(go.transform, isOn ? AccentGold : BorderSubtle);
 
-            Image knob = CreatePanel(go.transform, "Knob", isOn ? TextPrimary : TextSecondary, null, raycast: false);
+            Image knob = CreatePanel(go.transform, "Knob", isOn ? AccentGoldHot : TextMuted, null, raycast: false);
             knob.rectTransform.anchorMin = new Vector2(isOn ? 1f : 0f, 0.5f);
             knob.rectTransform.anchorMax = new Vector2(isOn ? 1f : 0f, 0.5f);
             knob.rectTransform.pivot = new Vector2(isOn ? 1f : 0f, 0.5f);
@@ -595,8 +744,8 @@ namespace DummyWarMod.UI
             input.textComponent = txt;
             input.placeholder = ph;
             input.text = initialText ?? "";
-            input.caretColor = AccentOrange;
-            input.selectionColor = new Color(0.91f, 0.39f, 0.13f, 0.35f);
+            input.caretColor = AccentGold;
+            input.selectionColor = AccentGoldDim;
             return input;
         }
 
@@ -674,6 +823,51 @@ namespace DummyWarMod.UI
             return sb;
         }
 
+        /// <summary>
+        /// Renders a bottom-centered OPERATOR keycap legend strip: [LMB] Вращать   [WHEEL] Зум ...
+        /// </summary>
+        public static RectTransform CreateKeycapLegend(Transform parent, string[] keyPairs, Vector2 anchorPos)
+        {
+            float totalW = 0f;
+            float[] itemW = new float[keyPairs.Length / 2];
+            for (int i = 0; i < itemW.Length; i++)
+            {
+                string key = keyPairs[i * 2] ?? "";
+                string desc = keyPairs[i * 2 + 1] ?? "";
+                float kw = Mathf.Max(38f, key.Length * 7.8f + 14f);
+                float dw = desc.Length * 7.4f + 16f;
+                itemW[i] = kw + dw;
+                totalW += itemW[i] + 10f;
+            }
+
+            Image pillBg = CreatePanel(parent, "KeycapLegend", new Color(0.055f, 0.059f, 0.047f, 0.90f), BorderHairline, raycast: false);
+            RectTransform strip = pillBg.rectTransform;
+            strip.anchorMin = new Vector2(0.5f, 0f);
+            strip.anchorMax = new Vector2(0.5f, 0f);
+            strip.pivot = new Vector2(0.5f, 0f);
+            strip.anchoredPosition = anchorPos;
+            strip.sizeDelta = new Vector2(totalW + 24f, 32f);
+
+            float x = -totalW * 0.5f + 5f;
+            for (int i = 0; i < itemW.Length; i++)
+            {
+                string key = keyPairs[i * 2] ?? "";
+                string desc = keyPairs[i * 2 + 1] ?? "";
+                float kw = Mathf.Max(38f, key.Length * 7.8f + 14f);
+                float dw = desc.Length * 7.4f + 16f;
+
+                Image cap = CreatePanel(strip, "Key_" + key, new Color(0.11f, 0.115f, 0.095f, 0.96f), BorderSubtle, raycast: false);
+                Place(cap.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(x + kw * 0.5f, 0f), new Vector2(kw, 22f));
+                Text kt = CreateText(cap.transform, key, 10, AccentGoldHot, TextAnchor.MiddleCenter, bold: true);
+                Fill(kt.rectTransform);
+
+                Text dt = CreateText(strip, desc, 11, TextPrimary, TextAnchor.MiddleLeft, bold: false);
+                Place(dt.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(x + kw + 6f + dw * 0.5f, 0f), new Vector2(dw, 22f));
+                x += itemW[i] + 10f;
+            }
+            return strip;
+        }
+
         // =====================================================================
         // 4. SHARED ZERO-GC IMGUI HUD HELPERS (Unified across ALL 13+ HUDs!)
         // =====================================================================
@@ -693,15 +887,16 @@ namespace DummyWarMod.UI
 
         public static GUIStyle GetHudStyle(TextAnchor align, int fontSize = 11, bool bold = true)
         {
-            if (sHudLabelLeft == null)
+            if (sHudLabelLeft == null || sHudLabelCenter == null || sHudLabelRight == null)
             {
-                sHudLabelLeft = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-                sHudLabelCenter = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-                sHudLabelRight = new GUIStyle(GUI.skin.label) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight };
+                GUIStyle baseStyle = GUI.skin != null ? GUI.skin.label : new GUIStyle();
+                sHudLabelLeft = new GUIStyle(baseStyle) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+                sHudLabelCenter = new GUIStyle(baseStyle) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
+                sHudLabelRight = new GUIStyle(baseStyle) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight };
             }
             GUIStyle st = align == TextAnchor.MiddleCenter ? sHudLabelCenter
                 : (align == TextAnchor.MiddleRight ? sHudLabelRight : sHudLabelLeft);
-            st.fontSize = fontSize;
+            st.fontSize = fontSize > 0 ? fontSize : 11;
             st.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
             return st;
         }
@@ -709,15 +904,17 @@ namespace DummyWarMod.UI
         /// <summary>
         /// Draws a crisp matte graphite tactical HUD box with 1px hairline border and optional left accent bar (0 GC).
         /// </summary>
-        public static void DrawHudPanel(Rect r, Color? leftAccent = null, float bgAlpha = 0.84f)
+        public static void DrawHudPanel(Rect r, Color? leftAccent = null, float bgAlpha = 0.90f)
         {
+            if (!IsFiniteRect(r)) return;
             Texture2D px = ImGuiPixel;
+            if (px == null) return;
             Color prev = GUI.color;
 
-            GUI.color = new Color(0.067f, 0.078f, 0.094f, bgAlpha);
+            GUI.color = new Color(0.047f, 0.051f, 0.043f, SafeClamp01(bgAlpha, 0.90f));
             GUI.DrawTexture(r, px);
 
-            GUI.color = new Color(0.20f, 0.23f, 0.27f, 0.85f);
+            GUI.color = new Color(0.251f, 0.259f, 0.212f, 0.92f);
             GUI.DrawTexture(new Rect(r.x, r.y, r.width, 1f), px);
             GUI.DrawTexture(new Rect(r.x, r.y + r.height - 1f, r.width, 1f), px);
             GUI.DrawTexture(new Rect(r.x, r.y, 1f, r.height), px);
@@ -734,20 +931,26 @@ namespace DummyWarMod.UI
 
         public static void DrawHudChip(Rect r, string text, Color textColor, Color? accentBar = null, TextAnchor align = TextAnchor.MiddleCenter, int fontSize = 11)
         {
-            DrawHudPanel(r, accentBar, 0.84f);
+            if (!IsFiniteRect(r)) return;
+            DrawHudPanel(r, accentBar, 0.90f);
             GUIStyle st = GetHudStyle(align, fontSize, true);
+            string safeText = text ?? "";
+            Rect inner = new Rect(r.x + (accentBar.HasValue ? 7f : 4f), r.y, Mathf.Max(0f, r.width - 10f), r.height);
+            st.normal.textColor = new Color(0f, 0f, 0f, 0.78f);
+            GUI.Label(new Rect(inner.x + 1f, inner.y + 1f, inner.width, inner.height), safeText, st);
             st.normal.textColor = textColor;
-            Rect inner = new Rect(r.x + (accentBar.HasValue ? 7f : 4f), r.y, r.width - 10f, r.height);
-            GUI.Label(inner, text, st);
+            GUI.Label(inner, safeText, st);
         }
 
         public static void DrawHudBar(Rect r, float fill01, Color fillColor)
         {
+            if (!IsFiniteRect(r)) return;
             Texture2D px = ImGuiPixel;
+            if (px == null) return;
             Color prev = GUI.color;
             GUI.color = new Color(0.14f, 0.16f, 0.19f, 0.90f);
             GUI.DrawTexture(r, px);
-            float w = Mathf.Clamp01(fill01) * r.width;
+            float w = SafeClamp01(fill01, 0f) * r.width;
             if (w > 0.5f)
             {
                 GUI.color = fillColor;
@@ -830,7 +1033,9 @@ namespace DummyWarMod.UI
         private void Update()
         {
             if (cg == null || alpha >= 1f) return;
-            alpha = Mathf.MoveTowards(alpha, 1f, Mathf.Min(Time.unscaledDeltaTime, 0.05f) * 8.5f);
+            float dt = Time.unscaledDeltaTime;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return;
+            alpha = Mathf.MoveTowards(alpha, 1f, Mathf.Min(dt, 0.05f) * 8.5f);
             float inv = 1f - alpha;
             cg.alpha = 1f - inv * inv;
         }

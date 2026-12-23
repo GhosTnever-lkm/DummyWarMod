@@ -62,17 +62,23 @@ namespace DummyWarMod.Simulation
             float bloodLossFraction01,
             float dt)
         {
-            if (float.IsNaN(dt) || dt <= 0f) return state;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return state;
             if (dt > 0.1f) dt = 0.1f;
 
             float stamina = Clamp01(state.Stamina01);
             float breath = Clamp01(state.BreathHold01);
-            float adrenaline = state.AdrenalineSec > 0f ? Math.Max(0f, state.AdrenalineSec - dt) : 0f;
+            float safeAdr = (float.IsNaN(state.AdrenalineSec) || float.IsInfinity(state.AdrenalineSec) || state.AdrenalineSec < 0f)
+                ? 0f
+                : state.AdrenalineSec;
+            float adrenaline = safeAdr > 0f ? Math.Max(0f, safeAdr - dt) : 0f;
             float bloodLoss = Clamp01(bloodLossFraction01);
-            float weightFactor = 0.78f + Clamp01(weaponWeightKg / 14f) * 0.62f;
+            float safeWeight = (float.IsNaN(weaponWeightKg) || float.IsInfinity(weaponWeightKg) || weaponWeightKg < 0f)
+                ? 3.7f
+                : weaponWeightKg;
+            float weightFactor = 0.78f + Clamp01(safeWeight / 14f) * 0.62f;
 
             // Stamina drain vs recovery
-            float speed = moveSpeedMps < 0f || float.IsNaN(moveSpeedMps) ? 0f : moveSpeedMps;
+            float speed = (float.IsNaN(moveSpeedMps) || float.IsInfinity(moveSpeedMps) || moveSpeedMps < 0f) ? 0f : moveSpeedMps;
             if (isSprinting && speed > 2.2f)
             {
                 float drain = (0.145f * weightFactor) * (1f + bloodLoss * 0.85f);
@@ -141,9 +147,24 @@ namespace DummyWarMod.Simulation
             };
         }
 
+        /// <summary>
+        /// Computes stamina drain per second while dragging a wounded casualty (scales with mass, blood loss, and adrenaline).
+        /// </summary>
+        public static float ComputeDragStaminaDrainPerSec(float casualtyMassKg, float carrierBloodLoss01, bool hasAdrenaline)
+        {
+            float mass = (float.IsNaN(casualtyMassKg) || float.IsInfinity(casualtyMassKg) || casualtyMassKg <= 1f)
+                ? 78f
+                : SimMath.Clamp(casualtyMassKg, 35f, 130f);
+            float blood = Clamp01(carrierBloodLoss01);
+            float massFactor = 0.70f + ((mass - 35f) / 95f) * 0.75f;
+            float drain = 0.085f * massFactor * (1f + blood * 0.75f);
+            if (hasAdrenaline) drain *= 0.68f;
+            return SimMath.Clamp(drain, 0.03f, 0.28f);
+        }
+
         private static float Clamp01(float v)
         {
-            if (float.IsNaN(v) || v < 0f) return 0f;
+            if (float.IsNaN(v) || float.IsInfinity(v) || v < 0f) return 0f;
             return v > 1f ? 1f : v;
         }
     }

@@ -99,6 +99,31 @@ namespace DummyWarMod.Simulation
         }
 
         /// <summary>
+        /// Computes barrel thermal mirage / heat-haze intensity in [0..1] (0 below 0.55 heat).
+        /// </summary>
+        public static float ComputeThermalMirage01(float heat01)
+        {
+            heat01 = SimMath.Sanitize(heat01);
+            if (!(heat01 > 0.55f) || float.IsInfinity(heat01)) return 0f;
+            float t = SimMath.Clamp01((SimMath.Clamp01(heat01) - 0.55f) / 0.45f);
+            return t * t;
+        }
+
+        /// <summary>
+        /// Evaluates sustained-fire thermal stress [0..1] so AI gunners pace bursts before red-hot cook-off/jams.
+        /// </summary>
+        public static float ComputeBurstThermalStress01(float heat01, int consecutiveShots, bool isMachineGun)
+        {
+            heat01 = SimMath.Sanitize(heat01);
+            float h = (heat01 > 0f && !float.IsInfinity(heat01)) ? SimMath.Clamp01(heat01) : 0f;
+            int shots = consecutiveShots > 0 ? (consecutiveShots > 10000 ? 10000 : consecutiveShots) : 0;
+            float burstThreshold = isMachineGun ? 18f : 8f;
+            float burstTerm = SimMath.Clamp01((shots - burstThreshold * 0.5f) / burstThreshold);
+            float heatTerm = h > 0.65f ? SimMath.Clamp01((h - 0.65f) / 0.35f) : 0f;
+            return SimMath.Clamp01(heatTerm * 0.72f + burstTerm * 0.28f);
+        }
+
+        /// <summary>
         /// Computes per-shot jam probability. Guaranteed 0.0 when cold &amp; clean, Mode==Off, or InfiniteAmmo.
         /// </summary>
         public static float ComputeJamChance(
@@ -171,7 +196,8 @@ namespace DummyWarMod.Simulation
             state.ConsecutiveShots = 0;
             float now = (!float.IsNaN(nowSec) && !float.IsInfinity(nowSec)) ? nowSec : 0f;
             float g = (graceSec > 0f && !float.IsInfinity(graceSec)) ? graceSec : 8.0f;
-            if (now + g > state.JamGraceUntilSec) state.JamGraceUntilSec = now + g;
+            float graceUntil = now + g;
+            if (!float.IsNaN(graceUntil) && !float.IsInfinity(graceUntil) && graceUntil > state.JamGraceUntilSec) state.JamGraceUntilSec = graceUntil;
         }
 
         /// <summary>
@@ -195,7 +221,8 @@ namespace DummyWarMod.Simulation
             }
             if (wasJammed && !float.IsNaN(nowSec) && !float.IsInfinity(nowSec) && graceSec > 0f && !float.IsInfinity(graceSec))
             {
-                state.JamGraceUntilSec = nowSec + graceSec;
+                float graceUntil = nowSec + graceSec;
+                if (!float.IsNaN(graceUntil) && !float.IsInfinity(graceUntil)) state.JamGraceUntilSec = graceUntil;
             }
             return wasJammed;
         }
@@ -223,7 +250,8 @@ namespace DummyWarMod.Simulation
             }
 
             float now = (!float.IsNaN(input.NowSec) && !float.IsInfinity(input.NowSec)) ? input.NowSec : 0f;
-            float dt = (state.LastShotSec > 0f && now >= state.LastShotSec) ? (now - state.LastShotSec) : 0f;
+            float dt = (state.LastShotSec > 0f && !float.IsInfinity(state.LastShotSec) && !float.IsNaN(state.LastShotSec) && now >= state.LastShotSec) ? (now - state.LastShotSec) : 0f;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) dt = 0f;
 
             // Resolve effective heat (prefer native CarriedRifle.Heat when supplied >= 0)
             float effHeat;
@@ -271,7 +299,15 @@ namespace DummyWarMod.Simulation
             }
 
             state.LastShotSec = now;
-            state.ConsecutiveShots = (dt <= 0.6f) ? (state.ConsecutiveShots + 1) : 1;
+            if (dt <= 0.6f)
+            {
+                int prevShots = state.ConsecutiveShots > 0 ? state.ConsecutiveShots : 0;
+                state.ConsecutiveShots = prevShots < int.MaxValue ? prevShots + 1 : int.MaxValue;
+            }
+            else
+            {
+                state.ConsecutiveShots = 1;
+            }
 
             float dispMult = ComputeHeatDispersionMultiplier(effHeat, input.Mode, input.IsMachineGun);
             float chance = ComputeJamChance(
@@ -297,7 +333,8 @@ namespace DummyWarMod.Simulation
                 float clearU = (float.IsNaN(input.AiClearRng01) || float.IsInfinity(input.AiClearRng01))
                     ? 0.5f
                     : SimMath.Clamp01(input.AiClearRng01);
-                state.AiAutoClearAtSec = now + SimMath.Lerp(MinAiClearSec, MaxAiClearSec, clearU);
+                float clearAt = now + SimMath.Lerp(MinAiClearSec, MaxAiClearSec, clearU);
+                state.AiAutoClearAtSec = (!float.IsNaN(clearAt) && !float.IsInfinity(clearAt)) ? clearAt : now;
 
                 return new WeaponShotReliabilityResult
                 {
@@ -311,7 +348,11 @@ namespace DummyWarMod.Simulation
             }
 
             // Firing a clean shot slowly shakes off tiny amounts of dust
-            if (state.Dirtiness01 > 0f && !float.IsInfinity(state.Dirtiness01))
+            if (float.IsNaN(state.Dirtiness01) || float.IsInfinity(state.Dirtiness01))
+            {
+                state.Dirtiness01 = 0f;
+            }
+            else if (state.Dirtiness01 > 0f)
             {
                 state.Dirtiness01 = Math.Max(0f, state.Dirtiness01 - 0.012f);
             }

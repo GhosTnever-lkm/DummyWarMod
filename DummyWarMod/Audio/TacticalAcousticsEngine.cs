@@ -36,6 +36,9 @@ namespace DummyWarMod.Audio
         private static readonly AnimationCurve FlatOneCurve = AnimationCurve.Constant(0f, 1f, 1f);
         private uint audioRngState = 0x9E3779B9u;
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
         private float NextAudioFloat()
         {
             audioRngState = audioRngState * 1664525u + 1013904223u;
@@ -99,11 +102,16 @@ namespace DummyWarMod.Audio
         private AudioClip expDistantClip;
 
         private int variantCounter;
-        private float lastExplosionAt = -10f;
-        private float lastImpactAt = -10f;
-        private float lastCasingAt = -10f;
+        private readonly SoundEventWindow explosions = new SoundEventWindow(3, 0.09f, 1.2f);
+        private readonly SoundEventWindow impacts = new SoundEventWindow(4, 0.032f, 0.48f);
+        private readonly SoundEventWindow casings = new SoundEventWindow(3, 0.045f, 0.45f);
+        private static readonly string[] ImpactKeys = Array.ConvertAll(
+            (ImpactSurfaceKind[])Enum.GetValues(typeof(ImpactSurfaceKind)), value => "impact_" + value.ToString().ToLowerInvariant());
+
+        private static SimVec3 Position(Vector3 point) => new SimVec3(point.x, point.y, point.z);
 
         public int ExternalSfxClipCount { get; private set; }
+        public float LastShotAiHearingRadiusM { get; private set; }
         private static bool IsHeadless => DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode;
 
         private void Awake()
@@ -131,16 +139,43 @@ namespace DummyWarMod.Audio
             for (int i = 0; i < ownedProceduralClips.Count; i++)
                 if (ownedProceduralClips[i] != null) Destroy(ownedProceduralClips[i]);
             ownedProceduralClips.Clear();
+            for (int i = 0; i < pending.Length; i++)
+            {
+                pending[i].Active = false;
+                pending[i].Clip = null;
+            }
+            for (int i = 0; i < pool.Count; i++)
+            {
+                if (pool[i] != null && pool[i].Source != null)
+                {
+                    pool[i].Source.Stop();
+                    pool[i].Source.clip = null;
+                }
+            }
+            pool.Clear();
+            shooterBursts.Clear();
             if (Instance == this) Instance = null;
         }
 
         private void OnSceneLoaded(Scene s, LoadSceneMode mode)
         {
             shooterBursts.Clear();
-            for (int i = 0; i < pending.Length; i++) pending[i].Active = false;
+            impacts.Clear();
+            foregroundUntil = 0f;
+            explosions.Clear();
+            casings.Clear();
+            for (int i = 0; i < pending.Length; i++)
+            {
+                pending[i].Active = false;
+                pending[i].Clip = null;
+            }
             for (int i = 0; i < pool.Count; i++)
             {
-                if (pool[i].Source != null && pool[i].Source.isPlaying) pool[i].Source.Stop();
+                if (pool[i].Source != null)
+                {
+                    if (pool[i].Source.isPlaying) pool[i].Source.Stop();
+                    pool[i].Source.clip = null;
+                }
                 pool[i].EndsAt = 0f;
             }
         }
@@ -223,6 +258,10 @@ namespace DummyWarMod.Audio
             return null;
         }
 
+        private float foregroundUntil;
+
+        internal void ProtectCue() => foregroundUntil = Time.time + 0.19f;
+
         private void Update()
         {
             if (IsHeadless || pool.Count == 0) return;
@@ -247,16 +286,19 @@ namespace DummyWarMod.Audio
             {
                 VoiceSlot v = pool[i];
                 if (v.Source != null && v.Source.isPlaying)
-                    activeEnergy += v.BaseGain * (v.Priority >= AudioBusPriority.NearShotOrPlayer ? 1.15f : 0.72f);
+                    activeEnergy += v.BaseGain;
             }
 
-            float fxVol = Mathf.Clamp01(GameSettings.EffectsVolume);
+            float fxVol = IsFinite(GameSettings.EffectsVolume) ? Mathf.Clamp01(GameSettings.EffectsVolume) : 1f;
             for (int i = 0; i < pool.Count; i++)
             {
                 VoiceSlot v = pool[i];
                 if (v.Source == null || !v.Source.isPlaying) continue;
                 float mult = TacticalAudioModel.ComputePriorityBusGainMultiplier(v.Priority, activeEnergy, 0, 0);
-                v.Source.volume = Mathf.Clamp01(v.BaseGain * mult * fxVol);
+                mult *= CombatSoundMix.MaskingGain(v.Priority, foregroundUntil - now);
+                if (!IsFinite(mult)) mult = 0f;
+                float baseGain = IsFinite(v.BaseGain) ? v.BaseGain : 0f;
+                v.Source.volume = Mathf.Clamp01(baseGain * mult * fxVol);
             }
         }
 
@@ -280,7 +322,8 @@ namespace DummyWarMod.Audio
             if (cam == null) return;
 
             float now = Time.time;
-            float dist = Vector3.Distance(cam.transform.position, muzzlePos);
+            float distSq = (cam.transform.position - muzzlePos).sqrMagnitude;
+            if (float.IsNaN(distSq) || float.IsInfinity(distSq)) return;
 
             bool isPistol = def != null && def.Pistol;
             bool isShotgun = def != null && def.Class == WeaponClass.Shotgun;
@@ -292,7 +335,9 @@ namespace DummyWarMod.Audio
 
             WeaponLoudnessProfile loud = TacticalAudioModel.GetWeaponLoudnessProfile(
                 wid, isPistol, isShotgun, isMarksman, isSuppressed, mVel, bMass);
-            if (dist > loud.MaxAudibleRangeM) return;
+            float maxAudible = loud.MaxAudibleRangeM;
+            if (!IsFinite(maxAudible) || maxAudible <= 0f || distSq > maxAudible * maxAudible) return;
+            float dist = Mathf.Sqrt(distSq);
 
             // Track consecutive burst shots per shooter for smart burst-tail ducking
             float secSincePrev = 10f;
@@ -331,6 +376,19 @@ namespace DummyWarMod.Audio
             GunshotLayerPlan plan = TacticalAudioModel.EvaluateGunshotLayers(
                 dist, in loud, in env, secSincePrev, burstCount, wallDist, isPlayerOwnShot);
 
+            bool shotOccluded = !isPlayerOwnShot && dist > 2.2f
+                && Physics.Linecast(cam.transform.position, muzzlePos + Vector3.up * 0.1f, WallEchoMask, QueryTriggerInteraction.Ignore);
+            float barrierWalls = shotOccluded ? 1f : 0f;
+            float barrierAbsorb = (env.Environment == AcousticEnvironment.IndoorCQB || env.Environment == AcousticEnvironment.Corridor) ? 0.55f : 0.45f;
+            BarrierAcousticResult barrier = TacticalAudioModel.EvaluateBarrierAttenuation(1f, barrierWalls, barrierAbsorb, env.Environment, false);
+            float occGainMult = shotOccluded ? barrier.AttenuatedGain01 : 1f;
+            float tailCutoff = shotOccluded ? Mathf.Min(plan.TailCutoffHz, barrier.LowPassCutoffHz) : plan.TailCutoffHz;
+            float distantCutoff = shotOccluded ? Mathf.Min(plan.DistantBoomCutoffHz, barrier.LowPassCutoffHz) : plan.DistantBoomCutoffHz;
+            bool isRaining = DynamicWeatherAndAcousticsSystem.Instance != null && DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather == WeatherMode.Rain;
+            float battleNoise01 = Mathf.Clamp01(burstCount / 10f);
+            LastShotAiHearingRadiusM = TacticalAudioModel.ComputeAiHearingRadiusM(
+                loud.MaxAudibleRangeM, isSuppressed, mVel < 350f, barrierWalls, env.Environment, isRaining ? 0.65f : 0.08f, battleNoise01);
+
             variantCounter++;
 
             // Layer 1: Crisp mechanical bolt carrier layer at close range (<= 14m)
@@ -357,12 +415,12 @@ namespace DummyWarMod.Audio
                 if (tailClip != null)
                 {
                     float tailDelay = Mathf.Clamp(dist / TacticalAudioModel.SpeedOfSoundMps + env.EarlyReflectionMs * 0.0007f, 0.014f, 0.95f);
-                    float tailPitch = (loud.Tier >= WeaponLoudnessTier.MagnumSniper ? 0.84f
+                    float tailPitch = (loud.TailPitch > 0f ? loud.TailPitch : loud.Tier >= WeaponLoudnessTier.MagnumSniper ? 0.84f
                         : (loud.Tier <= WeaponLoudnessTier.PistolOrSmg ? 1.12f : 0.98f)) * AudioRange(0.94f, 1.06f);
                     AudioBusPriority prio = dist <= 22f ? AudioBusPriority.NearShotOrPlayer
                         : (dist <= 65f ? AudioBusPriority.MidShot : AudioBusPriority.FarShotOrTail);
-                    ScheduleOrPlay(now + tailDelay, tailClip, muzzlePos, plan.TailGain * 0.52f, tailPitch,
-                        plan.TailCutoffHz, dist <= 12f ? 0.72f : 0.92f, prio);
+                    ScheduleOrPlay(now + tailDelay, tailClip, muzzlePos, plan.TailGain * 0.52f * occGainMult, tailPitch,
+                        tailCutoff, dist <= 12f ? 0.72f : 0.92f, prio);
                 }
             }
 
@@ -372,7 +430,8 @@ namespace DummyWarMod.Audio
                 AudioClip echoClip = PickExternalBankClip("tail_urban", variantCounter) ?? tailByEnv[(int)AcousticEnvironment.SemiEnclosed];
                 if (echoClip != null)
                 {
-                    ScheduleOrPlay(now + plan.WallEchoDelaySec, echoClip, wallEchoPos, plan.WallEchoGain * 0.45f,
+                    ScheduleOrPlay(now + CombatSoundMix.EchoDelay(wallDist, (wallEchoPos - cam.transform.position).magnitude, dist),
+                        echoClip, wallEchoPos, plan.WallEchoGain * 0.45f * occGainMult,
                         AudioRange(0.90f, 1.02f), plan.WallEchoCutoffHz, 0.95f, AudioBusPriority.FarShotOrTail);
                 }
             }
@@ -388,15 +447,14 @@ namespace DummyWarMod.Audio
                     ?? (dFallback != null && dFallback.Length > 0 ? dFallback[variantCounter % dFallback.Length] : null);
                 if (dClip != null)
                 {
-                    ScheduleOrPlay(now + plan.DistantBoomDelaySec, dClip, muzzlePos, plan.DistantBoomGain * 0.62f,
-                        AudioRange(0.90f, 1.06f), plan.DistantBoomCutoffHz, 0.95f, AudioBusPriority.FarShotOrTail);
+                    ScheduleOrPlay(now + plan.DistantBoomDelaySec, dClip, muzzlePos, plan.DistantBoomGain * 0.62f * occGainMult,
+                        AudioRange(0.90f, 1.06f), distantCutoff, 0.95f, AudioBusPriority.FarShotOrTail);
                 }
             }
 
             // Layer 5: Delayed floor-aware brass/steel shell casing drop (player or close shooter <= 12m!)
-            if (loud.EjectsShellCasing && dist <= 12.2f && (now - lastCasingAt) >= 0.065f)
+            if (loud.EjectsShellCasing && dist <= 12.2f && casings.Admit(now, Position(muzzlePos)))
             {
-                lastCasingAt = now;
                 FootstepSurfaceKind floorSurf = DynamicWeatherAndAcousticsSystem.ProbeFloorSurfaceAt(muzzlePos - Vector3.up * 0.9f);
                 CasingBouncePlan casing = TacticalAudioModel.EvaluateCasingDrop(
                     floorSurf, dist, isShotgun, bMass >= 0.009f, NextAudioFloat());
@@ -405,8 +463,9 @@ namespace DummyWarMod.Audio
                     AudioClip cClip = PickCasingClip(floorSurf, variantCounter);
                     if (cClip != null)
                     {
-                        Vector3 dropPos = muzzlePos + new Vector3(AudioRange(-0.4f, 0.4f), -1.1f, AudioRange(-0.4f, 0.4f));
-                        ScheduleOrPlay(now + casing.FirstBounceDelaySec, cClip, dropPos, casing.Gain01 * 0.58f,
+                        Vector3 side = Vector3.Cross(Vector3.up, shotForward).normalized;
+                        Vector3 dropPos = muzzlePos + side * AudioRange(0.25f, 0.65f) - Vector3.up * 1.1f;
+                        ScheduleOrPlay(now + casing.FirstBounceDelaySec, cClip, dropPos, casing.Gain01 * 0.58f * occGainMult,
                             casing.Pitch, casing.MetallicRing ? 15500f : 6500f, isPlayerOwnShot ? 0.55f : 0.95f, AudioBusPriority.FootstepOrFoley);
                     }
                 }
@@ -417,29 +476,30 @@ namespace DummyWarMod.Audio
         {
             if (IsHeadless || pool.Count == 0) return;
             float now = Time.time;
-            if (now - lastImpactAt < 0.032f) return;
+            if (impacts.Full(now)) return;
 
             Camera cam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
                 : ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
-            float dist = Vector3.Distance(cam.transform.position, hitPos);
             float maxDist = (material == ImpactSurfaceKind.Metal || material == ImpactSurfaceKind.ArmorPlate
                 || material == ImpactSurfaceKind.Helmet || material == ImpactSurfaceKind.Glass) ? 48f : 36f;
-            if (dist > maxDist) return;
+            float distSq = (cam.transform.position - hitPos).sqrMagnitude;
+            if (float.IsNaN(distSq) || float.IsInfinity(distSq) || distSq > maxDist * maxDist) return;
+            float dist = Mathf.Sqrt(distSq);
 
-            lastImpactAt = now;
+            if (!impacts.Admit(now, Position(hitPos))) return;
             variantCounter++;
 
-            string bankKey = "impact_" + material.ToString().ToLowerInvariant();
             int idx = Mathf.Clamp((int)material, 0, impactByMaterial.Length - 1);
-            AudioClip clip = PickExternalBankClip(bankKey, variantCounter) ?? impactByMaterial[idx];
+            AudioClip clip = PickExternalBankClip(ImpactKeys[idx], variantCounter) ?? impactByMaterial[idx];
             if (clip == null) return;
 
-            float atten = 1f / (1f + dist * dist * 0.018f);
-            float eScale = Mathf.Clamp(0.68f + impactEnergy * 0.16f, 0.55f, 1.25f);
-            float gain = Mathf.Clamp(atten * eScale * 0.72f, 0.04f, 0.88f);
+            float atten = 1f / (1f + distSq * 0.018f);
+            float safeEnergy = IsFinite(impactEnergy) ? impactEnergy : 1.5f;
+            float eScale = Mathf.Clamp(0.68f + safeEnergy * 0.16f, 0.55f, 1.25f);
+            float gain = Mathf.Min(atten * eScale * 0.63f, 0.76f);
             float cutoff = Mathf.Lerp(17000f, 2400f, Mathf.Clamp01(dist / maxDist));
             float pitch = AudioRange(0.90f, 1.12f);
 
@@ -455,24 +515,27 @@ namespace DummyWarMod.Audio
         {
             if (IsHeadless || pool.Count == 0) return;
             float now = Time.time;
-            if (now - lastExplosionAt < 0.09f) return;
 
             Camera cam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
                 : ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
-            lastExplosionAt = now;
+            float distSq = (cam.transform.position - blastPos).sqrMagnitude;
+            if (float.IsNaN(distSq) || float.IsInfinity(distSq)) return;
+            float range = isMortarOrHeavy ? 360f : 240f;
+            if (distSq > range * range || !explosions.Admit(now, Position(blastPos))) return;
             variantCounter++;
-            float dist = Vector3.Distance(cam.transform.position, blastPos);
-            ExplosionLayerPlan plan = TacticalAudioModel.EvaluateExplosionLayers(dist, blastRadiusM, isMortarOrHeavy);
+            float dist = Mathf.Sqrt(distSq);
+            float safeBlastR = (IsFinite(blastRadiusM) && blastRadiusM > 0f) ? blastRadiusM : (isMortarOrHeavy ? 12f : 6f);
+            ExplosionLayerPlan plan = TacticalAudioModel.EvaluateExplosionLayers(dist, safeBlastR, isMortarOrHeavy);
 
             if (plan.ClosePunchGain > 0.05f)
             {
                 AudioClip c = PickExternalBankClip("exp_close", variantCounter) ?? expCloseClip;
                 if (c != null)
                 {
-                    PlayImmediate(c, blastPos, plan.ClosePunchGain * 0.78f,
+                    PlayImmediate(c, blastPos, plan.ClosePunchGain * 0.68f,
                         isMortarOrHeavy ? 0.86f : AudioRange(0.95f, 1.06f),
                         16000f, 0.85f, AudioBusPriority.NearBlastOrCrack);
                 }
@@ -495,7 +558,7 @@ namespace DummyWarMod.Audio
                 {
                     ScheduleOrPlay(now + plan.DistantRumbleDelaySec, r, blastPos, plan.DistantRumbleGain * 0.74f,
                         isMortarOrHeavy ? 0.82f : AudioRange(0.90f, 1.02f),
-                        plan.DistantRumbleCutoffHz, 0.95f, AudioBusPriority.NearBlastOrCrack);
+                        plan.DistantRumbleCutoffHz, 0.95f, dist <= 48f ? AudioBusPriority.NearBlastOrCrack : AudioBusPriority.MidShot);
                 }
             }
         }
@@ -521,7 +584,7 @@ namespace DummyWarMod.Audio
 
         private void ScheduleOrPlay(float playAt, AudioClip clip, Vector3 worldPos, float gain, float pitch, float cutoffHz, float spatialBlend, AudioBusPriority priority)
         {
-            if (clip == null || gain <= 0.008f) return;
+            if (clip == null || !IsFinite(playAt) || !IsFinite(gain) || !IsFinite(worldPos) || gain <= 0.008f) return;
             if (playAt <= Time.time + 0.012f)
             {
                 PlayImmediate(clip, worldPos, gain, pitch, cutoffHz, spatialBlend, priority);
@@ -557,20 +620,24 @@ namespace DummyWarMod.Audio
 
         private void PlayImmediate(AudioClip clip, Vector3 worldPos, float gain, float pitch, float cutoffHz, float spatialBlend, AudioBusPriority priority)
         {
-            if (clip == null || gain <= 0.008f || pool.Count == 0) return;
+            if (clip == null || !IsFinite(gain) || !IsFinite(worldPos) || gain <= 0.008f || pool.Count == 0) return;
+            float safePitch = IsFinite(pitch) ? Mathf.Clamp(pitch, 0.55f, 1.55f) : 1f;
+            float safeSpatial = IsFinite(spatialBlend) ? Mathf.Clamp01(spatialBlend) : 1f;
+            float safeCutoff = IsFinite(cutoffHz) ? cutoffHz : 22000f;
 
             float activeEnergy = 0f;
             int sameOrLowerCount = 0;
-            VoiceSlot chosen = null;
+            VoiceSlot free = null;
+            VoiceSlot victim = null;
             float worstScore = float.MaxValue;
 
             for (int i = 0; i < pool.Count; i++)
             {
                 VoiceSlot v = pool[i];
-                bool playing = v.Source != null && v.Source.isPlaying;
-                if (!playing)
+                if (v.Source == null) continue;
+                if (!v.Source.isPlaying)
                 {
-                    if (chosen == null) chosen = v;
+                    if (free == null) free = v;
                     continue;
                 }
                 activeEnergy += v.BaseGain;
@@ -579,30 +646,33 @@ namespace DummyWarMod.Audio
                 if (sc < worstScore && (int)v.Priority <= (int)priority)
                 {
                     worstScore = sc;
-                    if (chosen == null || (chosen.Source != null && chosen.Source.isPlaying))
-                        chosen = v;
+                    victim = v;
                 }
             }
 
+            // Never cut a playing voice just because it precedes a free slot in the pool.
+            VoiceSlot chosen = free ?? victim;
             int tierCap = priority <= AudioBusPriority.FarShotOrTail ? 5
                 : (priority <= AudioBusPriority.MidShot ? 9 : PoolSize);
-            float busMult = TacticalAudioModel.ComputePriorityBusGainMultiplier(priority, activeEnergy, sameOrLowerCount, tierCap);
-            if (busMult <= 0.01f || chosen == null || chosen.Source == null) return;
+            float busMult = TacticalAudioModel.ComputePriorityBusGainMultiplier(priority, activeEnergy + Mathf.Clamp01(gain), sameOrLowerCount, tierCap);
+            busMult *= CombatSoundMix.MaskingGain(priority, foregroundUntil - Time.time);
+            if (!IsFinite(busMult) || busMult <= 0.01f || chosen == null || chosen.Source == null) return;
 
+            float fxVol = IsFinite(GameSettings.EffectsVolume) ? Mathf.Clamp01(GameSettings.EffectsVolume) : 1f;
             chosen.Source.Stop();
             chosen.Go.transform.position = worldPos;
             chosen.Source.clip = clip;
-            chosen.Source.spatialBlend = Mathf.Clamp01(spatialBlend);
-            chosen.Source.pitch = Mathf.Clamp(pitch, 0.55f, 1.55f);
+            chosen.Source.spatialBlend = safeSpatial;
+            chosen.Source.pitch = safePitch;
             chosen.Source.priority = Mathf.Clamp(140 - (int)priority, 20, 128);
             chosen.Priority = priority;
             chosen.BaseGain = Mathf.Clamp01(gain);
-            chosen.Source.volume = Mathf.Clamp01(chosen.BaseGain * busMult * Mathf.Clamp01(GameSettings.EffectsVolume));
+            chosen.Source.volume = Mathf.Clamp01(chosen.BaseGain * busMult * fxVol);
             chosen.EndsAt = Time.time + clip.length / Mathf.Max(0.4f, chosen.Source.pitch);
 
             if (chosen.LowPass != null)
             {
-                float targetCutoff = cutoffHz < 17500f ? Mathf.Clamp(cutoffHz, 350f, 22000f) : 22000f;
+                float targetCutoff = safeCutoff < 17500f ? Mathf.Clamp(safeCutoff, 350f, 22000f) : 22000f;
                 if (Mathf.Abs(targetCutoff - chosen.LastCutoffHz) > 80f)
                 {
                     chosen.LowPass.cutoffFrequency = targetCutoff;
@@ -651,6 +721,7 @@ namespace DummyWarMod.Audio
         private AudioClip RegisterClip(string name, float[] samples)
         {
             AudioClip c = AudioClip.Create(name, samples.Length, 1, SampleRate, false);
+            c.hideFlags = HideFlags.HideAndDontSave;
             c.SetData(samples, 0);
             ownedProceduralClips.Add(c);
             return c;

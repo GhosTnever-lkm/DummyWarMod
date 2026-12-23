@@ -19,7 +19,16 @@ namespace DummyWarMod.Optimization
 
         public GovernorDecision CurrentDecision { get; private set; }
         public float EmaFps { get; private set; } = 60f;
+        public float EmaFrameMs { get; private set; } = 16.6f;
+        public float LastFrameMs { get; private set; } = 16.6f;
+        public int AdaptivePathBudget { get; private set; } = 8;
         public bool ShowPerfHud { get; set; }
+
+        public int GetAdaptivePathBudget(int baseMaxPathsPerFrame)
+        {
+            return PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(
+                baseMaxPathsPerFrame, LastFrameMs, EmaFps, CurrentDecision.Tier);
+        }
 
         private float nextGovEvalTime;
         private float nextSleepPassTime;
@@ -49,7 +58,14 @@ namespace DummyWarMod.Optimization
             float dt = ModCameraUtil.SafeClampDt(Time.unscaledDeltaTime);
             if (dt > 0.0001f)
             {
-                EmaFps = PerformanceGovernorModel.StepEmaFps(EmaFps, 1f / dt);
+                float instantMs = dt * 1000f;
+                LastFrameMs = (float.IsNaN(instantMs) || float.IsInfinity(instantMs)) ? 16.6f : instantMs;
+                float fps = PerformanceGovernorModel.StepEmaFps(EmaFps, 1f / dt);
+                EmaFps = (float.IsNaN(fps) || float.IsInfinity(fps)) ? 60f : fps;
+                float ems = PerformanceGovernorModel.StepEmaFrameMs(EmaFrameMs, LastFrameMs);
+                EmaFrameMs = (float.IsNaN(ems) || float.IsInfinity(ems)) ? 16.6f : ems;
+                AdaptivePathBudget = PerformanceGovernorModel.EvaluateSpikeAdaptivePathBudget(
+                    8, LastFrameMs, EmaFps, CurrentDecision.Tier);
             }
             if (ramCleanupCooldown > 0f) ramCleanupCooldown = Mathf.Max(0f, ramCleanupCooldown - dt);
 
@@ -91,6 +107,7 @@ namespace DummyWarMod.Optimization
             if (cam == null) return;
             Vector3 cp = cam.transform.position;
             float maxDistSq = CurrentDecision.CorpseSleepDistMeters * CurrentDecision.CorpseSleepDistMeters;
+            if (float.IsNaN(maxDistSq) || float.IsInfinity(maxDistSq) || maxDistSq <= 0f) return;
             var brains = CombatBrain.All;
             for (int i = 0; i < brains.Count; i++)
             {
@@ -123,7 +140,7 @@ namespace DummyWarMod.Optimization
                 float memMb = GC.GetTotalMemory(false) / (1024f * 1024f);
                 if (cachedRustLabel == null)
                     cachedRustLabel = NativeRustBridge.IsAvailable ? $"Rust v{NativeRustBridge.NativeVersion}" : "C#";
-                cachedPerfLine = $"PERF F7 · FPS {EmaFps:0.0} · Tier {CurrentDecision.Tier} · Heap {memMb:0}MB · Bots {bots} Veh {vehs} Eq {equip} · {cachedRustLabel}";
+                cachedPerfLine = $"PERF F7 · FPS {EmaFps:0.0} ({EmaFrameMs:0.0}ms) · Path {AdaptivePathBudget} · Tier {CurrentDecision.Tier} · Heap {memMb:0}MB · Bots {bots} Veh {vehs} Eq {equip} · {cachedRustLabel}";
             }
 
             UI.TacticalTheme.DrawHudChip(

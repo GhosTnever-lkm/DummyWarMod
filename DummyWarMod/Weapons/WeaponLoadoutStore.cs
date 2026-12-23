@@ -69,7 +69,7 @@ namespace DummyWarMod.Weapons
                 {
                     WeaponId = "asval",
                     Optic = (int)OpticType.NVG_1PN93_1_6x,
-                    Muzzle = (int)MuzzleType.Suppressor_SOCOM,
+                    Muzzle = (int)MuzzleType.Stock,
                     Laser = (int)LaserType.IR_Tactical,
                     LaserOn = true,
                     Flashlight = (int)FlashlightType.Tactical_SureFire,
@@ -197,6 +197,7 @@ namespace DummyWarMod.Weapons
         public static void SanitizeConfig(WeaponAttachmentConfig cfg)
         {
             if (cfg == null) return;
+            if (cfg.WeaponId == null) cfg.WeaponId = "";
             cfg.Optic = Mathf.Clamp(cfg.Optic, 0, AttachmentCatalog.Optics.Length - 1);
             cfg.Muzzle = Mathf.Clamp(cfg.Muzzle, 0, AttachmentCatalog.MuzzleNamesRu.Length - 1);
             cfg.Laser = Mathf.Clamp(cfg.Laser, 0, AttachmentCatalog.LaserNamesRu.Length - 1);

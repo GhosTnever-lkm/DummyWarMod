@@ -29,6 +29,10 @@ namespace DummyWarMod.Tactics
 
         public bool IsDragging => draggedTarget != null && draggedBody != null;
         public ArenaTarget DraggedTarget => draggedTarget;
+        public float CurrentDragStaminaDrainPerSec => lastDragDrainPerSec;
+        public float CarrierDragFatigue01 => carrierDragFatigue01;
+        private float carrierDragFatigue01;
+        private float lastDragDrainPerSec;
 
         private void Awake()
         {
@@ -49,13 +53,18 @@ namespace DummyWarMod.Tactics
 
         private void OnSceneLoaded(Scene s, LoadSceneMode mode)
         {
-            ClearAll();
+            if (mode == LoadSceneMode.Single)
+                ClearAll();
         }
 
         public void ClearAll()
         {
             draggedTarget = null;
             draggedBody = null;
+            dragStartedAt = 0f;
+            carrierDragFatigue01 = 0f;
+            lastDragDrainPerSec = 0f;
+            nextCrawlTickAt = 0f;
             lastSmearByTargetId.Clear();
         }
 
@@ -84,17 +93,31 @@ namespace DummyWarMod.Tactics
 
         public void ReleaseDrag()
         {
-            if (!IsDragging) return;
+            bool wasDragging = IsDragging;
+            bool hadRef = !ReferenceEquals(draggedTarget, null) || !ReferenceEquals(draggedBody, null);
+            if (!wasDragging && !hadRef) return;
             draggedTarget = null;
             draggedBody = null;
-            if (BattleDirector.Instance != null)
+            lastDragDrainPerSec = 0f;
+            if (wasDragging && BattleDirector.Instance != null)
             {
                 BattleDirector.Instance.Notice?.Invoke("Вы отпустили бойца");
             }
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFiniteVec(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
         private void FixedUpdate()
         {
+            if (!IsFinite(carrierDragFatigue01)) carrierDragFatigue01 = 0f;
+            if (!IsDragging && carrierDragFatigue01 > 0f)
+            {
+                float dt = Time.fixedDeltaTime;
+                if (IsFinite(dt) && dt > 0f)
+                    carrierDragFatigue01 = Mathf.Max(0f, carrierDragFatigue01 - 0.12f * dt);
+                lastDragDrainPerSec = 0f;
+            }
             StepPlayerDrag();
 
             float now = Time.time;
@@ -122,11 +145,14 @@ namespace DummyWarMod.Tactics
             Transform playerTf = player.Body.Chest.transform;
             Vector3 anchor = playerTf.position - playerTf.forward * 0.85f + new Vector3(0f, -0.10f, 0f);
             Vector3 bodyPos = draggedBody.position;
+            if (!IsFiniteVec(anchor) || !IsFiniteVec(bodyPos)) { ReleaseDrag(); return; }
             Vector3 toAnchor = anchor - bodyPos;
             float dist = toAnchor.magnitude;
+            if (!IsFinite(dist)) { ReleaseDrag(); return; }
 
             Vector3 dirNorm = dist > 0.01f ? (toAnchor / dist) : Vector3.zero;
             float closingSpeed = Vector3.Dot(draggedBody.velocity, dirNorm);
+            if (!IsFinite(closingSpeed)) closingSpeed = 0f;
 
             DragPullSpec spec = DragAndCrawlModel.EvaluateDragPull(dist, closingSpeed, 78f, carrierAlive, true);
             if (spec.ShouldRelease)
@@ -137,10 +163,50 @@ namespace DummyWarMod.Tactics
 
             if (spec.ForceNewtons > 0.5f)
             {
-                // Slight upward lift so shoulders don't snag on floor edges
-                Vector3 pullVec = dirNorm * (spec.ForceNewtons + spec.DampingForce) + new Vector3(0f, 140f, 0f);
-                draggedBody.WakeUp();
-                draggedBody.AddForce(pullVec, ForceMode.Force);
+                float pullScale = 1.0f;
+                if (draggedTarget.Brain != null && TacticalCombatManager.Instance != null)
+                {
+                    SoldierTacticalState dState = TacticalCombatManager.Instance.GetState(draggedTarget.Brain);
+                    if (dState != null)
+                    {
+                        float dragSpeed = draggedBody.velocity.magnitude;
+                        if (!IsFinite(dragSpeed)) dragSpeed = 0f;
+                        float rawRough = Mathf.Abs(draggedBody.velocity.y) * 0.35f + (dist > 1.4f ? 0.25f : 0.08f);
+                        float dragRough = IsFinite(rawRough) ? Mathf.Clamp01(rawRough) : 0.08f;
+                        if (!MedicalModel.IsTreatmentStableDuringCasevac(in dState.LastMedical, dragSpeed, dragRough))
+                            pullScale = 0.82f;
+                        if (DeepPhysiologyRuntime.Instance != null && DeepPhysiologyRuntime.Instance.TryGetState(draggedTarget, out HemodynamicsState dHemo, out _) && !DeepPhysiologyModel.IsHemodynamicallyStable(in dHemo))
+                            pullScale = Mathf.Min(pullScale, 0.78f);
+                    }
+                }
+                float carrierBloodLoss01 = 0f;
+                if (DeepPhysiologyRuntime.Instance != null &&
+                    DeepPhysiologyRuntime.Instance.TryGetPlayerState(out HemodynamicsState carrierHemo, out _))
+                {
+                    float rawLoss = (HemodynamicsState.NormalBloodMl - carrierHemo.BloodVolumeMl) / HemodynamicsState.NormalBloodMl;
+                    carrierBloodLoss01 = (float.IsNaN(rawLoss) || float.IsInfinity(rawLoss)) ? 0f : Mathf.Clamp01(rawLoss);
+                }
+                bool hasAdrenaline = CombatStaminaSystem.Instance != null && CombatStaminaSystem.Instance.State.AdrenalineSec > 0f;
+                float drainPerSec = CombatStaminaModel.ComputeDragStaminaDrainPerSec(78f, carrierBloodLoss01, hasAdrenaline);
+                if (float.IsNaN(drainPerSec) || float.IsInfinity(drainPerSec) || drainPerSec < 0f) drainPerSec = 0f;
+                lastDragDrainPerSec = drainPerSec;
+                float dtDrag = Time.fixedDeltaTime;
+                if (!float.IsNaN(dtDrag) && !float.IsInfinity(dtDrag) && dtDrag > 0f)
+                {
+                    carrierDragFatigue01 = Mathf.Clamp01(carrierDragFatigue01 + drainPerSec * dtDrag);
+                }
+                float staminaScale = Mathf.Lerp(1.0f, 0.72f, carrierDragFatigue01);
+                if (CombatStaminaSystem.Instance != null && CombatStaminaSystem.Instance.State.IsExhausted)
+                {
+                    staminaScale *= 0.85f;
+                }
+                pullScale *= staminaScale;
+                float forceMag = (spec.ForceNewtons + spec.DampingForce) * pullScale;
+                if (IsFinite(pullScale) && IsFinite(forceMag))
+                {
+                    Vector3 pullVec = dirNorm * forceMag + new Vector3(0f, 140f * pullScale, 0f);
+                    if (IsFiniteVec(pullVec)) { draggedBody.WakeUp(); draggedBody.AddForce(pullVec, ForceMode.Force); }
+                }
             }
         }
 
@@ -160,13 +226,16 @@ namespace DummyWarMod.Tactics
                 bool legsDisabled = false;
                 float bloodLoss = 0f;
                 var tcm = TacticalCombatManager.Instance;
-                var state = tcm != null ? tcm.GetState(s.Brain) : null;
+                var state = (tcm != null && s.Brain != null) ? tcm.GetState(s.Brain) : null;
                 if (state != null)
                 {
                     legsDisabled = state.Anatomy.LegsParalyzed
                         || state.Anatomy.LeftLegOrKneeBroken
                         || state.Anatomy.RightLegOrKneeBroken;
-                    bloodLoss = Mathf.Clamp01(state.Medical.BloodLostMl / MedicalModel.FatalBloodLossMl);
+                    float rawBloodLoss = state.Medical.BloodLostMl / MedicalModel.FatalBloodLossMl;
+                    bloodLoss = IsFinite(rawBloodLoss) ? Mathf.Clamp01(rawBloodLoss) : 0f;
+                    if (!MedicalModel.IsTreatmentStableDuringCasevac(in state.LastMedical, 0.35f, 0.25f))
+                        bloodLoss = Mathf.Clamp01(bloodLoss + 0.08f);
                 }
                 if (!legsDisabled) continue;
 
@@ -174,6 +243,8 @@ namespace DummyWarMod.Tactics
                 if (chestRb == null || chestRb.isKinematic) continue;
 
                 int tid = s.Target.GetInstanceID();
+                if (lastSmearByTargetId.Count > 128)
+                    lastSmearByTargetId.Clear();
                 lastSmearByTargetId.TryGetValue(tid, out float lastSmearAt);
 
                 CrawlStepSpec step = DragAndCrawlModel.EvaluateWoundedCrawl(
@@ -200,10 +271,10 @@ namespace DummyWarMod.Tactics
                 if (crawlDir.sqrMagnitude < 0.01f) continue;
                 crawlDir.Normalize();
 
-                if (step.ForwardPullForce > 1f)
+                if (step.ForwardPullForce > 1f && IsFinite(step.ForwardPullForce) && IsFiniteVec(crawlDir))
                 {
                     chestRb.AddForce(crawlDir * step.ForwardPullForce, ForceMode.Force);
-                    chestRb.AddTorque(Vector3.up * step.LateralSwayTorque, ForceMode.Force);
+                    if (IsFinite(step.LateralSwayTorque)) chestRb.AddTorque(Vector3.up * step.LateralSwayTorque, ForceMode.Force);
                 }
 
                 if (step.EmitBloodSmear && WallBloodDecalPool.Instance != null)

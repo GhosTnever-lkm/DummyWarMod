@@ -45,6 +45,7 @@ namespace DummyWarMod.Simulation
 
     public struct VehicleDamageResult
     {
+        public float MobilityLoss;
         public bool Penetrated;
         public float DamageApplied;
         public float NewHp;
@@ -148,12 +149,18 @@ namespace DummyWarMod.Simulation
             }
         }
 
+        public static bool FrontEngine(VehicleTypeId id) => id != VehicleTypeId.Tank_T72B3 && id != VehicleTypeId.APC_BTR82A;
+
+        public static float DriveScale(float mobilityLoss) => mobilityLoss >= 1f ? 0f : 1f - 0.7f * SimMath.Clamp(mobilityLoss, 0f, 1f);
+
         public static VehicleDamageResult EvaluateHit(
             VehicleSpec spec,
             ArmorFace face,
             float penetrationMm,
             float rawDamage,
-            float currentHp)
+            float currentHp,
+            float heightFraction = 0.5f,
+            float incidence = 1f)
         {
             if (float.IsNaN(penetrationMm) || float.IsInfinity(penetrationMm)) penetrationMm = 0f;
             if (float.IsNaN(rawDamage) || float.IsInfinity(rawDamage)) rawDamage = 0f;
@@ -164,7 +171,11 @@ namespace DummyWarMod.Simulation
                 return new VehicleDamageResult { NewHp = 0f, EngineFireActive = true };
             }
 
-            float armor = GetArmorMm(spec, face);
+            rawDamage = Math.Max(0f, rawDamage);
+            bool runningGear = face == ArmorFace.Side && heightFraction < 0.38f;
+            bool engine = face == (FrontEngine(spec.TypeId) ? ArmorFace.Front : ArmorFace.Rear)
+                && heightFraction >= 0.22f && heightFraction <= 0.68f;
+            float armor = GetArmorMm(spec, face) / SimMath.Clamp(Math.Abs(incidence), 0.48f, 1f);
             bool penetrated = penetrationMm >= armor * 0.85f;
             float applied;
             if (penetrated)
@@ -178,6 +189,18 @@ namespace DummyWarMod.Simulation
                 applied = penetrationMm >= armor * 0.45f ? rawDamage * 0.12f : 0f;
             }
 
+            // Tracks and tires can break without breaching the crew compartment.
+            float mobilityLoss = 0f;
+            if (runningGear && penetrationMm >= Math.Min(armor, 16f))
+            {
+                mobilityLoss = rawDamage / (65f + spec.MassTons * 4f);
+                applied *= 0.32f;
+            }
+            else if (engine && penetrated)
+            {
+                mobilityLoss = rawDamage / (spec.MaxHp * 0.26f);
+                applied *= 0.82f;
+            }
             float newHp = Math.Max(0f, currentHp - applied);
             bool fire = newHp > 0f && (newHp / spec.MaxHp) <= 0.35f;
             bool cookOff = newHp <= 0.01f && currentHp > 0.01f;
@@ -185,6 +208,7 @@ namespace DummyWarMod.Simulation
             return new VehicleDamageResult
             {
                 Penetrated = penetrated,
+                MobilityLoss = SimMath.Clamp(mobilityLoss, 0f, 1f),
                 DamageApplied = applied,
                 NewHp = newHp,
                 EngineFireActive = fire || cookOff,

@@ -96,6 +96,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
         private readonly List<AnatomyZoneCollider> childZones = new List<AnatomyZoneCollider>(32);
         private bool built;
         private bool rigEnabled = true;
+        private ArenaTarget boundTarget;
 
         public const int MaxActiveAnatomyRigs = 20;
         private static int activeRigCount;
@@ -150,7 +151,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
         public void BindOwnerTarget(ArenaTarget target)
         {
-            if (target == null) return;
+            // LOD refresh calls EnsureOn repeatedly. Rebind only when a pooled body changes owner.
+            if (target == null || ReferenceEquals(boundTarget, target)) return;
+            boundTarget = target;
             for (int i = 0; i < childZones.Count; i++)
             {
                 if (childZones[i] != null) childZones[i].OwnerTarget = target;
@@ -209,6 +212,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
         {
             if (built || rag == null) return;
             built = true;
+            boundTarget = target;
             AnatomyZoneCollider.EnsureLayerIsolation();
 
             // 1. HEAD: Brain, Skull Cranium, Eyes, Jaw/Mandible, Cervical Spine

@@ -73,6 +73,14 @@ namespace DummyWarMod.Simulation
         FoiledByDisarm = 3    // Captor confiscated all concealed weapons via [4] Disarm!
     }
 
+    public enum FakePowWindowStatus
+    {
+        Locked = 0,   // Bound, disarmed without nearby weapon, or overwhelmed by armed guards
+        Waiting = 1,  // Inside window, waiting for captor to drop guard / turn away
+        Ready = 2,    // Valid opening inside active ambush window
+        Expired = 3   // Faked past FakePowMaxWindowSec without opening -> convert to genuine compliance
+    }
+
     public enum SurrenderPhase
     {
         None = 0,
@@ -239,6 +247,48 @@ namespace DummyWarMod.Simulation
     /// </summary>
     public static class PrisonerModel
     {
+        public const float PostLiberationSurrenderCooldownSec = 14.0f;
+        public const float EscortHeavyCombatLeashM = 28.0f;
+        public const float EscortHeavyCombatGraceSec = 4.5f;
+        public const float FakePowMaxWindowSec = 28.0f;
+
+        /// <summary>Anti-carousel check: prevents a recently liberated soldier from immediately passively re-surrendering.</summary>
+        public static bool IsInResurrenderCooldown(float secondsSinceLiberation, bool directDemandShouted, bool unarmedOrDry, float morale)
+        {
+            if (float.IsNaN(secondsSinceLiberation) || float.IsInfinity(secondsSinceLiberation)) return false;
+            if (secondsSinceLiberation < 0f || secondsSinceLiberation >= PostLiberationSurrenderCooldownSec) return false;
+            float mor = (float.IsNaN(morale) || float.IsInfinity(morale)) ? 50f : SimMath.Clamp(morale, 0f, 100f);
+            if (directDemandShouted && unarmedOrDry && secondsSinceLiberation >= 6.0f) return false;
+            if (unarmedOrDry && mor < 10f && secondsSinceLiberation >= 9.0f) return false;
+            return true;
+        }
+
+        /// <summary>Prioritizes active escort compliance over premature liberation during dense crossfire.</summary>
+        public static bool ShouldHoldEscortInHeavyCombat(PrisonerCommand cmd, bool captorAlive, bool captorIncapacitated, float captorDist, int closeEnemiesWithin16m, bool handsBound, PerfidyState perfidy, float unguardedSeconds)
+        {
+            if (cmd != PrisonerCommand.FollowEscort && cmd != PrisonerCommand.MarchToRearPowPoint) return false;
+            if (!captorAlive || captorIncapacitated) return false;
+            if (handsBound) return true;
+            float dist = (float.IsNaN(captorDist) || float.IsInfinity(captorDist) || captorDist < 0f) ? EscortHeavyCombatLeashM + 1f : captorDist;
+            float unguarded = (float.IsNaN(unguardedSeconds) || float.IsInfinity(unguardedSeconds) || unguardedSeconds < 0f) ? 0f : unguardedSeconds;
+            if (perfidy == PerfidyState.FakingSurrender && dist <= 22f) return true;
+            return closeEnemiesWithin16m >= 2 && dist <= EscortHeavyCombatLeashM && unguarded < EscortHeavyCombatGraceSec;
+        }
+
+        /// <summary>Returns a bounded deterministic status for a FakePOW perfidy ambush window.</summary>
+        public static FakePowWindowStatus EvaluateFakePowAmbushWindow(in PerfidyAmbushInput input)
+        {
+            if (input.HandsBound) return FakePowWindowStatus.Locked;
+            bool hasMeans = (!input.CompletelyDisarmed && input.HasConcealedWeapon) || input.DroppedWeaponWithin5m;
+            if (!hasMeans || input.OtherArmedCaptorAlliesWithin12m >= 3) return FakePowWindowStatus.Locked;
+            if (float.IsNaN(input.FakeDurationSec) || float.IsInfinity(input.FakeDurationSec) || input.FakeDurationSec < 0f) return FakePowWindowStatus.Waiting;
+            if (input.FakeDurationSec > FakePowMaxWindowSec) return FakePowWindowStatus.Expired;
+            float minWait = input.CurrentPosture == PrisonerCommand.LieProne ? 4.4f : (input.CurrentPosture == PrisonerCommand.KneelDown ? 3.0f : 1.8f);
+            if (input.TreatedByCaptor) minWait += 4.0f;
+            if (input.FakeDurationSec < minWait) return FakePowWindowStatus.Waiting;
+            return ShouldTriggerFakeSurrenderAmbush(in input) ? FakePowWindowStatus.Ready : FakePowWindowStatus.Waiting;
+        }
+
         /// <summary>
         /// Computes each individual soldier's personal surrender willingness factor [0.22 .. 1.30]
         /// from their unique BotTraits (Archetype, Courage, SelfPreservation, BaseTrust).
@@ -818,6 +868,15 @@ namespace DummyWarMod.Simulation
                 };
             }
 
+            if (ShouldHoldEscortInHeavyCombat(input.PowCommand, input.CaptorAlive, input.CaptorIncapacitated, captorDist, input.CloseEnemiesWithin16m, input.HandsBound, input.Perfidy, input.UnguardedSeconds))
+            {
+                return new PrisonerLiberationDecision
+                {
+                    ShouldLiberate = false,
+                    Reason = "escort_priority_heavy_combat"
+                };
+            }
+
             if (input.ActiveGuardsWithin10mWithLos > 0)
             {
                 return new PrisonerLiberationDecision
@@ -1014,8 +1073,10 @@ namespace DummyWarMod.Simulation
                 && input.WitnessArmedWithAmmo
                 && input.SquadAliveCount >= 3
                 && !float.IsNaN(input.TimeSinceTeamDeserterExecSec)
+                && !float.IsInfinity(input.TimeSinceTeamDeserterExecSec)
                 && input.TimeSinceTeamDeserterExecSec >= 20f
-                && !float.IsNaN(input.Rng01);
+                && !float.IsNaN(input.Rng01)
+                && !float.IsInfinity(input.Rng01);
 
             if (canExecute)
             {
@@ -1089,7 +1150,7 @@ namespace DummyWarMod.Simulation
                 return false;
             if (input.Archetype == BotArchetype.Fanatic || input.Archetype == BotArchetype.Vengeful)
                 return false;
-            if (input.NearbyVisibleEnemies <= 0 || float.IsNaN(input.NearestEnemyDist) || input.NearestEnemyDist > 18f)
+            if (input.NearbyVisibleEnemies <= 0 || float.IsNaN(input.NearestEnemyDist) || float.IsInfinity(input.NearestEnemyDist) || input.NearestEnemyDist < 0f || input.NearestEnemyDist > 18f)
                 return false;
 
             float threshold = (!input.Unarmed && !input.OutOfAmmo && !input.DirectDemandShouted) ? 1.72f : 1.0f;

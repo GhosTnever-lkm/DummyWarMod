@@ -27,6 +27,7 @@ namespace DummyWarMod.Tactics
 
         private const int MaxDeformedSoldiers = 40;
         private const int MaxWoundsPerSoldier = 8;
+        private const int MaxMeshUploadsPerFrame = 2;
 
         private sealed class ClonedMeshRecord
         {
@@ -38,6 +39,7 @@ namespace DummyWarMod.Tactics
             public Vector3[] BaseNormals;
             public int HitCount;
             public int PerforationCount;
+            public bool IsDirtyUpload;
         }
 
         private sealed class ClonedSkinnedRecord
@@ -70,6 +72,9 @@ namespace DummyWarMod.Tactics
         private static readonly HashSet<int> perforatedGameObjectIds = new HashSet<int>();
         private readonly List<MeshFilter> filterScratch = new List<MeshFilter>(16);
         private readonly List<int> deadBucketIdsScratch = new List<int>(16);
+        private readonly List<ClonedMeshRecord> dirtyMeshQueue = new List<ClonedMeshRecord>(16);
+        private int lastUploadFrame = -1;
+        private int uploadsThisFrame;
         private static float[] rustVertScratch = new float[8192 * 3];
 
         private static Material matTornFlesh;
@@ -100,7 +105,27 @@ namespace DummyWarMod.Tactics
             DeathPhysicsPatches.ResetSceneState();
             RagdollPhysicsOverhaul.ResetSceneState();
             BallisticPenetrationPipeline.ResetSceneState();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                ReleaseSharedAssets();
+                Instance = null;
+            }
+        }
+
+        public static void ReleaseSharedAssets()
+        {
+            if (matTornFlesh != null) { UnityEngine.Object.Destroy(matTornFlesh); matTornFlesh = null; }
+            if (matExposedBone != null) { UnityEngine.Object.Destroy(matExposedBone); matExposedBone = null; }
+            if (matCharredRim != null) { UnityEngine.Object.Destroy(matCharredRim); matCharredRim = null; }
+            if (matWoundCore != null) { UnityEngine.Object.Destroy(matWoundCore); matWoundCore = null; }
+            if (matWoundRim != null) { UnityEngine.Object.Destroy(matWoundRim); matWoundRim = null; }
+            if (matExitCavity != null) { UnityEngine.Object.Destroy(matExitCavity); matExitCavity = null; }
+            if (matArmorScorch != null) { UnityEngine.Object.Destroy(matArmorScorch); matArmorScorch = null; }
+
+            if (meshWoundCore != null) { UnityEngine.Object.Destroy(meshWoundCore); meshWoundCore = null; }
+            if (meshWoundRing != null) { UnityEngine.Object.Destroy(meshWoundRing); meshWoundRing = null; }
+            if (meshExitAperture != null) { UnityEngine.Object.Destroy(meshExitAperture); meshExitAperture = null; }
+            if (meshArmorDentDisc != null) { UnityEngine.Object.Destroy(meshArmorDentDisc); meshArmorDentDisc = null; }
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -110,6 +135,67 @@ namespace DummyWarMod.Tactics
             DeathPhysicsPatches.ResetSceneState();
             RagdollPhysicsOverhaul.ResetSceneState();
             BallisticPenetrationPipeline.ResetSceneState();
+        }
+
+        private void LateUpdate()
+        {
+            if (dirtyMeshQueue.Count == 0) return;
+
+            int frame = Time.frameCount;
+            if (frame != lastUploadFrame)
+            {
+                lastUploadFrame = frame;
+                uploadsThisFrame = 0;
+            }
+
+            while (dirtyMeshQueue.Count > 0 && uploadsThisFrame < MaxMeshUploadsPerFrame)
+            {
+                int last = dirtyMeshQueue.Count - 1;
+                ClonedMeshRecord rec = dirtyMeshQueue[last];
+                dirtyMeshQueue.RemoveAt(last);
+                if (rec == null || !rec.IsDirtyUpload || rec.ClonedMesh == null || rec.WorkVerts == null)
+                {
+                    if (rec != null) rec.IsDirtyUpload = false;
+                    continue;
+                }
+                UploadMeshNow(rec);
+            }
+        }
+
+        private void UploadMeshNow(ClonedMeshRecord rec)
+        {
+            if (rec == null || rec.ClonedMesh == null || rec.WorkVerts == null)
+            {
+                if (rec != null) rec.IsDirtyUpload = false;
+                return;
+            }
+            rec.IsDirtyUpload = false;
+            rec.ClonedMesh.vertices = rec.WorkVerts;
+            rec.ClonedMesh.RecalculateNormals();
+            rec.ClonedMesh.RecalculateBounds();
+            uploadsThisFrame++;
+        }
+
+        private void ScheduleOrUploadMesh(ClonedMeshRecord rec)
+        {
+            if (rec == null || rec.ClonedMesh == null || rec.WorkVerts == null) return;
+
+            int frame = Time.frameCount;
+            if (frame != lastUploadFrame)
+            {
+                lastUploadFrame = frame;
+                uploadsThisFrame = 0;
+            }
+
+            if (uploadsThisFrame < MaxMeshUploadsPerFrame)
+            {
+                UploadMeshNow(rec);
+            }
+            else if (!rec.IsDirtyUpload)
+            {
+                rec.IsDirtyUpload = true;
+                dirtyMeshQueue.Add(rec);
+            }
         }
 
         private static void EnsureGoreMaterials()
@@ -313,6 +399,9 @@ namespace DummyWarMod.Tactics
 
         public void ClearAllClones()
         {
+            dirtyMeshQueue.Clear();
+            uploadsThisFrame = 0;
+            lastUploadFrame = -1;
             foreach (var kv in buckets)
             {
                 ReleaseBucket(kv.Value);
@@ -335,6 +424,7 @@ namespace DummyWarMod.Tactics
             foreach (var kv in b.Meshes)
             {
                 var rec = kv.Value;
+                rec.IsDirtyUpload = false;
                 if (rec.Filter != null && rec.OriginalMesh != null)
                 {
                     try { rec.Filter.sharedMesh = rec.OriginalMesh; }
@@ -1419,9 +1509,7 @@ namespace DummyWarMod.Tactics
             if (moved > 0)
             {
                 rec.HitCount++;
-                rec.ClonedMesh.vertices = workV;
-                rec.ClonedMesh.RecalculateNormals();
-                rec.ClonedMesh.RecalculateBounds();
+                ScheduleOrUploadMesh(rec);
                 return true;
             }
             return false;

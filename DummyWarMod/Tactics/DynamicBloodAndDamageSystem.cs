@@ -89,7 +89,30 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneUnloaded -= OnSceneUnloaded;
             ClearAll();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                Instance = null;
+                ReleaseSharedAssets();
+            }
+        }
+
+        public static void ReleaseSharedAssets()
+        {
+            if (sharedSoakMat != null)
+            {
+                Destroy(sharedSoakMat);
+                sharedSoakMat = null;
+            }
+            if (sharedSoakTex != null)
+            {
+                Destroy(sharedSoakTex);
+                sharedSoakTex = null;
+            }
+            if (sharedQuadMesh != null)
+            {
+                Destroy(sharedQuadMesh);
+                sharedQuadMesh = null;
+            }
         }
 
         private void OnSceneUnloaded(Scene scene)

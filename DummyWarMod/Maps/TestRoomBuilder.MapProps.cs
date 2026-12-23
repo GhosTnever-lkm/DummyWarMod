@@ -161,7 +161,17 @@ namespace DummyWarMod.Maps
 
         private void ApplyExtraMissionLighting(float s)
         {
-            static void S(Material m, Color c, float k) { if (m != null) m.color = new Color(c.r * k, c.g * k, c.b * k, 1f); }
+            static void S(Material m, Color c, float k)
+            {
+                if (m == null) return;
+                // Keep a tiny linear-safe floor on dusk/night scale so dark metals & glass never collapse to pure black.
+                float floor = k < 0.55f ? 0.045f : 0f;
+                m.color = new Color(
+                    Mathf.Clamp(c.r * k, floor, 1f),
+                    Mathf.Clamp(c.g * k, floor, 1f),
+                    Mathf.Clamp(c.b * k, floor, 1f),
+                    1f);
+            }
             S(matAsphalt, DayAsphaltColor, s);
             S(matGrass, DayGrassColor, s);
             S(matConcreteTile, DayConcreteTileColor, s);
@@ -623,11 +633,10 @@ namespace DummyWarMod.Maps
         {
             Quaternion rot = Quaternion.Euler(0f, yawDeg, 0f);
             Vector3 W(float lx, float ly, float lz) => floorPos + rot * new Vector3(lx, ly, lz);
-            GameObject seat = AddBox(name + "_Seat", W(0f, 0.40f, 0f), new Vector3(2.2f, 0.80f, 0.95f), matFabric, withCollider: true, yawDeg: yawDeg);
+            AddBox(name + "_Seat", W(0f, 0.40f, 0f), new Vector3(2.2f, 0.80f, 0.95f), matFabric, withCollider: true, yawDeg: yawDeg);
             AddBox(name + "_Back", W(0f, 0.72f, -0.38f), new Vector3(2.2f, 0.65f, 0.22f), matFabric, withCollider: false, yawDeg: yawDeg);
             AddBox(name + "_ArmL", W(-1.02f, 0.55f, 0f), new Vector3(0.20f, 0.50f, 0.96f), matDarkWood, withCollider: false, yawDeg: yawDeg);
             AddBox(name + "_ArmR", W(1.02f, 0.55f, 0f), new Vector3(0.20f, 0.50f, 0.96f), matDarkWood, withCollider: false, yawDeg: yawDeg);
-            if (seat == null) return;
         }
 
         private void AddBed(string name, Vector3 floorPos, float yawDeg)
@@ -680,10 +689,38 @@ namespace DummyWarMod.Maps
 
         private void AddTreeProp(string name, Vector3 floorPos, float scale = 1.0f)
         {
-            // Pure visual courtyard/roadside tree (zero NavMesh blocking)
-            AddBox(name + "_Trunk", floorPos + new Vector3(0f, 1.3f * scale, 0f), new Vector3(0.32f * scale, 2.6f * scale, 0.32f * scale), matDarkWood, withCollider: false);
-            AddBox(name + "_Crown1", floorPos + new Vector3(0f, 2.9f * scale, 0f), new Vector3(2.3f * scale, 1.4f * scale, 2.3f * scale), matFoliage, withCollider: false, yawDeg: 18f);
-            AddBox(name + "_Crown2", floorPos + new Vector3(0.15f * scale, 3.8f * scale, -0.1f * scale), new Vector3(1.6f * scale, 1.1f * scale, 1.6f * scale), matFoliage, withCollider: false, yawDeg: 45f);
+            // Layered natural tree with tapered trunk, multi-tier foliage canopy & base grass/shrub ring (zero NavMesh blocking)
+            AddBox(name + "_TrunkBase", floorPos + new Vector3(0f, 0.85f * scale, 0f), new Vector3(0.36f * scale, 1.7f * scale, 0.36f * scale), matDarkWood, withCollider: false, yawDeg: 12f);
+            AddBox(name + "_TrunkTop", floorPos + new Vector3(0.04f * scale, 2.05f * scale, -0.02f * scale), new Vector3(0.24f * scale, 1.4f * scale, 0.24f * scale), matDarkWood, withCollider: false, yawDeg: 35f);
+            AddBox(name + "_CrownLow", floorPos + new Vector3(0f, 2.65f * scale, 0f), new Vector3(2.55f * scale, 1.15f * scale, 2.55f * scale), matFoliage, withCollider: false, yawDeg: 18f);
+            AddBox(name + "_CrownMid", floorPos + new Vector3(0.16f * scale, 3.45f * scale, -0.10f * scale), new Vector3(2.05f * scale, 1.05f * scale, 1.95f * scale), matFoliage, withCollider: false, yawDeg: 52f);
+            AddBox(name + "_CrownTop", floorPos + new Vector3(-0.08f * scale, 4.20f * scale, 0.08f * scale), new Vector3(1.25f * scale, 0.90f * scale, 1.25f * scale), matFoliage, withCollider: false, yawDeg: 28f);
+            AddBushCluster(name + "_Underbrush", floorPos + new Vector3(0.55f * scale, 0f, -0.45f * scale), 0.72f * scale);
+        }
+
+        private void AddBushCluster(string name, Vector3 floorPos, float scale = 1.0f)
+        {
+            // Multi-part tactical concealment shrub & tall grass cluster (zero collider so soldiers & rounds move cleanly through foliage)
+            AddBox(name + "_Core", floorPos + new Vector3(0f, 0.42f * scale, 0f), new Vector3(1.35f * scale, 0.84f * scale, 1.25f * scale), matFoliage, withCollider: false, yawDeg: 22f);
+            AddBox(name + "_LobeA", floorPos + new Vector3(0.45f * scale, 0.34f * scale, 0.30f * scale), new Vector3(0.92f * scale, 0.68f * scale, 0.88f * scale), matGrass, withCollider: false, yawDeg: 58f);
+            AddBox(name + "_LobeB", floorPos + new Vector3(-0.42f * scale, 0.30f * scale, -0.26f * scale), new Vector3(0.84f * scale, 0.60f * scale, 0.90f * scale), matFoliage, withCollider: false, yawDeg: -34f);
+        }
+
+        private void AddGrassPatch(string name, Vector3 floorPos, float radius = 2.8f, int tufts = 6)
+        {
+            int count = Mathf.Clamp(tufts, 2, 10);
+            for (int i = 0; i < count; i++)
+            {
+                float angle = (i * 2.39996f); // golden-angle scatter
+                float r = radius * Mathf.Sqrt((i + 0.5f) / count);
+                float gx = Mathf.Cos(angle) * r;
+                float gz = Mathf.Sin(angle) * r;
+                float h = 0.24f + (i % 3) * 0.11f;
+                float w = 0.45f + (i % 2) * 0.22f;
+                float yaw = (i * 47f) % 180f;
+                AddBox(name + "_Tuft" + i, floorPos + new Vector3(gx, h * 0.45f, gz), new Vector3(w, h, 0.14f), matGrass, withCollider: false, yawDeg: yaw);
+                AddBox(name + "_TuftX" + i, floorPos + new Vector3(gx, h * 0.45f, gz), new Vector3(w, h, 0.14f), matFoliage, withCollider: false, yawDeg: yaw + 62f);
+            }
         }
 
         private void AddPillar(string name, Vector3 floorPos, float h, float w = 0.46f, Material mat = null)

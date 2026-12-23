@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
 using UnityEngine;
 
 namespace DummyWarMod.Weapons
@@ -152,28 +153,48 @@ namespace DummyWarMod.Weapons
                 }
             }
 
+            // Open rear notch, front blade and protective ears. Keep the centreline clear.
+            public void RailSights(RifleKit kit, float railY, float rearZ, float frontZ)
+            {
+                float eyeY = railY + 0.020f;
+                kit.RearSight = new Vector3(0f, eyeY, rearZ);
+                kit.FrontSight = new Vector3(0f, eyeY, frontZ);
+                Box(new Vector3(0f, railY + 0.006f, rearZ), new Vector3(0.019f, 0.014f, 0.016f));
+                Box(new Vector3(0f, railY + 0.003f, frontZ), new Vector3(0.019f, 0.008f, 0.016f));
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    SharpBox(kit.RearSight + new Vector3(side * 0.0055f, -0.004f, 0f), new Vector3(0.005f, 0.010f, 0.004f));
+                    Box(kit.FrontSight + new Vector3(side * 0.008f, -0.006f, 0f), new Vector3(0.003f, 0.017f, 0.009f));
+                }
+                SharpBox(kit.FrontSight + new Vector3(0f, -0.0075f, 0f), new Vector3(0.003f, 0.014f, 0.005f));
+            }
+
             /// <summary>
             /// Ribbed / stamped curved magazine with horizontal reinforcement ribs and flared floorplate!
             /// </summary>
             public void CurvedMag(Vector3 start, int segments, float stepY, float curveDegPerSeg, Vector3 segSize)
             {
-                // Start 14mm higher so top of magazine seats snugly up inside the receiver magwell with zero gap!
-                Vector3 cur = start + new Vector3(0f, 0.014f, -0.003f);
+                // Subdivide curve for smooth continuous contour (no two-box staircase kink!)
+                int subSegs = Mathf.Max(6, segments * 2);
+                float subStep = stepY * (segments / (float)subSegs);
+                float subDeg = curveDegPerSeg * (segments / (float)subSegs);
+                Vector3 subSize = new Vector3(segSize.x, Mathf.Max(segSize.y * 0.56f, subStep * 1.35f), segSize.z);
+                // Start 16mm higher so top of magazine seats snugly up inside the receiver magwell with zero gap!
+                Vector3 cur = start + new Vector3(0f, 0.016f, -0.002f);
                 float lastAng = 0f;
-                for (int i = 0; i < segments; i++)
+                for (int i = 0; i < subSegs; i++)
                 {
-                    float ang = i * curveDegPerSeg;
+                    float ang = i * subDeg;
                     lastAng = ang;
                     float rad = ang * 0.017453292f;
                     Vector3 dir = new Vector3(0f, -Mathf.Cos(rad), Mathf.Sin(rad));
-                    Vector3 mid = cur + dir * (stepY * 0.5f);
-                    // Negative X pitch (-ang) aligns local -Y with (0, -cos, +sin) for a smooth forward banana curve!
-                    Box(mid, segSize, new Vector3(-ang, 0f, 0f));
-                    if (i > 0 && i < segments - 1)
+                    Vector3 mid = cur + dir * (subStep * 0.5f);
+                    Box(mid, subSize, new Vector3(-ang, 0f, 0f));
+                    if (i > 1 && i < subSegs - 1 && (i % 2) == 0)
                     {
-                        SharpBox(mid, new Vector3(segSize.x * 1.04f, 0.0030f, segSize.z * 0.80f), new Vector3(-ang, 0f, 0f));
+                        SharpBox(mid, new Vector3(subSize.x * 1.04f, 0.0026f, subSize.z * 0.80f), new Vector3(-ang, 0f, 0f));
                     }
-                    cur += dir * stepY;
+                    cur += dir * subStep;
                 }
                 // Flared magazine floorplate at bottom
                 Box(cur, new Vector3(segSize.x * 1.12f, 0.008f, segSize.z * 1.06f), new Vector3(-lastAng, 0f, 0f));
@@ -256,6 +277,43 @@ namespace DummyWarMod.Weapons
             return t;
         }
 
+        private static void DestroyObj(UnityEngine.Object obj)
+        {
+            if (obj != null) UnityEngine.Object.Destroy(obj);
+        }
+
+        /// <summary>
+        /// Releases procedural cached textures, materials, and non-builtin meshes.
+        /// Call only on full reset/unload when no active RifleKit uses them.
+        /// </summary>
+        public static void ClearCaches()
+        {
+            DestroyObj(softBox); softBox = null;
+            sharpBox = null; // builtin Cube.fbx
+            cyl = null;      // builtin Cylinder.fbx
+
+            DestroyObj(texBrushedMetal); texBrushedMetal = null;
+            DestroyObj(texWoodGrain); texWoodGrain = null;
+            DestroyObj(texBakelite); texBakelite = null;
+            DestroyObj(texPolymer); texPolymer = null;
+
+            DestroyObj(matBlackMetal); matBlackMetal = null;
+            DestroyObj(matDarkSteel); matDarkSteel = null;
+            DestroyObj(matGunmetal); matGunmetal = null;
+            DestroyObj(matChromeSteel); matChromeSteel = null;
+            DestroyObj(matWoodClassic); matWoodClassic = null;
+            DestroyObj(matWoodDark); matWoodDark = null;
+            DestroyObj(matBakelite); matBakelite = null;
+            DestroyObj(matFdeTan); matFdeTan = null;
+            DestroyObj(matOliveDrab); matOliveDrab = null;
+            DestroyObj(matPolymer); matPolymer = null;
+            DestroyObj(matMatteBore); matMatteBore = null;
+            DestroyObj(matTritiumGreen); matTritiumGreen = null;
+            DestroyObj(matBrass); matBrass = null;
+            DestroyObj(matCopperJacket); matCopperJacket = null;
+            DestroyObj(matMachinedSteel); matMachinedSteel = null;
+        }
+
         private static void EnsureAssets()
         {
             if (matBlackMetal != null) return;
@@ -272,17 +330,19 @@ namespace DummyWarMod.Weapons
 
             Shader std = Shader.Find("Standard") ?? Shader.Find("Diffuse") ?? Shader.Find("Unlit/Color");
             if (std == null) return;
-            matBlackMetal = MakeMat(std, new Color(0.085f, 0.090f, 0.100f), 0.62f, 0.46f, texBrushedMetal);
-            matDarkSteel = MakeMat(std, new Color(0.145f, 0.155f, 0.170f), 0.78f, 0.50f, texBrushedMetal);
-            matGunmetal = MakeMat(std, new Color(0.225f, 0.240f, 0.255f), 0.74f, 0.46f, texBrushedMetal);
+            // Linear ColorSpace calibrated dark floors: keep anodized/parkerized metal and matte polymer
+            // clearly readable on shadow/back34/close angles with distinct tonal separation from attachments.
+            matBlackMetal = MakeMat(std, new Color(0.185f, 0.194f, 0.212f), 0.50f, 0.40f, texBrushedMetal);
+            matDarkSteel = MakeMat(std, new Color(0.228f, 0.240f, 0.260f), 0.62f, 0.44f, texBrushedMetal);
+            matGunmetal = MakeMat(std, new Color(0.295f, 0.312f, 0.334f), 0.64f, 0.44f, texBrushedMetal);
             matChromeSteel = MakeMat(std, new Color(0.64f, 0.67f, 0.70f), 0.90f, 0.74f, texBrushedMetal);
-            matWoodClassic = MakeMat(std, new Color(0.38f, 0.20f, 0.095f), 0.06f, 0.36f, texWoodGrain);
-            matWoodDark = MakeMat(std, new Color(0.24f, 0.135f, 0.075f), 0.06f, 0.30f, texWoodGrain);
+            matWoodClassic = MakeMat(std, new Color(0.39f, 0.21f, 0.105f), 0.06f, 0.36f, texWoodGrain);
+            matWoodDark = MakeMat(std, new Color(0.31f, 0.185f, 0.108f), 0.06f, 0.26f, texWoodGrain);
             matBakelite = MakeMat(std, new Color(0.48f, 0.215f, 0.082f), 0.10f, 0.42f, texBakelite);
             matFdeTan = MakeMat(std, new Color(0.51f, 0.43f, 0.31f), 0.14f, 0.30f, texPolymer);
-            matOliveDrab = MakeMat(std, new Color(0.22f, 0.27f, 0.185f), 0.12f, 0.28f, texPolymer);
-            matPolymer = MakeMat(std, new Color(0.115f, 0.120f, 0.128f), 0.10f, 0.26f, texPolymer);
-            matMatteBore = MakeMat(std, new Color(0.015f, 0.016f, 0.018f), 0.12f, 0.06f, null);
+            matOliveDrab = MakeMat(std, new Color(0.24f, 0.29f, 0.20f), 0.12f, 0.28f, texPolymer);
+            matPolymer = MakeMat(std, new Color(0.205f, 0.212f, 0.224f), 0.06f, 0.22f, texPolymer);
+            matMatteBore = MakeMat(std, new Color(0.035f, 0.037f, 0.042f), 0.08f, 0.06f, null);
             matTritiumGreen = MakeMat(std, new Color(0.26f, 0.98f, 0.44f), 0.0f, 0.85f, null);
             matTritiumGreen.EnableKeyword("_EMISSION");
             matBrass = MakeMat(std, new Color(0.82f, 0.66f, 0.24f), 0.92f, 0.78f, texBrushedMetal);
@@ -330,6 +390,80 @@ namespace DummyWarMod.Weapons
 
             switch (id)
             {
+                case "x95":
+                    {
+                        furnMat = matOliveDrab;
+                        magMat = matPolymer;
+                        // Continuous polymer butt and cheek rest, with the action behind the trigger.
+                        furn.Box(new Vector3(0f, 0.044f, -0.116f), new Vector3(0.046f, 0.074f, 0.405f));
+                        furn.Box(new Vector3(0f, 0.078f, -0.209f), new Vector3(0.048f, 0.018f, 0.216f));
+                        furn.Box(new Vector3(0f, 0.005f, -0.263f), new Vector3(0.044f, 0.038f, 0.114f), new Vector3(-15f, 0f, 0f));
+                        recv.Box(new Vector3(0f, 0.031f, -0.323f), new Vector3(0.050f, 0.112f, 0.014f));
+                        recv.TubeX(new Vector3(0f, 0.033f, -0.288f), 0.012f, 0.049f);
+                        furn.Box(new Vector3(0f, -0.035f, -0.008f), new Vector3(0.031f, 0.099f, 0.046f), new Vector3(12f, 0f, 0f));
+                        // Full hand guard closed at the heel, not a second conventional trigger loop.
+                        furn.Box(new Vector3(0f, -0.079f, 0.021f), new Vector3(0.019f, 0.012f, 0.095f));
+                        furn.Box(new Vector3(0f, -0.033f, 0.071f), new Vector3(0.018f, 0.102f, 0.015f), new Vector3(10f, 0f, 0f));
+                        recv.Box(new Vector3(0f, -0.003f, 0.034f), new Vector3(0.006f, 0.026f, 0.007f), new Vector3(20f, 0f, 0f));
+                        recv.TubeX(new Vector3(0f, 0.022f, 0.011f), 0.012f, 0.051f);
+                        furn.Box(new Vector3(0f, 0.052f, 0.151f), new Vector3(0.049f, 0.059f, 0.158f));
+                        recv.SharpBox(new Vector3(0f, 0.021f, 0.162f), new Vector3(0.022f, 0.006f, 0.136f));
+                        for (int i = 0; i < 5; i++)
+                            recv.Box(new Vector3(0f, 0.061f, 0.111f + i * 0.024f), new Vector3(0.050f, 0.010f, 0.016f));
+                        recv.PicatinnyRail(new Vector3(0f, 0.083f, 0.063f), 0.338f);
+                        recv.RailSights(kit, 0.0896f, -0.091f, 0.218f);
+                        recv.TubeZ(new Vector3(0f, 0.056f, 0.260f), 0.018f, 0.080f);
+                        recv.TubeZ(new Vector3(0f, 0.056f, 0.296f), 0.025f, 0.038f);
+                        magPos = new Vector3(0f, 0.004f, -0.149f);
+                        furn.Box(magPos, new Vector3(0.040f, 0.028f, 0.080f));
+                        mag.CurvedMag(Vector3.zero, 5, 0.029f, 3.2f, new Vector3(0.025f, 0.034f, 0.064f));
+                        boltPos = new Vector3(0.023f, 0.056f, -0.145f);
+                        bolt.Box(Vector3.zero, new Vector3(0.004f, 0.013f, 0.054f));
+                        kit.Muzzle = new Vector3(0f, 0.056f, 0.315f);
+                        kit.EjectionPort = boltPos;
+                        kit.Support = new Vector3(0f, 0.022f, 0.165f);
+                    }
+                    break;
+
+                case "m110":
+                    {
+                        recvMat = matFdeTan;
+                        furnMat = matDarkSteel;
+                        magMat = matGunmetal;
+                        // Fixed wedge stock, adjustable butt pad and wide straight magazine well.
+                        recv.TubeZ(new Vector3(0f, 0.056f, -0.179f), 0.043f, 0.269f);
+                        recv.Box(new Vector3(0f, 0.035f, -0.226f), new Vector3(0.037f, 0.060f, 0.169f));
+                        recv.Box(new Vector3(0f, 0.006f, -0.240f), new Vector3(0.036f, 0.042f, 0.152f), new Vector3(-14f, 0f, 0f));
+                        furn.Box(new Vector3(0f, 0.022f, -0.319f), new Vector3(0.041f, 0.114f, 0.020f));
+                        recv.Box(new Vector3(0f, 0.043f, 0.067f), new Vector3(0.038f, 0.058f, 0.252f));
+                        recv.TubeZ(new Vector3(0f, 0.056f, 0.067f), 0.043f, 0.248f);
+                        recv.Box(new Vector3(0f, 0.009f, 0.123f), new Vector3(0.036f, 0.044f, 0.091f));
+                        recv.TriggerGroup(0.040f, -0.007f, false, 0.019f);
+                        furn.Box(new Vector3(0f, -0.031f, -0.011f), new Vector3(0.031f, 0.106f, 0.040f), new Vector3(18f, 0f, 0f));
+                        magPos = new Vector3(0f, -0.041f, 0.123f);
+                        mag.Box(Vector3.zero, new Vector3(0.027f, 0.127f, 0.078f));
+                        mag.Box(new Vector3(0f, -0.063f, 0f), new Vector3(0.031f, 0.007f, 0.081f));
+                        for (int i = -1; i <= 1; i++)
+                            mag.SharpBox(new Vector3(0f, -0.015f, i * 0.021f), new Vector3(0.029f, 0.081f, 0.006f));
+                        // Long ventilated handguard with exposed stepped barrel and collar.
+                        recv.TubeZ(new Vector3(0f, 0.056f, 0.345f), 0.049f, 0.320f);
+                        recv.PicatinnyRail(new Vector3(0f, 0.080f, 0.230f), 0.550f);
+                        recv.RailSights(kit, 0.0866f, -0.020f, 0.480f);
+                        recv.SharpBox(new Vector3(0f, 0.029f, 0.350f), new Vector3(0.022f, 0.008f, 0.310f));
+                        for (int i = 0; i < 10; i++)
+                            furn.Box(new Vector3(0f, 0.056f, 0.217f + i * 0.029f), new Vector3(0.050f, 0.009f, 0.019f));
+                        furn.TubeZ(new Vector3(0f, 0.056f, 0.594f), 0.022f, 0.190f);
+                        furn.TubeZ(new Vector3(0f, 0.056f, 0.523f), 0.032f, 0.038f);
+                        furn.TubeZ(new Vector3(0f, 0.056f, 0.672f), 0.028f, 0.050f);
+                        boltPos = new Vector3(0.021f, 0.056f, 0.110f);
+                        bolt.Box(Vector3.zero, new Vector3(0.004f, 0.013f, 0.053f));
+                        kit.Muzzle = new Vector3(0f, 0.056f, 0.697f);
+                        kit.EjectionPort = boltPos;
+                        kit.Support = new Vector3(0f, 0.029f, 0.345f);
+                        kit.BoltTravel = 0.090f;
+                    }
+                    break;
+
                 case "asval":
                 case "vss":
                     {
@@ -365,7 +499,7 @@ namespace DummyWarMod.Weapons
                             kit.LensRadius = 0.016f;
 
                             // Ergonomic sculpted wooden thumbhole VSS stock + rubber recoil buttpad
-                            furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.096f, 0.040f), new Vector3(-16f, 0f, 0f));
+                            furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.096f, 0.040f), new Vector3(16f, 0f, 0f));
                             furn.Box(new Vector3(0f, 0.024f, -0.17f), new Vector3(0.028f, 0.028f, 0.27f));
                             furn.Box(new Vector3(0f, -0.046f, -0.17f), new Vector3(0.026f, 0.022f, 0.25f), new Vector3(-8f, 0f, 0f));
                             furn.Box(new Vector3(0f, -0.016f, -0.282f), new Vector3(0.030f, 0.110f, 0.032f));
@@ -378,7 +512,7 @@ namespace DummyWarMod.Weapons
                             recv.TubeZ(new Vector3(0f, 0.030f, -0.175f), 0.0115f, 0.25f);
                             recv.TubeZ(new Vector3(0f, -0.018f, -0.175f), 0.0115f, 0.25f);
                             recv.Box(new Vector3(0f, 0.002f, -0.298f), new Vector3(0.028f, 0.102f, 0.016f));
-                            furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.095f, 0.038f), new Vector3(-16f, 0f, 0f));
+                            furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.095f, 0.038f), new Vector3(16f, 0f, 0f));
                         }
 
                         // Ribbed polymer handguard under suppressor
@@ -430,7 +564,7 @@ namespace DummyWarMod.Weapons
                         furn.Box(new Vector3(0f, 0.049f, 0.305f), new Vector3(0.042f, 0.044f, 0.21f));
                         furn.Box(new Vector3(0f, 0.052f, 0.300f), new Vector3(0.046f, 0.022f, 0.14f)); // palm-swell bulge
                         furn.Box(new Vector3(0f, 0.080f, 0.305f), new Vector3(0.031f, 0.022f, 0.16f));
-                        furn.Box(new Vector3(0f, -0.035f, -0.01f), new Vector3(0.028f, 0.10f, 0.040f), new Vector3(-18f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.035f, -0.01f), new Vector3(0.028f, 0.10f, 0.040f), new Vector3(18f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.002f, -0.19f), new Vector3(0.034f, 0.086f, 0.255f), new Vector3(-7f, 0f, 0f));
 
                         // Ribbed steel 7.62x39 curved magazine
@@ -475,7 +609,7 @@ namespace DummyWarMod.Weapons
                         // Vented laminated wood Krinkov handguard
                         furn.Box(new Vector3(0f, 0.054f, 0.25f), new Vector3(0.042f, 0.050f, 0.145f));
                         furn.Box(new Vector3(0f, 0.078f, 0.25f), new Vector3(0.032f, 0.018f, 0.135f));
-                        furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.095f, 0.038f), new Vector3(-18f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.095f, 0.038f), new Vector3(18f, 0f, 0f));
 
                         magPos = new Vector3(0f, 0.005f, 0.14f);
                         mag.CurvedMag(Vector3.zero, 6, 0.031f, 4.4f, new Vector3(0.025f, 0.034f, 0.050f));
@@ -517,7 +651,7 @@ namespace DummyWarMod.Weapons
                         // Black polymer lower receiver, magwell flare, trigger group, barrel & PWS muzzle brake
                         furn.Box(new Vector3(0f, 0.016f, 0.085f), new Vector3(0.038f, 0.038f, 0.22f));
                         furn.Box(new Vector3(0f, -0.002f, 0.145f), new Vector3(0.041f, 0.022f, 0.084f)); // flared magwell
-                        furn.Box(new Vector3(0f, -0.036f, -0.005f), new Vector3(0.028f, 0.098f, 0.040f), new Vector3(-16f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.036f, -0.005f), new Vector3(0.028f, 0.098f, 0.040f), new Vector3(16f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.002f, -0.298f), new Vector3(0.039f, 0.116f, 0.014f)); // black rubber buttpad
                         furn.TubeZ(new Vector3(0f, 0.056f, 0.50f), 0.019f, 0.26f);
                         furn.Box(new Vector3(0f, 0.056f, 0.635f), new Vector3(0.026f, 0.024f, 0.046f)); // PWS FSC30 brake
@@ -563,7 +697,7 @@ namespace DummyWarMod.Weapons
 
                         // Navy polymer SEF lower trigger pack + ribbed cylindrical rubber SD handguard!
                         furn.Box(new Vector3(0f, 0.016f, 0.035f), new Vector3(0.033f, 0.032f, 0.14f));
-                        furn.Box(new Vector3(0f, -0.034f, -0.005f), new Vector3(0.028f, 0.092f, 0.038f), new Vector3(-16f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.005f), new Vector3(0.028f, 0.092f, 0.038f), new Vector3(16f, 0f, 0f));
                         furn.TriggerGroup(0.034f, -0.008f, akSelector: false, 0.017f);
                         furn.TubeZ(new Vector3(0f, 0.054f, 0.255f), 0.046f, 0.17f);
                         for (int r = 0; r < 7; r++)
@@ -608,7 +742,7 @@ namespace DummyWarMod.Weapons
                         furn.Box(new Vector3(0f, 0.004f, 0.145f), new Vector3(0.036f, 0.026f, 0.058f));
                         furn.Box(new Vector3(0f, 0.050f, 0.25f), new Vector3(0.043f, 0.046f, 0.15f));
                         furn.Box(new Vector3(0f, 0.076f, 0.245f), new Vector3(0.031f, 0.020f, 0.135f));
-                        furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.095f, 0.038f), new Vector3(-18f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.026f, 0.095f, 0.038f), new Vector3(18f, 0f, 0f));
 
                         magPos = new Vector3(0f, 0.004f, 0.145f);
                         mag.CurvedMag(Vector3.zero, 6, 0.030f, 3.5f, new Vector3(0.020f, 0.033f, 0.034f));
@@ -646,7 +780,7 @@ namespace DummyWarMod.Weapons
                         furn.Box(new Vector3(0f, 0.040f, -0.15f), new Vector3(0.024f, 0.024f, 0.22f));
                         furn.Box(new Vector3(0f, 0.002f, -0.15f), new Vector3(0.020f, 0.016f, 0.21f), new Vector3(-9f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.008f, -0.255f), new Vector3(0.032f, 0.102f, 0.024f));
-                        furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.028f, 0.092f, 0.042f), new Vector3(-14f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.01f), new Vector3(0.028f, 0.092f, 0.042f), new Vector3(14f, 0f, 0f));
                         furn.Box(new Vector3(0f, -0.075f, 0.065f), new Vector3(0.024f, 0.008f, 0.14f), new Vector3(12f, 0f, 0f)); // Vector knuckle guard!
                         furn.Box(new Vector3(0f, 0.012f, 0.042f), new Vector3(0.006f, 0.020f, 0.008f), new Vector3(16f, 0f, 0f)); // Vector trigger
 
@@ -695,7 +829,7 @@ namespace DummyWarMod.Weapons
                         recv.TriggerGroup(0.038f, -0.008f, akSelector: false, 0.030f);
 
                         furn.Box(new Vector3(0f, 0.032f, 0.39f), new Vector3(0.056f, 0.042f, 0.21f));
-                        furn.Box(new Vector3(0f, -0.036f, -0.01f), new Vector3(0.030f, 0.10f, 0.042f), new Vector3(-16f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.036f, -0.01f), new Vector3(0.030f, 0.10f, 0.042f), new Vector3(16f, 0f, 0f));
 
                         // Sculpted 200-round olive SAW ammo box with side ribs & brass cartridge belt feed chute!
                         magPos = new Vector3(0f, -0.035f, 0.16f);
@@ -741,7 +875,7 @@ namespace DummyWarMod.Weapons
                         // Ribbed RPK-74M polymer handguard + iconic clubfoot support stock!
                         furn.Box(new Vector3(0f, 0.050f, 0.315f), new Vector3(0.046f, 0.050f, 0.22f));
                         furn.Box(new Vector3(0f, 0.080f, 0.310f), new Vector3(0.032f, 0.020f, 0.17f));
-                        furn.Box(new Vector3(0f, -0.035f, -0.01f), new Vector3(0.028f, 0.10f, 0.040f), new Vector3(-18f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.035f, -0.01f), new Vector3(0.028f, 0.10f, 0.040f), new Vector3(18f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.010f, -0.18f), new Vector3(0.036f, 0.072f, 0.24f), new Vector3(-5f, 0f, 0f));
                         furn.Box(new Vector3(0f, -0.012f, -0.285f), new Vector3(0.038f, 0.118f, 0.075f)); // clubfoot support hook!
 
@@ -791,7 +925,7 @@ namespace DummyWarMod.Weapons
 
                         // Iconic Accuracy International L115A3 olive thumbhole chassis + cheek riser + monopod
                         furn.Box(new Vector3(0f, 0.028f, 0.21f), new Vector3(0.044f, 0.044f, 0.48f));
-                        furn.Box(new Vector3(0f, -0.032f, -0.005f), new Vector3(0.030f, 0.095f, 0.042f), new Vector3(-14f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.032f, -0.005f), new Vector3(0.030f, 0.095f, 0.042f), new Vector3(14f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.026f, -0.19f), new Vector3(0.036f, 0.032f, 0.28f));
                         furn.Box(new Vector3(0f, 0.048f, -0.18f), new Vector3(0.038f, 0.022f, 0.14f)); // cheekpiece
                         furn.Box(new Vector3(0f, -0.042f, -0.19f), new Vector3(0.030f, 0.024f, 0.26f));
@@ -853,7 +987,7 @@ namespace DummyWarMod.Weapons
                         {
                             furn.SharpBox(new Vector3(0f, 0.052f, 0.24f + v * 0.028f), new Vector3(0.057f, 0.016f, 0.014f));
                         }
-                        furn.Box(new Vector3(0f, -0.036f, -0.01f), new Vector3(0.030f, 0.10f, 0.044f), new Vector3(-16f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.036f, -0.01f), new Vector3(0.030f, 0.10f, 0.044f), new Vector3(16f, 0f, 0f));
 
                         // Ribbed 10-round .50 BMG angled-floorplate box magazine!
                         magPos = new Vector3(0f, 0.002f, 0.18f);
@@ -930,15 +1064,15 @@ namespace DummyWarMod.Weapons
                         recv.Box(new Vector3(0f, -0.004f, 0.046f), new Vector3(0.014f, 0.006f, 0.054f)); // trigger guard bottom
                         recv.Box(new Vector3(0f, 0.008f, 0.072f), new Vector3(0.014f, 0.026f, 0.006f), new Vector3(-12f, 0f, 0f)); // squared guard front
                         recv.Box(new Vector3(0f, 0.008f, 0.042f), new Vector3(0.005f, 0.018f, 0.006f), new Vector3(20f, 0f, 0f)); // trigger
-                        recv.Box(new Vector3(0f, 0.072f, -0.045f), new Vector3(0.018f, 0.011f, 0.014f));
-                        recv.Box(new Vector3(0f, 0.074f, 0.178f), new Vector3(0.006f, 0.012f, 0.016f));
+                        recv.Box(new Vector3(0f, 0.070f, -0.045f), new Vector3(0.018f, 0.016f, 0.014f));
+                        recv.Box(new Vector3(0f, 0.072f, 0.178f), new Vector3(0.006f, 0.016f, 0.016f));
 
                         // Wrap-around stippled black Hogue rubber grip panels
-                        furn.Box(new Vector3(0f, -0.026f, -0.005f), new Vector3(0.035f, 0.098f, 0.052f), new Vector3(-16f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.026f, -0.005f), new Vector3(0.035f, 0.098f, 0.052f), new Vector3(16f, 0f, 0f));
 
                         magPos = new Vector3(0f, -0.024f, -0.005f);
-                        mag.Box(Vector3.zero, new Vector3(0.024f, 0.090f, 0.042f), new Vector3(-16f, 0f, 0f));
-                        mag.Box(new Vector3(0f, -0.046f, -0.013f), new Vector3(0.028f, 0.008f, 0.048f), new Vector3(-16f, 0f, 0f));
+                        mag.Box(Vector3.zero, new Vector3(0.024f, 0.090f, 0.042f), new Vector3(16f, 0f, 0f));
+                        mag.Box(new Vector3(0f, -0.046f, -0.013f), new Vector3(0.028f, 0.008f, 0.048f), new Vector3(16f, 0f, 0f));
 
                         // Rear serrated slide assembly
                         boltPos = new Vector3(0f, 0.050f, 0.005f);
@@ -977,7 +1111,7 @@ namespace DummyWarMod.Weapons
                         // Modern polymer ventilated handguard + ergonomic pistol grip + telescoping stock
                         furn.Box(new Vector3(0f, 0.048f, 0.305f), new Vector3(0.044f, 0.052f, 0.220f));
                         furn.PicatinnyRail(new Vector3(0f, 0.019f, 0.305f), 0.18f, 0.020f, 0.005f);
-                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(-20f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(20f, 0f, 0f));
                         furn.TubeZ(new Vector3(0f, 0.040f, -0.145f), 0.026f, 0.21f); // buffer/folding tube
                         furn.Box(new Vector3(0f, 0.024f, -0.225f), new Vector3(0.034f, 0.112f, 0.085f)); // L-stock cheek & buttpad
 
@@ -1016,7 +1150,7 @@ namespace DummyWarMod.Weapons
 
                         furn.Box(new Vector3(0f, 0.052f, 0.295f), new Vector3(0.046f, 0.056f, 0.225f)); // FDE quad-rail
                         furn.PicatinnyRail(new Vector3(0f, 0.021f, 0.295f), 0.20f, 0.020f, 0.005f);
-                        furn.Box(new Vector3(0f, -0.034f, -0.010f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(-22f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.010f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(22f, 0f, 0f));
                         furn.TubeZ(new Vector3(0f, 0.048f, -0.145f), 0.028f, 0.21f);
                         furn.Box(new Vector3(0f, 0.030f, -0.220f), new Vector3(0.038f, 0.112f, 0.098f)); // HK stock
 
@@ -1053,7 +1187,7 @@ namespace DummyWarMod.Weapons
 
                         furn.Box(new Vector3(0f, 0.048f, 0.310f), new Vector3(0.044f, 0.050f, 0.255f)); // RIS II rail
                         furn.PicatinnyRail(new Vector3(0f, 0.020f, 0.310f), 0.22f, 0.020f, 0.005f);
-                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.029f, 0.096f, 0.038f), new Vector3(-24f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.029f, 0.096f, 0.038f), new Vector3(24f, 0f, 0f));
                         furn.TubeZ(new Vector3(0f, 0.044f, -0.145f), 0.028f, 0.21f);
                         furn.Box(new Vector3(0f, 0.034f, -0.210f), new Vector3(0.048f, 0.105f, 0.110f)); // SOPMOD Crane battery-tube stock
 
@@ -1087,14 +1221,14 @@ namespace DummyWarMod.Weapons
                         recv.TriggerGroup(0.038f, -0.008f, akSelector: false, recvHalfW: 0.018f);
 
                         // Grip + folded/deployed front grip + twin sliding stock rails
-                        furn.Box(new Vector3(0f, -0.032f, -0.004f), new Vector3(0.031f, 0.096f, 0.044f), new Vector3(-12f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.032f, -0.004f), new Vector3(0.031f, 0.096f, 0.044f), new Vector3(12f, 0f, 0f));
                         furn.Box(new Vector3(0f, -0.020f, 0.195f), new Vector3(0.024f, 0.082f, 0.026f), new Vector3(8f, 0f, 0f)); // front vertical grip
                         furn.Box(new Vector3(-0.019f, 0.042f, -0.125f), new Vector3(0.005f, 0.010f, 0.19f));
                         furn.Box(new Vector3(0.019f, 0.042f, -0.125f), new Vector3(0.005f, 0.010f, 0.19f));
                         furn.Box(new Vector3(0f, 0.032f, -0.218f), new Vector3(0.042f, 0.088f, 0.016f)); // collapsible buttplate
 
                         magPos = new Vector3(0f, -0.068f, -0.010f);
-                        mag.Box(Vector3.zero, new Vector3(0.022f, 0.135f, 0.034f), new Vector3(-12f, 0f, 0f));
+                        mag.Box(Vector3.zero, new Vector3(0.022f, 0.135f, 0.034f), new Vector3(12f, 0f, 0f));
 
                         boltPos = new Vector3(0.019f, 0.052f, 0.090f);
                         bolt.Box(Vector3.zero, new Vector3(0.005f, 0.014f, 0.048f));
@@ -1161,7 +1295,7 @@ namespace DummyWarMod.Weapons
                         recv.TriggerGroup(0.036f, -0.008f, akSelector: true, recvHalfW: 0.021f);
 
                         furn.Box(new Vector3(0f, 0.048f, 0.300f), new Vector3(0.052f, 0.058f, 0.215f));
-                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.032f, 0.098f, 0.040f), new Vector3(-20f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.012f), new Vector3(0.032f, 0.098f, 0.040f), new Vector3(20f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.032f, -0.155f), new Vector3(0.036f, 0.095f, 0.205f)); // folding polymer stock
 
                         magPos = new Vector3(0f, -0.022f, 0.145f);
@@ -1208,7 +1342,7 @@ namespace DummyWarMod.Weapons
                         recv.Box(new Vector3(0f, 0.106f, -0.020f), new Vector3(0.022f, 0.016f, 0.020f));
                         recv.TriggerGroup(0.036f, -0.008f, akSelector: true, recvHalfW: 0.029f);
 
-                        furn.Box(new Vector3(0f, -0.034f, -0.015f), new Vector3(0.034f, 0.102f, 0.042f), new Vector3(-18f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.015f), new Vector3(0.034f, 0.102f, 0.042f), new Vector3(18f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.038f, -0.185f), new Vector3(0.042f, 0.112f, 0.235f)); // skeletonized polymer stock
 
                         // 100-round olive steel ammo box under receiver
@@ -1241,7 +1375,7 @@ namespace DummyWarMod.Weapons
                         recv.TriggerGroup(0.034f, -0.008f, akSelector: false, recvHalfW: 0.019f);
 
                         furn.Box(new Vector3(0f, 0.042f, 0.320f), new Vector3(0.048f, 0.054f, 0.240f)); // keymod/m-lok chassis forend
-                        furn.Box(new Vector3(0f, -0.034f, -0.014f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(-16f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.034f, -0.014f), new Vector3(0.030f, 0.098f, 0.038f), new Vector3(16f, 0f, 0f));
                         furn.Box(new Vector3(0f, 0.044f, -0.175f), new Vector3(0.030f, 0.024f, 0.240f)); // top stock beam
                         furn.Box(new Vector3(0f, -0.004f, -0.175f), new Vector3(0.024f, 0.018f, 0.220f)); // lower strut
                         furn.Box(new Vector3(0f, 0.022f, -0.285f), new Vector3(0.038f, 0.118f, 0.030f)); // adjustable buttpad
@@ -1282,18 +1416,18 @@ namespace DummyWarMod.Weapons
                         // Glock 19 Tactical: FDE polymer frame, lightened serrations slide, threaded barrel, suppressor-height sights
                         recv.Box(new Vector3(0f, 0.040f, 0.050f), new Vector3(0.026f, 0.026f, 0.182f));
                         recv.TubeZ(new Vector3(0f, 0.042f, 0.148f), 0.014f, 0.024f); // threaded muzzle extension
-                        recv.Box(new Vector3(0f, 0.062f, -0.032f), new Vector3(0.015f, 0.010f, 0.010f));
-                        recv.Box(new Vector3(0f, 0.063f, 0.132f), new Vector3(0.005f, 0.011f, 0.012f));
+                        recv.Box(new Vector3(0f, 0.061f, -0.032f), new Vector3(0.015f, 0.013f, 0.010f));
+                        recv.Box(new Vector3(0f, 0.061f, 0.132f), new Vector3(0.005f, 0.016f, 0.012f));
 
                         furn.Box(new Vector3(0f, 0.020f, 0.052f), new Vector3(0.025f, 0.018f, 0.170f)); // FDE lower frame
-                        furn.Box(new Vector3(0f, -0.024f, -0.004f), new Vector3(0.028f, 0.088f, 0.044f), new Vector3(-20f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.024f, -0.004f), new Vector3(0.028f, 0.088f, 0.044f), new Vector3(20f, 0f, 0f));
                         furn.Box(new Vector3(0f, -0.002f, 0.038f), new Vector3(0.010f, 0.005f, 0.044f)); // trigger guard
                         furn.Box(new Vector3(0f, 0.008f, 0.058f), new Vector3(0.010f, 0.020f, 0.005f));
                         furn.Box(new Vector3(0f, 0.008f, 0.034f), new Vector3(0.004f, 0.015f, 0.005f), new Vector3(20f, 0f, 0f));
 
                         magPos = new Vector3(0f, -0.022f, -0.004f);
-                        mag.Box(Vector3.zero, new Vector3(0.021f, 0.088f, 0.034f), new Vector3(-20f, 0f, 0f));
-                        mag.Box(new Vector3(0f, -0.046f, -0.014f), new Vector3(0.024f, 0.007f, 0.038f), new Vector3(-20f, 0f, 0f));
+                        mag.Box(Vector3.zero, new Vector3(0.021f, 0.088f, 0.034f), new Vector3(20f, 0f, 0f));
+                        mag.Box(new Vector3(0f, -0.046f, -0.014f), new Vector3(0.024f, 0.007f, 0.038f), new Vector3(20f, 0f, 0f));
 
                         boltPos = new Vector3(0f, 0.044f, 0.048f);
                         bolt.Box(Vector3.zero, new Vector3(0.027f, 0.024f, 0.176f));
@@ -1327,15 +1461,15 @@ namespace DummyWarMod.Weapons
                         recv.Box(new Vector3(0f, -0.002f, 0.038f), new Vector3(0.010f, 0.005f, 0.046f)); // trigger guard
                         recv.Box(new Vector3(0f, 0.008f, 0.060f), new Vector3(0.010f, 0.022f, 0.005f), new Vector3(-18f, 0f, 0f));
                         recv.Box(new Vector3(0f, 0.008f, 0.035f), new Vector3(0.004f, 0.016f, 0.005f), new Vector3(20f, 0f, 0f)); // trigger
-                        recv.Box(new Vector3(0f, 0.064f, -0.040f), new Vector3(0.014f, 0.009f, 0.014f));
-                        recv.Box(new Vector3(0f, 0.065f, 0.155f), new Vector3(0.005f, 0.010f, 0.012f));
+                        recv.Box(new Vector3(0f, 0.061f, -0.040f), new Vector3(0.014f, 0.016f, 0.014f));
+                        recv.Box(new Vector3(0f, 0.062f, 0.155f), new Vector3(0.005f, 0.016f, 0.012f));
 
                         // Diamond-checkered reddish-brown bakelite grip panels
-                        furn.Box(new Vector3(0f, -0.026f, -0.004f), new Vector3(0.030f, 0.095f, 0.044f), new Vector3(-14f, 0f, 0f));
+                        furn.Box(new Vector3(0f, -0.026f, -0.004f), new Vector3(0.030f, 0.095f, 0.044f), new Vector3(14f, 0f, 0f));
 
                         magPos = new Vector3(0f, -0.024f, -0.004f);
-                        mag.Box(Vector3.zero, new Vector3(0.020f, 0.094f, 0.034f), new Vector3(-14f, 0f, 0f));
-                        mag.Box(new Vector3(0f, -0.048f, -0.012f), new Vector3(0.024f, 0.007f, 0.038f), new Vector3(-14f, 0f, 0f));
+                        mag.Box(Vector3.zero, new Vector3(0.020f, 0.094f, 0.034f), new Vector3(14f, 0f, 0f));
+                        mag.Box(new Vector3(0f, -0.048f, -0.012f), new Vector3(0.024f, 0.007f, 0.038f), new Vector3(14f, 0f, 0f));
 
                         boltPos = new Vector3(0f, 0.046f, 0.03f);
                         bolt.Box(Vector3.zero, new Vector3(0.0285f, 0.026f, 0.165f));
@@ -1412,7 +1546,8 @@ namespace DummyWarMod.Weapons
 
                 recv.Box(portCenter + new Vector3(0.001f, -0.001f, -0.032f), new Vector3(0.007f, 0.014f, 0.009f), new Vector3(0f, 24f, 0f));
                 // Rear sling swivel loop near receiver/stock junction
-                recv.Box(new Vector3(-0.018f, 0.018f, -0.068f), new Vector3(0.004f, 0.016f, 0.012f));
+                if (id != "x95" && id != "m110")
+                    recv.Box(new Vector3(-0.018f, 0.018f, -0.068f), new Vector3(0.004f, 0.016f, 0.012f));
             }
 
             // Special weapon-specific visible internals: P90 top 50-rd horizontal brass ammo row & PKP visible ammo belt!
@@ -1460,6 +1595,7 @@ namespace DummyWarMod.Weapons
             if (dwPieces != null && dwPieces.Count > 0)
             {
                 pieces.AddRange(dwPieces);
+                CalibrateDwMeshRigPoints(id, dwPieces, kit);
             }
             else if (fullObj != null)
             {
@@ -1494,14 +1630,130 @@ namespace DummyWarMod.Weapons
                 {
                     pieces.Add(new RifleKit.Piece { Name = "TritiumSights", Mesh = tritium.Bake(id + "_Tritium"), Materials = new[] { matTritiumGreen }, Position = Vector3.zero });
                 }
-            }
-            if (scope.HasGeometry)
-            {
-                pieces.Add(new RifleKit.Piece { Name = "Scope", Mesh = scope.Bake(id + "_Scope"), Materials = new[] { recvMat }, Position = Vector3.zero });
+                if (scope.HasGeometry)
+                {
+                    pieces.Add(new RifleKit.Piece { Name = "Scope", Mesh = scope.Bake(id + "_Scope"), Materials = new[] { recvMat }, Position = Vector3.zero });
+                }
             }
             kit.Pieces = pieces.ToArray();
 
             return kit;
+        }
+
+        /// <summary>
+        /// Calibrates kit.Muzzle, kit.RearSight, and kit.FrontSight directly from loaded .dwmesh vertices
+        /// so in-game iron-sight ADS always clears solid low-poly rear peep sights (e.g. HK416, M4A1, SCAR-H)
+        /// and muzzle flashes/attachments align with the true barrel bore.
+        /// </summary>
+        private static void CalibrateDwMeshRigPoints(string id, List<RifleKit.Piece> dwPieces, RifleKit kit)
+        {
+            if (dwPieces == null || dwPieces.Count == 0 || kit == null) return;
+
+            float minZ = float.MaxValue;
+            float maxZ = float.MinValue;
+            var allVerts = new List<Vector3>(2048);
+
+            for (int p = 0; p < dwPieces.Count; p++)
+            {
+                RifleKit.Piece piece = dwPieces[p];
+                if (piece == null || piece.Mesh == null) continue;
+                Vector3[] verts = piece.Mesh.vertices;
+                if (verts == null || verts.Length == 0) continue;
+                Vector3 off = piece.Position;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    Vector3 v = verts[i] + off;
+                    allVerts.Add(v);
+                    if (v.z < minZ) minZ = v.z;
+                    if (v.z > maxZ) maxZ = v.z;
+                }
+            }
+            if (allVerts.Count < 12 || maxZ <= minZ + 0.05f) return;
+
+            float gunLen = maxZ - minZ;
+            bool isPistol = id == "deagle" || id == "aps" || id == "g19";
+            bool isShotgun = id == "ks23" || id == "saiga12";
+
+            // 1. Exact barrel bore center from frontmost 8mm slice (prefer narrow centerline to avoid wide muzzle brakes)
+            float tipSlice = maxZ - Mathf.Clamp(gunLen * 0.015f, 0.005f, 0.010f);
+            float tipMinX = float.MaxValue, tipMaxX = float.MinValue;
+            float tipMinY = float.MaxValue, tipMaxY = float.MinValue;
+            int tipCount = 0;
+            for (int pass = 0; pass < 2 && tipCount < 4; pass++)
+            {
+                // Include both edges of off-centre imported barrels (AKM, AK-12, VSS).
+                float maxAbsX = pass == 0 ? 0.036f : 0.060f;
+                tipMinX = float.MaxValue; tipMaxX = float.MinValue;
+                tipMinY = float.MaxValue; tipMaxY = float.MinValue;
+                tipCount = 0;
+                for (int i = 0; i < allVerts.Count; i++)
+                {
+                    Vector3 v = allVerts[i];
+                    if (v.z < tipSlice || Mathf.Abs(v.x) > maxAbsX) continue;
+                    if (v.x < tipMinX) tipMinX = v.x;
+                    if (v.x > tipMaxX) tipMaxX = v.x;
+                    if (v.y < tipMinY) tipMinY = v.y;
+                    if (v.y > tipMaxY) tipMaxY = v.y;
+                    tipCount++;
+                }
+            }
+            if (tipCount >= 4 && tipMaxY >= tipMinY)
+            {
+                float boreX = 0.5f * (tipMinX + tipMaxX);
+                float boreY = isShotgun && tipMaxY - tipMinY > 0.032f
+                    ? Mathf.Lerp(tipMinY, tipMaxY, 0.72f)
+                    : (0.5f * (tipMinY + tipMaxY));
+                // A slanted tip, wide brake and pistol frame bias the front slice.
+                // The authored pack stores the actual axis of its hollow end ring.
+                if (ExternalWeaponMeshLoader.TryGetBoreHeight(id, out float axis)) boreY = axis;
+                kit.Muzzle = new Vector3(boreX, boreY, maxZ);
+            }
+
+            // 2. Unobstructed iron-sight eye line: measure tallest centerline geometry in rear-sight & front-sight zones
+            bool isBullpup = id == "p90" || id == "x95";
+            float rearZMin = isPistol ? (minZ + gunLen * 0.05f) : isBullpup ? (minZ + gunLen * 0.45f) : (minZ + gunLen * 0.24f);
+            float rearZMax = isPistol ? (minZ + gunLen * 0.45f) : isBullpup ? (minZ + gunLen * 0.78f) : (minZ + gunLen * 0.56f);
+            float frontZMin = isPistol ? (minZ + gunLen * 0.65f) : isBullpup ? (minZ + gunLen * 0.72f) : (minZ + gunLen * 0.68f);
+            float frontZMax = maxZ - 0.004f;
+
+            float rearTopY = float.MinValue;
+            float frontTopY = float.MinValue;
+            for (int i = 0; i < allVerts.Count; i++)
+            {
+                Vector3 v = allVerts[i];
+                if (Mathf.Abs(v.x) > 0.022f) continue;
+                if (v.z >= rearZMin && v.z <= rearZMax && v.y > rearTopY) rearTopY = v.y;
+                if (v.z >= frontZMin && v.z <= frontZMax && v.y > frontTopY) frontTopY = v.y;
+            }
+
+            if (rearTopY > -1f)
+            {
+                float eyeY = rearTopY + (isPistol ? 0.0045f : 0.0055f);
+                if (frontTopY > -1f && frontTopY > eyeY - 0.002f)
+                {
+                    eyeY = Mathf.Max(eyeY, frontTopY + 0.003f);
+                }
+                float rearZ = Mathf.Clamp(kit.RearSight.z, rearZMin, rearZMax);
+                float frontZ = Mathf.Clamp(kit.FrontSight.z, frontZMin, frontZMax);
+                kit.RearSight = new Vector3(kit.Muzzle.x, eyeY, rearZ);
+                kit.FrontSight = new Vector3(kit.Muzzle.x, eyeY, frontZ);
+            }
+
+            // 3. Keep left-hand support anchor inside real .dwmesh forend bounds
+            if (!isPistol)
+            {
+                var section = new WeaponForeendModel(id, minZ, gunLen, kit.Muzzle.x, kit.Muzzle.y, kit.Support.z);
+                // ExternalWeaponMeshLoader emits one sequential triple per triangle.
+                for (int i = 0; i + 2 < allVerts.Count; i += 3)
+                {
+                    Vector3 a = allVerts[i], b = allVerts[i + 1], c = allVerts[i + 2];
+                    if ((a.z < section.Z) == (b.z < section.Z) && (b.z < section.Z) == (c.z < section.Z)) continue;
+                    section.Edge(a.x, a.y, a.z, b.x, b.y, b.z);
+                    section.Edge(b.x, b.y, b.z, c.x, c.y, c.z);
+                    section.Edge(c.x, c.y, c.z, a.x, a.y, a.z);
+                }
+                kit.Support = new Vector3(kit.Muzzle.x, section.SupportY(kit.Support.y), section.Z);
+            }
         }
     }
 }

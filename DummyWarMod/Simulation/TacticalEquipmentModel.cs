@@ -87,11 +87,12 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(jammerZ) || float.IsInfinity(jammerZ)) jammerZ = 0f;
             if (float.IsNaN(droneX) || float.IsInfinity(droneX)) droneX = 0f;
             if (float.IsNaN(droneZ) || float.IsInfinity(droneZ)) droneZ = 0f;
-            if (float.IsNaN(radius) || float.IsInfinity(radius)) radius = 0f;
+            if (float.IsNaN(radius) || float.IsInfinity(radius) || radius <= 0f) return false;
             jammerX = SimMath.Sanitize(jammerX); jammerZ = SimMath.Sanitize(jammerZ); droneX = SimMath.Sanitize(droneX); droneZ = SimMath.Sanitize(droneZ); radius = SimMath.Sanitize(radius);
-            float dx = droneX - jammerX;
-            float dz = droneZ - jammerZ;
-            return (dx * dx + dz * dz) <= radius * radius;
+            if (radius <= 0f) return false;
+            double dx = (double)droneX - jammerX;
+            double dz = (double)droneZ - jammerZ;
+            return (dx * dx + dz * dz) <= (double)radius * radius;
         }
 
         public static bool IsMovingTargetDetectedByRadar(
@@ -104,10 +105,10 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(targetSpeedMps) || float.IsInfinity(targetSpeedMps)) targetSpeedMps = 0f;
             if (float.IsNaN(range) || float.IsInfinity(range)) range = 0f;
             radarX = SimMath.Sanitize(radarX); radarZ = SimMath.Sanitize(radarZ); targetX = SimMath.Sanitize(targetX); targetZ = SimMath.Sanitize(targetZ); targetSpeedMps = SimMath.Sanitize(targetSpeedMps); range = SimMath.Sanitize(range);
-            if (targetSpeedMps < 0.45f) return false;
-            float dx = targetX - radarX;
-            float dz = targetZ - radarZ;
-            return (dx * dx + dz * dz) <= range * range;
+            if (targetSpeedMps < 0.45f || range < 0f) return false;
+            double dx = (double)targetX - radarX;
+            double dz = (double)targetZ - radarZ;
+            return (dx * dx + dz * dz) <= (double)range * range;
         }
 
         public static bool IsInBarbedWire(float wireX, float wireZ, float unitX, float unitZ, float halfLen = 2.1f, float halfWidth = 0.95f)
@@ -119,6 +120,7 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(halfLen) || float.IsInfinity(halfLen)) halfLen = 0f;
             if (float.IsNaN(halfWidth) || float.IsInfinity(halfWidth)) halfWidth = 0f;
             wireX = SimMath.Sanitize(wireX); wireZ = SimMath.Sanitize(wireZ); unitX = SimMath.Sanitize(unitX); unitZ = SimMath.Sanitize(unitZ); halfLen = SimMath.Sanitize(halfLen); halfWidth = SimMath.Sanitize(halfWidth);
+            if (halfLen < 0f || halfWidth < 0f) return false;
             float dx = Math.Abs(unitX - wireX);
             float dz = Math.Abs(unitZ - wireZ);
             return dx <= halfLen && dz <= halfWidth;
@@ -170,9 +172,8 @@ namespace DummyWarMod.Simulation
         {
             if (float.IsNaN(deg) || float.IsInfinity(deg)) deg = 0f;
             deg = SimMath.Sanitize(deg);
-            while (deg > 180f) deg -= 360f;
-            while (deg < -180f) deg += 360f;
-            return deg;
+            double d = (((double)deg + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+            return (float)d;
         }
     }
 }

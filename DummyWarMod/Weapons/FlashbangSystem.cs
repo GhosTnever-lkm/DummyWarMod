@@ -31,7 +31,16 @@ namespace DummyWarMod.Weapons
     internal sealed class FlashbangPopVisual : MonoBehaviour
     {
         private float spawnedAt;
-        private const float Duration = 0.16f;
+        private Material instanceMat;
+        private const float Duration = 0.22f;
+
+        public void InitMaterial(Material sharedFlashMat)
+        {
+            if (sharedFlashMat == null) return;
+            instanceMat = new Material(sharedFlashMat) { hideFlags = HideFlags.HideAndDontSave };
+            MeshRenderer mr = GetComponent<MeshRenderer>();
+            if (mr != null) mr.sharedMaterial = instanceMat;
+        }
 
         private void Awake()
         {
@@ -46,8 +55,23 @@ namespace DummyWarMod.Weapons
                 Destroy(gameObject);
                 return;
             }
-            float s = 0.35f + t * 2.2f;
+            float easeOut = 1f - (1f - t) * (1f - t);
+            float s = 0.35f + easeOut * 2.4f;
             transform.localScale = Vector3.one * s;
+            if (instanceMat != null)
+            {
+                float alpha = Mathf.Clamp01((1f - t) * (1f - t) * 0.92f);
+                instanceMat.color = new Color(1f, 0.98f, 0.90f, alpha);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (instanceMat != null)
+            {
+                Destroy(instanceMat);
+                instanceMat = null;
+            }
         }
     }
 
@@ -221,9 +245,11 @@ namespace DummyWarMod.Weapons
                     {
                         cachedBodyMat = new Material(sh)
                         {
-                            color = new Color(0.92f, 0.90f, 0.76f, 1f),
+                            color = new Color(0.84f, 0.81f, 0.68f, 1f),
                             hideFlags = HideFlags.HideAndDontSave
                         };
+                        cachedBodyMat.SetFloat("_Metallic", 0.15f);
+                        cachedBodyMat.SetFloat("_Glossiness", 0.22f);
                     }
                 }
                 if (cachedBodyMat == null) return;
@@ -269,7 +295,8 @@ namespace DummyWarMod.Weapons
                     mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     mr.receiveShadows = false;
                 }
-                pop.AddComponent<FlashbangPopVisual>();
+                FlashbangPopVisual popVis = pop.AddComponent<FlashbangPopVisual>();
+                popVis.InitMaterial(cachedFlashMat);
             }
             catch (Exception ex)
             {

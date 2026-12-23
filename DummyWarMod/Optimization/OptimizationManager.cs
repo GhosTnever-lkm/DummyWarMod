@@ -47,6 +47,7 @@ namespace DummyWarMod.Optimization
         private bool sceneScanned;
         private int lastAppliedSolverPreset = -1;
         private bool lastAppliedLodEnabled;
+        private int lastAppliedLivingSolverCap = 0;
         private int lastPixelLightCount = -1;
 
         public float CurrentFps => 1f / Mathf.Max(0.0001f, smoothDt);
@@ -96,6 +97,7 @@ namespace DummyWarMod.Optimization
             appliedCorpseLod.Clear();
             FrameTransformCache.Clear();
             lastAppliedSolverPreset = -1;
+            lastAppliedLivingSolverCap = 0;
             nextCrowdTrimAt = 0f;
             nextSceneSweep = Time.unscaledTime + 1.0f;
             ApplyAllSettings();
@@ -270,9 +272,10 @@ namespace DummyWarMod.Optimization
         {
             FrameTransformCache.RefreshIfNeeded();
             float dt = ModCameraUtil.SafeClampDt(Time.unscaledDeltaTime);
-            if (dt > 0f && dt < 0.5f)
+            if (!float.IsNaN(dt) && !float.IsInfinity(dt) && dt > 0f && dt < 0.5f)
             {
-                smoothDt = Mathf.Lerp(smoothDt, dt, 1f - Mathf.Exp(-dt / 0.35f));
+                float nextSmooth = Mathf.Lerp(smoothDt, dt, 1f - Mathf.Exp(-dt / 0.35f));
+                smoothDt = (float.IsNaN(nextSmooth) || float.IsInfinity(nextSmooth) || nextSmooth <= 0f) ? (1f / 60f) : nextSmooth;
             }
 
             float now = Time.unscaledTime;
@@ -315,10 +318,12 @@ namespace DummyWarMod.Optimization
 
         private void SampleRamAndEnforceBudget()
         {
-            CurrentRamMb = DummyWarMod.TestLab.NativeMetrics.GetWorkingSetMb();
+            float rawRam = DummyWarMod.TestLab.NativeMetrics.GetWorkingSetMb();
+            CurrentRamMb = (float.IsNaN(rawRam) || float.IsInfinity(rawRam) || rawRam < 0f) ? 0f : rawRam;
 
             float limit = Mathf.Max(800f, ModConfig.RamLimitMb.Value);
-            RamPressure01 = Mathf.Clamp01((CurrentRamMb - limit * 0.55f) / (limit * 0.45f));
+            float press = (CurrentRamMb - limit * 0.55f) / (limit * 0.45f);
+            RamPressure01 = (float.IsNaN(press) || float.IsInfinity(press)) ? 0f : Mathf.Clamp01(press);
 
             // Graduated 3-tier RAM watchdog (72% soft pre-trim, 85% strong trim, 95% emergency relief)
             // keeps memory flat on 8 GB RAM machines in 100v100 without frame-stuttering GC spam!
@@ -399,6 +404,7 @@ namespace DummyWarMod.Optimization
 
             aliveRanked.Clear();
             deadRanked.Clear();
+            int nearCqbAlive = 0;
             var targets = demo.Targets;
             for (int i = 0; i < targets.Count; i++)
             {
@@ -406,9 +412,14 @@ namespace DummyWarMod.Optimization
                 if (t == null || t.Body == null) continue;
                 float dist = Vector3.Distance(t.transform.position, camPos);
                 if (t.Body.Dead)
+                {
                     deadRanked.Add(new RankedTarget { Target = t, Distance = dist });
+                }
                 else
+                {
                     aliveRanked.Add(new RankedTarget { Target = t, Distance = dist });
+                    if (dist <= 24f) nearCqbAlive++;
+                }
             }
 
             aliveRanked.Sort(CompareByDistance);
@@ -417,9 +428,14 @@ namespace DummyWarMod.Optimization
             int solverPreset = ModConfig.RagdollSolverPreset.Value;
             int aiThrottle = ModConfig.DistantAiThrottle.Value;
             bool lodEnabled = ModConfig.EnablePhysicsAiLod.Value;
-            bool forceReapplyPhysics = (solverPreset != lastAppliedSolverPreset || lodEnabled != lastAppliedLodEnabled);
+            int livingSolverCap = ComputeAdaptiveLivingSolverCap(nearCqbAlive, aliveRanked.Count, solverPreset, out int livingVelCap);
+            bool forceReapplyPhysics = (solverPreset != lastAppliedSolverPreset || lodEnabled != lastAppliedLodEnabled || livingSolverCap != lastAppliedLivingSolverCap);
 
             ActiveObjectBudget budget = PhysicsAiLodModel.ComputeBudget(aliveRanked.Count, solverPreset, RamPressure01);
+            if (PerformanceGovernorSystem.Instance != null)
+            {
+                budget.MaxPathsPerFrame = PerformanceGovernorSystem.Instance.GetAdaptivePathBudget(budget.MaxPathsPerFrame);
+            }
             if (ModConfig.MaxActiveRagdolls.Value > 0)
                 budget.MaxActiveRagdolls = ModConfig.MaxActiveRagdolls.Value;
             if (ModConfig.MaxActiveCorpses.Value > 0)
@@ -452,13 +468,23 @@ namespace DummyWarMod.Optimization
                 SoldierTacticalState st = (tac != null && t.Brain != null) ? tac.GetState(t.Brain) : null;
                 if (st != null)
                 {
+                    if (lodEnabled && !isPlayer && !forceReapplyPhysics && st.Lod.SolverIterations > 0)
+                    {
+                        float crowdTighten = aliveRanked.Count >= 140 ? 0.55f : (aliveRanked.Count >= 70 ? 0.72f : 1.0f);
+                        PhysicsLodTier stabilizedTier = PhysicsAiLodModel.ApplyTierHysteresis(
+                            st.Lod.Tier, lod.Tier, dist, 24f * crowdTighten, 58f * crowdTighten, 110f * crowdTighten);
+                        if (stabilizedTier != lod.Tier && stabilizedTier == st.Lod.Tier)
+                        {
+                            lod = st.Lod;
+                        }
+                    }
                     st.Lod = lod;
                 }
 
                 if (!t.Frozen && !t.Static)
                 {
                     if (lod.Tier <= PhysicsLodTier.MidReduced) activeDynCount++;
-                    ApplyPartPhysicsLod(t, st, in lod, budget.DisableWoundDecals, forceReapplyPhysics);
+                    ApplyPartPhysicsLod(t, st, in lod, budget.DisableWoundDecals, forceReapplyPhysics, livingSolverCap, livingVelCap, isPlayer);
                 }
 
                 // Keep physical AnatomyLayer trigger colliders active on the closest <=24 living soldiers;
@@ -580,6 +606,7 @@ namespace DummyWarMod.Optimization
 
             lastAppliedSolverPreset = solverPreset;
             lastAppliedLodEnabled = lodEnabled;
+            lastAppliedLivingSolverCap = livingSolverCap;
             ActiveDynamicRagdolls = activeDynCount;
             ActiveCorpsesCount = keptCorpses;
 
@@ -717,7 +744,46 @@ namespace DummyWarMod.Optimization
             appliedCorpseLod[targetId] = lod.Tier;
         }
 
-        private static void ApplyPartPhysicsLod(ArenaTarget t, SoldierTacticalState st, in LodAssignment lod, bool disableWoundDecals, bool forceReapplyPhysics)
+        private static int ComputeAdaptiveLivingSolverCap(int nearCqbAlive, int totalAlive, int solverPreset, out int velocityCap)
+        {
+            velocityCap = 0;
+            PerformanceGovernorSystem gov = PerformanceGovernorSystem.Instance;
+            GovernorTier tier = gov != null ? gov.CurrentDecision.Tier : GovernorTier.Balanced;
+            bool framePressure = gov != null && (gov.EmaFrameMs >= 26f || (gov.LastFrameMs >= 50f && gov.EmaFrameMs >= 20f));
+
+            int cap = 0;
+            if (solverPreset == 0)
+            {
+                // Preserve Vanilla unless governor signals real pressure or heavy CQB crowd.
+                if (tier == GovernorTier.EmergencyLow)
+                    cap = RagdollPhysicsModel.MinLivingSolverIterations;
+                else if (tier == GovernorTier.Performance || framePressure)
+                    cap = (nearCqbAlive >= 6 || totalAlive >= 20) ? 16 : 24;
+                else if (nearCqbAlive >= 8)
+                    cap = 18;
+            }
+            else
+            {
+                if (tier == GovernorTier.EmergencyLow)
+                    cap = RagdollPhysicsModel.MinLivingSolverIterations;
+                else if (tier == GovernorTier.Performance || framePressure)
+                    cap = (nearCqbAlive >= 4 || totalAlive >= 16) ? RagdollPhysicsModel.MinLivingSolverIterations : 16;
+                else if (nearCqbAlive >= 8 || totalAlive >= 28)
+                    cap = 16;
+                else if (nearCqbAlive >= 5)
+                    cap = 18;
+            }
+
+            if (cap > 0)
+            {
+                if (cap < RagdollPhysicsModel.MinLivingSolverIterations)
+                    cap = RagdollPhysicsModel.MinLivingSolverIterations;
+                velocityCap = RagdollPhysicsModel.MinLivingSolverVelocityIterations;
+            }
+            return cap;
+        }
+
+        private static void ApplyPartPhysicsLod(ArenaTarget t, SoldierTacticalState st, in LodAssignment lod, bool disableWoundDecals, bool forceReapplyPhysics, int livingSolverCap = 0, int livingVelCap = 0, bool isPlayer = false)
         {
             if (t.Body == null || t.Body.Parts == null) return;
             bool skipPhysics = !forceReapplyPhysics && st != null && st.AppliedLodTier == lod.Tier;
@@ -736,12 +802,23 @@ namespace DummyWarMod.Optimization
                     Rigidbody rb = hz.Body;
                     if (rb.isKinematic) continue;
                     bool keepLivingStable = !t.Body.Dead && ModConfig.EnableRagdollPhysicsOverhaul != null && ModConfig.EnableRagdollPhysicsOverhaul.Value;
-                    rb.solverIterations = keepLivingStable
+                    int targetSolverIter = keepLivingStable
                         ? Mathf.Max(lod.SolverIterations, RagdollPhysicsModel.MinLivingSolverIterations)
                         : lod.SolverIterations;
-                    rb.solverVelocityIterations = keepLivingStable
+                    int targetVelIter = keepLivingStable
                         ? Mathf.Max(lod.SolverVelocityIterations, RagdollPhysicsModel.MinLivingSolverVelocityIterations)
                         : lod.SolverVelocityIterations;
+                    if (!t.Body.Dead && !isPlayer && livingSolverCap > 0)
+                    {
+                        int safeFloor = keepLivingStable ? RagdollPhysicsModel.MinLivingSolverIterations : 1;
+                        int cappedIter = Mathf.Max(safeFloor, livingSolverCap);
+                        if (targetSolverIter > cappedIter) targetSolverIter = cappedIter;
+                        int safeVelFloor = keepLivingStable ? RagdollPhysicsModel.MinLivingSolverVelocityIterations : 1;
+                        int cappedVel = livingVelCap > 0 ? Mathf.Max(safeVelFloor, livingVelCap) : targetVelIter;
+                        if (targetVelIter > cappedVel) targetVelIter = cappedVel;
+                    }
+                    rb.solverIterations = targetSolverIter;
+                    rb.solverVelocityIterations = targetVelIter;
                     rb.interpolation = interp;
                     rb.sleepThreshold = lod.SleepThreshold;
                     if (lod.Tier >= PhysicsLodTier.FarSimplified)

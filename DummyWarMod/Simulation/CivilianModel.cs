@@ -77,6 +77,16 @@ namespace DummyWarMod.Simulation
         public float Stamina01;
     }
 
+    public struct CivilianCoverCandidate
+    {
+        public float DistanceMeters;
+        public float ThreatDistanceMeters;
+        public float CoverQuality01;
+        public bool BlocksLineOfFire;
+        public bool IsCrowded;
+        public bool IsInteriorShelter;
+    }
+
     /// <summary>
     /// Pure simulation model for realistic civilians (Men, Women, Children, Elderly) with distinct
     /// physical proportions, personalities, stamina, parent-child protection, elderly sheltering, and panic.
@@ -430,6 +440,38 @@ namespace DummyWarMod.Simulation
             return outp;
         }
 
+        public static float ScoreCoverCandidate(in CivilianCoverCandidate candidate, float fear01, CivilianKind kind)
+        {
+            if (float.IsNaN(candidate.DistanceMeters) || float.IsInfinity(candidate.DistanceMeters) || candidate.DistanceMeters < 0f) return float.NegativeInfinity;
+            if (float.IsNaN(candidate.ThreatDistanceMeters) || float.IsInfinity(candidate.ThreatDistanceMeters) || candidate.ThreatDistanceMeters < 0f) return float.NegativeInfinity;
+            float fear = (float.IsNaN(fear01) || float.IsInfinity(fear01)) ? 0.5f : SimMath.Clamp01(fear01);
+            float quality = (float.IsNaN(candidate.CoverQuality01) || float.IsInfinity(candidate.CoverQuality01)) ? 0f : SimMath.Clamp01(candidate.CoverQuality01);
+            float dist = SimMath.Clamp(candidate.DistanceMeters, 0f, 120f);
+            float threatDist = SimMath.Clamp(candidate.ThreatDistanceMeters, 0f, 120f);
+            float score = quality * (1.25f + fear * 0.45f) + (candidate.BlocksLineOfFire ? (1.15f + fear * 0.35f) : -0.65f);
+            if (candidate.IsInteriorShelter) score += ((kind == CivilianKind.Child || kind == CivilianKind.Elderly) ? 0.85f : 0.48f) + fear * 0.20f;
+            score += SimMath.Clamp01(threatDist / 35f) * 1.10f;
+            if (threatDist < 8f) score -= 1.35f;
+            else if (threatDist < 14f) score -= 0.55f;
+            score -= dist * (kind == CivilianKind.Elderly ? 0.060f : 0.036f);
+            if (candidate.IsCrowded) score -= 0.50f;
+            return score;
+        }
+
+        public static int SelectBestSafeCover(CivilianCoverCandidate[] candidates, float fear01, CivilianKind kind, out float bestScore)
+        {
+            bestScore = float.NegativeInfinity;
+            if (candidates == null || candidates.Length == 0) return -1;
+            int bestIdx = -1;
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                float sc = ScoreCoverCandidate(in candidates[i], fear01, kind);
+                if (float.IsNaN(sc) || float.IsInfinity(sc)) continue;
+                if (bestIdx < 0 || sc > bestScore) { bestScore = sc; bestIdx = i; }
+            }
+            return bestIdx;
+        }
+
         private float ComputeSpeed(bool sprinting, float dt)
         {
             if (!sprinting) return Profile.WalkSpeed;
@@ -437,6 +479,39 @@ namespace DummyWarMod.Simulation
             Stamina = Math.Max(0f, Stamina - drain * dt);
             float fatigueFactor = SimMath.Lerp(0.55f, 1.0f, SimMath.Clamp01(Stamina * 2.5f));
             return Profile.RunSpeed * fatigueFactor;
+        }
+
+        /// <summary>
+        /// Scores a candidate cover point for a fleeing civilian during a firefight:
+        /// favors short travel distance, strong threat separation, and solid LOS blocking,
+        /// with extra distance sensitivity for children and elderly civilians.
+        /// Full NaN/Infinity safety: invalid candidates return -1f.
+        /// </summary>
+        public static float EvaluateSafeCoverScore(
+            float distToCoverM,
+            float threatDistToCoverM,
+            bool blocksThreatLos,
+            float fear01,
+            bool isChildOrElderly)
+        {
+            if (float.IsNaN(distToCoverM) || float.IsInfinity(distToCoverM) || distToCoverM < 0f
+                || float.IsNaN(threatDistToCoverM) || float.IsInfinity(threatDistToCoverM) || threatDistToCoverM < 0f)
+            {
+                return -1f;
+            }
+
+            float safeFear = (float.IsNaN(fear01) || float.IsInfinity(fear01)) ? 0.5f : SimMath.Clamp01(fear01);
+            float maxSearchM = isChildOrElderly ? 18.0f : 28.0f;
+            if (distToCoverM > maxSearchM) return -1f;
+
+            float distScore = SimMath.Clamp01(1f - distToCoverM / maxSearchM);
+            float threatSafety = SimMath.Clamp01(threatDistToCoverM / 22.0f);
+            float losBonus = blocksThreatLos ? 0.45f : 0.0f;
+
+            float distWeight = isChildOrElderly ? 0.52f : SimMath.Lerp(0.45f, 0.32f, safeFear);
+            float safetyWeight = SimMath.Lerp(0.35f, 0.52f, safeFear);
+
+            return distScore * distWeight + threatSafety * safetyWeight + losBonus;
         }
     }
 }

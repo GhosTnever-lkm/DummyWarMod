@@ -29,10 +29,41 @@ namespace DummyWarMod.Weapons
         public CarriedRifle HoveredWeapon { get; private set; }
         public string PickupPromptText { get; private set; }
 
+        private static readonly List<CarriedRifle> KnownRifles = new List<CarriedRifle>(128);
         private float nextHoverScan;
         private float nextCorpseWeaponScan;
+        private bool initialSceneScanDone;
+        private int lastPromptWeaponId;
+        private int lastPromptLoaded = -1;
+        private int lastPromptScavenge = -1;
+        private int lastPromptReplacedId;
+        private string lastPromptKeyLbl;
         private float lastPickupAt = -10f;
         private static int suppressUseKeyFrame = -1;
+        private static int suppressSlowMoKeyFrame = -1;
+
+        public static KeyCode GetEffectivePickupKey()
+        {
+            int cfgKey = ModConfig.PickupWeaponKey != null ? (int)ModConfig.PickupWeaponKey.Value : PickupKeybindModel.KeyT;
+            var res = PickupKeybindModel.ResolvePickupKey(
+                cfgKey,
+                (int)Keys.Of(Keys.Act.Use),
+                (int)Keys.Of(Keys.Act.LeanLeft),
+                (int)Keys.Of(Keys.Act.LeanRight));
+            return (KeyCode)res.EffectiveKey;
+        }
+
+        public static string GetEffectivePickupKeyLabel()
+        {
+            KeyCode k = GetEffectivePickupKey();
+            if (k == KeyCode.None) return Keys.Label(Keys.Act.Use);
+            return k.ToString().ToUpperInvariant();
+        }
+
+        public static bool ShouldSuppressSlowMoThisFrame()
+        {
+            return suppressSlowMoKeyFrame == Time.frameCount;
+        }
         private static readonly List<int> scavengeScratchMags = new List<int>(16);
         private static readonly FieldInfo fiRifleShape = AccessTools.Field(typeof(CarriedRifle), "shape");
         private static readonly FieldInfo fiRifleMagShape = AccessTools.Field(typeof(CarriedRifle), "magazineShape");
@@ -56,7 +87,15 @@ namespace DummyWarMod.Weapons
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                Instance = null;
+                WorldDroppedWeapons.Clear();
+                KnownRifles.Clear();
+                lastOwnerByRifleId.Clear();
+                HoveredWeapon = null;
+                PickupPromptText = null;
+            }
         }
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
@@ -64,12 +103,20 @@ namespace DummyWarMod.Weapons
             if (m == LoadSceneMode.Single)
             {
                 WorldDroppedWeapons.Clear();
+                KnownRifles.Clear();
                 lastOwnerByRifleId.Clear();
             }
             else
             {
                 PruneDroppedList();
+                PruneKnownRifles();
             }
+            initialSceneScanDone = false;
+            lastPromptWeaponId = 0;
+            lastPromptLoaded = -1;
+            lastPromptScavenge = -1;
+            lastPromptReplacedId = 0;
+            lastPromptKeyLbl = null;
             HoveredWeapon = null;
             PickupPromptText = null;
         }
@@ -117,9 +164,10 @@ namespace DummyWarMod.Weapons
             }
         }
 
-        private static void ScanDeadAndLooseWeapons()
+        private void ScanDeadAndLooseWeapons()
         {
             // 1. Register weapons still attached to dead corpses (Primary/Sidearm/Shotgun/Launcher/Body.Rifle)
+            // Zero-alloc iteration over CombatBrain.All; Harmony Drop/Restore hooks cover standard drops.
             var allBrains = CombatBrain.All;
             for (int i = 0; i < allBrains.Count; i++)
             {
@@ -132,15 +180,53 @@ namespace DummyWarMod.Weapons
                 if (b.Body != null) TryRegisterCorpseGun(b.Body.Rifle);
             }
 
-            // 2. Catch any loose CarriedRifle in the scene that bypassed CarriedRifle.Drop
-            var allRifles = UnityEngine.Object.FindObjectsByType<CarriedRifle>(FindObjectsSortMode.None);
-            for (int i = 0; i < allRifles.Length; i++)
+            // 2. One-time initial scene sweep for pre-placed loose rifles (no periodic FindObjectsByType during combat)
+            if (!initialSceneScanDone)
             {
-                CarriedRifle r = allRifles[i];
+                initialSceneScanDone = true;
+                var allRifles = UnityEngine.Object.FindObjectsByType<CarriedRifle>(FindObjectsSortMode.None);
+                for (int i = 0; i < allRifles.Length; i++)
+                {
+                    CarriedRifle r = allRifles[i];
+                    TrackKnownRifle(r);
+                    if (IsLootableWeapon(r))
+                    {
+                        RegisterDropped(r);
+                    }
+                }
+                return;
+            }
+
+            // 3. Zero-GC sweep of registered rifles (populated via CarriedRifle.SetWeapon / initial scan)
+            for (int i = KnownRifles.Count - 1; i >= 0; i--)
+            {
+                CarriedRifle r = KnownRifles[i];
+                if (r == null)
+                {
+                    KnownRifles.RemoveAt(i);
+                    continue;
+                }
                 if (IsLootableWeapon(r))
                 {
                     RegisterDropped(r);
                 }
+            }
+        }
+
+        private static void TrackKnownRifle(CarriedRifle rifle)
+        {
+            if (rifle == null) return;
+            if (!KnownRifles.Contains(rifle))
+            {
+                KnownRifles.Add(rifle);
+            }
+        }
+
+        private static void PruneKnownRifles()
+        {
+            for (int i = KnownRifles.Count - 1; i >= 0; i--)
+            {
+                if (KnownRifles[i] == null) KnownRifles.RemoveAt(i);
             }
         }
 
@@ -209,7 +295,7 @@ namespace DummyWarMod.Weapons
                     string wName = held.Def != null ? held.Def.Name : "Оружие";
                     if (DropWeaponToWorld(player, held, toss, autoSwitchNext: true))
                     {
-                        dir.Notice?.Invoke($"Выброшено: {wName}  (подобрать любое оружие на земле — [E])");
+                        dir.Notice?.Invoke($"Выброшено: {wName}  (подобрать любое оружие на земле — [{GetEffectivePickupKeyLabel()}])");
                     }
                 }
                 else
@@ -232,8 +318,16 @@ namespace DummyWarMod.Weapons
                 UpdateHoveredWeapon(dir, player);
             }
 
-            // 4. Pick up hovered weapon on E, OR scavenge compatible ammo on Alt+E (IDEA-008)!
-            bool usePressed = Keys.Down(Keys.Act.Use) || Input.GetKeyDown(KeyCode.E);
+            // 4. Pick up hovered weapon on dedicated/resolved Pickup key (default T; NEVER triggers on Lean E/Q),
+            //    OR scavenge compatible ammo on Alt+<PickupKey> (IDEA-008)!
+            KeyCode pickupKey = GetEffectivePickupKey();
+            bool usePressed = pickupKey != KeyCode.None
+                && Input.GetKeyDown(pickupKey)
+                && PickupKeybindModel.ShouldTriggerPickup(
+                    (int)pickupKey,
+                    (int)Keys.Of(Keys.Act.LeanLeft),
+                    (int)Keys.Of(Keys.Act.LeanRight),
+                    (int)pickupKey);
             if (!Autopilot.AutopilotManager.IsActive
                 && HoveredWeapon != null
                 && Time.unscaledTime - lastPickupAt > 0.35f
@@ -243,7 +337,8 @@ namespace DummyWarMod.Weapons
                 CarriedRifle targetGun = HoveredWeapon;
                 if (altHeld && TryScavengeAmmo(player, targetGun, out int roundsTaken))
                 {
-                    suppressUseKeyFrame = Time.frameCount;
+                    if (pickupKey == Keys.Of(Keys.Act.Use)) suppressUseKeyFrame = Time.frameCount;
+                    if (pickupKey == Keys.Of(Keys.Act.SlowMotion)) suppressSlowMoKeyFrame = Time.frameCount;
                     lastPickupAt = Time.unscaledTime;
                     string cal = targetGun.Def != null ? targetGun.Def.Caliber : "";
                     dir.Notice?.Invoke($"Забрано боеприпасов ({cal}): +{roundsTaken} патр.");
@@ -251,7 +346,8 @@ namespace DummyWarMod.Weapons
                 }
                 else if (!altHeld && PickupWorldWeapon(player, targetGun))
                 {
-                    suppressUseKeyFrame = Time.frameCount;
+                    if (pickupKey == Keys.Of(Keys.Act.Use)) suppressUseKeyFrame = Time.frameCount;
+                    if (pickupKey == Keys.Of(Keys.Act.SlowMotion)) suppressSlowMoKeyFrame = Time.frameCount;
                     lastPickupAt = Time.unscaledTime;
                     HoveredWeapon = null;
                     PickupPromptText = null;
@@ -281,17 +377,19 @@ namespace DummyWarMod.Weapons
                 if (!IsLootableWeapon(r) || IsSlungOnLivingOwner(r)) { WorldDroppedWeapons.RemoveAt(i); continue; }
 
                 Vector3 wPos = r.transform.position;
-                float distPlayer = Vector3.Distance(playerPos, wPos);
-                if (distPlayer > 3.4f) continue;
+                Vector3 dPlayer = playerPos - wPos;
+                float distPlayerSqr = dPlayer.sqrMagnitude;
+                if (distPlayerSqr > 11.56f) continue; // 3.4^2
 
                 Vector3 toW = wPos - camPos;
-                float distCam = toW.magnitude;
-                if (distCam < 0.15f || distCam > 4.8f) continue;
+                float distCamSqr = toW.sqrMagnitude;
+                if (distCamSqr < 0.0225f || distCamSqr > 23.04f) continue; // 0.15^2 .. 4.8^2
 
+                float distCam = Mathf.Sqrt(distCamSqr);
                 float angle = Vector3.Angle(camFwd, toW / distCam);
                 if (angle > 55f) continue;
 
-                float score = angle * 0.08f + distPlayer;
+                float score = angle * 0.08f + Mathf.Sqrt(distPlayerSqr);
                 if (score < bestScore)
                 {
                     bestScore = score;
@@ -302,13 +400,35 @@ namespace DummyWarMod.Weapons
             if (best != null && best.Def != null)
             {
                 HoveredWeapon = best;
-                string keyLbl = Keys.Label(Keys.Act.Use);
+                string keyLbl = GetEffectivePickupKeyLabel();
                 CarriedRifle replaced = ResolveReplacedSlot(player, best.Def, out _);
-                string repName = (replaced != null && replaced.Def != null) ? replaced.Def.Name : null;
-                string swapHint = string.IsNullOrEmpty(repName) ? "  (в свободный слот)" : $"  (заменит {repName})";
+                int wId = best.GetInstanceID();
+                int rId = replaced != null ? replaced.GetInstanceID() : 0;
                 int scavengeRounds = PreviewScavengeRounds(player, best);
-                string scavHint = scavengeRounds > 0 ? $"   |   [Alt+{keyLbl}] Забрать патроны (+{scavengeRounds})" : "";
-                PickupPromptText = $"[{keyLbl}] Подобрать {best.Def.Name}  ({best.Loaded}/{best.Def.Magazine}){swapHint}{scavHint}";
+                if (PickupPromptText == null
+                    || wId != lastPromptWeaponId
+                    || best.Loaded != lastPromptLoaded
+                    || scavengeRounds != lastPromptScavenge
+                    || rId != lastPromptReplacedId
+                    || keyLbl != lastPromptKeyLbl)
+                {
+                    lastPromptWeaponId = wId;
+                    lastPromptLoaded = best.Loaded;
+                    lastPromptScavenge = scavengeRounds;
+                    lastPromptReplacedId = rId;
+                    lastPromptKeyLbl = keyLbl;
+                    string repName = (replaced != null && replaced.Def != null) ? replaced.Def.Name : null;
+                    string swapHint = string.IsNullOrEmpty(repName) ? "  (в свободный слот)" : $"  (заменит {repName})";
+                    string scavHint = scavengeRounds > 0 ? $"   |   [Alt+{keyLbl}] Забрать патроны (+{scavengeRounds})" : "";
+                    PickupPromptText = $"[{keyLbl}] Подобрать {best.Def.Name}  ({best.Loaded}/{best.Def.Magazine}){swapHint}{scavHint}";
+                }
+            }
+            else if (lastPromptWeaponId != 0)
+            {
+                lastPromptWeaponId = 0;
+                lastPromptLoaded = -1;
+                lastPromptScavenge = -1;
+                lastPromptReplacedId = 0;
             }
         }
 
@@ -433,6 +553,11 @@ namespace DummyWarMod.Weapons
                     __result = false;
                     return false;
                 }
+                if (a == Keys.Act.SlowMotion && suppressSlowMoKeyFrame == Time.frameCount)
+                {
+                    __result = false;
+                    return false;
+                }
                 return true;
             }
         }
@@ -516,6 +641,10 @@ namespace DummyWarMod.Weapons
                 WeaponModSystem.NotifyWeaponDroppedToGround(rifle);
                 RegisterDropped(rifle);
                 TacticalTelemetry.WeaponsDropped++;
+                if (actor != null && !actor.PlayerControlled)
+                {
+                    TacticalCombatManager.NotifyAiWeaponDropped(actor, rifle);
+                }
 
                 if (autoSwitchNext && actor != null && actor.Body != null && actor.Body.Rifle == null)
                 {
@@ -638,6 +767,10 @@ namespace DummyWarMod.Weapons
                     WeaponModSystem.Instance?.OnWeaponSwapped(gun);
                     BattleDirector.Instance?.Notice?.Invoke($"Подобрано оружие: {def.Name} ({gun.Loaded}/{def.Magazine})");
                 }
+                else
+                {
+                    TacticalCombatManager.NotifyAiWeaponPickup(actor, gun, oldInSlot);
+                }
 
                 TacticalTelemetry.WeaponsPickedUp++;
                 return true;
@@ -666,10 +799,49 @@ namespace DummyWarMod.Weapons
         }
 
         /// <summary>
+        /// Finds the closest loose weapon eligible for a specific AI bot under WeaponPickupArbiterModel
+        /// (skips weapons recently dropped by this bot and weapons claimed by another bot).
+        /// </summary>
+        public static CarriedRifle FindNearestLooseWeaponForBot(
+            Vector3 pos,
+            float maxRadius,
+            int botId,
+            WeaponPickupArbiterModel arbiter,
+            float now,
+            bool requireAmmo = true)
+        {
+            if (float.IsNaN(maxRadius) || float.IsInfinity(maxRadius) || maxRadius <= 0f) return null;
+            if (float.IsNaN(pos.x) || float.IsInfinity(pos.x) || float.IsNaN(pos.y) || float.IsInfinity(pos.y) || float.IsNaN(pos.z) || float.IsInfinity(pos.z)) return null;
+            CarriedRifle best = null;
+            float bestSq = maxRadius * maxRadius;
+            for (int i = WorldDroppedWeapons.Count - 1; i >= 0; i--)
+            {
+                CarriedRifle r = WorldDroppedWeapons[i];
+                if (r == null) { WorldDroppedWeapons.RemoveAt(i); continue; }
+                if (r.Held || r.Stowed || IsSlungOnLivingOwner(r) || !r.gameObject.activeInHierarchy)
+                {
+                    WorldDroppedWeapons.RemoveAt(i);
+                    continue;
+                }
+                if (requireAmmo && r.Loaded <= 0 && (r.Spare == null || r.Spare.Count == 0)) continue;
+                if (arbiter != null && !arbiter.CanBotTargetWeapon(botId, r.GetInstanceID(), now)) continue;
+                float sq = (r.transform.position - pos).sqrMagnitude;
+                if (sq < bestSq)
+                {
+                    bestSq = sq;
+                    best = r;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
         /// Finds the closest loose loaded weapon within radius (for AI scramble & fake-surrender ambushes).
         /// </summary>
         public static CarriedRifle FindNearestLooseWeapon(Vector3 pos, float maxRadius, bool requireAmmo = true)
         {
+            if (float.IsNaN(maxRadius) || float.IsInfinity(maxRadius) || maxRadius <= 0f) return null;
+            if (float.IsNaN(pos.x) || float.IsInfinity(pos.x) || float.IsNaN(pos.y) || float.IsInfinity(pos.y) || float.IsNaN(pos.z) || float.IsInfinity(pos.z)) return null;
             CarriedRifle best = null;
             float bestSq = maxRadius * maxRadius;
             for (int i = WorldDroppedWeapons.Count - 1; i >= 0; i--)
@@ -693,11 +865,21 @@ namespace DummyWarMod.Weapons
         }
 
         // Automatically register every dropped rifle in the scene (dead soldiers, disarmed POWs, shot hands, etc.)
+        [HarmonyPatch(typeof(CarriedRifle), nameof(CarriedRifle.SetWeapon))]
+        private static class Patch_CarriedRifle_SetWeapon
+        {
+            private static void Postfix(CarriedRifle __instance)
+            {
+                TrackKnownRifle(__instance);
+            }
+        }
+
         [HarmonyPatch(typeof(CarriedRifle), nameof(CarriedRifle.Drop))]
         private static class Patch_CarriedRifle_Drop
         {
             private static void Postfix(CarriedRifle __instance)
             {
+                TrackKnownRifle(__instance);
                 if (__instance != null && !__instance.Held && !__instance.Stowed && !IsSlungOnLivingOwner(__instance))
                 {
                     RegisterDropped(__instance);

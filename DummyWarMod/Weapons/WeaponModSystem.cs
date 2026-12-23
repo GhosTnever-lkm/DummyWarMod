@@ -33,6 +33,7 @@ namespace DummyWarMod.Weapons
             public WeaponAttachmentConfig Config;
             public GameObject AttachmentRoot;
             public readonly List<GameObject> HiddenStockPieces = new List<GameObject>();
+            public readonly Dictionary<MeshFilter, Mesh> RestorableMeshes = new Dictionary<MeshFilter, Mesh>();
             public Vector3 OriginalMagScale = Vector3.one;
             public bool MagScaled;
         }
@@ -93,9 +94,20 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        private static void RestoreGeometry(RifleModState st)
+        {
+            foreach (GameObject hidden in st.HiddenStockPieces)
+                if (hidden != null) hidden.SetActive(true);
+            st.HiddenStockPieces.Clear();
+            foreach (var pair in st.RestorableMeshes)
+                if (pair.Key != null && pair.Value != null) pair.Key.sharedMesh = pair.Value;
+            st.RestorableMeshes.Clear();
+        }
+
         private static void ReleaseState(RifleModState st)
         {
             if (st == null) return;
+            RestoreGeometry(st);
             if (st.AttachmentRoot != null)
             {
                 Destroy(st.AttachmentRoot);
@@ -132,10 +144,16 @@ namespace DummyWarMod.Weapons
                 ReleaseState(kv.Value);
             }
             states.Clear();
+            pruneIds.Clear();
             lastPossessedRifle = null;
             lastScopeCam = null;
             cachedScopeHook = null;
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                reliabilityStates.Clear();
+                WeaponMountLayout.ClearCache();
+                Instance = null;
+            }
         }
 
         public void PruneDeadStates()
@@ -146,11 +164,7 @@ namespace DummyWarMod.Weapons
             {
                 if (kv.Value == null || kv.Value.Rifle == null)
                 {
-                    if (kv.Value != null && kv.Value.ClonedKit != null)
-                    {
-                        Destroy(kv.Value.ClonedKit);
-                        kv.Value.ClonedKit = null;
-                    }
+                    if (kv.Value != null) ReleaseState(kv.Value);
                     pruneIds.Add(kv.Key);
                 }
             }
@@ -166,13 +180,10 @@ namespace DummyWarMod.Weapons
             {
                 foreach (var kv in states)
                 {
-                    if (kv.Value != null && kv.Value.ClonedKit != null)
-                    {
-                        Destroy(kv.Value.ClonedKit);
-                        kv.Value.ClonedKit = null;
-                    }
+                    ReleaseState(kv.Value);
                 }
                 states.Clear();
+                pruneIds.Clear();
                 reliabilityStates.Clear();
                 lastPossessedRifle = null;
                 return;
@@ -414,7 +425,7 @@ namespace DummyWarMod.Weapons
 
             // Ensure WeaponId is set & enum indices are sanitized
             cfg = cfg.Clone();
-            WeaponLoadoutStore.SanitizeConfig(cfg);
+            cfg.FitTo(st.OriginalDef);
             cfg.WeaponId = st.OriginalDef != null ? st.OriginalDef.Id : "";
             st.Config = cfg;
 
@@ -423,20 +434,28 @@ namespace DummyWarMod.Weapons
                 WeaponLoadoutStore.SetAndSave(cfg);
             }
 
-            // 1. Clean previous mod attachment meshes & restore hidden stock parts
+            // 1. Clean previous mod attachment meshes immediately (handles deferred Destroy & orphaned ModAttachments)
             if (st.AttachmentRoot != null)
             {
+                st.AttachmentRoot.name = "(old) ModAttachments";
+                st.AttachmentRoot.SetActive(false);
                 Destroy(st.AttachmentRoot);
                 st.AttachmentRoot = null;
             }
-            foreach (GameObject hidden in st.HiddenStockPieces)
+            for (int i = rifle.transform.childCount - 1; i >= 0; i--)
             {
-                if (hidden != null) hidden.SetActive(true);
+                Transform ch = rifle.transform.GetChild(i);
+                if (ch.name == "ModAttachments")
+                {
+                    ch.name = "(old) ModAttachments";
+                    ch.gameObject.SetActive(false);
+                    Destroy(ch.gameObject);
+                }
             }
-            st.HiddenStockPieces.Clear();
+            RestoreGeometry(st);
 
             // Restore magazine scale if previously scaled
-            Transform magTf = rifle.transform.Find("Magazine");
+            Transform magTf = FindMagazineTransform(rifle.transform);
             if (st.MagScaled && magTf != null)
             {
                 magTf.localScale = st.OriginalMagScale;
@@ -490,13 +509,46 @@ namespace DummyWarMod.Weapons
             }
             st.ClonedKit = modKit;
 
-            // Compute exact local mount points on this weapon
-            ComputeMounts(rifle, modKit, modDef, out Vector3 topRailPos, out Vector3 muzzlePos, out Vector3 sideRightPos, out Vector3 sideLeftPos, out Vector3 underPos);
+            bool stripBakedOptic = cfg.OpticEnum != OpticType.Stock;
+            bool stripBakedStock = cfg.StockEnum != StockType.Stock;
+            var fit = WeaponMountLayout.For(baseKit, st.OriginalDef, stripBakedOptic, cfg.HandguardEnum);
+            Vector3 topRailPos = fit.Top, muzzlePos = fit.Muzzle, underPos = fit.Bottom;
+            Vector3 sideRightPos = fit.Right, sideLeftPos = fit.Left;
+            bool stripGrip = cfg.Grip != 0 || cfg.Underbarrel;
+            if (stripBakedOptic || stripBakedStock || stripGrip)
+            {
+                foreach (Transform child in rifle.transform)
+                {
+                    if (child == magTf || child.name == "Magazine" || child.name == "Optic" || !child.gameObject.activeSelf) continue;
+                    MeshFilter mf = child.GetComponent<MeshFilter>();
+                    if (mf == null || mf.sharedMesh == null || baseKit?.Pieces == null) continue;
+                    Mesh orig = mf.sharedMesh;
+                    // Never reshape accessories, hands, effects or another mod's children.
+                    foreach (var part in baseKit.Pieces)
+                    {
+                        if (part == null || part.Mesh != orig) continue;
+                        Mesh replacement = WeaponMeshRegionStripper.Fit(orig, part.Position, fit, stripBakedOptic, stripBakedStock, stripGrip);
+                        if (replacement != orig)
+                        {
+                            st.RestorableMeshes[mf] = orig;
+                            mf.sharedMesh = replacement;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            // Restore TacticalWeaponFeelSystem base poses BEFORE mutating/rebuilding children
+            // so newly attached optics/sights are never cached with residual sway offset.
+            TacticalWeaponFeelSystem.Instance?.NotifyRifleAttachmentsRebuilt(rifle);
 
             // Create attachment container
             GameObject root = new GameObject("ModAttachments");
             root.transform.SetParent(rifle.transform, false);
             st.AttachmentRoot = root;
+
+            if (fit.Pistol && (cfg.Laser != 0 || cfg.Flashlight != 0))
+                AttachmentMeshFactory.BuildPistolShoe(root.transform, fit);
 
             // === A. OPTIC ===
             OpticSpec optic = AttachmentCatalog.GetOptic(cfg.OpticEnum);
@@ -505,7 +557,7 @@ namespace DummyWarMod.Weapons
                 // Hide stock optic/scope child pieces if the gun already has a built-in scope mesh (e.g. urgi, svd, uar10, ak74m)
                 HideConflictingStockOptic(rifle, st);
 
-                AttachmentMeshFactory.BuildOptic(root.transform, optic, topRailPos);
+                GameObject housing = AttachmentMeshFactory.BuildOptic(root.transform, optic, topRailPos);
 
                 modDef.Sight = optic.SightKind;
                 modDef.Reticle = optic.Reticle;
@@ -515,22 +567,33 @@ namespace DummyWarMod.Weapons
 
                 if (optic.SightKind == SightKind.Scope)
                 {
-                    float rearOffsetZ = GetScopeRearOffsetZ(optic);
-                    float frontOffsetZ = GetScopeFrontOffsetZ(optic);
-                    modKit.LensRadius = optic.LensRadius;
-                    modKit.LensRear = topRailPos + new Vector3(0f, optic.SightRiseY, rearOffsetZ);
-                    modKit.LensFront = topRailPos + new Vector3(0f, optic.SightRiseY, frontOffsetZ);
+                    if (OpticCalibrationModel.TryGetScopeCalibration((int)optic.Type, out var cal))
+                    {
+                        modKit.LensRadius = cal.LensRadius;
+                        modKit.LensRear = topRailPos + new Vector3(0f, cal.LensY, cal.LensRearZ);
+                        modKit.LensFront = topRailPos + new Vector3(0f, cal.LensY, cal.LensFrontZ);
+                    }
+                    else
+                    {
+                        float rearOffsetZ = GetScopeRearOffsetZ(optic);
+                        float frontOffsetZ = GetScopeFrontOffsetZ(optic);
+                        modKit.LensRadius = optic.LensRadius;
+                        modKit.LensRear = topRailPos + new Vector3(0f, optic.SightRiseY, rearOffsetZ);
+                        modKit.LensFront = topRailPos + new Vector3(0f, optic.SightRiseY, frontOffsetZ);
+                    }
                 }
                 else if (optic.SightKind == SightKind.Reflex)
                 {
                     modKit.LensRadius = optic.LensRadius;
-                    modKit.LensRear = topRailPos + new Vector3(0f, optic.SightRiseY, 0.005f);
+                    modKit.LensRear = topRailPos + AttachmentMeshFactory.ReflexCenter(housing.transform, optic);
                     modKit.LensFront = modKit.LensRear;
                 }
                 else // IronTritium
                 {
                     modKit.LensRadius = 0f;
                     modKit.RearSight = topRailPos + new Vector3(0f, optic.SightRiseY, -0.02f);
+                    float frontZ = Mathf.Max(topRailPos.z + 0.25f, muzzlePos.z - 0.05f);
+                    modKit.FrontSight = new Vector3(topRailPos.x, modKit.RearSight.y, frontZ);
                 }
             }
 
@@ -567,6 +630,7 @@ namespace DummyWarMod.Weapons
             // === B. MUZZLE ===
             if (cfg.MuzzleEnum != MuzzleType.Stock && AttachmentCatalog.IsMuzzleCompatible(st.OriginalDef, cfg.MuzzleEnum))
             {
+                // Seat muzzle device strictly onto the effective barrel crown (handles Short_CQB/Heavy_Long/Fluted_Match)
                 AttachmentMeshFactory.BuildMuzzle(root.transform, cfg.MuzzleEnum, effectiveMuzzlePos, modDef.Pistol, out float addLen);
                 modKit.Muzzle = effectiveMuzzlePos + new Vector3(0f, 0f, addLen);
 
@@ -639,7 +703,8 @@ namespace DummyWarMod.Weapons
             }
 
             // === D. GRIP / BIPOD ===
-            if (cfg.GripEnum != GripType.None && !modDef.Pistol)
+            if (cfg.Underbarrel) AttachmentMeshFactory.BuildUnderbarrel(root.transform, underPos, null);
+            else if (cfg.GripEnum != GripType.None && !modDef.Pistol)
             {
                 AttachmentMeshFactory.BuildGripUnit(root.transform, cfg.GripEnum, underPos);
                 switch (cfg.GripEnum)
@@ -651,6 +716,15 @@ namespace DummyWarMod.Weapons
                     case GripType.Angled_AFG:
                         modDef.Recoil *= 0.88f;
                         modDef.Mass = Mathf.Max(1.2f, modDef.Mass * 0.82f); // Faster ADS speed in BattleDirector!
+                        break;
+                    case GripType.Stubby:
+                        modDef.Recoil *= 0.88f;
+                        modDef.Mass += 0.085f;
+                        break;
+                    case GripType.HandStop:
+                        modDef.Recoil *= 0.96f;
+                        modDef.Dispersion *= 0.95f;
+                        modDef.Mass += 0.035f;
                         break;
                     case GripType.Bipod:
                         modDef.Recoil *= 0.85f;
@@ -668,7 +742,7 @@ namespace DummyWarMod.Weapons
                     if (magTf != null)
                     {
                         st.OriginalMagScale = magTf.localScale;
-                        magTf.localScale = new Vector3(st.OriginalMagScale.x * 1.1f, st.OriginalMagScale.y * 1.32f, st.OriginalMagScale.z * 1.06f);
+                        magTf.localScale = fit.MagazineScale(magTf.name, st.OriginalMagScale);
                         st.MagScaled = true;
                     }
                     break;
@@ -687,12 +761,16 @@ namespace DummyWarMod.Weapons
                     modDef.Flash *= 0.4f;
                     break;
             }
+            if (cfg.MagAmmoEnum != MagAmmoType.Stock)
+            {
+                BuildMagazineAmmoBand(root.transform, magTf, cfg.MagAmmoEnum);
+            }
 
             // === F. STOCK & HANDGUARD ===
             if (cfg.StockEnum != StockType.Stock && AttachmentCatalog.IsStockCompatible(st.OriginalDef, cfg.StockEnum))
             {
-                Vector3 stockAnchor = new Vector3(0f, topRailPos.y - 0.048f, topRailPos.z - 0.21f);
-                AttachmentMeshFactory.BuildStockUnit(root.transform, cfg.StockEnum, stockAnchor);
+                HideMatchingStockPieces(rifle, st, IsStockButtstockPieceName);
+                AttachmentMeshFactory.BuildStockUnit(root.transform, cfg.StockEnum, fit.StockAnchor(cfg.StockEnum), fit.StockLength, fit.StockRadius);
                 switch (cfg.StockEnum)
                 {
                     case StockType.Skeleton_Folded:
@@ -713,8 +791,8 @@ namespace DummyWarMod.Weapons
 
             if (cfg.HandguardEnum != HandguardType.Stock && AttachmentCatalog.IsHandguardCompatible(st.OriginalDef, cfg.HandguardEnum))
             {
-                Vector3 hgAnchor = new Vector3(0f, (topRailPos.y + underPos.y) * 0.5f, underPos.z);
-                AttachmentMeshFactory.BuildHandguardUnit(root.transform, cfg.HandguardEnum, hgAnchor);
+                HideMatchingStockPieces(rifle, st, IsStockHandguardPieceName);
+                AttachmentMeshFactory.BuildHandguardUnit(root.transform, cfg.HandguardEnum, fit.Guard, fit.GuardLength, fit.GuardRadius);
                 switch (cfg.HandguardEnum)
                 {
                     case HandguardType.Lightweight_MLOK:
@@ -749,11 +827,40 @@ namespace DummyWarMod.Weapons
                 ClampAmmoToMagazine(rifle, modDef.Magazine);
             }
 
-            // Rebuild PiP ScopeSight cleanly for player rifles only (AI never renders PiP scopes!)
             if (!isNonPlayerAi)
             {
                 RebuildScopeSight(rifle);
             }
+            TacticalWeaponFeelSystem.Instance?.NotifyRifleAttachmentsRebuilt(rifle);
+        }
+
+        private static Transform FindMagazineTransform(Transform rifleRoot)
+        {
+            if (rifleRoot == null) return null;
+            Transform exact = rifleRoot.Find("Magazine");
+            if (exact != null) return exact;
+            for (int i = 0; i < rifleRoot.childCount; i++)
+            {
+                Transform c = rifleRoot.GetChild(i);
+                string n = c.name;
+                if (string.IsNullOrEmpty(n) || n == "ModAttachments" || n == "Optic"
+                    || n.StartsWith("(old)", StringComparison.Ordinal)
+                    || n.StartsWith("MagAmmoBand_", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                if (c.GetComponent<MeshFilter>() == null) continue;
+                string lower = n.ToLowerInvariant();
+                if (lower.Contains("button") || lower.Contains("catch") || lower.Contains("well") || lower.Contains("release"))
+                {
+                    continue;
+                }
+                if (lower.Contains("mag") || lower.Contains("drum") || lower.Contains("box"))
+                {
+                    return c;
+                }
+            }
+            return null;
         }
 
         private static void ClampAmmoToMagazine(CarriedRifle rifle, int magCap)
@@ -769,23 +876,152 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        private static readonly Dictionary<MagAmmoType, Material> magBandMaterials = new Dictionary<MagAmmoType, Material>();
+
+        private static Material GetMagBandMaterial(MagAmmoType magType)
+        {
+            if (magBandMaterials.TryGetValue(magType, out Material cached) && cached != null)
+            {
+                return cached;
+            }
+            Color albedo;
+            Color emission;
+            switch (magType)
+            {
+                case MagAmmoType.Tracers_Red:
+                    albedo = new Color(0.88f, 0.11f, 0.08f, 1f);
+                    emission = new Color(0.28f, 0.025f, 0.015f, 1f);
+                    break;
+                case MagAmmoType.Tracers_Green:
+                    albedo = new Color(0.11f, 0.84f, 0.18f, 1f);
+                    emission = new Color(0.02f, 0.26f, 0.035f, 1f);
+                    break;
+                case MagAmmoType.Subsonic_Stealth:
+                    albedo = new Color(0.20f, 0.36f, 0.56f, 1f);
+                    emission = new Color(0.04f, 0.08f, 0.14f, 1f);
+                    break;
+                case MagAmmoType.ExtendedMag:
+                    albedo = new Color(0.78f, 0.56f, 0.18f, 1f);
+                    emission = new Color(0.12f, 0.08f, 0.02f, 1f);
+                    break;
+                default:
+                    return null;
+            }
+
+            Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default");
+            if (sh == null) return null;
+            Material mat = new Material(sh);
+            mat.hideFlags = HideFlags.HideAndDontSave;
+            mat.color = albedo;
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", albedo);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.08f);
+            if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.28f);
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", emission);
+            }
+            magBandMaterials[magType] = mat;
+            return mat;
+        }
+
+        private static void BuildMagazineAmmoBand(Transform parentRoot, Transform magTf, MagAmmoType magType)
+        {
+            if (parentRoot == null || magTf == null) return;
+            Material mat = GetMagBandMaterial(magType);
+            if (mat == null) return;
+
+            MeshFilter mf = magTf.GetComponent<MeshFilter>();
+            if (mf == null) mf = magTf.GetComponentInChildren<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) return;
+
+            Bounds b = mf.sharedMesh.bounds;
+            Vector3 sz = b.size;
+            if (sz.x <= 0.002f || sz.y <= 0.005f || sz.z <= 0.002f) return;
+
+            Vector3 magScale = magTf.localScale;
+            float w = Mathf.Max(0.018f, sz.x * Mathf.Abs(magScale.x)) + 0.005f;
+            float h = Mathf.Max(0.04f, sz.y * Mathf.Abs(magScale.y));
+            float d = Mathf.Max(0.032f, sz.z * Mathf.Abs(magScale.z)) + 0.005f;
+
+            // Attach under parentRoot so ReleaseState cleans it up cleanly, placed using magTf local transform.
+            GameObject holder = new GameObject("MagAmmoBand_" + magType);
+            holder.layer = parentRoot.gameObject.layer;
+            holder.transform.SetParent(parentRoot, false);
+            holder.transform.localPosition = magTf.localPosition;
+            holder.transform.localRotation = magTf.localRotation;
+
+            float[] yFractions = { -0.18f, -0.36f };
+            float[] bandHeights = { Mathf.Clamp(h * 0.14f, 0.014f, 0.028f), Mathf.Clamp(h * 0.10f, 0.010f, 0.020f) };
+            for (int i = 0; i < yFractions.Length; i++)
+            {
+                GameObject band = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                band.name = i == 0 ? "BandUpper" : "BandBase";
+                band.layer = parentRoot.gameObject.layer;
+                Collider col = band.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                band.transform.SetParent(holder.transform, false);
+                band.transform.localPosition = new Vector3(
+                    b.center.x * magScale.x,
+                    (b.center.y + sz.y * yFractions[i]) * magScale.y,
+                    b.center.z * magScale.z);
+                band.transform.localScale = new Vector3(w, bandHeights[i], d);
+                MeshRenderer mr = band.GetComponent<MeshRenderer>();
+                if (mr != null)
+                {
+                    mr.sharedMaterial = mat;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                }
+            }
+        }
+
         public static bool IsStockOpticPieceName(string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
             string lower = name.ToLowerInvariant();
+            if (lower.Contains("frontsight") || lower.Contains("front_sight")) return false;
+            // Mechanical parts whose names merely contain an optic keyword (Spring, String, Bearing...) must never be hidden
+            if (lower.Contains("spring") || lower.Contains("string") || lower.Contains("bearing")) return false;
             return lower.Contains("scope") || lower.Contains("optic") || lower.Contains("sight")
                 || lower.Contains("reflex") || lower.Contains("holo") || lower.Contains("pso")
                 || lower.Contains("razor") || lower.Contains("reddot") || lower.Contains("collimator")
                 || lower.Contains("acog") || lower.Contains("eotech") || lower.Contains("rmr")
-                || lower.Contains("okp") || lower.Contains("kobra") || lower.Contains("aimpoint");
+                || lower.Contains("okp") || lower.Contains("kobra") || lower.Contains("aimpoint")
+                || lower.Contains("lens") || lower.Contains("reticle") || lower.Contains("eyepiece")
+                || lower.Contains("magnifier") || lower.Contains("rearsight") || lower.Contains("rear_sight")
+                || lower.Contains("ironsight") || lower.Contains("flip") || lower.Contains("carryhandle")
+                || lower.Contains("vortex") || lower.Contains("leupold") || lower.Contains("nightforce")
+                || lower.Contains("elcan") || lower.Contains("trijicon") || lower.Contains("pka")
+                || lower.Contains("1p") || lower.Contains("mount") || lower.Contains("ring")
+                || lower.Contains("bracket") || lower.Contains("dovetail");
         }
 
-        private void HideConflictingStockOptic(CarriedRifle rifle, RifleModState st)
+        public static bool IsStockButtstockPieceName(string name)
         {
+            if (string.IsNullOrEmpty(name)) return false;
+            string lower = name.ToLowerInvariant();
+            // "butt" must not swallow mechanical names such as MagButton or ButtonRelease
+            if (lower.Contains("button")) return false;
+            return lower.Contains("stock") || lower.Contains("butt") || lower.Contains("cheek")
+                || lower.Contains("buffer") || lower.Contains("shoulder");
+        }
+
+        public static bool IsStockHandguardPieceName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string lower = name.ToLowerInvariant();
+            return lower.Contains("handguard") || lower.Contains("forend") || lower.Contains("foregrip")
+                || lower.Contains("shroud") || lower.Contains("heatshield");
+        }
+
+        private void HideMatchingStockPieces(CarriedRifle rifle, RifleModState st, Func<string, bool> predicate)
+        {
+            if (rifle == null || st == null || predicate == null) return;
             foreach (Transform child in rifle.transform)
             {
-                if (child.name == "ModAttachments" || child.name == "Optic") continue;
-                if (IsStockOpticPieceName(child.name))
+                if (child.name == "ModAttachments") continue;
+                if (predicate(child.name))
                 {
                     if (child.gameObject.activeSelf)
                     {
@@ -796,304 +1032,31 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        private void HideConflictingStockOptic(CarriedRifle rifle, RifleModState st)
+        {
+            HideMatchingStockPieces(rifle, st, IsStockOpticPieceName);
+        }
+
         private static float GetScopeRearOffsetZ(OpticSpec spec)
         {
-            switch (spec.Type)
-            {
-                // Always positioned cleanly inside the HOLLOW rear eyepiece ring and >= 15mm BEHIND any solid tube cap!
-                case OpticType.ACOG_4x: return -0.068f;
-                case OpticType.Vortex_Razor_1_6x: return -0.116f;
-                case OpticType.PSO1_4x: return -0.118f;
-                case OpticType.Leupold_3_12x: return -0.145f;
-                case OpticType.Nightforce_4_16x: return -0.164f;
-                case OpticType.FLIR_Thermal_2_8x: return -0.106f;
-                case OpticType.NVG_1PN93_1_6x: return -0.100f;
-                default: return -spec.Length * 0.48f;
-            }
+            if (OpticCalibrationModel.TryGetScopeCalibration((int)spec.Type, out var cal))
+                return cal.LensRearZ;
+            return -spec.Length * 0.48f;
         }
 
         private static float GetScopeFrontOffsetZ(OpticSpec spec)
         {
-            switch (spec.Type)
-            {
-                // Always strictly IN FRONT of objective lens / bell so ScopeSight.view camera NEVER clips its own scope housing!
-                case OpticType.ACOG_4x: return 0.088f;
-                case OpticType.Vortex_Razor_1_6x: return 0.132f;
-                case OpticType.PSO1_4x: return 0.140f;
-                case OpticType.Leupold_3_12x: return 0.165f;
-                case OpticType.Nightforce_4_16x: return 0.185f;
-                case OpticType.FLIR_Thermal_2_8x: return 0.120f;
-                case OpticType.NVG_1PN93_1_6x: return 0.118f;
-                default: return spec.Length * 0.54f;
-            }
+            if (OpticCalibrationModel.TryGetScopeCalibration((int)spec.Type, out var cal))
+                return cal.LensFrontZ;
+            return spec.Length * 0.54f;
         }
 
-        private static void ComputeMounts(CarriedRifle rifle, RifleKit kit, WeaponDef def,
-            out Vector3 topRail, out Vector3 muzzle, out Vector3 sideRight, out Vector3 sideLeft, out Vector3 under)
+        public static void ComputeSurfaceMounts(RifleKit kit, WeaponDef def, bool hideStockOptics,
+            out Vector3 topRail, out Vector3 muzzle, out Vector3 sideRight, out Vector3 sideLeft, out Vector3 under, out Vector3 magAnchor)
         {
-            ComputeSurfaceMounts(kit, def, hideStockOptics: true, out topRail, out muzzle, out sideRight, out sideLeft, out under, out _);
-        }
-
-        /// <summary>
-        /// Precision mesh-surface mount solver shared by live gameplay (WeaponModSystem) and the 3D Gunsmith Studio.
-        /// Measures actual RifleKit piece vertices in Z-slices across the receiver, handguard, and barrel tip so optics,
-        /// foregrips, suppressors, lasers, and flashlights sit flush with zero floating gaps across all 39 weapons.
-        /// </summary>
-        public static void ComputeSurfaceMounts(
-            RifleKit kit,
-            WeaponDef def,
-            bool hideStockOptics,
-            out Vector3 topRail,
-            out Vector3 muzzle,
-            out Vector3 sideRight,
-            out Vector3 sideLeft,
-            out Vector3 under,
-            out Vector3 magAnchor)
-        {
-            muzzle = kit != null ? kit.Muzzle : new Vector3(0f, 0.05f, 0.55f);
-            bool isPistol = def != null && def.Pistol;
-            bool isMg = def != null && def.Class == WeaponClass.MachineGun;
-
-            float gunMinZ = float.MaxValue;
-            float gunMaxZ = float.MinValue;
-            bool foundMagPiece = false;
-            Vector3 magPieceCenter = new Vector3(0f, muzzle.y - 0.08f, 0.08f);
-
-            var bodyVerts = new List<Vector3>(2048);
-            if (kit != null && kit.Pieces != null)
-            {
-                for (int pi = 0; pi < kit.Pieces.Length; pi++)
-                {
-                    RifleKit.Piece piece = kit.Pieces[pi];
-                    if (piece == null || piece.Mesh == null) continue;
-                    string pName = piece.Name ?? "";
-
-                    if (string.Equals(pName, "Magazine", StringComparison.OrdinalIgnoreCase))
-                    {
-                        foundMagPiece = true;
-                        magPieceCenter = piece.Position + piece.Mesh.bounds.center;
-                        continue;
-                    }
-                    if (hideStockOptics && IsStockOpticPieceName(pName)) continue;
-                    if (pName == "TritiumSights" || pName == "ChamberBrass" || pName == "ChamberBullet"
-                        || pName == "Internals" || pName == "BoreAndPort" || pName == "Bolt")
-                    {
-                        continue;
-                    }
-
-                    Vector3[] verts = piece.Mesh.vertices;
-                    if (verts == null || verts.Length == 0) continue;
-                    Vector3 offset = piece.Position;
-                    int stride = verts.Length > 3600 ? (verts.Length / 1800) : 1;
-                    for (int vi = 0; vi < verts.Length; vi += stride)
-                    {
-                        Vector3 v = verts[vi] + offset;
-                        bodyVerts.Add(v);
-                        if (v.z < gunMinZ) gunMinZ = v.z;
-                        if (v.z > gunMaxZ) gunMaxZ = v.z;
-                    }
-                }
-            }
-
-            if (bodyVerts.Count < 12 || gunMaxZ <= gunMinZ + 0.05f)
-            {
-                float fallbackTopY = muzzle.y + (isPistol ? 0.020f : 0.036f);
-                float fallbackRailZ = isPistol ? 0.02f : 0.09f;
-                topRail = new Vector3(0f, fallbackTopY, fallbackRailZ);
-                float fallbackTacZ = isPistol ? Mathf.Max(0.06f, muzzle.z - 0.045f) : Mathf.Clamp(muzzle.z - 0.14f, 0.20f, muzzle.z - 0.08f);
-                sideRight = isPistol ? new Vector3(0f, muzzle.y - 0.024f, fallbackTacZ) : new Vector3(0.024f, muzzle.y, fallbackTacZ);
-                sideLeft = isPistol ? new Vector3(0f, muzzle.y - 0.032f, fallbackTacZ) : new Vector3(-0.024f, muzzle.y, fallbackTacZ);
-                under = new Vector3(0f, muzzle.y - 0.028f, Mathf.Clamp(muzzle.z - 0.20f, 0.16f, muzzle.z - 0.11f));
-                magAnchor = magPieceCenter;
-                return;
-            }
-
-            float gunLen = Mathf.Max(0.16f, gunMaxZ - gunMinZ);
-
-            // 1. EXACT MUZZLE TIP (frontmost 1.8cm of barrel crown near centerline)
-            float tipMinY = float.MaxValue;
-            float tipMaxY = float.MinValue;
-            int tipCount = 0;
-            float tipSliceStart = gunMaxZ - Mathf.Clamp(gunLen * 0.022f, 0.008f, 0.020f);
-            for (int i = 0; i < bodyVerts.Count; i++)
-            {
-                Vector3 v = bodyVerts[i];
-                if (v.z < tipSliceStart) continue;
-                if (Mathf.Abs(v.x) > 0.035f) continue;
-                if (kit != null && kit.Muzzle.sqrMagnitude > 1e-4f && Mathf.Abs(v.y - kit.Muzzle.y) > 0.075f) continue;
-                if (v.y < tipMinY) tipMinY = v.y;
-                if (v.y > tipMaxY) tipMaxY = v.y;
-                tipCount++;
-            }
-            if (tipCount >= 4 && tipMaxY >= tipMinY)
-            {
-                // Seat muzzle devices 4mm onto barrel threads so there is never a visible gap
-                muzzle = new Vector3(0f, 0.5f * (tipMinY + tipMaxY), gunMaxZ - 0.004f);
-            }
-
-            // 2. EXACT TOP RAIL (5-bin median max-Y along receiver rail, ignoring tall front sight posts & iron blades!)
-            float railZ;
-            if (isPistol)
-            {
-                railZ = Mathf.Clamp(gunMinZ + gunLen * 0.36f, -0.02f, 0.08f);
-            }
-            else if (isMg)
-            {
-                railZ = Mathf.Clamp(kit != null ? kit.RearSight.z - 0.01f : 0.10f, gunMinZ + gunLen * 0.34f, gunMinZ + gunLen * 0.54f);
-            }
-            else
-            {
-                float hintZ = kit != null ? (kit.RearSight.z + 0.07f) * 0.5f : (gunMinZ + gunLen * 0.44f);
-                railZ = Mathf.Clamp(hintZ, gunMinZ + gunLen * 0.36f, gunMinZ + gunLen * 0.54f);
-            }
-
-            float railHalfSpan = isPistol ? 0.024f : 0.048f;
-            float railSurfaceY = SampleBinMedianExtremeY(bodyVerts, railZ - railHalfSpan, railZ + railHalfSpan, 0.024f, -10f, 10f, findMax: true, out bool hasRail);
-            if (!hasRail)
-            {
-                railSurfaceY = muzzle.y + (isPistol ? 0.018f : 0.034f);
-            }
-            float minReasonableTop = muzzle.y + (isPistol ? 0.008f : 0.016f);
-            float maxReasonableTop = muzzle.y + (isPistol ? 0.042f : 0.078f);
-            railSurfaceY = Mathf.Clamp(railSurfaceY, minReasonableTop, maxReasonableTop);
-            // Seat optics 2.5mm into top rail teeth so rail clamps sit flush without floating
-            topRail = new Vector3(0f, railSurfaceY - 0.0025f, railZ);
-
-            // 3. EXACT UNDER-HANDGUARD GRIP MOUNT (5-bin median min-Y strictly above magazine depth!)
-            float gripMinZ = gunMinZ + gunLen * 0.56f;
-            float gripMaxZ = Mathf.Max(gripMinZ + 0.02f, muzzle.z - (isPistol ? 0.04f : 0.11f));
-            float gripHintZ = kit != null ? kit.Support.z + 0.02f : (gunMinZ + gunLen * 0.64f);
-            float gripZ = Mathf.Clamp(gripHintZ, gripMinZ, gripMaxZ);
-
-            float handguardBotY = SampleBinMedianExtremeY(bodyVerts, gripZ - 0.042f, gripZ + 0.042f, 0.026f, muzzle.y - 0.062f, railSurfaceY - 0.005f, findMax: false, out bool hasUnder);
-            if (!hasUnder)
-            {
-                handguardBotY = muzzle.y - (isPistol ? 0.020f : 0.028f);
-            }
-            handguardBotY = Mathf.Clamp(handguardBotY, muzzle.y - 0.058f, muzzle.y - 0.008f);
-            // Seat grips/bipods 4.5mm up into the lower rail so clamps never float below curved handguards
-            under = new Vector3(0f, handguardBotY + 0.0045f, gripZ);
-
-            // 4. EXACT SIDE RAILS (actual handguard half-width at tacZ)
-            float tacZ = isPistol
-                ? Mathf.Clamp(muzzle.z - 0.045f, gunMinZ + gunLen * 0.58f, muzzle.z - 0.020f)
-                : Mathf.Clamp(gripZ + 0.065f, gripZ + 0.020f, Mathf.Max(gripZ + 0.020f, muzzle.z - 0.075f));
-
-            if (isPistol)
-            {
-                float dustY = SampleBinMedianExtremeY(bodyVerts, tacZ - 0.018f, tacZ + 0.018f, 0.020f, muzzle.y - 0.042f, muzzle.y, findMax: false, out bool hasDust);
-                if (!hasDust) dustY = muzzle.y - 0.022f;
-                sideRight = new Vector3(0f, dustY - 0.004f, tacZ);
-                sideLeft = new Vector3(0f, dustY - 0.012f, tacZ);
-            }
-            else
-            {
-                float maxX = 0.016f;
-                float minX = -0.016f;
-                bool hasSide = false;
-                for (int i = 0; i < bodyVerts.Count; i++)
-                {
-                    Vector3 v = bodyVerts[i];
-                    if (v.z < tacZ - 0.040f || v.z > tacZ + 0.040f) continue;
-                    if (v.y < handguardBotY - 0.006f || v.y > railSurfaceY + 0.004f) continue;
-                    if (!hasSide)
-                    {
-                        maxX = v.x;
-                        minX = v.x;
-                        hasSide = true;
-                    }
-                    else
-                    {
-                        if (v.x > maxX) maxX = v.x;
-                        if (v.x < minX) minX = v.x;
-                    }
-                }
-                float rightX = hasSide ? Mathf.Clamp(maxX, 0.012f, 0.038f) : 0.020f;
-                float leftX = hasSide ? Mathf.Clamp(-minX, 0.012f, 0.038f) : 0.020f;
-                float sideY = Mathf.Clamp(Mathf.Lerp(handguardBotY, railSurfaceY, 0.50f), muzzle.y - 0.016f, muzzle.y + 0.012f);
-                // Seat PEQ-15 & flashlight 3.5mm into the side rail so they hug tapered handguards cleanly
-                sideRight = new Vector3(Mathf.Max(0.008f, rightX - 0.0035f), sideY, tacZ);
-                sideLeft = new Vector3(-Mathf.Max(0.008f, leftX - 0.0035f), sideY, tacZ);
-            }
-
-            // 5. MAGAZINE ANCHOR
-            if (foundMagPiece)
-            {
-                magAnchor = magPieceCenter;
-            }
-            else
-            {
-                float sumY = 0f, sumZ = 0f;
-                int magCount = 0;
-                float magZMin = gunMinZ + gunLen * 0.36f;
-                float magZMax = gunMinZ + gunLen * 0.62f;
-                for (int i = 0; i < bodyVerts.Count; i++)
-                {
-                    Vector3 v = bodyVerts[i];
-                    if (v.z < magZMin || v.z > magZMax) continue;
-                    if (v.y > muzzle.y - 0.055f) continue;
-                    sumY += v.y;
-                    sumZ += v.z;
-                    magCount++;
-                }
-                magAnchor = magCount >= 6
-                    ? new Vector3(0f, sumY / magCount, sumZ / magCount)
-                    : new Vector3(0f, muzzle.y - 0.08f, railZ + 0.03f);
-            }
-        }
-
-        private static float SampleBinMedianExtremeY(
-            List<Vector3> verts,
-            float zMin,
-            float zMax,
-            float maxAbsX,
-            float minAllowedY,
-            float maxAllowedY,
-            bool findMax,
-            out bool found)
-        {
-            const int Bins = 5;
-            float binWidth = Mathf.Max(1e-4f, (zMax - zMin) / Bins);
-            float[] binVals = new float[Bins];
-            bool[] binHas = new bool[Bins];
-            for (int b = 0; b < Bins; b++)
-            {
-                binVals[b] = findMax ? float.MinValue : float.MaxValue;
-            }
-
-            for (int i = 0; i < verts.Count; i++)
-            {
-                Vector3 v = verts[i];
-                if (v.z < zMin || v.z > zMax) continue;
-                if (Mathf.Abs(v.x) > maxAbsX) continue;
-                if (v.y < minAllowedY || v.y > maxAllowedY) continue;
-                int bi = Mathf.Clamp((int)((v.z - zMin) / binWidth), 0, Bins - 1);
-                if (findMax)
-                {
-                    if (v.y > binVals[bi]) { binVals[bi] = v.y; binHas[bi] = true; }
-                }
-                else
-                {
-                    if (v.y < binVals[bi]) { binVals[bi] = v.y; binHas[bi] = true; }
-                }
-            }
-
-            float[] valid = new float[Bins];
-            int count = 0;
-            for (int b = 0; b < Bins; b++)
-            {
-                if (binHas[b]) valid[count++] = binVals[b];
-            }
-
-            if (count == 0)
-            {
-                found = false;
-                return 0f;
-            }
-
-            Array.Sort(valid, 0, count);
-            found = true;
-            return valid[count / 2];
+            var fit = WeaponMountLayout.For(kit, def, hideStockOptics);
+            topRail = fit.Top; muzzle = fit.Muzzle; sideRight = fit.Right; sideLeft = fit.Left;
+            under = fit.Bottom; magAnchor = fit.Mag;
         }
 
         private static void RebuildScopeSight(CarriedRifle rifle)

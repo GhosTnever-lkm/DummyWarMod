@@ -96,7 +96,7 @@ namespace DummyWarMod.Weapons
             if (count == 0 || !(maxDist > 0.01f) || float.IsInfinity(maxDist)) return 0f;
 
             float lookSq = viewerLookDir.sqrMagnitude;
-            bool hasLook = lookSq > 1e-6f;
+            bool hasLook = lookSq > 1e-6f && !float.IsInfinity(lookSq);
             Vector3 lookNorm = hasLook ? (viewerLookDir / Mathf.Sqrt(lookSq)) : Vector3.zero;
             float maxDistSq = maxDist * maxDist;
             float best = 0f;
@@ -241,6 +241,9 @@ namespace DummyWarMod.Weapons
         private void CleanupLaser()
         {
             lastLaserHit = false;
+            cachedLaserHit = false;
+            cachedLaserBestDist = 160f;
+            nextAiLaserRaycastAt = 0f;
             if (beam != null) { Destroy(beam.gameObject); beam = null; }
             if (dotObj != null) { Destroy(dotObj); dotObj = null; }
             if (beamMat != null) { Destroy(beamMat); beamMat = null; }
@@ -305,6 +308,9 @@ namespace DummyWarMod.Weapons
             beam.shadowCastingMode = ShadowCastingMode.Off;
             beam.receiveShadows = false;
             beam.numCapVertices = 2;
+            Vector3 initPos = LaserEmitter.position;
+            beam.SetPosition(0, initPos);
+            beam.SetPosition(1, initPos);
 
             dotObj = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             dotObj.name = "ModLaserDot";
@@ -416,7 +422,10 @@ namespace DummyWarMod.Weapons
             Vector3 origin = LaserEmitter.position;
             Vector3 dir = Rifle.Bore;
             float dirSq = dir.sqrMagnitude;
-            if (dirSq < 1e-6f) return;
+            if (!(dirSq >= 1e-6f) || float.IsInfinity(dirSq)
+                || float.IsNaN(origin.x) || float.IsNaN(origin.y) || float.IsNaN(origin.z)
+                || float.IsInfinity(origin.x) || float.IsInfinity(origin.y) || float.IsInfinity(origin.z))
+                return;
             if (Mathf.Abs(dirSq - 1f) > 1e-3f) dir /= Mathf.Sqrt(dirSq);
 
             float maxDist = 160f;

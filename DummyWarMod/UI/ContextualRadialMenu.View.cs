@@ -211,7 +211,7 @@ namespace DummyWarMod.UI
             float sy = Screen.height - sp.y;
             if (sx < 24f || sx > Screen.width - 24f || sy < 20f || sy > Screen.height - 20f) return;
 
-            float w = Mathf.Clamp(text.Length * 7.2f + 22f, 96f, 290f);
+            float w = Mathf.Clamp(text.Length * 7.4f + 24f, 96f, 360f);
             TacticalTheme.DrawHudChip(new Rect(sx - w * 0.5f, sy - 11f, w, 20f), text, TacticalTheme.TextPrimary, accent, TextAnchor.MiddleCenter, 10);
 
             if (drawBrackets)
@@ -324,6 +324,9 @@ namespace DummyWarMod.UI
                 iconRt.sizeDelta = new Vector2(28f, 44f);
 
                 Text lbl = TacticalTheme.CreateText(bg.transform, "Действие", 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+                lbl.resizeTextForBestFit = true;
+                lbl.resizeTextMinSize = 10;
+                lbl.resizeTextMaxSize = 13;
                 RectTransform lblRt = lbl.rectTransform;
                 lblRt.anchorMin = lblRt.anchorMax = new Vector2(0f, 1f);
                 lblRt.pivot = new Vector2(0f, 1f);

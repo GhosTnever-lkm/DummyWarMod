@@ -41,10 +41,14 @@ namespace DummyWarMod.Weapons
         }
 
         private const long MaxObjFileBytes = 32L * 1024L * 1024L;
+        private const int HeavyMeshVertexWarnThreshold = 30000;
+        private const int MissingNormalsWarnVertexThreshold = 5000;
+        private const float DegenerateTriCrossSqrEpsilon = 1e-14f;
         private static readonly char[] WhitespaceSep = { ' ', '\t' };
 
         private static readonly Dictionary<string, Mesh> cache = new Dictionary<string, Mesh>();
         private static readonly HashSet<string> missingOrInvalid = new HashSet<string>();
+        private static readonly HashSet<string> warnedHeavyModels = new HashSet<string>();
         public static string ModelsDir;
 
         public static void ClearCache()
@@ -55,6 +59,7 @@ namespace DummyWarMod.Weapons
             }
             cache.Clear();
             missingOrInvalid.Clear();
+            warnedHeavyModels.Clear();
         }
 
         public static Mesh TryLoad(string modelKey)
@@ -129,10 +134,14 @@ namespace DummyWarMod.Weapons
             var outV = new List<Vector3>();
             var outN = new List<Vector3>();
             var outT = new List<Vector2>();
+            var outHasN = new List<bool>();
             var tris = new List<int>();
             var vertMap = new Dictionary<ObjVertKey, int>();
             var faceIdx = new List<int>(8);
             bool allVertsHaveNormals = true;
+            bool hasAnyNormal = false;
+            bool hasAnyUv = false;
+            int skippedDegenerateTris = 0;
 
             var ci = CultureInfo.InvariantCulture;
             foreach (string rawLine in File.ReadLines(path))
@@ -216,6 +225,8 @@ namespace DummyWarMod.Weapons
                             }
 
                             if (ni < 0) allVertsHaveNormals = false;
+                            else hasAnyNormal = true;
+                            if (ti >= 0) hasAnyUv = true;
 
                             var key = new ObjVertKey(vi, ti, ni);
                             if (!vertMap.TryGetValue(key, out int idx))
@@ -223,7 +234,8 @@ namespace DummyWarMod.Weapons
                                 idx = outV.Count;
                                 outV.Add(rawV[vi]);
                                 outT.Add(ti >= 0 ? rawT[ti] : Vector2.zero);
-                                outN.Add(ni >= 0 ? rawN[ni] : Vector3.up);
+                                outN.Add(ni >= 0 ? rawN[ni] : Vector3.zero);
+                                outHasN.Add(ni >= 0);
                                 vertMap[key] = idx;
                             }
                             faceIdx.Add(idx);
@@ -236,7 +248,18 @@ namespace DummyWarMod.Weapons
                         {
                             int v1 = faceIdx[i];
                             int v2 = faceIdx[i + 1];
-                            if (v0 == v1 || v1 == v2 || v0 == v2) continue;
+                            if (v0 == v1 || v1 == v2 || v0 == v2)
+                            {
+                                skippedDegenerateTris++;
+                                continue;
+                            }
+                            Vector3 e1 = outV[v1] - outV[v0];
+                            Vector3 e2 = outV[v2] - outV[v0];
+                            if (Vector3.Cross(e1, e2).sqrMagnitude <= DegenerateTriCrossSqrEpsilon)
+                            {
+                                skippedDegenerateTris++;
+                                continue;
+                            }
                             tris.Add(v0);
                             tris.Add(v1);
                             tris.Add(v2);
@@ -254,10 +277,63 @@ namespace DummyWarMod.Weapons
             };
             if (outV.Count >= 65535) m.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             m.SetVertices(outV);
-            m.SetUVs(0, outT);
+            if (hasAnyUv)
+            {
+                m.SetUVs(0, outT);
+            }
             m.SetTriangles(tris, 0);
-            if (allVertsHaveNormals && rawN.Count > 0) m.SetNormals(outN);
-            else m.RecalculateNormals();
+            bool hasPrecomputedNormals = allVertsHaveNormals && rawN.Count > 0;
+            if (hasPrecomputedNormals)
+            {
+                for (int i = 0; i < outN.Count; i++)
+                {
+                    Vector3 n = outN[i];
+                    if (!IsFinite(n.x) || !IsFinite(n.y) || !IsFinite(n.z) || n.sqrMagnitude <= 1e-12f)
+                        outN[i] = Vector3.up;
+                    else
+                        outN[i] = n.normalized;
+                }
+                m.SetNormals(outN);
+            }
+            else if (hasAnyNormal)
+            {
+                // Preserve authored normals on vertices that have them; fill missing ones with area-weighted face normals.
+                for (int i = 0; i < tris.Count; i += 3)
+                {
+                    int i0 = tris[i], i1 = tris[i + 1], i2 = tris[i + 2];
+                    Vector3 fn = Vector3.Cross(outV[i1] - outV[i0], outV[i2] - outV[i0]);
+                    if (!outHasN[i0]) outN[i0] += fn;
+                    if (!outHasN[i1]) outN[i1] += fn;
+                    if (!outHasN[i2]) outN[i2] += fn;
+                }
+                for (int i = 0; i < outN.Count; i++)
+                {
+                    Vector3 n = outN[i];
+                    if (!IsFinite(n.x) || !IsFinite(n.y) || !IsFinite(n.z) || n.sqrMagnitude <= 1e-12f)
+                        outN[i] = Vector3.up;
+                    else
+                        outN[i] = n.normalized;
+                }
+                m.SetNormals(outN);
+            }
+            else
+            {
+                m.RecalculateNormals();
+            }
+
+            if (skippedDegenerateTris > 0 && warnedHeavyModels.Add(name + "#degen"))
+            {
+                Plugin.Log.LogInfo($"Custom OBJ model '{name}': filtered {skippedDegenerateTris} degenerate/zero-area triangles.");
+            }
+            if (outV.Count > HeavyMeshVertexWarnThreshold && warnedHeavyModels.Add(name))
+            {
+                Plugin.Log.LogWarning($"Heavy custom OBJ model '{name}': {outV.Count} verts (>{HeavyMeshVertexWarnThreshold}). Consider decimating to 8k-15k tris for 8 GB RAM / Intel UHD.");
+            }
+            else if (!hasPrecomputedNormals && !hasAnyNormal && outV.Count >= MissingNormalsWarnVertexThreshold && warnedHeavyModels.Add(name))
+            {
+                Plugin.Log.LogWarning($"Custom OBJ model '{name}' has no precomputed normals (vn=0, {outV.Count} verts); ran CPU RecalculateNormals(). Export with normals to reduce load hitches.");
+            }
+
             m.RecalculateBounds();
             return m;
         }

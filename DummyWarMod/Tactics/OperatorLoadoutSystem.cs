@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Missions;
@@ -33,7 +34,9 @@ namespace DummyWarMod.Tactics
             new Color(0.28f, 0.30f, 0.34f), // 2: Black Spetsnaz
             new Color(0.92f, 0.82f, 0.64f), // 3: Desert Coyote
             new Color(0.94f, 0.96f, 0.98f), // 4: Arctic White
-            new Color(0.56f, 0.64f, 0.46f)  // 5: Olive Tactical
+            new Color(0.56f, 0.64f, 0.46f), // 5: Olive Tactical
+            new Color(0.36f, 0.42f, 0.32f), // 6: Ranger Green
+            new Color(0.46f, 0.48f, 0.50f)  // 7: Urban Grey
         };
 
         private static readonly Color[] WeaponFinishTints =
@@ -45,6 +48,9 @@ namespace DummyWarMod.Tactics
             new Color(0.36f, 0.44f, 0.34f), // 4: Forest Camo
             new Color(0.88f, 0.90f, 0.92f)  // 5: Arctic White
         };
+
+        private const int CamoTexSize = 64;
+        private static readonly Texture2D[] camoTextureCache = new Texture2D[8];
 
         private readonly List<Material> ownedMaterials = new List<Material>(16);
         private string configPath;
@@ -76,6 +82,106 @@ namespace DummyWarMod.Tactics
             return CamoTints[idx];
         }
 
+        public static Texture2D GetCamoTexture(int idx)
+        {
+            if (idx < 0 || idx >= camoTextureCache.Length) idx = 0;
+            Texture2D tex = camoTextureCache[idx];
+            if (tex == null) { tex = BuildCamoTexture64(idx); camoTextureCache[idx] = tex; }
+            return tex;
+        }
+
+        public static void ClearCamoCache()
+        {
+            for (int i = 0; i < camoTextureCache.Length; i++)
+                if (camoTextureCache[i] != null) { Destroy(camoTextureCache[i]); camoTextureCache[i] = null; }
+        }
+
+        private static uint Hash2D(int x, int y, int seed)
+        {
+            uint h = (uint)(x * 374761393 + y * 668265263 + seed * 1442695041);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            return h ^ (h >> 16);
+        }
+
+        private static float TileValueNoise(int x, int y, int period, int seed)
+        {
+            int px = x / period, py = y / period;
+            int cells = CamoTexSize / period;
+            if (cells < 1) cells = 1;
+            int x0 = px % cells, y0 = py % cells, x1 = (x0 + 1) % cells, y1 = (y0 + 1) % cells;
+            float fx = (x - px * period) / (float)period, fy = (y - py * period) / (float)period;
+            fx = fx * fx * (3f - 2f * fx); fy = fy * fy * (3f - 2f * fy);
+            float v00 = (Hash2D(x0, y0, seed) & 0xFFFFu) / 65535f;
+            float v10 = (Hash2D(x1, y0, seed) & 0xFFFFu) / 65535f;
+            float v01 = (Hash2D(x0, y1, seed) & 0xFFFFu) / 65535f;
+            float v11 = (Hash2D(x1, y1, seed) & 0xFFFFu) / 65535f;
+            float top = v00 + (v10 - v00) * fx, bot = v01 + (v11 - v01) * fx;
+            return top + (bot - top) * fy;
+        }
+
+        private static Color ClampColor(Color c) => new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
+
+        private static Texture2D BuildCamoTexture64(int camoIndex)
+        {
+            Color baseCol = GetCamoPreviewColor(camoIndex);
+            Color32[] pixels = new Color32[CamoTexSize * CamoTexSize];
+            Color cA, cB, cC, cD;
+            switch (camoIndex)
+            {
+                case 0: cA = new Color(0.62f, 0.56f, 0.39f); cB = new Color(0.42f, 0.45f, 0.28f); cC = new Color(0.31f, 0.24f, 0.16f); cD = ClampColor(baseCol * 1.06f); break;
+                case 1: cA = new Color(0.20f, 0.29f, 0.18f); cB = new Color(0.36f, 0.46f, 0.29f); cC = new Color(0.14f, 0.19f, 0.12f); cD = ClampColor(baseCol * 0.96f); break;
+                case 2: cA = new Color(0.16f, 0.18f, 0.21f); cB = new Color(0.22f, 0.24f, 0.28f); cC = new Color(0.11f, 0.12f, 0.14f); cD = ClampColor(baseCol * 1.12f); break;
+                case 3: cA = new Color(0.76f, 0.63f, 0.44f); cB = new Color(0.58f, 0.45f, 0.30f); cC = new Color(0.84f, 0.74f, 0.56f); cD = ClampColor(baseCol); break;
+                case 4: cA = new Color(0.78f, 0.83f, 0.88f); cB = new Color(0.56f, 0.62f, 0.68f); cC = new Color(0.95f, 0.97f, 0.99f); cD = ClampColor(baseCol); break;
+                case 6: cA = new Color(0.28f, 0.34f, 0.25f); cB = new Color(0.22f, 0.27f, 0.20f); cC = new Color(0.36f, 0.42f, 0.31f); cD = ClampColor(baseCol); break;
+                case 7: cA = new Color(0.34f, 0.36f, 0.39f); cB = new Color(0.25f, 0.27f, 0.30f); cC = new Color(0.50f, 0.52f, 0.55f); cD = ClampColor(baseCol); break;
+                default: cA = new Color(0.38f, 0.45f, 0.30f); cB = new Color(0.28f, 0.34f, 0.22f); cC = new Color(0.49f, 0.56f, 0.39f); cD = ClampColor(baseCol); break;
+            }
+            int seed = 17 + camoIndex * 97;
+            for (int y = 0; y < CamoTexSize; y++)
+            {
+                for (int x = 0; x < CamoTexSize; x++)
+                {
+                    Color col;
+                    if (camoIndex == 1)
+                    {
+                        float nv = ((Hash2D(x >> 2, y >> 2, seed) & 0xFFu) / 255f) * 0.62f + ((Hash2D(x >> 1, y >> 1, seed + 13) & 0xFFu) / 255f) * 0.38f;
+                        col = nv < 0.24f ? cC : (nv < 0.52f ? cA : (nv < 0.78f ? cB : cD));
+                    }
+                    else if (camoIndex == 2)
+                    {
+                        float nv = TileValueNoise(x, y, 16, seed) * 0.65f + TileValueNoise(x, y, 8, seed + 7) * 0.35f;
+                        col = nv < 0.34f ? cC : (nv < 0.66f ? cA : (nv < 0.86f ? cB : cD));
+                        if ((x & 7) == 0 || (y & 7) == 0) col *= 1.09f;
+                    }
+                    else if (camoIndex == 5)
+                    {
+                        float nv = TileValueNoise(x, y, 16, seed) * 0.6f + TileValueNoise(x, y, 8, seed + 5) * 0.4f;
+                        col = nv < 0.35f ? cB : (nv < 0.72f ? cA : cC);
+                        float tw = (((x + y) & 3) == 0) ? 0.94f : 1.03f;
+                        col = new Color(col.r * tw, col.g * tw, col.b * tw, 1f);
+                    }
+                    else
+                    {
+                        float bl = TileValueNoise(x, y, 16, seed) * 0.52f + TileValueNoise(x, y, 8, seed + 19) * 0.33f + TileValueNoise(x, y, 4, seed + 37) * 0.15f;
+                        col = bl < 0.28f ? cC : (bl < 0.52f ? cB : (bl < 0.76f ? cA : cD));
+                    }
+                    float gr = 0.96f + (((x * 3 + y * 5) & 3) * 0.025f);
+                    pixels[y * CamoTexSize + x] = ClampColor(new Color(col.r * gr, col.g * gr, col.b * gr, 1f));
+                }
+            }
+            Texture2D tex = new Texture2D(CamoTexSize, CamoTexSize, TextureFormat.RGBA32, true)
+            {
+                name = "OpCamo64_" + camoIndex,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Repeat,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            tex.SetPixels32(pixels);
+            tex.Apply(true, false);
+            return tex;
+        }
+
         public static Color GetWeaponFinishColor(int idx)
         {
             if (idx < 0 || idx >= WeaponFinishTints.Length) return WeaponFinishTints[0];
@@ -104,12 +210,14 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             CleanupOwnedMaterials();
+            ClearCamoCache();
             if (Instance == this) Instance = null;
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             CleanupOwnedMaterials();
+            ClearCamoCache();
             lastSpawnedOperator = null;
             pendingAutoSpawn = false;
 
@@ -162,11 +270,27 @@ namespace DummyWarMod.Tactics
             store.EnsureSlots();
         }
 
+        internal static void FitProfile(OperatorProfile profile, WeaponDef weapon)
+        {
+            if (profile == null || weapon == null || !string.Equals(weapon.Id, profile.PrimaryWeaponId, StringComparison.OrdinalIgnoreCase)) return;
+            var cfg = new WeaponAttachmentConfig
+            {
+                Optic = profile.Optic, Muzzle = profile.Muzzle, Grip = profile.Grip,
+                Barrel = profile.Barrel, Stock = profile.Stock, Handguard = profile.Handguard,
+                Underbarrel = profile.HasUnderbarrelGp25
+            };
+            cfg.FitTo(weapon);
+            profile.Optic = cfg.Optic; profile.Muzzle = cfg.Muzzle; profile.Grip = cfg.Grip;
+            profile.Barrel = cfg.Barrel; profile.Stock = cfg.Stock; profile.Handguard = cfg.Handguard;
+            profile.HasUnderbarrelGp25 = cfg.Underbarrel;
+        }
+
         public void Save()
         {
             try
             {
                 Store.EnsureSlots();
+                FitProfile(ActiveProfile, FindWeaponDef(ActiveProfile.PrimaryWeaponId));
                 if (string.IsNullOrEmpty(configPath)) return;
                 string dir = Path.GetDirectoryName(configPath);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
@@ -412,8 +536,18 @@ namespace DummyWarMod.Tactics
                     brain.Body.Health = stats.EffectiveMaxHp;
                 }
 
-                // Uniform camo tint (non-destructive per-operator cloned material)
+                // Uniform camo tint (non-destructive per-operator cloned material) + modular 3D gear
                 ApplyUniformCamoTint(brain, p.CamoIndex);
+                if (brain.Body != null && brain.Body.Body != null)
+                {
+                    RagdollBody rag = brain.Body.Body;
+                    OperatorGearVisualBuilder.ClearExistingGear(brain.transform);
+                    OperatorGearVisualBuilder.AttachGearToRig(
+                        rag.Head != null ? rag.Head.transform : null,
+                        rag.Chest != null ? rag.Chest.transform : null,
+                        rag.Pelvis != null ? rag.Pelvis.transform : null,
+                        p, ownedMaterials, isStudio: false);
+                }
 
                 // Primary weapon + Gunsmith attachments + finish
                 WeaponDef primaryDef = FindWeaponDef(p.PrimaryWeaponId);
@@ -436,6 +570,7 @@ namespace DummyWarMod.Tactics
                             Laser = p.Laser,
                             Flashlight = p.Flashlight,
                             Grip = p.Grip,
+                            Underbarrel = p.HasUnderbarrelGp25,
                             MagAmmo = p.MagAmmo,
                             Barrel = p.Barrel,
                             Stock = p.Stock,
@@ -468,8 +603,9 @@ namespace DummyWarMod.Tactics
 
         private void ApplyUniformCamoTint(CombatBrain brain, int camoIndex)
         {
-            if (brain == null || camoIndex <= 0 || camoIndex >= CamoTints.Length) return;
+            if (brain == null || camoIndex < 0 || camoIndex >= CamoTints.Length) return;
             Color tint = CamoTints[camoIndex];
+            Texture2D camoTex = GetCamoTexture(camoIndex);
 
             Renderer[] rends = brain.GetComponentsInChildren<Renderer>(true);
             var clonedByOrig = new Dictionary<Material, Material>(4);
@@ -500,9 +636,15 @@ namespace DummyWarMod.Tactics
                             name = src.name + "_OpCamo",
                             hideFlags = HideFlags.HideAndDontSave
                         };
+                        bool hasMainTex = camoTex != null && inst.HasProperty("_MainTex");
+                        if (hasMainTex)
+                        {
+                            inst.mainTexture = camoTex;
+                            inst.mainTextureScale = new Vector2(3f, 3f);
+                        }
                         if (inst.HasProperty("_Color"))
                         {
-                            inst.color = tint;
+                            inst.color = hasMainTex ? Color.white : tint;
                         }
                         clonedByOrig[src] = inst;
                         ownedMaterials.Add(inst);
@@ -519,12 +661,15 @@ namespace DummyWarMod.Tactics
             if (rifle == null || finishIndex <= 0 || finishIndex >= WeaponFinishTints.Length) return;
             Color tint = WeaponFinishTints[finishIndex];
 
+            Transform modules = rifle.transform.Find("ModAttachments");
             Renderer[] rends = rifle.GetComponentsInChildren<Renderer>(true);
             var clonedByOrig = new Dictionary<Material, Material>(4);
             for (int i = 0; i < rends.Length; i++)
             {
                 Renderer r = rends[i];
                 if (r == null) continue;
+                // As in the studio, finish applies to the weapon, not glass, dots or add-on modules.
+                if (modules != null && r.transform.IsChildOf(modules)) continue;
                 string goName = r.gameObject.name ?? "";
                 if (goName.IndexOf("Lens", StringComparison.OrdinalIgnoreCase) >= 0
                     || goName.IndexOf("Reticle", StringComparison.OrdinalIgnoreCase) >= 0

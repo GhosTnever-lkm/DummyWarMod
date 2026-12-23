@@ -42,12 +42,14 @@ namespace DummyWarMod.TestLab
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetProcessTimes(IntPtr hProcess, out FILETIME creation, out FILETIME exit, out FILETIME kernel, out FILETIME user);
 
+        private static readonly uint PmcSize = (uint)Marshal.SizeOf(typeof(PROCESS_MEMORY_COUNTERS));
+
         public static float GetWorkingSetMb()
         {
             try
             {
                 PROCESS_MEMORY_COUNTERS pmc;
-                pmc.cb = (uint)Marshal.SizeOf(typeof(PROCESS_MEMORY_COUNTERS));
+                pmc.cb = PmcSize;
                 if (K32GetProcessMemoryInfo(GetCurrentProcess(), out pmc, pmc.cb))
                 {
                     return (float)(pmc.WorkingSetSize.ToUInt64() / (1024.0 * 1024.0));

@@ -23,6 +23,8 @@ namespace DummyWarMod.Tactics
 
         private Light irLight;
         private float pendingFlash01;
+        private float pendingMuzzleFlash01;
+        private float pendingFireAmbient01;
 
         private void Awake()
         {
@@ -40,7 +42,7 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (irLight != null) Destroy(irLight.gameObject);
+            if (irLight != null) { Destroy(irLight.gameObject); irLight = null; }
             if (Instance == this) Instance = null;
         }
 
@@ -48,12 +50,33 @@ namespace DummyWarMod.Tactics
         {
             State = NvgRuntimeState.CreateFresh();
             pendingFlash01 = 0f;
+            pendingMuzzleFlash01 = 0f;
+            pendingFireAmbient01 = 0f;
             if (irLight != null) irLight.enabled = false;
         }
 
         public void NotifyBrightFlash(float intensity01)
         {
+            if (float.IsNaN(intensity01) || float.IsInfinity(intensity01)) return;
             if (intensity01 > pendingFlash01) pendingFlash01 = Mathf.Clamp01(intensity01);
+        }
+
+        public void NotifyFlashSource(float rawBrightness01, float distanceM, float falloffRangeM, bool isMuzzleFlash = false, bool isContinuousFire = false)
+        {
+            float intensity = NightVisionModel.ComputeFlashSourceIntensity01(rawBrightness01, distanceM, falloffRangeM, isContinuousFire);
+            if (intensity <= 0f) return;
+            if (isContinuousFire)
+            {
+                if (intensity > pendingFireAmbient01) pendingFireAmbient01 = intensity;
+            }
+            else if (isMuzzleFlash)
+            {
+                if (intensity > pendingMuzzleFlash01) pendingMuzzleFlash01 = intensity;
+            }
+            else
+            {
+                if (intensity > pendingFlash01) pendingFlash01 = intensity;
+            }
         }
 
         public void CycleNvgMode()
@@ -97,8 +120,10 @@ namespace DummyWarMod.Tactics
             }
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
-            State = NightVisionModel.Step(State, pendingFlash01, dt);
+            State = NightVisionModel.StepWithSources(State, pendingFlash01, pendingMuzzleFlash01, pendingFireAmbient01, dt);
             pendingFlash01 = 0f;
+            pendingMuzzleFlash01 = 0f;
+            pendingFireAmbient01 = 0f;
 
             bool showLight = IsNvgActive && (FpvDroneSystem.Instance == null || !FpvDroneSystem.Instance.IsPilotingFpv);
             if (showLight)

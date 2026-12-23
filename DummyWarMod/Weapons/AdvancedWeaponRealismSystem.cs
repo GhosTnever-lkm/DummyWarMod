@@ -25,10 +25,14 @@ namespace DummyWarMod.Weapons
         public LiveAmmoKind CurrentAmmoKind { get; private set; } = LiveAmmoKind.FMJ;
         public SuppressorThermalState SuppressorState { get; private set; }
         public float BarrelHeat01 { get; private set; }
+        public float ThermalMirage01 { get; private set; }
+        public float BurstThermalStress01 { get; private set; }
+        public int ConsecutiveShots { get; private set; }
         public bool IsJammed { get; private set; }
         public bool IsBoltLockedOpen { get; private set; }
 
         private float jamCooldownSec;
+        private float lastShotTime = -10f;
         private AudioSource clickSource;
         private AudioClip dryClickClip;
 
@@ -64,9 +68,22 @@ namespace DummyWarMod.Weapons
             CurrentZeroMeters = 100f;
             CurrentAmmoKind = LiveAmmoKind.FMJ;
             BarrelHeat01 = 0f;
+            ThermalMirage01 = 0f;
+            BurstThermalStress01 = 0f;
+            ConsecutiveShots = 0;
+            lastShotTime = -10f;
+            jamCooldownSec = 0f;
+            nextDopeRefreshAt = 0f;
+            cachedDopeLine = string.Empty;
             SuppressorState = default;
             IsJammed = false;
             IsBoltLockedOpen = false;
+        }
+
+        private static float Sanitize01(float v)
+        {
+            if (float.IsNaN(v) || float.IsInfinity(v)) return 0f;
+            return Mathf.Clamp01(v);
         }
 
         private void BuildDryFireClickClip()
@@ -108,8 +125,18 @@ namespace DummyWarMod.Weapons
 
         public void NotifyPlayerShot(int magAmmoRemaining)
         {
-            BarrelHeat01 = Mathf.Clamp01(BarrelHeat01 + 0.048f);
-            SuppressorState = AdvancedBallisticsModel.StepSuppressorHeat(SuppressorState.Heat01, true, 0.02f);
+            NotifyPlayerShot(magAmmoRemaining, false);
+        }
+
+        public void NotifyPlayerShot(int magAmmoRemaining, bool isMachineGun)
+        {
+            float now = Time.time;
+            ConsecutiveShots = (now - lastShotTime <= 0.45f) ? ConsecutiveShots + 1 : 1;
+            lastShotTime = now;
+            BarrelHeat01 = Sanitize01(Sanitize01(BarrelHeat01) + 0.048f);
+            ThermalMirage01 = Sanitize01(WeaponReliabilityModel.ComputeThermalMirage01(BarrelHeat01));
+            BurstThermalStress01 = Sanitize01(WeaponReliabilityModel.ComputeBurstThermalStress01(BarrelHeat01, ConsecutiveShots, isMachineGun));
+            SuppressorState = AdvancedBallisticsModel.StepSuppressorHeat(Sanitize01(SuppressorState.Heat01), true, 0.02f);
             IsBoltLockedOpen = AdvancedBallisticsModel.ShouldBoltLockOpen(magAmmoRemaining);
         }
 
@@ -136,9 +163,15 @@ namespace DummyWarMod.Weapons
                 weather = (int)DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather;
 
             CurrentWind = AdvancedBallisticsModel.StepWind(Time.time, weather);
-            BarrelHeat01 = Mathf.Max(0f, BarrelHeat01 - 0.045f * dt);
-            SuppressorState = AdvancedBallisticsModel.StepSuppressorHeat(SuppressorState.Heat01, false, dt);
-            if (jamCooldownSec > 0f) jamCooldownSec = Mathf.Max(0f, jamCooldownSec - dt);
+            BarrelHeat01 = Sanitize01(Sanitize01(BarrelHeat01) - 0.045f * dt);
+            if (ConsecutiveShots > 0 && Time.time - lastShotTime > 0.65f) ConsecutiveShots = 0;
+            ThermalMirage01 = Sanitize01(WeaponReliabilityModel.ComputeThermalMirage01(BarrelHeat01));
+            BurstThermalStress01 = Sanitize01(WeaponReliabilityModel.ComputeBurstThermalStress01(BarrelHeat01, ConsecutiveShots, false));
+            SuppressorState = AdvancedBallisticsModel.StepSuppressorHeat(Sanitize01(SuppressorState.Heat01), false, dt);
+            if (float.IsNaN(jamCooldownSec) || float.IsInfinity(jamCooldownSec) || jamCooldownSec < 0f)
+                jamCooldownSec = 0f;
+            else if (jamCooldownSec > 0f)
+                jamCooldownSec = Mathf.Max(0f, jamCooldownSec - dt);
 
             if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || SandboxEditor.Typing) return;
 
@@ -171,8 +204,9 @@ namespace DummyWarMod.Weapons
             {
                 nextDopeRefreshAt = now + 0.20f;
                 float drift100 = AdvancedBallisticsModel.ComputeCrosswindDriftMeters(100f, 820f, CurrentWind.SpeedMps);
-                string mirage = AdvancedBallisticsModel.ComputeBarrelMirageIntensity(BarrelHeat01) > 0.05f ? " | МАРЕВО" : string.Empty;
-                cachedDopeLine = $"БК: {AdvancedBallisticsModel.GetAmmoLabel(CurrentAmmoKind)} · Zero {CurrentZeroMeters:0}м · Ветер {CurrentWind.SpeedMps:0.0} м/с ({drift100 * 100f:0.0} см/100м){mirage}";
+                string mirage = ThermalMirage01 > 0.05f ? " | МАРЕВО" : string.Empty;
+                string stress = BurstThermalStress01 >= 0.65f ? " | ПЕРЕГРЕВ" : string.Empty;
+                cachedDopeLine = $"БК: {AdvancedBallisticsModel.GetAmmoLabel(CurrentAmmoKind)} · Zero {CurrentZeroMeters:0}м · Ветер {CurrentWind.SpeedMps:0.0} м/с ({drift100 * 100f:0.0} см/100м){mirage}{stress}";
             }
 
             Color acc = BarrelHeat01 >= 0.72f ? UI.TacticalTheme.AccentOrange : UI.TacticalTheme.AccentBrass;

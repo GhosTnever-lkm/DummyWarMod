@@ -315,13 +315,60 @@ namespace DummyWarMod.Tactics
 
         public static void WarmupAssets()
         {
-            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode) return;
             EnsureStumpAssets();
+        }
+
+        public static void ClearCaches()
+        {
+            ReleaseSharedAssets();
+        }
+
+        public static void ReleaseSharedAssets()
+        {
+            DestroyObject(ref matStumpFlesh);
+            DestroyObject(ref matDeepMuscle);
+            DestroyObject(ref matStumpCore);
+            DestroyObject(ref matSubcutFat);
+            DestroyObject(ref matTornCloth);
+            DestroyObject(ref matStumpBone);
+            DestroyObject(ref matBoneMarrow);
+            DestroyObject(ref matTendon);
+            DestroyObject(ref matCartilage);
+            DestroyObject(ref matDarkLumen);
+            DestroyObject(ref matSpinalCord);
+            DestroyObject(ref matArteryTip);
+            DestroyObject(ref matVeinTip);
+
+            DestroyObject(ref texStumpMuscle);
+            DestroyObject(ref texTornCloth);
+            DestroyObject(ref texSplinterBone);
+
+            DestroyObject(ref meshStumpCap);
+            DestroyObject(ref meshSubcutRing);
+            DestroyObject(ref meshTornClothCuff);
+            DestroyObject(ref meshBrokenBone);
+            DestroyObject(ref meshBoneMarrow);
+            DestroyObject(ref meshFleshTag);
+            DestroyObject(ref meshVesselNozzle);
+            DestroyObject(ref meshMuscleBundle);
+            DestroyObject(ref meshTracheaRinged);
+            DestroyObject(ref meshVertebra);
+        }
+
+        private static void DestroyObject<T>(ref T obj) where T : UnityEngine.Object
+        {
+            if (obj != null)
+            {
+                UnityEngine.Object.Destroy(obj);
+                obj = null;
+            }
         }
 
         private static void EnsureStumpAssets()
         {
-            if (matStumpFlesh != null && matDeepMuscle != null && matStumpCore != null && matSubcutFat != null
+            if (texStumpMuscle != null && texTornCloth != null && texSplinterBone != null
+                && matStumpFlesh != null && matDeepMuscle != null && matStumpCore != null && matSubcutFat != null
                 && matTornCloth != null && matStumpBone != null && matBoneMarrow != null
                 && matTendon != null && matCartilage != null && matDarkLumen != null && matSpinalCord != null
                 && matArteryTip != null && matVeinTip != null
@@ -1968,7 +2015,11 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                BlastDismembermentPatches.ReleaseSharedAssets();
+                Instance = null;
+            }
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)

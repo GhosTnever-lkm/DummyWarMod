@@ -103,6 +103,29 @@ namespace DummyWarMod.Civilians
             new Color(0.22f, 0.31f, 0.44f)  // Classic blue jeans
         };
 
+        public static void ClearCaches()
+        {
+            foreach (KeyValuePair<string, Material> kv in matCache)
+            {
+                if (kv.Value != null) Object.Destroy(kv.Value);
+            }
+            matCache.Clear();
+
+            foreach (KeyValuePair<string, Mesh> kv in meshCache)
+            {
+                if (kv.Value != null) Object.Destroy(kv.Value);
+            }
+            meshCache.Clear();
+
+            if (texDenim != null) { Object.Destroy(texDenim); texDenim = null; }
+            if (texKnit != null) { Object.Destroy(texKnit); texKnit = null; }
+            if (texQuilt != null) { Object.Destroy(texQuilt); texQuilt = null; }
+            if (texTweed != null) { Object.Destroy(texTweed); texTweed = null; }
+            if (texHairStrand != null) { Object.Destroy(texHairStrand); texHairStrand = null; }
+
+            cachedShader = null;
+        }
+
         private static void EnsureTextures()
         {
             if (texDenim != null) return;
@@ -167,7 +190,7 @@ namespace DummyWarMod.Civilians
             return t;
         }
 
-        private static Material Mat(string key, Color color, float gloss = 0.08f, Texture2D fabric = null, float tile = 3f)
+        private static Material Mat(string key, Color color, float gloss = 0.08f, Texture2D fabric = null, float tile = 3f, float metallic = 0f)
         {
             EnsureTextures();
             if (matCache.TryGetValue(key, out Material m) && m != null) return m;
@@ -185,7 +208,7 @@ namespace DummyWarMod.Civilians
                 m.mainTextureScale = new Vector2(tile, tile);
             }
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
-            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
             matCache[key] = m;
             return m;
         }
@@ -735,7 +758,7 @@ namespace DummyWarMod.Civilians
                 }
 
                 // Wire-rim spectacles with OPEN lens centers (4 thin rim bars per lens so real eyes are 100% visible!)
-                Material wireMat = Mat("WireSpectacles", new Color(0.28f, 0.25f, 0.20f), 0.65f);
+                Material wireMat = Mat("WireSpectacles", new Color(0.32f, 0.28f, 0.22f), 0.62f, null, 3f, 0.80f);
                 AddSculpted(headTf, "GlassesBridge", softDetail, new Vector3(0f, 0.022f, 0.131f) * headSc, new Vector3(0.024f, 0.004f, 0.005f) * headSc, wireMat);
                 for (int s = -1; s <= 1; s += 2)
                 {

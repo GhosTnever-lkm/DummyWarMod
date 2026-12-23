@@ -134,7 +134,7 @@ namespace DummyWarMod.Weapons
                     // Gen-3 P43 Green Phosphor multiplier applied cleanly over monochrome luminance!
                     nvgTintMat = new Material(sp)
                     {
-                        color = new Color(0.24f, 1.0f, 0.36f, 1.0f),
+                        color = new Color(0.20f, 0.88f, 0.32f, 1.0f),
                         hideFlags = HideFlags.HideAndDontSave
                     };
                 }
@@ -159,6 +159,7 @@ namespace DummyWarMod.Weapons
 
         private Material[] GetHeatMaterialArray(int tier, Material heatMat, int count)
         {
+            if (count <= 0) return Array.Empty<Material>();
             if (heatArrayPools != null && tier >= 0 && tier < heatArrayPools.Length && count >= 1 && count <= MaxPooledSubmeshes)
             {
                 return heatArrayPools[tier][count - 1];
@@ -186,10 +187,10 @@ namespace DummyWarMod.Weapons
                     hotMatVehicle.color = new Color(1.0f, 0.62f, 0.15f, 1f);
                     break;
                 default: // WhiteHot
-                    hotMatLiving.color = new Color(1.0f, 1.0f, 1.0f, 1f);
-                    hotMatWarm.color = new Color(0.76f, 0.78f, 0.80f, 1f);
+                    hotMatLiving.color = new Color(0.88f, 0.89f, 0.90f, 1f);
+                    hotMatWarm.color = new Color(0.68f, 0.70f, 0.72f, 1f);
                     hotMatCool.color = new Color(0.38f, 0.40f, 0.44f, 1f);
-                    hotMatVehicle.color = new Color(0.90f, 0.90f, 0.92f, 1f);
+                    hotMatVehicle.color = new Color(0.80f, 0.81f, 0.83f, 1f);
                     break;
             }
         }
@@ -229,7 +230,7 @@ namespace DummyWarMod.Weapons
                     RenderSettings.ambientLight = blackHot
                         ? new Color(0.76f, 0.79f, 0.84f)
                         : (amber ? new Color(0.16f, 0.12f, 0.30f) : new Color(0.20f, 0.23f, 0.27f));
-                    RenderSettings.ambientIntensity = blackHot ? 1.2f : (darkScene ? 0.85f : 0.72f);
+                    RenderSettings.ambientIntensity = blackHot ? 1.2f : (darkScene ? 0.85f : 0.58f);
                     RenderSettings.fog = true;
                     RenderSettings.fogColor = blackHot
                         ? new Color(0.70f, 0.74f, 0.78f)
@@ -238,7 +239,7 @@ namespace DummyWarMod.Weapons
                     if (savedSun != null)
                     {
                         savedSun.enabled = true;
-                        savedSun.intensity = blackHot ? 0.65f : 0.38f;
+                        savedSun.intensity = blackHot ? 0.65f : 0.30f;
                         savedSun.color = blackHot
                             ? new Color(0.88f, 0.90f, 0.94f)
                             : (amber ? new Color(0.45f, 0.26f, 0.62f) : new Color(0.45f, 0.52f, 0.62f));
@@ -314,7 +315,7 @@ namespace DummyWarMod.Weapons
                     RenderSettings.ambientLight = darkScene
                         ? new Color(0.76f, 0.84f, 0.78f)
                         : new Color(0.62f, 0.68f, 0.64f);
-                    RenderSettings.ambientIntensity = darkScene ? 1.95f : 1.65f;
+                    RenderSettings.ambientIntensity = darkScene ? 1.45f : 1.20f;
                     RenderSettings.fog = true;
                     RenderSettings.fogColor = darkScene
                         ? new Color(0.28f, 0.36f, 0.30f)
@@ -323,7 +324,7 @@ namespace DummyWarMod.Weapons
                     if (savedSun != null)
                     {
                         savedSun.enabled = true;
-                        savedSun.intensity = Mathf.Max(savedSunIntensity, darkScene ? 1.25f : 1.15f);
+                        savedSun.intensity = Mathf.Max(savedSunIntensity, darkScene ? 0.95f : 0.85f);
                         savedSun.color = darkScene
                             ? new Color(0.90f, 0.98f, 0.92f)
                             : new Color(0.88f, 0.96f, 0.90f);
@@ -451,6 +452,9 @@ namespace DummyWarMod.Weapons
 
         private void SaveLighting()
         {
+            // If the previous frame never reached OnPostRender, the live RenderSettings are still thermal/NVG-modified:
+            // keep the original baseline instead of overwriting it with already-tinted values.
+            if (stateSaved) return;
             stateSaved = true;
             savedAmbientLight = RenderSettings.ambientLight;
             savedAmbientIntensity = RenderSettings.ambientIntensity;
@@ -483,6 +487,8 @@ namespace DummyWarMod.Weapons
                 }
             }
             swapped.Clear();
+            rendererScratch.Clear();
+            visitedRenderers.Clear();
 
             if (stateSaved)
             {
@@ -496,6 +502,7 @@ namespace DummyWarMod.Weapons
                     savedSun.enabled = savedSunEnabled;
                     savedSun.intensity = savedSunIntensity;
                     savedSun.color = savedSunColor;
+                    savedSun = null;
                 }
                 stateSaved = false;
             }

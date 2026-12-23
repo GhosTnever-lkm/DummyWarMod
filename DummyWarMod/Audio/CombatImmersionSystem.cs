@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CombatSandbox.Demo;
 using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using DummyWarMod.TestLab;
@@ -22,6 +23,7 @@ namespace DummyWarMod.Audio
         {
             public string Text;
             public float ExpireAt;
+            public int Priority;
         }
 
         private readonly List<SitrepLine> radioFeed = new List<SitrepLine>(8);
@@ -34,6 +36,7 @@ namespace DummyWarMod.Audio
         private float threatArcAngleDeg;
         private float dropletAlpha;
         private float nextHeartbeatTime;
+        private float lastRadioEmitSec = -100f;
 
         private AudioSource tinnitusSource;
         private AudioSource heartbeatSource;
@@ -74,6 +77,7 @@ namespace DummyWarMod.Audio
             Tinnitus = default;
             threatArcAlpha = 0f;
             dropletAlpha = 0f;
+            lastRadioEmitSec = -100f;
             VehicleOpticsMode = 0;
             if (tinnitusSource != null) tinnitusSource.volume = 0f;
         }
@@ -87,24 +91,52 @@ namespace DummyWarMod.Audio
 
         public void PushRadioSitrep(string text)
         {
+            PushRadioSitrep(text, isUrgent: false, underHeavySuppression: false, escortingPow: false);
+        }
+
+        public void PushRadioSitrep(string text, bool isUrgent, bool underHeavySuppression = false, bool escortingPow = false)
+        {
             if (string.IsNullOrEmpty(text)) return;
-            if (radioFeed.Count >= 5) radioFeed.RemoveAt(0);
-            radioFeed.Add(new SitrepLine { Text = text, ExpireAt = Time.time + 6.5f });
+            float now = Time.time;
+            if (!CombatImmersionModel.ShouldEmitRadioCallout(now, lastRadioEmitSec, isUrgent, underHeavySuppression, escortingPow))
+                return;
+            int basePriority = isUrgent ? 65 : 40;
+            int priority = CombatImmersionModel.ComputeTacticalRadioPriority(isUrgent, underHeavySuppression, escortingPow, basePriority);
+            lastRadioEmitSec = now;
+            if (radioFeed.Count >= 5)
+            {
+                int evictIdx = 0;
+                int lowestPrio = radioFeed[0].Priority;
+                for (int i = 1; i < radioFeed.Count; i++)
+                {
+                    if (radioFeed[i].Priority < lowestPrio)
+                    {
+                        lowestPrio = radioFeed[i].Priority;
+                        evictIdx = i;
+                    }
+                }
+                if (priority < lowestPrio)
+                    return;
+                radioFeed.RemoveAt(evictIdx);
+            }
+            radioFeed.Add(new SitrepLine { Text = text, ExpireAt = now + 6.5f, Priority = priority });
         }
 
         public void NotifyBlast(Vector3 blastPos, float blastPower)
         {
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
-            float dist = Vector3.Distance(cam.transform.position, blastPos);
+            float distSq = (cam.transform.position - blastPos).sqrMagnitude;
+            if (float.IsNaN(distSq) || float.IsInfinity(distSq)) return;
+            float dist = Mathf.Sqrt(distSq);
             Tinnitus = CombatImmersionModel.TriggerBlastTinnitus(Tinnitus.Intensity01, dist, blastPower);
-            if (dist < 14f) dropletAlpha = Mathf.Clamp01(dropletAlpha + 0.45f);
-            if (dist < 24f)
+            if (distSq < 196f) dropletAlpha = Mathf.Clamp01(dropletAlpha + 0.45f);
+            if (distSq < 576f)
             {
                 DummyWarMod.Tactics.NightVisionSystem.Instance?.NotifyBrightFlash(Mathf.Clamp01(1f - dist / 24f));
                 DummyWarMod.Tactics.CombatStaminaSystem.Instance?.NotifyCombatAdrenaline(6f);
             }
-            if (dist < 9f)
+            if (distSq < 81f)
             {
                 DummyWarMod.Tactics.BallisticShieldSystem.Instance?.RegisterShieldImpact(blastPower * 1.4f, true);
             }
@@ -162,13 +194,14 @@ namespace DummyWarMod.Audio
             float dt = ModCameraUtil.SafeClampDt(Time.deltaTime);
             float now = Time.time;
 
+            float effects = SimMath.Clamp01(SimMath.Sanitize(GameSettings.EffectsVolume));
             if (Tinnitus.Intensity01 > 0.001f)
             {
                 Tinnitus = CombatImmersionModel.DecayTinnitus(Tinnitus.Intensity01, dt);
                 if (!TestLabConfig.IsHeadless && tinnitusSource != null)
                 {
                     if (!tinnitusSource.isPlaying && Tinnitus.Intensity01 > 0.05f) tinnitusSource.Play();
-                    tinnitusSource.volume = Tinnitus.Intensity01 * 0.25f;
+                    tinnitusSource.volume = Tinnitus.Intensity01 * 0.16f * effects;
                     if (Tinnitus.Intensity01 <= 0.02f && tinnitusSource.isPlaying) tinnitusSource.Stop();
                 }
             }
@@ -197,7 +230,7 @@ namespace DummyWarMod.Audio
                 if (shock >= 2 && now >= nextHeartbeatTime)
                 {
                     nextHeartbeatTime = now + (60f / Mathf.Clamp(hr, 50f, 180f));
-                    heartbeatSource.PlayOneShot(heartbeatClip, Mathf.Clamp(0.25f * shock, 0.25f, 0.85f));
+                    heartbeatSource.PlayOneShot(heartbeatClip, Mathf.Clamp(0.16f * shock, 0.16f, 0.54f) * effects);
                 }
             }
         }

@@ -64,7 +64,10 @@ dotnet build DummyWarMod\DummyWarMod.csproj -c Release -p:DeployToGame=true
 - **Основные (`AllScenarios`, 20)**: `10v10`, `50v50`, `100v100`, `trenches`, `hills`, `buildings`, `cqb_room`, `trench_lab`, `missions_audit`, `wounded`, `cover`, `civilians`, `perfidy`, `pow_flow`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`, `optics_audit`, `stability`.
 - **Дымовые (`SmokeScenarios`, 9)**: `10v10`, `cqb_room`, `civilians`, `perfidy`, `pow_flow`, `realism_audit`, `anatomy_audio`, `v24_audit`, `v25_audit`.
 - **Сценарий `pow_flow`**: живая сквозная проверка цепочки «потребовать сдачи -> обыскать -> связать руки -> перевязать -> допросить (передача позиций врагов в `SquadIntelModel` и ATAK) -> вести за собой -> отправить в тыл».
-- **Дополнительные (`ExtraScenarios`)**: `playtest`, `autopilot`, `playtest_cqb`, `playtest_trench`, `playtest_urban`, плюс визуальный `ui_qa_audit`.
+- **Дополнительные (`ExtraScenarios`)**: `playtest`, `autopilot`, `playtest_cqb`, `playtest_trench`, `playtest_urban`, `vehicle_audit`, плюс визуальный `ui_qa_audit`.
+- Визуальный `vehicle_audit` создаёт по одной машине каждого типа, проверяет модель, двигатель и реакцию на взрыв. `anatomy_audio` выходит из расстановки перед проверкой речи, затем снимает пустое и активное состояние рентгена в двух разрешениях.
+- Визуальный `optics_audit` включает К-1 и отдельные кадры `bench_*` в 1280×720 без движения камеры. Для каждой допустимой пары коллиматора и оружия проверяется положение оптической оси. Кадр создаётся один раз для каждой комбинации корпуса и положения глаза. Сравнивайте центр яркой точки с краями чистого проёма, а не с границами всей модели.
+- `[FRAME_TIMING]` в журнале Unity содержит число кадров, медиану и p95 в миллисекундах. Сравнивайте одинаковые сценарии, разрешения, длительность, скорость времени и seed.
 - **CLI-флаги `DummyWar.exe`**: `--test-lab`, `--headless`, `--scenario=...`, `--seed=...`, `--timescale=0.5..8.0`, `--duration=8..14400`, `--screenshots`, `--output=...`, `--ram-limit-mb=...`.
 
 ---

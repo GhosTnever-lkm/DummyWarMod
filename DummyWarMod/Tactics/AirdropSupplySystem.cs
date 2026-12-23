@@ -59,10 +59,10 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (meshCube != null) Destroy(meshCube);
-            if (meshSphere != null) Destroy(meshSphere);
-            if (matCrate != null) Destroy(matCrate);
-            if (matCanopy != null) Destroy(matCanopy);
+            if (meshCube != null) { Destroy(meshCube); meshCube = null; }
+            if (meshSphere != null) { Destroy(meshSphere); meshSphere = null; }
+            if (matCrate != null) { Destroy(matCrate); matCrate = null; }
+            if (matCanopy != null) { Destroy(matCanopy); matCanopy = null; }
             if (Instance == this) Instance = null;
         }
 
@@ -104,8 +104,13 @@ namespace DummyWarMod.Tactics
             Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
             if (sh != null)
             {
-                matCrate = new Material(sh) { color = new Color(0.24f, 0.34f, 0.22f), hideFlags = HideFlags.HideAndDontSave };
-                matCanopy = new Material(sh) { color = new Color(0.86f, 0.84f, 0.74f), hideFlags = HideFlags.HideAndDontSave };
+                matCrate = new Material(sh) { name = "DW_AirdropCrate", color = new Color(0.24f, 0.34f, 0.22f), hideFlags = HideFlags.HideAndDontSave };
+                if (matCrate.HasProperty("_Metallic")) matCrate.SetFloat("_Metallic", 0.10f);
+                if (matCrate.HasProperty("_Glossiness")) matCrate.SetFloat("_Glossiness", 0.16f);
+
+                matCanopy = new Material(sh) { name = "DW_AirdropCanopy", color = new Color(0.86f, 0.84f, 0.74f), hideFlags = HideFlags.HideAndDontSave };
+                if (matCanopy.HasProperty("_Metallic")) matCanopy.SetFloat("_Metallic", 0.0f);
+                if (matCanopy.HasProperty("_Glossiness")) matCanopy.SetFloat("_Glossiness", 0.06f);
             }
         }
 
@@ -143,7 +148,27 @@ namespace DummyWarMod.Tactics
             nextCallAllowedAt = now + AirdropSupplyModel.CooldownSec;
             SmokeConcealmentSystem.Instance?.SpawnCustomSmokeCloud(lz, 3.8f, 14f);
 
+            float wx = AdvancedWeaponRealismSystem.Instance != null ? AdvancedWeaponRealismSystem.Instance.CurrentWind.WindX : 0f;
+            float wz = AdvancedWeaponRealismSystem.Instance != null ? AdvancedWeaponRealismSystem.Instance.CurrentWind.WindZ : 0f;
+            if (float.IsNaN(wx) || float.IsInfinity(wx)) wx = 0f;
+            if (float.IsNaN(wz) || float.IsInfinity(wz)) wz = 0f;
             Vector3 spawnPos = new Vector3(lz.x, lz.y + AirdropSupplyModel.DropAltitudeMeters, lz.z);
+            SimVec3 predLanding = AirdropSupplyModel.PredictLandingPoint(new SimVec3(spawnPos.x, spawnPos.y, spawnPos.z), lz.y, wx, wz, out _, out _);
+            Vector3 predPos = new Vector3(predLanding.X, predLanding.Y, predLanding.Z);
+            float nearestEnemyDistSq = 999f * 999f;
+            int pTeam = BattleDirector.Instance != null && BattleDirector.Instance.Possessed != null ? (int)BattleDirector.Instance.Possessed.Team : 0;
+            var brains = CombatBrain.All;
+            for (int i = 0; i < brains.Count; i++)
+            {
+                CombatBrain b = brains[i];
+                if (b == null || !b.Alive || b.Team == pTeam || b.Body == null || b.Body.Body == null || b.Body.Body.Pelvis == null || b.Body.Body.Pelvis.Body == null) continue;
+                float dSq = (b.Body.Body.Pelvis.Body.position - predPos).sqrMagnitude;
+                if (dSq < nearestEnemyDistSq) nearestEnemyDistSq = dSq;
+            }
+            float nearestEnemyDist = (nearestEnemyDistSq >= 0f && nearestEnemyDistSq < 999f * 999f && !float.IsNaN(nearestEnemyDistSq) && !float.IsInfinity(nearestEnemyDistSq))
+                ? Mathf.Sqrt(nearestEnemyDistSq)
+                : 999f;
+            var lzSafety = AirdropSupplyModel.EvaluateLandingZoneSafety(new SimVec3(spawnPos.x, spawnPos.y, spawnPos.z), lz.y, wx, wz, false, false, nearestEnemyDist);
             var root = new GameObject("DW_SupplyAirdrop");
             root.transform.position = spawnPos;
 
@@ -178,7 +203,7 @@ namespace DummyWarMod.Tactics
                 UsesLeft = AirdropSupplyModel.UsesPerCrate
             });
 
-            CombatImmersionSystem.Instance?.PushRadioSitrep("Запрошен парашютный сброс снабжения! Зона отмечена дымом — [E] у ящика");
+            CombatImmersionSystem.Instance?.PushRadioSitrep(!lzSafety.IsSafeToDrop ? $"Сброс снабжения! ВНИМАНИЕ: враг рядом с зоной приземления ({nearestEnemyDist:0} м) — [E] у ящика" : (lzSafety.Status == AirdropLandingZoneStatus.MarginalWindDrift ? $"Сброс снабжения! Снос ветром ~{lzSafety.TotalDriftMeters:0} м — [E] у ящика" : "Запрошен парашютный сброс снабжения! Зона отмечена дымом — [E] у ящика"));
             return true;
         }
 
@@ -231,7 +256,7 @@ namespace DummyWarMod.Tactics
                             Destroy(c.Canopy);
                             c.Canopy = null;
                         }
-                        CombatImmersionSystem.Instance?.PushRadioSitrep("Груз снабжения приземлился! Подойдите и нажмите [E] для пополнения");
+                        CombatImmersionSystem.Instance?.PushRadioSitrep($"Груз снабжения приземлился! Подойдите и нажмите [{DummyWarMod.Weapons.WeaponDropPickupSystem.GetEffectivePickupKeyLabel()}] для пополнения");
                     }
                 }
                 else if (c.Phase == AirdropPhase.Landed && c.BeaconLight != null)
@@ -240,8 +265,16 @@ namespace DummyWarMod.Tactics
                 }
             }
 
-            // Player [E] resupply interaction with landed crates
-            if (!GameMenu.Blocking && !UI.ModUI.IsAnyWindowOpen && !SandboxEditor.Typing && Input.GetKeyDown(KeyCode.E))
+            // Player resupply interaction with landed crates (uses safe Pickup key — never Lean E/Q)
+            KeyCode interactKey = DummyWarMod.Weapons.WeaponDropPickupSystem.GetEffectivePickupKey();
+            bool interactPressed = interactKey != KeyCode.None
+                && Input.GetKeyDown(interactKey)
+                && PickupKeybindModel.ShouldTriggerPickup(
+                    (int)interactKey,
+                    (int)Keys.Of(Keys.Act.LeanLeft),
+                    (int)Keys.Of(Keys.Act.LeanRight),
+                    (int)interactKey);
+            if (!GameMenu.Blocking && !UI.ModUI.IsAnyWindowOpen && !SandboxEditor.Typing && interactPressed)
             {
                 TryResupplyPlayerFromNearestCrate();
             }
@@ -258,7 +291,8 @@ namespace DummyWarMod.Tactics
             {
                 ActiveAirdrop c = crates[i];
                 if (c.Root == null || c.Phase != AirdropPhase.Landed || c.UsesLeft <= 0) continue;
-                if (Vector3.Distance(pPos, c.Pos) > AirdropSupplyModel.InteractRadiusM) continue;
+                float interactR = AirdropSupplyModel.InteractRadiusM;
+                if ((pPos - c.Pos).sqrMagnitude > interactR * interactR) continue;
 
                 c.UsesLeft--;
                 int curSpare = player.Rifle != null && player.Rifle.Spare != null ? player.Rifle.Spare.Count : 0;

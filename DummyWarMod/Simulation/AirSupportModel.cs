@@ -26,6 +26,18 @@ namespace DummyWarMod.Simulation
         public float SeekerToneHz;
     }
 
+    public enum CasMunitionKind { Autocannon30mm = 0, UnguidedRocketS8 = 1, AtgmMissile = 2, HeavyBomb = 3 }
+    public enum DangerCloseStatus { Safe = 0, Warning = 1, Abort = 2 }
+
+    public struct DangerCloseAssessment
+    {
+        public DangerCloseStatus Status;
+        public float SafeDistanceMeters;
+        public float NearestFriendlyDistM;
+        public float MarginMeters;
+        public string Reason;
+    }
+
     /// <summary>
     /// Pure-logic model for Attack Gunship (Mi-24P) CAS with infrared flares (LTC)
     /// and shoulder-fired MANPADS ("Igla-S") IR lock-on &amp; flare decoy physics.
@@ -71,7 +83,7 @@ namespace DummyWarMod.Simulation
             if (float.IsNaN(targetDistMeters) || float.IsInfinity(targetDistMeters)) targetDistMeters = 0f;
             if (float.IsNaN(dt) || float.IsInfinity(dt)) dt = 0f;
             currentProgress01 = SimMath.Sanitize(currentProgress01); targetDistMeters = SimMath.Sanitize(targetDistMeters); dt = SimMath.SafeDt(dt);
-            float p = currentProgress01;
+            float p = SimMath.Clamp(currentProgress01, 0f, 1f);
             if (targetInReticle && targetDistMeters > 8f && targetDistMeters <= ManpadsMaxRange)
             {
                 p = SimMath.Clamp(p + SimMath.Clamp(dt, 0f, 0.25f) / ManpadsLockTimeSec, 0f, 1f);
@@ -112,6 +124,26 @@ namespace DummyWarMod.Simulation
             hpFraction = SimMath.Sanitize(hpFraction); flareCooldownSec = SimMath.Sanitize(flareCooldownSec);
             if (flaresRemaining <= 0 || flareCooldownSec > 0f) return false;
             return missileIncoming || hpFraction < 0.75f;
+        }
+
+        public static float GetCasSafeDistance(CasMunitionKind munition, float dispersionMeters)
+        {
+            float disp = (float.IsNaN(dispersionMeters) || float.IsInfinity(dispersionMeters) || dispersionMeters < 0f) ? 0f : SimMath.Clamp(dispersionMeters, 0f, 80f);
+            float baseSafe = munition == CasMunitionKind.HeavyBomb ? 45f : (munition == CasMunitionKind.UnguidedRocketS8 ? 24f : (munition == CasMunitionKind.AtgmMissile ? 18f : 14f));
+            return baseSafe + disp * 1.25f;
+        }
+
+        public static DangerCloseAssessment EvaluateCasDangerClose(CasMunitionKind munition, float dispersionMeters, float nearestFriendlyDistM, bool dangerCloseOverrideAllowed = false)
+        {
+            float safeDist = GetCasSafeDistance(munition, dispersionMeters);
+            if (float.IsNaN(nearestFriendlyDistM) || float.IsInfinity(nearestFriendlyDistM) || nearestFriendlyDistM < 0f)
+                return new DangerCloseAssessment { Status = DangerCloseStatus.Abort, SafeDistanceMeters = safeDist, NearestFriendlyDistM = 0f, MarginMeters = -safeDist, Reason = "invalid_friendly_distance" };
+            float margin = nearestFriendlyDistM - safeDist;
+            if (nearestFriendlyDistM < safeDist * 0.65f && !dangerCloseOverrideAllowed)
+                return new DangerCloseAssessment { Status = DangerCloseStatus.Abort, SafeDistanceMeters = safeDist, NearestFriendlyDistM = nearestFriendlyDistM, MarginMeters = margin, Reason = "danger_close_abort" };
+            if (nearestFriendlyDistM < safeDist)
+                return new DangerCloseAssessment { Status = DangerCloseStatus.Warning, SafeDistanceMeters = safeDist, NearestFriendlyDistM = nearestFriendlyDistM, MarginMeters = margin, Reason = dangerCloseOverrideAllowed ? "danger_close_override_warning" : "danger_close_warning" };
+            return new DangerCloseAssessment { Status = DangerCloseStatus.Safe, SafeDistanceMeters = safeDist, NearestFriendlyDistM = nearestFriendlyDistM, MarginMeters = margin, Reason = "clear" };
         }
     }
 }

@@ -21,6 +21,16 @@ namespace DummyWarMod.Simulation
         public float RollKickDeg;
     }
 
+    public enum RadioSitrepPriority { Low = 0, Normal = 1, Tactical = 2, Urgent = 3, Critical = 4 }
+
+    public struct RadioSitrepDecision
+    {
+        public bool ShouldEmit;
+        public RadioSitrepPriority EffectivePriority;
+        public float MinTopicCooldownSec;
+        public float MinAnyCooldownSec;
+    }
+
     /// <summary>
     /// Pure-logic model for Pillar D (#31-#40):
     /// Tinnitus & Muffled Hearing, Dynamic Heartbeat, ATLS Shock Vignette,
@@ -114,6 +124,45 @@ namespace DummyWarMod.Simulation
             if (salvosRemaining <= 0) return false;
             salvosRemaining--;
             return true;
+        }
+
+        /// <summary>
+        /// Priority &amp; anti-spam gate for tactical radio sitrep callouts under suppression
+        /// or active POW escort (prevents overlapping chatter while letting urgent alerts through).
+        /// </summary>
+        public static bool ShouldEmitRadioCallout(
+            float nowSec,
+            float lastEmitSec,
+            bool isUrgent,
+            bool underHeavySuppression,
+            bool escortingPow)
+        {
+            if (float.IsNaN(nowSec) || float.IsInfinity(nowSec)
+                || float.IsNaN(lastEmitSec) || float.IsInfinity(lastEmitSec))
+                return false;
+
+            float elapsed = nowSec - lastEmitSec;
+            if (elapsed < 0f) return false;
+
+            float minCooldown = isUrgent ? 1.8f : (underHeavySuppression ? 5.2f : (escortingPow ? 4.0f : 3.4f));
+            return elapsed >= minCooldown;
+        }
+
+        /// <summary>
+        /// Returns an effective radio priority score [0..100] prioritizing urgent threats,
+        /// heavy suppression alerts, and active POW escort coordination.
+        /// </summary>
+        public static int ComputeTacticalRadioPriority(
+            bool isUrgent,
+            bool underHeavySuppression,
+            bool escortingPow,
+            int basePriority)
+        {
+            int p = Math.Max(0, Math.Min(100, basePriority));
+            if (isUrgent) p += 20;
+            if (underHeavySuppression) p += 10;
+            if (escortingPow) p += 8;
+            return Math.Min(100, p);
         }
     }
 }

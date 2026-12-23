@@ -41,6 +41,17 @@ namespace DummyWarMod.Simulation
         public BleedProfile Bleed;
     }
 
+    // Local coordinates keep the last track attached to the hit limb even after a pose change.
+    public struct AnatomyPath
+    {
+        public AnatomicalRegion Region;
+        public int Side;
+        public SimVec3 Entry, End;
+        public AnatomicalOrgan Organs, FirstOrgan;
+        public BoneFractureFlags Contacts, Fractures, FirstBone;
+        public bool OrganFirst, Stopped;
+    }
+
     /// <summary>
     /// Pure anatomical tissue property table mapping organs, skeletal bones, and blood vessels
     /// to ballistic penetration cost, kinetic impulse transfer multiplier, bone deflection limits,
@@ -48,6 +59,96 @@ namespace DummyWarMod.Simulation
     /// </summary>
     public static class AnatomyTissueModel
     {
+        // Resolve a single hit-zone chord, not the entire forward ray. The energy here is
+        // the game's local wound budget; only the ballistic pipeline changes round velocity.
+        public static AnatomyPath TracePath(AnatomicalRegion region, SimVec3 entry, SimVec3 exit, int side, float energy)
+        {
+            var path = new AnatomyPath { Region = region, Side = side, Entry = entry, End = entry, Stopped = true };
+            SimVec3 delta = exit - entry;
+            float length = SimMath.Sanitize(delta.Magnitude);
+            float remaining = SimMath.Sanitize(energy);
+            if (remaining <= 0f || length <= 0.0001f || length > 1.8f) return path;
+
+            float thickness = region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis ? 0.24f : 0.14f;
+            float resolution = region == AnatomicalRegion.Forearm || region == AnatomicalRegion.Hand ? 0.012f : 0.025f;
+            int slices = Math.Min(12, 1 + (int)(length / resolution));
+            float fleshCost = ForRegionBase(region).PenetrationCost * length / (thickness * slices);
+            const AnatomicalOrgan skeleton = AnatomicalOrgan.Jaw | AnatomicalOrgan.CervicalSpine |
+                AnatomicalOrgan.ThoracicSpine | AnatomicalOrgan.LumbarSpine | AnatomicalOrgan.PelvisBone |
+                AnatomicalOrgan.FemurOrKnee | AnatomicalOrgan.ArmShoulderBone;
+
+            // A miss or soft graze needs only one geometry query, not a scan of every slice.
+            var possibleBones = AnatomyModel.TraceBones(region, entry, exit, side, 1f);
+            var possibleOrgans = AnatomyModel.TraceOrgans(region, entry, exit, side) & ~skeleton;
+            for (int i = 1; i <= slices; i++)
+            {
+                SimVec3 start = path.End;
+                if ((possibleBones & ~path.Contacts) == 0 && (possibleOrgans & ~path.Organs) == 0)
+                {
+                    float cost = fleshCost * (slices + 1 - i);
+                    path.Stopped = remaining < cost;
+                    path.End = path.Stopped ? start + (exit - start) * (remaining / cost) : exit;
+                    return path;
+                }
+                path.End = entry + delta * (i / (float)slices);
+                if (remaining < fleshCost)
+                {
+                    path.End = start + (path.End - start) * (remaining / fleshCost);
+                    return path;
+                }
+                remaining -= fleshCost;
+                // Test geometry independently of fracture threshold. Count each structure
+                // once even when several slices intersect the same capsule or ellipsoid.
+                var bones = (possibleBones & ~path.Contacts) == 0 ? BoneFractureFlags.None
+                    : AnatomyModel.TraceBones(region, start, path.End, side, 1f) & ~path.Contacts;
+                var organs = (possibleOrgans & ~path.Organs) == 0 ? AnatomicalOrgan.None
+                    : AnatomyModel.TraceOrgans(region, start, path.End, side) & possibleOrgans & ~path.Organs;
+                while (bones != 0)
+                {
+                    var bone = (BoneFractureFlags)((int)bones & -(int)bones);
+                    bones &= ~bone;
+                    var spec = ForBone(bone);
+                    if (path.FirstBone == 0) path.FirstBone = bone;
+                    path.Contacts |= bone;
+                    if (remaining >= spec.MinEnergyToFracture)
+                    {
+                        path.Fractures |= bone;
+                        // Preserve legacy neurological and limb responses without a second tissue charge.
+                        switch (bone)
+                        {
+                            case BoneFractureFlags.CervicalVertebrae: path.Organs |= AnatomicalOrgan.CervicalSpine; break;
+                            case BoneFractureFlags.ThoracicVertebrae: path.Organs |= AnatomicalOrgan.ThoracicSpine; break;
+                            case BoneFractureFlags.LumbarVertebrae: path.Organs |= AnatomicalOrgan.LumbarSpine; break;
+                            case BoneFractureFlags.JawMandible: path.Organs |= AnatomicalOrgan.Jaw; break;
+                            case BoneFractureFlags.PelvicGirdle: path.Organs |= AnatomicalOrgan.PelvisBone; break;
+                            case BoneFractureFlags.LeftHumerusForearm:
+                            case BoneFractureFlags.RightHumerusForearm: path.Organs |= AnatomicalOrgan.ArmShoulderBone; break;
+                            case BoneFractureFlags.LeftFemurShaft:
+                            case BoneFractureFlags.RightFemurShaft: path.Organs |= AnatomicalOrgan.FemurOrKnee; break;
+                        }
+                    }
+                    remaining -= spec.PenetrationCost;
+                    if (remaining <= 0f) return path;
+                }
+
+                while (organs != 0)
+                {
+                    var organ = (AnatomicalOrgan)((int)organs & -(int)organs);
+                    organs &= ~organ;
+                    if (path.FirstOrgan == 0)
+                    {
+                        path.FirstOrgan = organ;
+                        path.OrganFirst = path.FirstBone == 0;
+                    }
+                    path.Organs |= organ;
+                    remaining -= ForOrgan(organ).PenetrationCost;
+                    if (remaining <= 0f) return path;
+                }
+            }
+            path.Stopped = false;
+            return path;
+        }
+
         public static TissueSpec ForKind(TissueKind kind)
         {
             switch (kind)

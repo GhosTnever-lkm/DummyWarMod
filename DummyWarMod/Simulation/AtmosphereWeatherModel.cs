@@ -41,6 +41,14 @@ namespace DummyWarMod.Simulation
         public bool EnableFog;
     }
 
+    public struct SensorVisibilityResult
+    {
+        public float VisualRangeM;
+        public float ThermalRangeM;
+        public float VisualMultiplier;
+        public float ThermalMultiplier;
+    }
+
     /// <summary>
     /// Pure simulation model for 6-environment tactical acoustics (Outdoor/OpenField, Urban/SemiEnclosed,
     /// IndoorCQB/Room, Corridor, Forest, Trench) and Dynamic Weather (Clear/Overcast/Rain/Fog).
@@ -245,6 +253,46 @@ namespace DummyWarMod.Simulation
                 default:
                     return new WeatherProfile { Mode = WeatherMode.Clear, BloodWashRateMultiplier = 1.00f, AiVisibilityMultiplier = 1.00f, RainIntensity01 = 0f, EnableFog = false };
             }
+        }
+
+        /// <summary>
+        /// Evaluates how fog, rain, and darkness affect visual and thermal AI detection ranges.
+        /// Darkness strongly cuts visual sight while slightly improving thermal contrast;
+        /// heavy fog/rain degrade visual sight heavily and thermal sight moderately.
+        /// </summary>
+        public static SensorVisibilityResult EvaluateSensorDetectionRange(
+            float baseVisualRangeM,
+            float baseThermalRangeM,
+            WeatherMode weather,
+            float darkness01,
+            float fogDensity01 = -1f)
+        {
+            float baseVis = (float.IsNaN(baseVisualRangeM) || float.IsInfinity(baseVisualRangeM) || baseVisualRangeM < 0f)
+                ? 0f : baseVisualRangeM;
+            float baseTherm = (float.IsNaN(baseThermalRangeM) || float.IsInfinity(baseThermalRangeM) || baseThermalRangeM < 0f)
+                ? 0f : baseThermalRangeM;
+            float dark = SimMath.Clamp01(SimMath.Sanitize(darkness01));
+
+            WeatherProfile wp = GetWeatherProfile(weather);
+            float rain = SimMath.Clamp01(wp.RainIntensity01);
+            float fog = (float.IsNaN(fogDensity01) || float.IsInfinity(fogDensity01) || fogDensity01 < 0f)
+                ? (weather == WeatherMode.HeavyFog ? 0.85f : (weather == WeatherMode.Rain ? 0.35f : (weather == WeatherMode.Overcast ? 0.15f : 0f)))
+                : SimMath.Clamp01(fogDensity01);
+
+            float visMult = wp.AiVisibilityMultiplier * (1f - dark * 0.62f) * (1f - fog * 0.45f);
+            visMult = SimMath.Clamp(visMult, 0.12f, 1.05f);
+
+            float thermalContrastBoost = 1f + dark * 0.12f;
+            float thermalMult = thermalContrastBoost * (1f - rain * 0.22f) * (1f - fog * 0.28f);
+            thermalMult = SimMath.Clamp(thermalMult, 0.35f, 1.15f);
+
+            return new SensorVisibilityResult
+            {
+                VisualRangeM = baseVis * visMult,
+                ThermalRangeM = baseTherm * thermalMult,
+                VisualMultiplier = visMult,
+                ThermalMultiplier = thermalMult
+            };
         }
     }
 }

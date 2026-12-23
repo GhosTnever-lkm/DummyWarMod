@@ -33,6 +33,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
         public TissueSpec StepStrongestBoneSpec;
         public bool StepHitBone;
         public Vector3 StepBoneNormal;
+        public Vector3 StepSurfaceNormal;
         public BleedProfile StepStrongestBleed;
         public bool StepHitVessel;
         public int StepZonesCount;
@@ -59,6 +60,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             StepStrongestBoneSpec = default;
             StepHitBone = false;
             StepBoneNormal = Vector3.zero;
+            StepSurfaceNormal = Vector3.zero;
             StepStrongestBleed = default;
             StepHitVessel = false;
             StepZonesCount = 0;
@@ -128,6 +130,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                 && lastArmorStoppedTargetId == target.GetInstanceID();
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
         public static void ResetSceneState()
         {
             targetHandoffs.Clear();
@@ -150,7 +155,8 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             {
                 st.Initialized = true;
                 st.PenetrationPower = BallisticPenetrationModel.ComputeInitialPenetrationPower(massKg, speedMps, isFragment, isPellet);
-                st.InitialEnergy = Mathf.Max(0.05f, Ballistics.EnergyOf(massKg, speedMps));
+                float initE = (IsFinite(massKg) && IsFinite(speedMps)) ? Ballistics.EnergyOf(massKg, speedMps) : 0.05f;
+                st.InitialEnergy = IsFinite(initE) ? Mathf.Max(0.05f, initE) : 0.05f;
                 st.CurrentEnergy = st.InitialEnergy;
             }
             return st;
@@ -213,8 +219,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             st.ResetStep();
 
             Vector3 seg = nextPos - prevPos;
+            if (!IsFinite(prevPos) || !IsFinite(nextPos) || !IsFinite(velocity)) return;
             float dist = seg.magnitude;
-            if (dist < 1e-4f) return;
+            if (!IsFinite(dist) || dist < 1e-4f) return;
             Vector3 dir = seg / dist;
 
             // Two-phase fast gate: 1 cheap Raycast against RagdollBody layer (8) skips 95%+ mid-air bullet steps!
@@ -259,6 +266,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
             if (!hitBodyLayer) return;
             bodyEntryPoint = bodyProbe.point;
+            st.StepSurfaceNormal = bodyProbe.normal;
 
             // Focused short cast (<= 0.68 m) strictly through the struck body segment — 25x faster & more accurate than full-step SphereCast!
             Vector3 castStart = bodyProbe.point - dir * 0.04f;
@@ -418,9 +426,10 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             float mass = useFast ? TacticalReflectionCache.RoundMassRef(round) : (float)TacticalReflectionCache.fiRoundMass.GetValue(round);
             bool frag = useFast ? TacticalReflectionCache.RoundFragRef(round) : (bool)TacticalReflectionCache.fiRoundFrag.GetValue(round);
             bool pellet = TacticalReflectionCache.RoundPelletRef != null && TacticalReflectionCache.RoundPelletRef(round);
+            if (!IsFinite(prevPos) || !IsFinite(nextPos) || !IsFinite(preVelocity) || !IsFinite(velocity)) return false;
             float speed = preVelocity.magnitude;
-            if (speed < 40f) speed = velocity.magnitude;
-            if (speed < 40f) return false;
+            if (!IsFinite(speed) || speed < 40f) speed = velocity.magnitude;
+            if (!IsFinite(speed) || speed < 40f) return false;
 
             RoundBallisticState st = GetOrCreateState(round, mass, speed, frag, pellet);
             if (st == null) return false;
@@ -473,24 +482,65 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             evalSpec.Bleed = BleedProfile.PickStronger(in regionSpec.Bleed, in st.StepStrongestBleed);
 
             // Compute backface-free chord thickness for accurate oblique penetration cost
-            ComputeBackfaceFreeExitPoint(zone, hitPos, dir, out _, out _, out float chordLen);
+            ComputeBackfaceFreeExitPoint(zone, hitPos, dir, out Vector3 exitPoint, out _, out float chordLen);
             float nominalThick = region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis ? 0.24f : 0.14f;
             float thickScale = Mathf.Clamp(chordLen / nominalThick, 0.50f, 2.2f);
 
-            // Armor degradation if torso/head wore armor plate that the round punched through
+            // Armor degradation and shallow-angle ricochet evaluation on chest plate / helmet
             float armorPenalty = 0f;
+            // A wall or earlier hit may already have slowed this round. Never restore its initial budget.
+            st.PenetrationPower = Mathf.Min(st.PenetrationPower,
+                BallisticPenetrationModel.ComputeInitialPenetrationPower(mass, speed, frag, pellet));
+            float incomingEnergy = Mathf.Min(st.CurrentEnergy, Mathf.Max(0.05f, Ballistics.EnergyOf(mass, speed)));
+            Vector3 hitNormal = st.StepHitBone && st.StepBoneNormal.sqrMagnitude > 1e-4f
+                ? st.StepBoneNormal
+                : (-dir);
             if (target != null && (region == AnatomicalRegion.Chest || region == AnatomicalRegion.Head))
             {
                 bool hasPlate = TacticalReflectionCache.TargetPlateRef != null && TacticalReflectionCache.TargetPlateRef(target);
                 bool hasHelmet = TacticalReflectionCache.TargetHelmetRef != null && TacticalReflectionCache.TargetHelmetRef(target);
-                if (region == AnatomicalRegion.Chest && hasPlate) armorPenalty = 0.85f;
-                else if (region == AnatomicalRegion.Head && hasHelmet) armorPenalty = 0.50f;
+                if ((region == AnatomicalRegion.Chest && hasPlate) || (region == AnatomicalRegion.Head && hasHelmet))
+                {
+                    Vector3 surface = st.StepSurfaceNormal.sqrMagnitude > 1e-4f ? st.StepSurfaceNormal : -dir;
+                    float cosAngle = Mathf.Clamp(Mathf.Abs(Vector3.Dot(dir, surface)), 0.05f, 1.0f);
+                    float bThick = region == AnatomicalRegion.Chest ? 0.025f : 0.012f;
+                    float bResist = region == AnatomicalRegion.Chest ? 8.5f : 5.5f;
+                    float bHardness = region == AnatomicalRegion.Chest ? 0.88f : 0.78f;
+                    BarrierPenetrationResult armorRes = BallisticPenetrationModel.EvaluateBarrierPenetrationAndRicochet(
+                        incomingEnergy, speed, bThick, bResist, bHardness, cosAngle, UnityEngine.Random.value);
+                    // Pay the armor loss once, in the same pool used by the tissue pass.
+                    float retained = incomingEnergy > 0f ? Mathf.Clamp01(armorRes.ResidualEnergy / incomingEnergy) : 0f;
+                    armorPenalty = st.PenetrationPower * (1f - retained);
+                    if (armorRes.Ricocheted)
+                    {
+                        Vector3 ricDir = Vector3.Reflect(dir, surface).normalized;
+                        if (ricDir.sqrMagnitude < 1e-4f) ricDir = dir;
+                        Vector3 ricVel = ricDir * armorRes.ResidualSpeedMps;
+                        st.CurrentEnergy = armorRes.ResidualEnergy;
+                        st.PenetrationPower *= retained;
+                        velocity = ricVel;
+                        if (useFast)
+                        {
+                            TacticalReflectionCache.RoundDoneRef(round) = false;
+                            TacticalReflectionCache.RoundPosRef(round) = hitPos + ricDir * 0.035f;
+                            TacticalReflectionCache.RoundVelRef(round) = ricVel;
+                            TacticalReflectionCache.RoundLastRef(round) = null;
+                        }
+                        else
+                        {
+                            TacticalReflectionCache.fiRoundDone.SetValue(round, false);
+                            TacticalReflectionCache.fiRoundPos.SetValue(round, hitPos + ricDir * 0.035f);
+                            TacticalReflectionCache.fiRoundVel.SetValue(round, ricVel);
+                            TacticalReflectionCache.fiRoundLast.SetValue(round, null);
+                        }
+                        LocalFlinchController.ApplyImpactAndFlinch(
+                            target, zone, hitPos, dir,
+                            incomingEnergy, armorRes.EnergyLost, 0.85f, bulletStopped: false);
+                        TacticalTelemetry.BoneDeflectionsRecorded++;
+                        return true;
+                    }
+                }
             }
-
-            float incomingEnergy = Mathf.Max(0.05f, Ballistics.EnergyOf(mass, speed));
-            Vector3 hitNormal = st.StepHitBone && st.StepBoneNormal.sqrMagnitude > 1e-4f
-                ? st.StepBoneNormal
-                : (-dir);
 
             PenetrationStepResult stepRes = BallisticPenetrationModel.EvaluateTissuePass(new PenetrationStepInput
             {
@@ -572,8 +622,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             if (outDir.sqrMagnitude < 1e-5f) outDir = dir;
             outDir.Normalize();
 
-            // Recompute exact backface-free exit point along deflected exit trajectory
-            ComputeBackfaceFreeExitPoint(zone, hitPos, outDir, out Vector3 exitPoint, out _, out _);
+            // Straight exits already have a chord from the entry pass.
+            if (stepRes.DeflectedByBone)
+                ComputeBackfaceFreeExitPoint(zone, hitPos, outDir, out exitPoint, out _, out _);
 
             // Record 3D X-Ray bullet penetration trace beam if X-Ray inspection mode is active
             DeepAnatomyVisualSystem.Instance?.RecordXRayBulletTrace(target, hitPos, exitPoint, region);
@@ -627,7 +678,8 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             out Vector3 exitNormalWorld,
             out float chordLen)
         {
-            Vector3 dir = outDirWorld.sqrMagnitude > 1e-6f ? outDirWorld.normalized : Vector3.forward;
+            Vector3 dir = (IsFinite(outDirWorld) && outDirWorld.sqrMagnitude > 1e-6f) ? outDirWorld.normalized : Vector3.forward;
+            if (!IsFinite(entryWorld)) entryWorld = Vector3.zero;
             exitWorld = entryWorld + dir * 0.18f;
             exitNormalWorld = dir;
             chordLen = 0.18f;
@@ -719,6 +771,75 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                     chordLen = Mathf.Max(0.03f, Vector3.Distance(entryWorld, exitWorld));
                 }
             }
+        }
+
+        /// <summary>
+        /// Evaluates barrier/material penetration and shallow-angle ricochet for an active projectile,
+        /// updating its pooled kinetic energy, penetration budget, and flight vector.
+        /// </summary>
+        public static BarrierPenetrationResult EvaluateObstacleBarrier(
+            object round,
+            float barrierThicknessM,
+            float materialResistance,
+            float materialHardness01,
+            Vector3 hitNormal,
+            Vector3 hitPoint,
+            ref Vector3 velocity)
+        {
+            if (!IsActive || round == null) return default;
+            bool useFast = TacticalReflectionCache.RoundRefsReady;
+            if (!useFast && TacticalReflectionCache.fiRoundMass == null) return default;
+
+            float mass = useFast ? TacticalReflectionCache.RoundMassRef(round) : (float)TacticalReflectionCache.fiRoundMass.GetValue(round);
+            bool frag = useFast ? TacticalReflectionCache.RoundFragRef(round) : (bool)TacticalReflectionCache.fiRoundFrag.GetValue(round);
+            bool pellet = TacticalReflectionCache.RoundPelletRef != null && TacticalReflectionCache.RoundPelletRef(round);
+            if (!IsFinite(velocity) || !IsFinite(hitPoint)) return default;
+            float speed = velocity.magnitude;
+            if (!IsFinite(speed) || speed <= 1f) return default;
+
+            RoundBallisticState st = GetOrCreateState(round, mass, speed, frag, pellet);
+            if (st == null) return default;
+
+            Vector3 dir = velocity / speed;
+            float incomingEnergy = st.CurrentEnergy > 0.05f ? st.CurrentEnergy : Mathf.Max(0.05f, Ballistics.EnergyOf(mass, speed));
+            Vector3 safeNormal = (IsFinite(hitNormal) && hitNormal.sqrMagnitude > 1e-4f) ? hitNormal.normalized : -dir;
+            float cosAngle = Mathf.Clamp(Mathf.Abs(Vector3.Dot(dir, safeNormal)), 0.05f, 1.0f);
+
+            BarrierPenetrationResult res = BallisticPenetrationModel.EvaluateBarrierPenetrationAndRicochet(
+                incomingEnergy, speed, barrierThicknessM, materialResistance, materialHardness01, cosAngle, UnityEngine.Random.value);
+
+            st.CurrentEnergy = res.ResidualEnergy;
+            if (res.Penetrated)
+            {
+                st.ObstaclePenetrations++;
+                float ratio = incomingEnergy > 1e-4f ? Mathf.Clamp01(res.ResidualEnergy / incomingEnergy) : 0f;
+                st.PenetrationPower = Mathf.Max(0f, st.PenetrationPower * ratio);
+                velocity = dir * res.ResidualSpeedMps;
+            }
+            else if (res.Ricocheted)
+            {
+                Vector3 ricDir = Vector3.Reflect(dir, safeNormal).normalized;
+                if (ricDir.sqrMagnitude < 1e-4f) ricDir = dir;
+                velocity = ricDir * res.ResidualSpeedMps;
+                st.PenetrationPower = Mathf.Max(0f, st.PenetrationPower * 0.45f);
+                if (useFast)
+                {
+                    TacticalReflectionCache.RoundPosRef(round) = hitPoint + ricDir * 0.035f;
+                    TacticalReflectionCache.RoundVelRef(round) = velocity;
+                }
+                else if (TacticalReflectionCache.fiRoundPos != null && TacticalReflectionCache.fiRoundVel != null)
+                {
+                    TacticalReflectionCache.fiRoundPos.SetValue(round, hitPoint + ricDir * 0.035f);
+                    TacticalReflectionCache.fiRoundVel.SetValue(round, velocity);
+                }
+            }
+            else
+            {
+                st.PenetrationPower = 0f;
+                velocity = Vector3.zero;
+            }
+
+            return res;
         }
 
         private static void PruneHandoffsIfNeeded()

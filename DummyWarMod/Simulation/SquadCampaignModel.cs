@@ -12,6 +12,11 @@ namespace DummyWarMod.Simulation
         public int MissionsSurvived;
         public int Kills;
         public int WoundsSurvived;
+        public int ExperienceXp;
+        public int VeteranLevel = 1;
+        public float Morale01 = 0.78f;
+        public float Fatigue01;
+        public string Specialization = "Универсал";
         public bool Alive = true;
 
         public string GetRankRu()
@@ -100,10 +105,149 @@ namespace DummyWarMod.Simulation
             {
                 if (roster.Members[i].Alive)
                 {
-                    roster.Members[i].MissionsSurvived++;
-                    roster.Members[i].Kills += killsPerSurvivor;
+                    UpdateMemberStateAfterMission(roster.Members[i], victory, killsPerSurvivor, false, false);
                 }
             }
+        }
+
+        public static void RecordMissionOutcomeDetailed(
+            SquadCampaignRoster roster,
+            bool victory,
+            int survivedCount,
+            int totalKills,
+            int woundedCount,
+            bool secondaryCompleted)
+        {
+            if (roster == null || roster.Members == null || roster.Members.Count == 0) return;
+            if (victory) roster.CompletedMissions++;
+
+            int aliveIndices = 0;
+            for (int i = 0; i < roster.Members.Count; i++)
+            {
+                if (roster.Members[i].Alive) aliveIndices++;
+            }
+
+            int losses = Math.Max(0, aliveIndices - Math.Max(0, survivedCount));
+            int killsPerSurvivor = survivedCount > 0 ? Math.Max(0, totalKills / survivedCount) : 0;
+            int woundsLeft = Math.Max(0, woundedCount);
+
+            for (int i = roster.Members.Count - 1; i >= 0 && losses > 0; i--)
+            {
+                if (roster.Members[i].Alive)
+                {
+                    roster.Members[i].Alive = false;
+                    roster.TotalLosses++;
+                    losses--;
+                }
+            }
+
+            for (int i = 0; i < roster.Members.Count; i++)
+            {
+                if (roster.Members[i].Alive)
+                {
+                    bool wounded = woundsLeft > 0;
+                    if (wounded) woundsLeft--;
+                    UpdateMemberStateAfterMission(roster.Members[i], victory, killsPerSurvivor, wounded, secondaryCompleted);
+                }
+            }
+        }
+
+        public static int ComputeVeteranXpGain(bool victory, int kills, bool woundedSurvived, bool secondaryCompleted)
+        {
+            int xp = victory ? 55 : 22;
+            xp += Math.Max(0, kills) * 14;
+            if (woundedSurvived) xp += 18;
+            if (secondaryCompleted) xp += 30;
+            return Math.Max(0, xp);
+        }
+
+        public static int ComputeVeteranLevel(int xp)
+        {
+            int safeXp = Math.Max(0, xp);
+            if (safeXp >= 600) return 6;
+            if (safeXp >= 420) return 5;
+            if (safeXp >= 270) return 4;
+            if (safeXp >= 150) return 3;
+            if (safeXp >= 65) return 2;
+            return 1;
+        }
+
+        public static string ResolveSpecialization(string role)
+        {
+            if (string.IsNullOrEmpty(role)) return "Универсал";
+            if (role.IndexOf("Снайпер", StringComparison.OrdinalIgnoreCase) >= 0) return "Меткий стрелок";
+            if (role.IndexOf("Медик", StringComparison.OrdinalIgnoreCase) >= 0) return "Полевая медицина";
+            if (role.IndexOf("Пулемёт", StringComparison.OrdinalIgnoreCase) >= 0) return "Подавление";
+            if (role.IndexOf("Развед", StringComparison.OrdinalIgnoreCase) >= 0) return "Разведка";
+            if (role.IndexOf("Командир", StringComparison.OrdinalIgnoreCase) >= 0) return "Тактика";
+            return "Штурм CQB";
+        }
+
+        public static void UpdateMemberStateAfterMission(
+            SquadMemberRecord member,
+            bool victory,
+            int killsEarned,
+            bool woundedSurvived,
+            bool secondaryCompleted)
+        {
+            if (member == null || !member.Alive) return;
+
+            member.MissionsSurvived++;
+            member.Kills += Math.Max(0, killsEarned);
+            if (woundedSurvived) member.WoundsSurvived++;
+
+            member.ExperienceXp += ComputeVeteranXpGain(victory, killsEarned, woundedSurvived, secondaryCompleted);
+            member.VeteranLevel = ComputeVeteranLevel(member.ExperienceXp);
+            if (string.IsNullOrEmpty(member.Specialization) || member.Specialization == "Универсал")
+            {
+                member.Specialization = ResolveSpecialization(member.Role);
+            }
+
+            float m = (float.IsNaN(member.Morale01) || float.IsInfinity(member.Morale01)) ? 0.72f : member.Morale01;
+            float f = (float.IsNaN(member.Fatigue01) || float.IsInfinity(member.Fatigue01)) ? 0f : member.Fatigue01;
+
+            m += victory ? 0.08f : -0.10f;
+            if (secondaryCompleted) m += 0.05f;
+            if (woundedSurvived) m -= 0.06f;
+
+            f += woundedSurvived ? 0.24f : 0.14f;
+            if (!victory) f += 0.05f;
+
+            member.Morale01 = SimMath.Clamp(m, 0.20f, 1.0f);
+            member.Fatigue01 = SimMath.Clamp01(f);
+        }
+
+        public static void ApplyRestRecovery(SquadCampaignRoster roster, float restHours)
+        {
+            if (roster == null || roster.Members == null) return;
+            float safeHours = (float.IsNaN(restHours) || float.IsInfinity(restHours) || restHours <= 0f)
+                ? 0f : SimMath.Clamp(restHours, 0f, 72f);
+            if (safeHours <= 0f) return;
+
+            float fatigueDrop = safeHours * 0.045f;
+            float moralePull = SimMath.Clamp01(safeHours * 0.025f);
+            for (int i = 0; i < roster.Members.Count; i++)
+            {
+                var mem = roster.Members[i];
+                if (mem == null || !mem.Alive) continue;
+                float f = (float.IsNaN(mem.Fatigue01) || float.IsInfinity(mem.Fatigue01)) ? 0f : mem.Fatigue01;
+                float m = (float.IsNaN(mem.Morale01) || float.IsInfinity(mem.Morale01)) ? 0.72f : mem.Morale01;
+                mem.Fatigue01 = SimMath.Clamp01(f - fatigueDrop);
+                mem.Morale01 = SimMath.Clamp(SimMath.Lerp(m, 0.78f, moralePull), 0.20f, 1.0f);
+            }
+        }
+
+        public static float GetEffectiveCombatReadiness01(SquadMemberRecord member)
+        {
+            if (member == null || !member.Alive) return 0f;
+            float m = (float.IsNaN(member.Morale01) || float.IsInfinity(member.Morale01)) ? 0.75f : SimMath.Clamp01(member.Morale01);
+            float f = (float.IsNaN(member.Fatigue01) || float.IsInfinity(member.Fatigue01)) ? 0f : SimMath.Clamp01(member.Fatigue01);
+            int lvl = Math.Max(1, member.VeteranLevel);
+
+            float vetBonus = (lvl - 1) * 0.04f;
+            float moraleFactor = SimMath.Lerp(0.82f, 1.08f, m);
+            float fatiguePenalty = f * 0.22f;
+            return SimMath.Clamp(moraleFactor + vetBonus - fatiguePenalty, 0.55f, 1.25f);
         }
 
         public static int RecruitReplacements(SquadCampaignRoster roster, int seed)

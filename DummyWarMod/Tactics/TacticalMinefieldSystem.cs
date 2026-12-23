@@ -59,7 +59,21 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                ReleaseSharedAssets();
+                Instance = null;
+            }
+        }
+
+        private static void ReleaseSharedAssets()
+        {
+            if (meshCyl != null) { Destroy(meshCyl); meshCyl = null; }
+            if (meshCube != null) { Destroy(meshCube); meshCube = null; }
+            if (matOliveMine != null) { Destroy(matOliveMine); matOliveMine = null; }
+            if (matDarkMetal != null) { Destroy(matDarkMetal); matDarkMetal = null; }
+            if (matTripwire != null) { Destroy(matTripwire); matTripwire = null; }
+            if (matArmedLed != null) { Destroy(matArmedLed); matArmedLed = null; }
         }
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
@@ -91,14 +105,14 @@ namespace DummyWarMod.Tactics
 
             Shader sh = Shader.Find("Standard");
             if (sh == null) sh = Shader.Find("Legacy Shaders/Diffuse");
-            matOliveMine = MakeMat(sh, new Color(0.24f, 0.30f, 0.18f), 0.25f, 0.25f);
-            matDarkMetal = MakeMat(sh, new Color(0.14f, 0.15f, 0.14f), 0.65f, 0.35f);
-            matTripwire = MakeMat(sh, new Color(0.68f, 0.66f, 0.52f), 0.5f, 0.4f);
-            matArmedLed = MakeMat(sh, new Color(0.15f, 0.95f, 0.25f), 0f, 0.9f);
-            if (matArmedLed != null)
+            matOliveMine = MakeMat(sh, new Color(0.24f, 0.30f, 0.18f), 0.15f, 0.20f);
+            matDarkMetal = MakeMat(sh, new Color(0.22f, 0.23f, 0.22f), 0.38f, 0.30f);
+            matTripwire = MakeMat(sh, new Color(0.68f, 0.66f, 0.52f), 0.35f, 0.32f);
+            matArmedLed = MakeMat(sh, new Color(0.15f, 0.95f, 0.25f), 0f, 0.75f);
+            if (matArmedLed != null && matArmedLed.HasProperty("_EmissionColor"))
             {
                 matArmedLed.EnableKeyword("_EMISSION");
-                matArmedLed.SetColor("_EmissionColor", new Color(0.25f, 1.4f, 0.35f));
+                matArmedLed.SetColor("_EmissionColor", new Color(0.25f, 1.3f, 0.35f));
             }
         }
 
@@ -106,8 +120,8 @@ namespace DummyWarMod.Tactics
         {
             if (sh == null) return null;
             Material m = new Material(sh) { color = col, enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
-            m.SetFloat("_Metallic", metallic);
-            m.SetFloat("_Glossiness", gloss);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
             return m;
         }
 
@@ -292,12 +306,30 @@ namespace DummyWarMod.Tactics
                 // 2. Check infantry (TM-62M automatically ignores infantry via MinefieldModel!)
                 if (!triggered && m.Spec.TriggersOnInfantry)
                 {
+                    float visibility01 = DynamicWeatherAndAcousticsSystem.Instance != null
+                        ? DynamicWeatherAndAcousticsSystem.Instance.CurrentWeatherProfile.AiVisibilityMultiplier
+                        : 1f;
                     for (int bi = 0; bi < brains.Count; bi++)
                     {
                         CombatBrain b = brains[bi];
                         if (b == null || !b.Alive || b.Body == null) continue;
                         bool hostile = m.OwnerTeam < 0 || b.Team != m.OwnerTeam;
                         Vector3 bp = b.Body.transform.position;
+                        Rigidbody brb = b.Body.GetComponent<Rigidbody>();
+                        float speedMs = brb != null ? brb.velocity.magnitude : 0f;
+                        bool isCivilian = b.GetComponent<DummyWarMod.Civilians.CivilianAgent>() != null;
+                        if (isCivilian && !MinefieldModel.ShouldTriggerForCivilian(m.Spec, speedMs, age))
+                            continue;
+                        if (hostile && !isCivilian && speedMs <= 2.2f)
+                        {
+                            float distSq = (m.Position - bp).sqrMagnitude;
+                            if (distSq <= 9.5f * 9.5f)
+                            {
+                                float distM = Mathf.Sqrt(distSq);
+                                if (MinefieldModel.ComputeMineDetectionChance01(m.Spec.Kind, distM, false, true, visibility01) >= 0.72f)
+                                    continue;
+                            }
+                        }
                         trigRes = MinefieldModel.EvaluateTrigger(
                             m.Spec, age, mPos, mFwd, new SimVec3(bp.x, bp.y, bp.z), isVehicle: false, isHostileOrNeutral: hostile);
                         if (trigRes.Detonated)

@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DummyWar QA Gallery (68 скриншотов)</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --panel: #171c23;
+    --card: #1d242d;
+    --border: #2c3644;
+    --text: #e6ecf2;
+    --muted: #8fa0b3;
+    --accent: #3ea6ff;
+    --flag: #ff5c5c;
+    --flag-bg: rgba(255, 92, 92, 0.14);
+    --ok: #3bd16f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.4;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(23, 28, 35, 0.96);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 18px;
+  }
+  .top-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 16px;
+  }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .chip:hover { border-color: var(--accent); }
+  .chip.active {
+    background: var(--accent);
+    color: #07131f;
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  .chip.flag-chip.active {
+    background: var(--flag);
+    color: #fff;
+    border-color: var(--flag);
+  }
+  input[type="search"] {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 13px;
+    min-width: 220px;
+  }
+  input[type="search"]:focus { outline: none; border-color: var(--accent); }
+  .slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 12px;
+    margin-left: auto;
+  }
+  main { padding: 14px 18px 40px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--card-w, 300px), 1fr));
+    gap: 12px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    cursor: zoom-in;
+    transition: border-color 0.12s ease;
+  }
+  .card:hover { border-color: var(--accent); }
+  .card.is-flagged { border-color: var(--flag); }
+  .thumb-wrap {
+    aspect-ratio: 16 / 9;
+    background: #0a0c0f;
+    overflow: hidden;
+    position: relative;
+  }
+  .thumb-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .badge {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    background: rgba(10, 12, 15, 0.8);
+    color: var(--text);
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+  .badge-flag {
+    left: auto;
+    right: 6px;
+    background: var(--flag);
+    color: #fff;
+    border-color: var(--flag);
+    font-weight: 600;
+  }
+  .info {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .fname {
+    font-weight: 600;
+    word-break: break-all;
+    color: var(--text);
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 2px;
+  }
+  .flag-note {
+    margin-top: 5px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: var(--flag-bg);
+    color: #ffb4b4;
+    font-size: 11px;
+    word-break: break-word;
+  }
+  .empty {
+    color: var(--muted);
+    padding: 40px 10px;
+    text-align: center;
+    font-size: 14px;
+  }
+  #lightbox {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(5, 7, 10, 0.94);
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  #lightbox.open { display: flex; }
+  #lightbox img {
+    max-width: 96vw;
+    max-height: 82vh;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #000;
+  }
+  #lb-caption {
+    margin-top: 10px;
+    color: var(--text);
+    font-size: 13px;
+    text-align: center;
+    max-width: 90vw;
+  }
+  .lb-nav {
+    margin-top: 8px;
+    display: flex;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top-row">
+    <h1>DummyWar QA Gallery (68 скриншотов)</h1>
+    <div class="meta">Сгенерировано: 2026-12-19 18:38:08 | Флагов: 10 | TOP-10 SUSPICIOUS FRAMES (for screen_look inspection):</div>
+  </div>
+  <div class="controls" id="controls">
+    <div id="chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+    <input type="search" id="search" placeholder="Поиск по имени или стволу (ak12, m82, p90...)">
+    <div class="slider-wrap">
+      <span>Размер:</span>
+      <input type="range" id="size" min="180" max="560" step="20" value="300">
+    </div>
+  </div>
+</header>
+<main>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" style="display:none;">По выбранному фильтру кадров нет.</div>
+</main>
+<div id="lightbox">
+  <img id="lb-img" src="" alt="">
+  <div id="lb-caption"></div>
+  <div class="lb-nav">
+    <button class="chip" id="lb-prev">← Назад</button>
+    <button class="chip" id="lb-close">Закрыть (Esc)</button>
+    <button class="chip" id="lb-next">Вперёд →</button>
+  </div>
+</div>
+<script>
+const ITEMS = [{"name": "01_main_menu.png", "group": "UI", "weapon": "", "size_kb": 283, "mtime": "2026-12-19 18:26:35", "flag": ""}, {"name": "02_missions_panel.png", "group": "UI", "weapon": "", "size_kb": 134, "mtime": "2026-12-19 18:26:36", "flag": "8. 02_missions_panel.png (score=0.0, center=36.2, dark_c=16.4%, hi_c=0.0%, mag=0, std=35.1, p90-10=68.3) [clean]"}, {"name": "02b_settings_panel.png", "group": "UI", "weapon": "", "size_kb": 89, "mtime": "2026-12-19 18:26:36", "flag": ""}, {"name": "03_operator_tab1_fighter.png", "group": "UI", "weapon": "", "size_kb": 251, "mtime": "2026-12-19 18:26:38", "flag": ""}, {"name": "04_operator_tab2_weapons.png", "group": "UI", "weapon": "", "size_kb": 113, "mtime": "2026-12-19 18:26:38", "flag": "4. 04_operator_tab2_weapons.png (score=0.0, center=33.3, dark_c=0.3%, hi_c=0.0%, mag=0, std=22.9, p90-10=29.7) [clean]"}, {"name": "05_operator_tab3_gunsmith.png", "group": "UI", "weapon": "", "size_kb": 136, "mtime": "2026-12-19 18:26:39", "flag": ""}, {"name": "05b_operator_gunsmith_exploded.png", "group": "UI", "weapon": "", "size_kb": 127, "mtime": "2026-12-19 18:26:39", "flag": ""}, {"name": "05c_operator_gunsmith_ads.png", "group": "UI", "weapon": "", "size_kb": 575, "mtime": "2026-12-19 18:26:40", "flag": ""}, {"name": "05d_operator_tarkov_popover.png", "group": "UI", "weapon": "", "size_kb": 157, "mtime": "2026-12-19 18:26:39", "flag": ""}, {"name": "06_operator_tab4_gear.png", "group": "UI", "weapon": "", "size_kb": 249, "mtime": "2026-12-19 18:26:40", "flag": ""}, {"name": "06b_operator_tab5_profiles.png", "group": "UI", "weapon": "", "size_kb": 115, "mtime": "2026-12-19 18:26:40", "flag": ""}, {"name": "07_battle_custom_operator.png", "group": "UI", "weapon": "", "size_kb": 539, "mtime": "2026-12-19 18:26:58", "flag": ""}, {"name": "08_pause_menu.png", "group": "UI", "weapon": "", "size_kb": 346, "mtime": "2026-12-19 18:26:58", "flag": ""}, {"name": "09_mod_ui_p_menu.png", "group": "UI", "weapon": "", "size_kb": 402, "mtime": "2026-12-19 18:26:59", "flag": ""}, {"name": "09b_mod_ui_o_arsenal.png", "group": "UI", "weapon": "", "size_kb": 477, "mtime": "2026-12-19 18:26:59", "flag": ""}, {"name": "10_narrow_res_operator.png", "group": "UI", "weapon": "", "size_kb": 138, "mtime": "2026-12-19 18:26:51", "flag": ""}, {"name": "11_closeup_ak200_rmr_heavy_flood.png", "group": "joints", "weapon": "AK200", "size_kb": 202, "mtime": "2026-12-19 18:26:41", "flag": ""}, {"name": "12_closeup_ak200_acog_dtk.png", "group": "joints", "weapon": "AK200", "size_kb": 132, "mtime": "2026-12-19 18:26:41", "flag": ""}, {"name": "13_closeup_hk416_eotech_grip.png", "group": "joints", "weapon": "HK416", "size_kb": 196, "mtime": "2026-12-19 18:26:41", "flag": ""}, {"name": "14_closeup_ak12_pso1_socom.png", "group": "joints", "weapon": "AK12", "size_kb": 190, "mtime": "2026-12-19 18:26:42", "flag": ""}, {"name": "15_closeup_awm_flir_heavy.png", "group": "joints", "weapon": "AWM", "size_kb": 182, "mtime": "2026-12-19 18:26:42", "flag": ""}, {"name": "16_closeup_glock19_rmr_socom.png", "group": "joints", "weapon": "GLOCK19", "size_kb": 160, "mtime": "2026-12-19 18:26:42", "flag": ""}, {"name": "17_closeup_flipped_180_callouts.png", "group": "joints", "weapon": "FLIPPED", "size_kb": 192, "mtime": "2026-12-19 18:26:43", "flag": "2. 17_closeup_flipped_180_callouts.png (score=0.0, center=32.4, dark_c=0.2%, hi_c=0.4%, mag=0, std=29.8, p90-10=21.9) [clean]"}, {"name": "18_closeup_ak74m_zenitco_lit.png", "group": "joints", "weapon": "AK74M", "size_kb": 222, "mtime": "2026-12-19 18:26:43", "flag": ""}, {"name": "20_orbit_ak12_000.png", "group": "orbit", "weapon": "AK12", "size_kb": 180, "mtime": "2026-12-19 18:26:43", "flag": ""}, {"name": "20_orbit_ak12_045.png", "group": "orbit", "weapon": "AK12", "size_kb": 183, "mtime": "2026-12-19 18:26:43", "flag": ""}, {"name": "20_orbit_ak12_090.png", "group": "orbit", "weapon": "AK12", "size_kb": 101, "mtime": "2026-12-19 18:26:43", "flag": "10. 20_orbit_ak12_090.png (score=0.0, center=36.4, dark_c=0.0%, hi_c=0.0%, mag=0, std=22.5, p90-10=0.0) [clean]"}, {"name": "20_orbit_ak12_135.png", "group": "orbit", "weapon": "AK12", "size_kb": 174, "mtime": "2026-12-19 18:26:43", "flag": ""}, {"name": "20_orbit_ak12_180.png", "group": "orbit", "weapon": "AK12", "size_kb": 174, "mtime": "2026-12-19 18:26:44", "flag": "7. 20_orbit_ak12_180.png (score=0.0, center=35.0, dark_c=0.3%, hi_c=0.0%, mag=0, std=22.7, p90-10=26.9) [clean]"}, {"name": "20_orbit_ak12_225.png", "group": "orbit", "weapon": "AK12", "size_kb": 213, "mtime": "2026-12-19 18:26:44", "flag": ""}, {"name": "20_orbit_ak12_270.png", "group": "orbit", "weapon": "AK12", "size_kb": 116, "mtime": "2026-12-19 18:26:44", "flag": ""}, {"name": "20_orbit_ak12_315.png", "group": "orbit", "weapon": "AK12", "size_kb": 211, "mtime": "2026-12-19 18:26:44", "flag": ""}, {"name": "21_orbit_ak12_top.png", "group": "orbit", "weapon": "AK12", "size_kb": 200, "mtime": "2026-12-19 18:26:44", "flag": ""}, {"name": "22_orbit_ak12_low.png", "group": "orbit", "weapon": "AK12", "size_kb": 219, "mtime": "2026-12-19 18:26:44", "flag": ""}, {"name": "23_joint_m4a1_optic.png", "group": "joints", "weapon": "M4A1", "size_kb": 338, "mtime": "2026-12-19 18:26:45", "flag": ""}, {"name": "24_joint_m4a1_muzzle_barrel.png", "group": "joints", "weapon": "M4A1", "size_kb": 144, "mtime": "2026-12-19 18:26:45", "flag": ""}, {"name": "25_joint_m4a1_grip_hg.png", "group": "joints", "weapon": "M4A1", "size_kb": 336, "mtime": "2026-12-19 18:26:45", "flag": ""}, {"name": "26_joint_m4a1_stock.png", "group": "joints", "weapon": "M4A1", "size_kb": 280, "mtime": "2026-12-19 18:26:45", "flag": ""}, {"name": "27_joint_m4a1_laser_flash.png", "group": "joints", "weapon": "M4A1", "size_kb": 332, "mtime": "2026-12-19 18:26:45", "flag": ""}, {"name": "28_joint_m4a1_mag_red.png", "group": "joints", "weapon": "M4A1", "size_kb": 280, "mtime": "2026-12-19 18:26:45", "flag": ""}, {"name": "29_joint_m4a1_mag_green.png", "group": "joints", "weapon": "M4A1", "size_kb": 280, "mtime": "2026-12-19 18:26:46", "flag": ""}, {"name": "30_joint_m4a1_mag_subsonic.png", "group": "joints", "weapon": "M4A1", "size_kb": 284, "mtime": "2026-12-19 18:26:46", "flag": ""}, {"name": "31_dist_hk416_wide.png", "group": "joints", "weapon": "HK416", "size_kb": 157, "mtime": "2026-12-19 18:26:46", "flag": ""}, {"name": "32_dist_hk416_med.png", "group": "joints", "weapon": "HK416", "size_kb": 231, "mtime": "2026-12-19 18:26:46", "flag": ""}, {"name": "33_dist_hk416_close.png", "group": "joints", "weapon": "HK416", "size_kb": 284, "mtime": "2026-12-19 18:26:46", "flag": ""}, {"name": "34_wep_akm_drum.png", "group": "wep_stock", "weapon": "AKM", "size_kb": 187, "mtime": "2026-12-19 18:26:47", "flag": ""}, {"name": "35_wep_scarh_mod.png", "group": "wep_mod", "weapon": "SCARH", "size_kb": 224, "mtime": "2026-12-19 18:26:47", "flag": ""}, {"name": "36_wep_hk416_180.png", "group": "wep_stock", "weapon": "HK416", "size_kb": 165, "mtime": "2026-12-19 18:26:47", "flag": "3. 36_wep_hk416_180.png (score=0.0, center=33.2, dark_c=0.2%, hi_c=0.0%, mag=0, std=19.0, p90-10=22.7) [clean]"}, {"name": "37_wep_m4a1_cqb.png", "group": "wep_stock", "weapon": "M4A1", "size_kb": 200, "mtime": "2026-12-19 18:26:47", "flag": ""}, {"name": "38_wep_mp5sd.png", "group": "wep_stock", "weapon": "MP5SD", "size_kb": 186, "mtime": "2026-12-19 18:26:47", "flag": ""}, {"name": "39_wep_asval.png", "group": "wep_stock", "weapon": "ASVAL", "size_kb": 178, "mtime": "2026-12-19 18:26:47", "flag": ""}, {"name": "40_wep_vss.png", "group": "wep_stock", "weapon": "VSS", "size_kb": 190, "mtime": "2026-12-19 18:26:48", "flag": ""}, {"name": "41_wep_dvl10.png", "group": "wep_stock", "weapon": "DVL10", "size_kb": 168, "mtime": "2026-12-19 18:26:48", "flag": ""}, {"name": "42_wep_awm_back34.png", "group": "wep_stock", "weapon": "AWM", "size_kb": 163, "mtime": "2026-12-19 18:26:48", "flag": "6. 42_wep_awm_back34.png (score=0.0, center=34.7, dark_c=0.1%, hi_c=0.1%, mag=0, std=27.8, p90-10=40.2) [clean]"}, {"name": "43_wep_m82_front34.png", "group": "wep_stock", "weapon": "M82", "size_kb": 166, "mtime": "2026-12-19 18:26:48", "flag": ""}, {"name": "44_wep_m82_back34.png", "group": "wep_stock", "weapon": "M82", "size_kb": 157, "mtime": "2026-12-19 18:26:48", "flag": "44_wep_m82_back34.png                        wep     1280x720   34.1  31.6    0.4   0.1    0  20.9   19.9  DARK_CENTER | SUMMARY: total=68 ok=67 flagged=1 errors=0 magenta_px=0 elapsed=3.40s | darkest_center=44_wep_m82_back34.png (31.6) | highest_blowout=09b_mod_ui_o_arsenal.png (3.3%) | 1. 44_wep_m82_back34.png (score=0.9, center=31.6, dark_c=0.4%, hi_c=0.1%, mag=0, std=20.9, p90-10=19.9) [DARK_CENTER]"}, {"name": "45_wep_pkp_front34.png", "group": "wep_stock", "weapon": "PKP", "size_kb": 184, "mtime": "2026-12-19 18:26:48", "flag": ""}, {"name": "46_wep_pkp_back34.png", "group": "wep_stock", "weapon": "PKP", "size_kb": 182, "mtime": "2026-12-19 18:26:49", "flag": "9. 46_wep_pkp_back34.png (score=0.0, center=36.3, dark_c=0.3%, hi_c=0.1%, mag=0, std=28.9, p90-10=41.9) [clean]"}, {"name": "47_wep_m249.png", "group": "wep_stock", "weapon": "M249", "size_kb": 175, "mtime": "2026-12-19 18:26:49", "flag": ""}, {"name": "48_wep_saiga12.png", "group": "wep_stock", "weapon": "SAIGA12", "size_kb": 169, "mtime": "2026-12-19 18:26:49", "flag": ""}, {"name": "49_wep_ks23.png", "group": "wep_stock", "weapon": "KS23", "size_kb": 172, "mtime": "2026-12-19 18:26:49", "flag": ""}, {"name": "50_wep_p90.png", "group": "wep_stock", "weapon": "P90", "size_kb": 231, "mtime": "2026-12-19 18:26:49", "flag": ""}, {"name": "51_wep_vector.png", "group": "wep_stock", "weapon": "VECTOR", "size_kb": 240, "mtime": "2026-12-19 18:26:49", "flag": ""}, {"name": "52_wep_mp7.png", "group": "wep_stock", "weapon": "MP7", "size_kb": 181, "mtime": "2026-12-19 18:26:50", "flag": ""}, {"name": "53_wep_vityaz.png", "group": "wep_stock", "weapon": "VITYAZ", "size_kb": 191, "mtime": "2026-12-19 18:26:50", "flag": ""}, {"name": "54_wep_aps.png", "group": "wep_stock", "weapon": "APS", "size_kb": 168, "mtime": "2026-12-19 18:26:50", "flag": ""}, {"name": "55_wep_deagle.png", "group": "wep_stock", "weapon": "DEAGLE", "size_kb": 210, "mtime": "2026-12-19 18:26:50", "flag": ""}, {"name": "56_wep_g19_back.png", "group": "wep_stock", "weapon": "G19", "size_kb": 143, "mtime": "2026-12-19 18:26:50", "flag": "5. 56_wep_g19_back.png (score=0.0, center=33.5, dark_c=0.2%, hi_c=0.0%, mag=0, std=24.8, p90-10=23.7) [clean]"}];
+const GROUP_LABELS = {"all": "ВСЕ", "flagged": "С флагами", "UI": "UI и экраны", "orbit": "Орбита 360°", "joints": "Стыки и дистанции", "wep_stock": "39 стволов (stock)", "wep_mod": "39 стволов (mod)", "macro": "Макро-планы", "other": "Прочее"};
+const ORDER = ["all", "flagged", "UI", "orbit", "joints", "wep_stock", "wep_mod", "macro", "other"];
+
+let activeGroup = "all";
+let filtered = ITEMS.slice();
+let lbIndex = -1;
+
+const chipsEl = document.getElementById("chips");
+const gridEl = document.getElementById("grid");
+const emptyEl = document.getElementById("empty");
+const searchEl = document.getElementById("search");
+const sizeEl = document.getElementById("size");
+const lbEl = document.getElementById("lightbox");
+const lbImg = document.getElementById("lb-img");
+const lbCap = document.getElementById("lb-caption");
+
+function countFor(g) {
+  if (g === "all") return ITEMS.length;
+  if (g === "flagged") return ITEMS.filter(x => x.flag).length;
+  return ITEMS.filter(x => x.group === g).length;
+}
+
+function renderChips() {
+  chipsEl.innerHTML = "";
+  for (const g of ORDER) {
+    const cnt = countFor(g);
+    if (g !== "all" && g !== "flagged" && cnt === 0) continue;
+    const btn = document.createElement("button");
+    btn.className = "chip" + (g === "flagged" ? " flag-chip" : "") + (activeGroup === g ? " active" : "");
+    btn.textContent = (GROUP_LABELS[g] || g) + " (" + cnt + ")";
+    btn.onclick = () => { activeGroup = g; renderChips(); renderGrid(); };
+    chipsEl.appendChild(btn);
+  }
+}
+
+function renderGrid() {
+  const q = searchEl.value.trim().toLowerCase();
+  filtered = ITEMS.filter(it => {
+    if (activeGroup === "flagged" && !it.flag) return false;
+    if (activeGroup !== "all" && activeGroup !== "flagged" && it.group !== activeGroup) return false;
+    if (q && !(it.name.toLowerCase().includes(q) || it.weapon.toLowerCase().includes(q) || (it.flag || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+
+  gridEl.innerHTML = "";
+  if (filtered.length === 0) {
+    emptyEl.style.display = "block";
+    return;
+  }
+  emptyEl.style.display = "none";
+
+  filtered.forEach((it, idx) => {
+    const card = document.createElement("div");
+    card.className = "card" + (it.flag ? " is-flagged" : "");
+    card.onclick = () => openLb(idx);
+
+    const thumb = document.createElement("div");
+    thumb.className = "thumb-wrap";
+    const img = document.createElement("img");
+    img.src = encodeURI(it.name);
+    img.alt = it.name;
+    img.loading = "lazy";
+    thumb.appendChild(img);
+
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = GROUP_LABELS[it.group] || it.group;
+    thumb.appendChild(badge);
+
+    if (it.flag) {
+      const fb = document.createElement("span");
+      fb.className = "badge badge-flag";
+      fb.textContent = "FLAG";
+      thumb.appendChild(fb);
+    }
+
+    const info = document.createElement("div");
+    info.className = "info";
+    const fn = document.createElement("div");
+    fn.className = "fname";
+    fn.textContent = it.name;
+    info.appendChild(fn);
+
+    const sub = document.createElement("div");
+    sub.className = "sub";
+    sub.textContent = (it.weapon ? it.weapon + " · " : "") + it.size_kb + " KB · " + it.mtime;
+    info.appendChild(sub);
+
+    if (it.flag) {
+      const fnote = document.createElement("div");
+      fnote.className = "flag-note";
+      fnote.textContent = it.flag;
+      info.appendChild(fnote);
+    }
+
+    card.appendChild(thumb);
+    card.appendChild(info);
+    gridEl.appendChild(card);
+  });
+}
+
+function openLb(idx) {
+  if (idx < 0 || idx >= filtered.length) return;
+  lbIndex = idx;
+  const it = filtered[idx];
+  lbImg.src = encodeURI(it.name);
+  lbCap.textContent = (idx + 1) + "/" + filtered.length + " · " + it.name + (it.flag ? " · " + it.flag : "");
+  lbEl.classList.add("open");
+}
+function closeLb() { lbEl.classList.remove("open"); lbIndex = -1; }
+function stepLb(d) {
+  if (lbIndex < 0 || filtered.length === 0) return;
+  openLb((lbIndex + d + filtered.length) % filtered.length);
+}
+
+document.getElementById("lb-prev").onclick = (e) => { e.stopPropagation(); stepLb(-1); };
+document.getElementById("lb-next").onclick = (e) => { e.stopPropagation(); stepLb(1); };
+document.getElementById("lb-close").onclick = (e) => { e.stopPropagation(); closeLb(); };
+lbEl.onclick = (e) => { if (e.target === lbEl) closeLb(); };
+document.addEventListener("keydown", (e) => {
+  if (!lbEl.classList.contains("open")) return;
+  if (e.key === "Escape") closeLb();
+  else if (e.key === "ArrowLeft") stepLb(-1);
+  else if (e.key === "ArrowRight") stepLb(1);
+});
+searchEl.addEventListener("input", renderGrid);
+sizeEl.addEventListener("input", () => {
+  gridEl.style.setProperty("--card-w", sizeEl.value + "px");
+});
+
+renderChips();
+renderGrid();
+</script>
+</body>
+</html>

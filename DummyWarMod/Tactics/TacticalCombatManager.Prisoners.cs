@@ -79,7 +79,7 @@ namespace DummyWarMod.Tactics
             bool hasConcealed = !st.CompletelyDisarmed && ((b.Sidearm != null && !b.Sidearm.Empty) || b.Grenades > 0);
             CarriedRifle looseGun = WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 5.2f);
 
-            bool trigger = PrisonerModel.ShouldTriggerFakeSurrenderAmbush(new PerfidyAmbushInput
+            FakePowWindowStatus windowStatus = PrisonerModel.EvaluateFakePowAmbushWindow(new PerfidyAmbushInput
             {
                 FakeDurationSec = Time.time - st.FakeSurrenderStartedAt,
                 CaptorDist = captorDist,
@@ -95,7 +95,13 @@ namespace DummyWarMod.Tactics
                 TreatedByCaptor = st.TreatedByCaptor
             });
 
-            if (trigger)
+            if (windowStatus == FakePowWindowStatus.Expired)
+            {
+                st.Perfidy = PerfidyState.None;
+                st.CurrentEmotion = BotEmotion.Fear;
+                return;
+            }
+            if (windowStatus == FakePowWindowStatus.Ready)
             {
                 ExecuteFakeSurrenderAmbush(b, st, captor, looseGun);
             }
@@ -111,11 +117,13 @@ namespace DummyWarMod.Tactics
             st.DirectDemandCount = 0;
             st.CurrentEmotion = BotEmotion.Rage;
             st.PowCommand = PrisonerCommand.None;
-            st.SurrenderStage = SurrenderPhase.None;
-            st.HesitationConfronter = null;
-            st.DirectDemandCount = 0;
             st.PlayerCaptor = null;
             st.WasCaptiveBeforeDeath = false; // Legitimate combatant again — shooting them is NOT a POW execution!
+            if (st.HandsBound)
+            {
+                st.HandsBound = false;
+                SoldierRoleVisuals.SetPowBoundVisuals(b, false);
+            }
             if (ActivePowMenuTarget == b) ClosePowMenu();
 
             if (b.Captor != null && b.Captor.EscortOf == b) b.Captor.EscortOf = null;
@@ -131,7 +139,7 @@ namespace DummyWarMod.Tactics
             st.Morale.Reset(75f);
 
             string method = "схватился за оружие";
-            if (!st.CompletelyDisarmed && b.Sidearm != null && !b.Sidearm.Empty)
+            if (!st.CompletelyDisarmed && b.Body != null && b.Sidearm != null && !b.Sidearm.Empty)
             {
                 if (b.Sidearm.Stowed) b.Sidearm.Unstow();
                 if (!b.Sidearm.Held) b.Sidearm.Restore(true);
@@ -147,7 +155,7 @@ namespace DummyWarMod.Tactics
             else if (looseGun != null)
             {
                 st.AmbushScrambleWeapon = looseGun;
-                if (Vector3.Distance(SafePos(b), looseGun.transform.position) < 2.2f)
+                if ((SafePos(b) - looseGun.transform.position).sqrMagnitude < 4.84f)
                 {
                     WeaponDropPickupSystem.PickupWorldWeapon(b, looseGun);
                     st.AmbushScrambleWeapon = null;
@@ -186,8 +194,9 @@ namespace DummyWarMod.Tactics
                     continue;
 
                 Vector3 allyPos = SafePos(ally);
-                float dist = Vector3.Distance(allyPos, deathPos);
-                if (dist > 55f) continue;
+                float distSq = (allyPos - deathPos).sqrMagnitude;
+                if (distSq > 3025f) continue;
+                float dist = Mathf.Sqrt(distSq);
 
                 SoldierTacticalState ast = GetState(ally);
                 if (ast == null) continue;
@@ -239,7 +248,8 @@ namespace DummyWarMod.Tactics
             {
                 CombatBrain ally = helperQueryScratch[i];
                 if (ally == null || !ally.Alive || ally.Team != prisonerTeam) continue;
-                GetState(ally).Memory.RecordEnemyMercy();
+                SoldierTacticalState ast = GetState(ally);
+                if (ast != null) ast.Memory.RecordEnemyMercy();
             }
         }
 
@@ -286,8 +296,9 @@ namespace DummyWarMod.Tactics
                     continue;
 
                 Vector3 allyPos = SafePos(ally);
-                float dist = Vector3.Distance(allyPos, deserterPos);
-                if (dist > 24f || dist < 0.6f) continue;
+                float distSq = (allyPos - deserterPos).sqrMagnitude;
+                if (distSq > 576f || distSq < 0.36f) continue;
+                float dist = Mathf.Sqrt(distSq);
 
                 SoldierTacticalState ast = GetState(ally);
                 if (ast == null) continue;
@@ -387,10 +398,10 @@ namespace DummyWarMod.Tactics
                     continue;
 
                 Vector3 allyPos = SafePos(ally);
-                float dist = Vector3.Distance(allyPos, pos);
-                if (dist > 30f) continue;
+                float distSq = (allyPos - pos).sqrMagnitude;
+                if (distSq > 900f) continue;
                 bool directSight = HasClearThreatLineOfSight(allyPos + Vector3.up * 1.45f, pos + Vector3.up * 0.9f);
-                if (!directSight && dist > 18f) continue;
+                if (!directSight && distSq > 324f) continue;
 
                 SoldierTacticalState ast = GetState(ally);
                 if (ast == null) continue;
@@ -436,6 +447,11 @@ namespace DummyWarMod.Tactics
             st.UnguardedSeconds = 0f;
             st.TargetedByFriendlyCommissar = false;
             st.WasCaptiveBeforeDeath = false;
+            if (st.HandsBound)
+            {
+                st.HandsBound = false;
+                SoldierRoleVisuals.SetPowBoundVisuals(b, false);
+            }
             if (st.Perfidy == PerfidyState.FakingSurrender) st.Perfidy = PerfidyState.None;
             if (ActivePowMenuTarget == b) ClosePowMenu();
 
@@ -475,7 +491,7 @@ namespace DummyWarMod.Tactics
                     CarriedRifle gun = nearLoose != null ? nearLoose : WeaponDropPickupSystem.FindNearestLooseWeapon(pos, 10.5f);
                     if (gun != null && !gun.Held && !gun.Stowed)
                     {
-                        if (Vector3.Distance(pos, gun.transform.position) < 2.2f)
+                        if ((pos - gun.transform.position).sqrMagnitude < 4.84f)
                         {
                             WeaponDropPickupSystem.PickupWorldWeapon(b, gun);
                             st.AmbushScrambleWeapon = null;
@@ -581,6 +597,11 @@ namespace DummyWarMod.Tactics
             CombatBrain player = dir.Possessed;
             Vector3 playerPos = player != null ? SafePos(player) : SafePos(target);
             SoldierTacticalState st = GetState(target);
+            if (st == null)
+            {
+                ClosePowMenu();
+                return;
+            }
 
             if (target.Captive == CombatBrain.Captivity.None)
             {
@@ -697,6 +718,7 @@ namespace DummyWarMod.Tactics
                     st.PowHoldPosition = SafePos(target);
                     target.PrisonPoint = st.PowHoldPosition;
                     st.HandsBound = true;
+                    SoldierRoleVisuals.SetPowBoundVisuals(target, true);
                     if (st.Perfidy == PerfidyState.FakingSurrender)
                     {
                         st.Perfidy = PerfidyState.FoiledByDisarm;
@@ -739,6 +761,7 @@ namespace DummyWarMod.Tactics
                 case PowAction.Release:
                     st.PowCommand = PrisonerCommand.Released;
                     st.HandsBound = false;
+                    SoldierRoleVisuals.SetPowBoundVisuals(target, false);
                     target.Body?.HoldKneel(false, default(Vector3));
                     DisarmCompletely(target);
                     target.Captor = null;
@@ -767,7 +790,7 @@ namespace DummyWarMod.Tactics
                 CombatBrain c = all[i];
                 if (c == null || !c.Alive || c.Captive == CombatBrain.Captivity.None) continue;
                 if (player != null && c.Team == player.Team) continue;
-                if (Vector3.Distance(SafePos(c), playerPos) > 16f) continue;
+                if ((SafePos(c) - playerPos).sqrMagnitude > 256f) continue;
 
                 SoldierTacticalState cst = GetState(c);
                 if (cst == null) continue;
@@ -853,6 +876,10 @@ namespace DummyWarMod.Tactics
 
             int take = Math.Min(res.MaxEnemiesRevealed, candidates.Count);
             float now = Time.time;
+            if (player != null && take > 0)
+            {
+                SoldierGrid.QueryRadius(origin.x, origin.z, 35f, helperQueryScratch);
+            }
             for (int i = 0; i < take; i++)
             {
                 Vector3 ep = SafePos(candidates[i].b);
@@ -861,7 +888,6 @@ namespace DummyWarMod.Tactics
                 // Share directly into SquadIntelModel of nearby friendly soldiers!
                 if (player != null)
                 {
-                    SoldierGrid.QueryRadius(origin.x, origin.z, 35f, helperQueryScratch);
                     for (int a = 0; a < helperQueryScratch.Count; a++)
                     {
                         CombatBrain ally = helperQueryScratch[a];
@@ -1290,8 +1316,7 @@ namespace DummyWarMod.Tactics
             float elapsed = Time.time - st.HesitationStartedAt;
             CombatBrain conf = st.HesitationConfronter;
             bool confAlive = conf != null && conf.Alive && conf.Captive == CombatBrain.Captivity.None;
-            float confDist = confAlive ? Vector3.Distance(pos, SafePos(conf)) : 999f;
-            bool aimedAtClose = confAlive && confDist <= 14f;
+            bool aimedAtClose = confAlive && (pos - SafePos(conf)).sqrMagnitude <= 196f;
             bool isFlashed = Time.time < st.BlindedUntil;
             bool unarmedOrDry = b.Body == null || !b.Body.Armed || (b.Body.Rifle != null && b.Body.Rifle.Empty);
 

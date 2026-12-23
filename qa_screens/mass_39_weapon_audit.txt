@@ -1,0 +1,106 @@
+=== DUMMYWAR WEAPON & ATTACHMENT GEOMETRIC AUDIT ===
+Weapons in catalog: 41
+
+FIT ak200 x=0,0 y=60,0 rise=40,8 under=24,7 sides=21,3/21,3 removed=0 folded=1
+[WARN] ak200          | topRail=(0.101,0.100) muzZ=0.672 underY=0.035 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT ak74 x=0,0 y=55,0 rise=38,2 under=21,4 sides=18,0/18,0 removed=0 folded=1
+[WARN] ak74           | topRail=(0.093,0.075) muzZ=0.647 underY=0.034 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT ak74m x=0,0 y=60,0 rise=48,0 under=22,1 sides=8,3/8,3 removed=2512 folded=1
+[WARN] ak74m          | topRail=(0.108,0.108) muzZ=0.669 underY=0.038 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT hk416 x=0,0 y=56,0 rise=28,0 under=37,0 sides=24,0/24,0 removed=56 folded=4
+[WARN] hk416          | topRail=(0.084,0.065) muzZ=0.615 underY=0.019 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT urgi x=0,0 y=88,0 rise=28,3 under=20,9 sides=7,5/7,5 removed=8270 folded=1
+[WARN] urgi           | topRail=(0.116,0.103) muzZ=0.710 underY=0.067 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT pkm x=0,0 y=75,0 rise=51,3 under=40,5 sides=11,7/11,7 removed=0 folded=1
+[WARN] pkm            | topRail=(0.126,0.124) muzZ=0.847 underY=0.034 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT m60 x=0,0 y=78,0 rise=49,0 under=67,2 sides=12,8/12,8 removed=908 folded=1
+[WARN] m60            | topRail=(0.127,0.055) muzZ=0.787 underY=0.011 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT svd x=0,0 y=58,0 rise=25,5 under=19,9 sides=22,0/22,0 removed=988 folded=1
+[WARN] svd            | topRail=(0.083,0.098) muzZ=0.922 underY=0.038 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.4mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT uar10 x=0,0 y=85,0 rise=30,0 under=23,3 sides=11,4/11,4 removed=2588 folded=1
+[WARN] uar10          | topRail=(0.115,0.092) muzZ=0.717 underY=0.062 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT g17 x=0,0 y=42,0 rise=8,2 under=26,5 sides=2,0/2,0 removed=0 folded=0
+[OK  ] g17            | topRail=(0.050,0.024) muzZ=0.165 underY=0.015 | optGap=-4.0mm muzOffY=+0.0mm muzD=35.8mm grpGap=+0.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT m1911 x=0,0 y=40,0 rise=16,0 under=18,5 sides=2,0/2,0 removed=0 folded=0
+[OK  ] m1911          | topRail=(0.056,0.025) muzZ=0.169 underY=0.022 | optGap=-4.0mm muzOffY=+0.0mm muzD=35.8mm grpGap=+0.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT mp153 x=0,0 y=75,0 rise=9,1 under=56,1 sides=8,6/8,6 removed=0 folded=1
+[WARN] mp153          | topRail=(0.084,0.109) muzZ=0.847 underY=0.019 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Bolt] hidden=[]
+FIT m4super x=0,0 y=67,5 rise=26,5 under=49,8 sides=14,2/14,2 removed=0 folded=1
+[WARN] m4super        | topRail=(0.094,0.104) muzZ=0.717 underY=0.018 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Bolt] hidden=[]
+FIT vepr12 x=0,0 y=60,0 rise=46,7 under=38,8 sides=22,7/22,7 removed=0 folded=1
+[WARN] vepr12         | topRail=(0.107,0.082) muzZ=0.732 underY=0.021 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
+FIT rgm40 x=0,0 y=13,0 rise=43,6 under=47,4 sides=21,5/21,5 removed=0 folded=0
+[WARN] rgm40          | topRail=(0.057,-0.069) muzZ=0.297 underY=-0.034 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver] hidden=[]
+FIT rpg7 x=0,0 y=109,0 rise=32,0 under=34,3 sides=23,3/23,3 removed=0 folded=0
+[WARN] rpg7           | topRail=(0.141,-0.390) muzZ=0.187 underY=0.075 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver] hidden=[]
+FIT asval x=0,0 y=55,0 rise=21,5 under=45,5 sides=20,5/20,5 removed=0 folded=5
+[WARN] asval          | topRail=(0.077,0.038) muzZ=0.571 underY=0.010 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT vss x=0,0 y=55,0 rise=25,0 under=45,5 sides=20,5/20,5 removed=0 folded=5
+[WARN] vss            | topRail=(0.080,0.029) muzZ=0.571 underY=0.010 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Part_6,Magazine] hidden=[]
+FIT akm x=0,0 y=55,0 rise=30,5 under=33,6 sides=20,6/20,6 removed=0 folded=3
+[WARN] akm            | topRail=(0.085,0.018) muzZ=0.552 underY=0.021 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT aks74u x=0,0 y=55,0 rise=30,5 under=33,1 sides=22,0/22,0 removed=0 folded=3
+[WARN] aks74u         | topRail=(0.085,-0.025) muzZ=0.417 underY=0.022 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT scarh x=0,0 y=56,0 rise=30,0 under=38,5 sides=22,0/22,0 removed=196 folded=4
+[WARN] scarh          | topRail=(0.086,0.070) muzZ=0.657 underY=0.018 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT mp5sd x=0,0 y=55,0 rise=26,0 under=32,8 sides=31,6/31,6 removed=0 folded=5
+[WARN] mp5sd          | topRail=(0.081,0.025) muzZ=0.497 underY=0.022 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT vityaz x=0,0 y=55,0 rise=31,5 under=37,4 sides=22,0/22,0 removed=0 folded=4
+[WARN] vityaz         | topRail=(0.087,-0.037) muzZ=0.387 underY=0.018 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT vector x=0,0 y=55,0 rise=50,5 under=42,0 sides=22,0/22,0 removed=336 folded=3
+[WARN] vector         | topRail=(0.106,0.093) muzZ=0.359 underY=0.013 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT m249 x=0,0 y=58,0 rise=42,0 under=50,0 sides=22,5/22,5 removed=0 folded=5
+[WARN] m249           | topRail=(0.100,0.084) muzZ=0.702 underY=0.008 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT rpk74 x=0,0 y=55,0 rise=30,5 under=33,4 sides=21,9/21,9 removed=0 folded=4
+[WARN] rpk74          | topRail=(0.085,0.080) muzZ=0.727 underY=0.022 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.4mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Part_6,Magazine] hidden=[]
+FIT awm x=0,0 y=58,0 rise=25,0 under=48,7 sides=13,5/13,5 removed=0 folded=6
+[WARN] awm            | topRail=(0.083,0.036) muzZ=0.847 underY=0.009 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT m82 x=0,0 y=56,0 rise=30,5 under=44,0 sides=28,2/28,2 removed=0 folded=5
+[WARN] m82            | topRail=(0.087,0.195) muzZ=1.057 underY=0.012 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT ks23 x=0,0 y=55,0 rise=23,5 under=70,0 sides=17,5/17,5 removed=0 folded=5
+[WARN] ks23           | topRail=(0.079,0.037) muzZ=0.671 underY=-0.015 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Part_6] hidden=[]
+FIT deagle x=0,0 y=55,0 rise=14,0 under=36,0 sides=2,0/2,0 removed=0 folded=0
+[OK  ] deagle         | topRail=(0.069,0.030) muzZ=0.207 underY=0.019 | optGap=-4.0mm muzOffY=+0.0mm muzD=35.8mm grpGap=+0.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Bolt,Receiver,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT aps x=0,0 y=55,0 rise=13,5 under=26,1 sides=2,0/2,0 removed=0 folded=0
+[OK  ] aps            | topRail=(0.069,0.026) muzZ=0.180 underY=0.029 | optGap=-4.0mm muzOffY=+0.0mm muzD=35.8mm grpGap=+0.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Bolt,Receiver,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT ak12 x=0,0 y=55,0 rise=35,0 under=36,5 sides=23,5/23,5 removed=196 folded=4
+[WARN] ak12           | topRail=(0.090,0.030) muzZ=0.602 underY=0.019 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT m4a1 x=0,0 y=52,0 rise=25,0 under=33,0 sides=25,5/25,5 removed=140 folded=5
+[WARN] m4a1           | topRail=(0.077,0.074) muzZ=0.632 underY=0.019 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT mp7 x=0,0 y=55,0 rise=30,5 under=40,0 sides=21,0/21,0 removed=264 folded=5
+[WARN] mp7            | topRail=(0.085,-0.022) muzZ=0.221 underY=0.015 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT p90 x=0,0 y=55,0 rise=62,0 under=113,0 sides=25,5/25,5 removed=0 folded=0
+[WARN] p90            | topRail=(0.117,0.105) muzZ=0.213 underY=-0.058 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT saiga12 x=0,0 y=55,0 rise=30,5 under=34,2 sides=24,0/24,0 removed=0 folded=4
+[WARN] saiga12        | topRail=(0.085,0.085) muzZ=0.637 underY=0.021 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT pkp x=0,0 y=62,0 rise=37,5 under=45,5 sides=17,5/17,5 removed=0 folded=5
+[WARN] pkp            | topRail=(0.100,0.142) muzZ=0.845 underY=0.017 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT dvl10 x=0,0 y=55,0 rise=26,0 under=54,0 sides=16,5/16,5 removed=0 folded=6
+[WARN] dvl10          | topRail=(0.081,0.036) muzZ=0.660 underY=0.001 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT g19 x=0,0 y=55,0 rise=11,0 under=31,0 sides=2,0/2,0 removed=0 folded=0
+[OK  ] g19            | topRail=(0.066,0.018) muzZ=0.144 underY=0.024 | optGap=-4.0mm muzOffY=+0.0mm muzD=35.8mm grpGap=+0.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Bolt,Receiver,Part_2,Part_3,Part_4,Magazine] hidden=[]
+FIT x95 x=0,0 y=56,0 rise=27,0 under=38,0 sides=25,0/25,0 removed=0 folded=0
+[WARN] x95            | topRail=(0.083,-0.078) muzZ=0.312 underY=0.018 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+FIT m110 x=0,0 y=56,0 rise=26,0 under=30,0 sides=25,0/25,0 removed=0 folded=4
+[WARN] m110           | topRail=(0.082,0.067) muzZ=0.694 underY=0.026 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
+
+=== ALL NON-STOCK OPTICS & MUZZLES DIMENSION AUDIT (ON REFERENCE MOUNT) ===
+OPTIC  IronTritium        | L=101.5mm W=28.0mm H=28.0mm | gapY=-4.0mm
+OPTIC  MicroT2_RedDot     | L=63.0mm W=47.0mm H=62.5mm | gapY=-4.0mm
+OPTIC  EOTech_Holo        | L=78.0mm W=34.2mm H=50.6mm | gapY=-4.0mm
+OPTIC  OKP7_Green         | L=68.0mm W=29.9mm H=37.9mm | gapY=-4.0mm
+OPTIC  Trijicon_RMR       | L=40.0mm W=28.0mm H=36.7mm | gapY=-4.0mm
+OPTIC  ACOG_4x            | L=124.0mm W=55.1mm H=95.1mm | gapY=-21.5mm
+OPTIC  Vortex_Razor_1_6x  | L=240.0mm W=60.0mm H=102.8mm | gapY=-24.1mm
+OPTIC  PSO1_4x            | L=240.0mm W=60.0mm H=102.8mm | gapY=-24.1mm
+OPTIC  Leupold_3_12x      | L=370.0mm W=70.3mm H=118.3mm | gapY=-29.4mm
+OPTIC  Nightforce_4_16x   | L=370.0mm W=70.3mm H=118.3mm | gapY=-29.4mm
+OPTIC  FLIR_Thermal_2_8x  | L=142.2mm W=58.0mm H=76.4mm | gapY=-7.0mm
+OPTIC  NVG_1PN93_1_6x     | L=210.0mm W=66.9mm H=113.1mm | gapY=-27.6mm
+OPTIC  HaloCompact        | L=51.0mm W=39.0mm H=49.0mm | gapY=-4.0mm
+MUZZLE Suppressor_SOCOM   | L=225.0mm W=47.9mm H=47.9mm | offY=+0.0mm rearZ=-6.0mm
+MUZZLE Suppressor_Heavy   | L=285.0mm W=52.0mm H=52.0mm | offY=+0.0mm rearZ=-6.0mm
+MUZZLE Compensator_DTK    | L=90.6mm W=35.7mm H=35.7mm | offY=+0.0mm rearZ=-4.9mm
+MUZZLE FlashHider         | L=84.0mm W=31.6mm H=31.6mm | offY=+0.0mm rearZ=-6.0mm
+
+SUMMARY: OK=5, WARN=36

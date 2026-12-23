@@ -128,5 +128,27 @@ namespace DummyWarMod.Simulation
             swayYawDeg = SimMath.Clamp(-mouseDx * 0.85f * mult, -4.5f, 4.5f);
             swayPitchDeg = SimMath.Clamp(mouseDy * 0.75f * mult, -3.5f, 3.5f);
         }
+
+        /// <summary>
+        /// Evaluates progressive sustained-burst recoil multiplier based on consecutive shots,
+        /// weapon mounting, posture (crouch/prone), and soldier stamina [0..1].
+        /// </summary>
+        public static float EvaluateSustainedBurstRecoilMultiplier(
+            int consecutiveShots,
+            bool mounted,
+            bool crouchingOrProne,
+            float stamina01)
+        {
+            float safeStamina = (float.IsNaN(stamina01) || float.IsInfinity(stamina01))
+                ? 1f
+                : SimMath.Clamp01(stamina01);
+            int shots = consecutiveShots > 0 ? (consecutiveShots > 12 ? 12 : consecutiveShots) : 0;
+            // First 2 shots stay crisp; shots 3..12 build controllable climb
+            float burstClimb = shots <= 2 ? 0f : SimMath.Clamp((shots - 2) * 0.055f, 0f, 0.55f);
+            float fatiguePenalty = (1f - safeStamina) * 0.32f;
+            float postureMult = crouchingOrProne ? 0.78f : 1.0f;
+            float mountMult = mounted ? 0.45f : 1.0f;
+            return SimMath.Clamp((1f + burstClimb + fatiguePenalty) * postureMult * mountMult, 0.25f, 1.85f);
+        }
     }
 }

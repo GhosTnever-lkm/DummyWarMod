@@ -49,10 +49,14 @@ namespace DummyWarMod.Tactics
 
                 RoundExtra ex = roundExtras.GetOrCreateValue(r);
                 float curDrag = useFast ? TacticalReflectionCache.RoundDragRef(r) : (float)TacticalReflectionCache.fiRoundDrag.GetValue(r);
+                if (float.IsNaN(curDrag)||float.IsInfinity(curDrag)) return;
                 if (ex.BaseDrag < 0f) ex.BaseDrag = curDrag;
 
                 Vector3 vel = useFast ? TacticalReflectionCache.RoundVelRef(r) : (Vector3)TacticalReflectionCache.fiRoundVel.GetValue(r);
-                float effDrag = BallisticsModel.EffectiveDrag(ex.BaseDrag, vel.magnitude);
+                float spd = vel.magnitude;
+                if (float.IsNaN(spd)||float.IsInfinity(spd)) return;
+                float effDrag = BallisticsModel.EffectiveDrag(ex.BaseDrag, spd);
+                if (float.IsNaN(effDrag)||float.IsInfinity(effDrag)) return;
                 if (useFast) TacticalReflectionCache.RoundDragRef(r) = effDrag;
                 else TacticalReflectionCache.fiRoundDrag.SetValue(r, effDrag);
             }
@@ -141,10 +145,10 @@ namespace DummyWarMod.Tactics
 
                 Vector3 seg = b - a;
                 float segLen = seg.magnitude;
-                if (segLen < 1e-4f) return;
+                if (segLen < 1e-4f || float.IsNaN(segLen) || float.IsInfinity(segLen)) return;
                 Vector3 dir = seg / segLen;
                 float speed = velocity.magnitude;
-                if (speed < 140f) return;
+                if (speed < 140f || float.IsNaN(speed) || float.IsInfinity(speed)) return;
 
                 Vector3 hitPos = useFast ? TacticalReflectionCache.RoundPosRef(r) : (Vector3)TacticalReflectionCache.fiRoundPos.GetValue(r);
                 if (!Physics.Raycast(hitPos - dir * 0.06f, dir, out RaycastHit hit, 0.16f, -5, QueryTriggerInteraction.Ignore))
@@ -199,7 +203,7 @@ namespace DummyWarMod.Tactics
                     UnityEngine.Random.value,
                     new SimVec3(rnd.x, rnd.y, rnd.z));
 
-                if (pen.Penetrated)
+                if (pen.Penetrated && thickness < maxProbe)
                 {
                     ex.Penetrations++;
                     Vector3 outDir = new Vector3(pen.ExitDirection.X, pen.ExitDirection.Y, pen.ExitDirection.Z);
@@ -291,7 +295,7 @@ namespace DummyWarMod.Tactics
 
                 Vector3 seg = to - from;
                 float lenSq = seg.sqrMagnitude;
-                if (lenSq < 1f) return;
+                if (lenSq < 1f || float.IsNaN(lenSq) || float.IsInfinity(lenSq)) return;
 
                 int shooterTeam = (shooter != null && shooter.Brain != null) ? shooter.Brain.Team : -1;
                 float mass = 0.004f;
@@ -305,7 +309,9 @@ namespace DummyWarMod.Tactics
                 // Sample around impact point & midpoint via O(1) spatial grid (fast even at 100v100!)
                 Vector3 samplePt = to;
                 mgr.SoldierGrid.QueryRadius(samplePt.x, samplePt.z, 12f, scratchBrains);
-                for (int i = 0; i < scratchBrains.Count; i++)
+                try
+                {
+                    for (int i = 0; i < scratchBrains.Count; i++)
                 {
                     CombatBrain b = scratchBrains[i];
                     if (b == null || !b.Alive || b.PlayerControlled) continue;
@@ -327,6 +333,11 @@ namespace DummyWarMod.Tactics
                             TacticalCombatManager.SetVanillaSuppression(b, st.Suppression.Level);
                         }
                     }
+                    }
+                }
+                finally
+                {
+                    scratchBrains.Clear();
                 }
             }
         }
@@ -337,6 +348,7 @@ namespace DummyWarMod.Tactics
         {
             private static void Postfix(Vector3 centre, float power)
             {
+                if (float.IsNaN(power)||float.IsInfinity(power)||float.IsNaN(centre.x)||float.IsNaN(centre.y)||float.IsNaN(centre.z)) return;
                 CivilianManager.Instance?.BroadcastDanger(centre, power * 1.4f);
                 // Multi-layer explosion acoustics (close blast + delayed debris/shrapnel + speed-of-sound thunder; strictly 0% tinnitus per IDEA-004 [NO]!)
                 TacticalAcousticsEngine.Instance?.PlayMultiLayerExplosion(centre, 26f * Mathf.Clamp(power, 0.6f, 2.5f), power >= 1.35f);
@@ -346,7 +358,9 @@ namespace DummyWarMod.Tactics
 
                 float radius = 26f * Mathf.Clamp(power, 0.6f, 2.5f);
                 mgr.SoldierGrid.QueryRadius(centre.x, centre.z, radius, scratchBrains);
-                for (int i = 0; i < scratchBrains.Count; i++)
+                try
+                {
+                    for (int i = 0; i < scratchBrains.Count; i++)
                 {
                     CombatBrain b = scratchBrains[i];
                     if (b == null || !b.Alive) continue;
@@ -375,6 +389,11 @@ namespace DummyWarMod.Tactics
                     {
                         st.Medical.ApplyConcussion(Mathf.Clamp01((1f - d / 14f) * Mathf.Clamp(power, 0.6f, 2.0f)));
                     }
+                    }
+                }
+                finally
+                {
+                    scratchBrains.Clear();
                 }
             }
         }
@@ -392,6 +411,7 @@ namespace DummyWarMod.Tactics
                 if (mgr == null) return;
 
                 SoldierTacticalState st = mgr.GetState(__instance);
+                if (st == null) return;
                 var snap = st.LastSuppression;
                 if (snap.Posture == SuppressionPosture.PinnedProne)
                 {
@@ -435,14 +455,21 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
-                if (ModConfig.EnableSuppressionOverhaul.Value)
-                    extra += st.LastSuppression.AccuracyPenaltyDeg * 0.45f;
-                if (ModConfig.EnableMoraleSystem.Value && st.LastMorale.AccuracyMult > 1.01f)
-                    extra += (st.LastMorale.AccuracyMult - 1f) * 2.2f;
-                if (ModConfig.EnableMedicalOverhaul.Value)
-                    extra += st.LastMedical.AimPenaltyDeg * 0.5f;
-                if (Time.time < st.BlindedUntil && st.BlindAimPenaltyDeg > 0.01f)
-                    extra += st.BlindAimPenaltyDeg;
+                if (st != null)
+                {
+                    if (ModConfig.EnableSuppressionOverhaul.Value)
+                        extra += st.LastSuppression.AccuracyPenaltyDeg * 0.45f;
+                    if (ModConfig.EnableMoraleSystem.Value && st.LastMorale.AccuracyMult > 1.01f)
+                        extra += (st.LastMorale.AccuracyMult - 1f) * 2.2f;
+                    if (ModConfig.EnableMedicalOverhaul.Value)
+                        extra += st.LastMedical.AimPenaltyDeg * 0.5f;
+                    // Grip loss affects the AI's aim, never the player's reticle or projectile path.
+                    if (ModConfig.EnableDeepAnatomy.Value && st.LastAnatomy.AimSwayMult > 1f)
+                        extra += Mathf.Min(1.25f, (st.LastAnatomy.AimSwayMult - 1f) * 0.38f);
+                    if (Time.time < st.BlindedUntil && st.BlindAimPenaltyDeg > 0.01f)
+                        extra += st.BlindAimPenaltyDeg;
+                }
+                if (float.IsNaN(extra) || float.IsInfinity(extra)) extra = 0.5f;
 
                 // BP-004: Realistic sustained burst heat dispersion on high-RPM assault rifles (e.g. HK416 850 RPM vs AK-74 650 RPM)
                 // Reads vanilla CarriedRifle.Heat (zero-GC, zero catalog mutation, excludes SMGs / AS Val / belt LMGs).
@@ -491,7 +518,7 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
                 SoldierTacticalState st = mgr.GetState(__instance);
-                if (!st.LastMorale.ShouldRetreat) return;
+                if (st == null || !st.LastMorale.ShouldRetreat) return;
 
                 // Direct panicked soldiers toward friendly rear base instead of running randomly into open!
                 Vector3 here = TacticalCombatManager.SafePos(__instance);

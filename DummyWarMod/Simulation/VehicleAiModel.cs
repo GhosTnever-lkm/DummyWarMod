@@ -30,6 +30,12 @@ namespace DummyWarMod.Simulation
         public bool HasLineOfSight;
         public float NearestFriendlyToTargetDist;
         public bool ObstacleAhead;
+        public bool RearBlocked;
+        public float AvoidanceTurn;
+        public bool Immobilized;
+        public bool FriendlyNearby;
+        public float FriendlyAdvance;
+        public float RelocationTurn;
         public float DeltaTime;
     }
 
@@ -58,7 +64,7 @@ namespace DummyWarMod.Simulation
                 case VehicleTypeId.Tank_T72B3: return 26f;
                 case VehicleTypeId.IFV_BMP2M: return 22f;
                 case VehicleTypeId.APC_BTR82A: return 20f;
-                case VehicleTypeId.Guntruck_UralZU23: return 24f;
+                case VehicleTypeId.Guntruck_UralZU23: return 48f;
                 default: return 16f;
             }
         }
@@ -70,9 +76,26 @@ namespace DummyWarMod.Simulation
                 case VehicleTypeId.Tank_T72B3: return 58f;
                 case VehicleTypeId.IFV_BMP2M: return 48f;
                 case VehicleTypeId.APC_BTR82A: return 44f;
-                case VehicleTypeId.Guntruck_UralZU23: return 52f;
+                case VehicleTypeId.Guntruck_UralZU23: return 86f;
                 default: return 36f;
             }
+        }
+
+        // Lower is better. Score clear candidates before doing a potentially expensive visibility query.
+        public static float TargetCost(VehicleTypeId id, VehicleAiTargetKind kind, float distance, bool visible)
+        {
+            float weight = 1f;
+            if (kind == VehicleAiTargetKind.EnemyVehicle)
+            {
+                switch (id)
+                {
+                    case VehicleTypeId.Tank_T72B3: weight = 0.44f; break;
+                    case VehicleTypeId.IFV_BMP2M: weight = 0.85f; break;
+                    case VehicleTypeId.ArmoredCar_TigrM: weight = 1.85f; break;
+                    default: weight = 1.25f; break;
+                }
+            }
+            return distance * weight + (visible ? 0f : 120f);
         }
 
         public static float GetTurretSlewDegPerSec(VehicleTypeId typeId)
@@ -98,7 +121,7 @@ namespace DummyWarMod.Simulation
             float speed = Math.Max(30f, projectileSpeed);
             float flightTime = SimMath.Clamp(dist / speed, 0f, 1.8f);
             // Compensate slightly for shell gravity drop (0.5 * g * t^2)
-            float dropComp = 0.5f * 9.81f * flightTime * flightTime * 0.45f;
+            float dropComp = 0.5f * 9.81f * flightTime * flightTime;
             return new SimVec3(
                 targetPos.X + targetVel.X * flightTime,
                 targetPos.Y + targetVel.Y * flightTime + dropComp,
@@ -171,21 +194,39 @@ namespace DummyWarMod.Simulation
             float hullDelta = NormalizeDeltaAngleDeg(desiredWorldYaw - inp.HullYawDeg);
 
             bool criticalDamage = hpFrac <= 0.35f;
-            bool tooClose = horizDist < minRange * 0.72f;
-            res.IsRetreating = criticalDamage || tooClose;
+            var id = inp.Spec.TypeId;
+            bool coveringExit = id == VehicleTypeId.APC_BTR82A && inp.FriendlyNearby;
+            bool tooClose = horizDist < minRange * (id == VehicleTypeId.Guntruck_UralZU23 ? 1f : 0.72f);
+            res.IsRetreating = !inp.Immobilized && !coveringExit && (criticalDamage || tooClose);
 
-            if (res.IsRetreating)
+            if (inp.Immobilized || coveringExit)
+            {
+                // Remain a firing platform; do not reverse over dismounting infantry.
+                res.DesiredThrottle = 0f;
+            }
+            else if (res.IsRetreating)
             {
                 // Reverse while keeping thick frontal armor facing enemy!
-                res.DesiredThrottle = -0.65f;
+                res.DesiredThrottle = inp.RearBlocked ? 0f : -0.65f;
                 res.DesiredSteer = SimMath.Clamp(hullDelta / 35f, -0.75f, 0.75f);
             }
             else if (inp.ObstacleAhead)
             {
-                res.DesiredThrottle = -0.35f;
-                res.DesiredSteer = hullDelta >= 0f ? 0.9f : -0.9f;
+                res.DesiredThrottle = inp.RearBlocked ? 0f : -0.55f;
+                res.DesiredSteer = inp.AvoidanceTurn != 0f ? inp.AvoidanceTurn : (hullDelta >= 0f ? 0.9f : -0.9f);
             }
-            else if (horizDist > maxRange || !inp.HasLineOfSight)
+            else if (id == VehicleTypeId.IFV_BMP2M && inp.FriendlyNearby)
+            {
+                // Follow the screen, but never run ahead of it.
+                res.DesiredThrottle = inp.FriendlyAdvance > 5f && horizDist > minRange ? 0.32f : 0f;
+                res.DesiredSteer = SimMath.Clamp(hullDelta / 32f, -1f, 1f);
+            }
+            else if (id == VehicleTypeId.ArmoredCar_TigrM && inp.RelocationTurn != 0f && horizDist <= maxRange)
+            {
+                res.DesiredThrottle = 0.60f;
+                res.DesiredSteer = SimMath.Clamp((hullDelta + 78f * inp.RelocationTurn) / 30f, -1f, 1f);
+            }
+            else if (horizDist > maxRange || (!inp.HasLineOfSight && id != VehicleTypeId.Tank_T72B3))
             {
                 // Advance toward engagement envelope
                 res.DesiredThrottle = Math.Abs(hullDelta) > 65f ? 0.25f : 0.85f;
@@ -201,8 +242,8 @@ namespace DummyWarMod.Simulation
 
             // Friendly fire safety check for explosive splash cannons
             float safeFriendlyRadius = inp.Spec.CannonSplashRadius * 1.45f + 2.5f;
-            bool safeFromFriendlies = inp.NearestFriendlyToTargetDist <= 0f || inp.NearestFriendlyToTargetDist >= safeFriendlyRadius;
-            float maxFireErr = inp.TargetKind == VehicleAiTargetKind.EnemyVehicle ? 6.5f : 8.5f;
+            bool safeFromFriendlies = inp.NearestFriendlyToTargetDist >= safeFriendlyRadius;
+            float maxFireErr = SimMath.Clamp(85f / Math.Max(1f, horizDist), 0.8f, 4f);
 
             res.ShouldFire = inp.HasLineOfSight
                 && safeFromFriendlies

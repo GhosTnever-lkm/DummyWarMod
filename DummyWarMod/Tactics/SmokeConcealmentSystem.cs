@@ -34,6 +34,9 @@ namespace DummyWarMod.Tactics
 
         private readonly List<CustomSmokeCloud> customClouds = new List<CustomSmokeCloud>(12);
         private float nextSyncAt;
+        private SmokeScreen[] cachedVanillaScreens = System.Array.Empty<SmokeScreen>();
+        private int cachedVanillaScreensFrame = -1;
+        private float nextVanillaScreenScanAt;
         private static Texture2D texSmokeSoft;
         private static Material matSmokeParticle;
 
@@ -67,6 +70,10 @@ namespace DummyWarMod.Tactics
         public void ClearAll()
         {
             activeCount = 0;
+            nextSyncAt = 0f;
+            cachedVanillaScreens = System.Array.Empty<SmokeScreen>();
+            cachedVanillaScreensFrame = -1;
+            nextVanillaScreenScanAt = 0f;
             for (int i = 0; i < customClouds.Count; i++)
             {
                 if (customClouds[i].Go != null) Destroy(customClouds[i].Go);
@@ -74,17 +81,40 @@ namespace DummyWarMod.Tactics
             customClouds.Clear();
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
         /// <summary>
         /// Zero-GC optical occlusion check used by CombatBrain.CanSee and TacticalVehicleSystem AI.
         /// </summary>
+        private static float GetCurrentWindSpeedMs()
+        {
+            if (DynamicWeatherAndAcousticsSystem.Instance == null) return 1.8f;
+            switch (DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather)
+            {
+                case WeatherMode.Rain: return 8.5f;
+                case WeatherMode.Overcast: return 4.2f;
+                case WeatherMode.HeavyFog: return 1.0f;
+                default: return 1.8f;
+            }
+        }
+
         public bool IsSightBlockedBySmoke(Vector3 from, Vector3 to, bool viewerHasThermal = false)
         {
-            if (activeCount <= 0) return false;
-            return SmokeConcealmentModel.IsLineOfSightBlocked(
+            return IsSightBlockedBySmoke(from, to, viewerHasThermal, viewerHasNvg: false);
+        }
+
+        public bool IsSightBlockedBySmoke(Vector3 from, Vector3 to, bool viewerHasThermal, bool viewerHasNvg)
+        {
+            if (activeCount <= 0 || !IsFinite(from) || !IsFinite(to)) return false;
+            return SmokeConcealmentModel.IsConcealedFromOptics(
                 new SimVec3(from.x, from.y, from.z),
                 new SimVec3(to.x, to.y, to.z),
                 activeVolumes,
                 activeCount,
+                GetCurrentWindSpeedMs(),
+                viewerHasNvg,
                 viewerHasThermal);
         }
 
@@ -110,6 +140,8 @@ namespace DummyWarMod.Tactics
 
         public void SpawnCustomSmokeCloud(Vector3 center, float radiusM, float durationSec)
         {
+            if (!IsFinite(center) || !IsFinite(radiusM) || radiusM <= 0.05f || !IsFinite(durationSec) || durationSec <= 0.1f)
+                return;
             if (customClouds.Count >= 10)
             {
                 if (customClouds[0].Go != null) Destroy(customClouds[0].Go);
@@ -132,8 +164,8 @@ namespace DummyWarMod.Tactics
                 main.startSize = new ParticleSystem.MinMaxCurve(radiusM * 0.55f, radiusM * 0.92f);
                 main.startRotation = new ParticleSystem.MinMaxCurve(0f, 6.2831853f);
                 main.startColor = new ParticleSystem.MinMaxGradient(
-                    new Color(0.74f, 0.76f, 0.78f, 0.34f),
-                    new Color(0.62f, 0.65f, 0.68f, 0.44f));
+                    new Color(0.86f, 0.88f, 0.90f, 0.68f),
+                    new Color(0.76f, 0.79f, 0.82f, 0.80f));
                 main.gravityModifier = -0.025f;
                 main.simulationSpace = ParticleSystemSimulationSpace.World;
                 main.maxParticles = 42;
@@ -149,8 +181,8 @@ namespace DummyWarMod.Tactics
                 colLife.enabled = true;
                 Gradient grad = new Gradient();
                 grad.SetKeys(
-                    new[] { new GradientColorKey(new Color(0.76f, 0.78f, 0.80f), 0f), new GradientColorKey(new Color(0.68f, 0.70f, 0.72f), 1f) },
-                    new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.42f, 0.18f), new GradientAlphaKey(0.32f, 0.72f), new GradientAlphaKey(0f, 1f) });
+                    new[] { new GradientColorKey(new Color(0.90f, 0.91f, 0.93f), 0f), new GradientColorKey(new Color(0.78f, 0.80f, 0.83f), 1f) },
+                    new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.76f, 0.16f), new GradientAlphaKey(0.60f, 0.72f), new GradientAlphaKey(0f, 1f) });
                 colLife.color = new ParticleSystem.MinMaxGradient(grad);
 
                 var sizeLife = ps.sizeOverLifetime;
@@ -202,36 +234,39 @@ namespace DummyWarMod.Tactics
         {
             if (matSmokeParticle != null && texSmokeSoft != null) return;
 
-            const int S = 64;
-            texSmokeSoft = new Texture2D(S, S, TextureFormat.RGBA32, false)
+            if (texSmokeSoft == null)
             {
-                name = "DW_SoftSmokeCloudTex",
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear,
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            Color32[] px = new Color32[S * S];
-            float half = (S - 1) * 0.5f;
-            for (int y = 0; y < S; y++)
-            {
-                float dy = (y - half) / half;
-                for (int x = 0; x < S; x++)
+                const int S = 64;
+                texSmokeSoft = new Texture2D(S, S, TextureFormat.RGBA32, false)
                 {
-                    float dx = (x - half) / half;
-                    float r = Mathf.Sqrt(dx * dx + dy * dy);
-                    // Multi-octave organic cloud edge so particles never look like hard circles or spheres
-                    float n1 = Mathf.PerlinNoise(x * 0.095f + 3.1f, y * 0.095f + 7.4f);
-                    float n2 = Mathf.PerlinNoise(x * 0.21f + 11.7f, y * 0.21f + 2.3f);
-                    float wispy = 0.72f + 0.28f * (n1 * 0.65f + n2 * 0.35f);
-                    float radial = Mathf.Clamp01(1f - r);
-                    float softAlpha = radial * radial * (3f - 2f * radial) * wispy;
-                    byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(softAlpha * 255f), 0, 255);
-                    byte lum = (byte)Mathf.Clamp(Mathf.RoundToInt((0.86f + 0.14f * n1) * 255f), 0, 255);
-                    px[y * S + x] = new Color32(lum, lum, lum, a);
+                    name = "DW_SoftSmokeCloudTex",
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                Color32[] px = new Color32[S * S];
+                float half = (S - 1) * 0.5f;
+                for (int y = 0; y < S; y++)
+                {
+                    float dy = (y - half) / half;
+                    for (int x = 0; x < S; x++)
+                    {
+                        float dx = (x - half) / half;
+                        float r = Mathf.Sqrt(dx * dx + dy * dy);
+                        // Multi-octave organic cloud edge so particles never look like hard circles or spheres
+                        float n1 = Mathf.PerlinNoise(x * 0.095f + 3.1f, y * 0.095f + 7.4f);
+                        float n2 = Mathf.PerlinNoise(x * 0.21f + 11.7f, y * 0.21f + 2.3f);
+                        float wispy = 0.72f + 0.28f * (n1 * 0.65f + n2 * 0.35f);
+                        float radial = Mathf.Clamp01(1f - r);
+                        float softAlpha = radial * radial * (3f - 2f * radial) * wispy;
+                        byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(softAlpha * 255f), 0, 255);
+                        byte lum = (byte)Mathf.Clamp(Mathf.RoundToInt((0.86f + 0.14f * n1) * 255f), 0, 255);
+                        px[y * S + x] = new Color32(lum, lum, lum, a);
+                    }
                 }
+                texSmokeSoft.SetPixels32(px);
+                texSmokeSoft.Apply(false, true);
             }
-            texSmokeSoft.SetPixels32(px);
-            texSmokeSoft.Apply(false, true);
 
             Shader sh = Shader.Find("Legacy Shaders/Particles/Alpha Blended")
                 ?? Shader.Find("Particles/Alpha Blended")
@@ -243,7 +278,8 @@ namespace DummyWarMod.Tactics
                 {
                     name = "DW_SoftSmokeMat",
                     mainTexture = texSmokeSoft,
-                    color = new Color(0.84f, 0.86f, 0.88f, 0.85f),
+                    // Neutral white tint prevents double-multiplying RGB/Alpha in Linear ColorSpace
+                    color = Color.white,
                     hideFlags = HideFlags.HideAndDontSave
                 };
             }
@@ -295,27 +331,36 @@ namespace DummyWarMod.Tactics
                     customClouds[i] = c;
                 }
 
-                float dens = SmokeConcealmentModel.ComputeLifecycleDensity(age, c.DurationSec);
-                if (dens > 0.08f && idx < MaxClouds)
+                float baseDens = SmokeConcealmentModel.ComputeLifecycleDensity(age, c.DurationSec);
+                float windAdjustedDens = SmokeConcealmentModel.ComputeWindAdjustedDensity(baseDens, GetCurrentWindSpeedMs(), age);
+                if (windAdjustedDens > 0.08f && idx < MaxClouds)
                 {
                     activeVolumes[idx++] = new SmokeCloudVolume
                     {
                         Center = new SimVec3(c.Center.x, c.Center.y + 1.2f, c.Center.z),
                         RadiusM = c.RadiusM,
-                        Density01 = dens
+                        Density01 = baseDens
                     };
                 }
             }
 
-            // 2. Vanilla SmokeScreen objects in scene
+            // 2. Vanilla SmokeScreen objects in scene (throttled per frame & 0.5s cache)
             try
             {
-                SmokeScreen[] screens = UnityEngine.Object.FindObjectsByType<SmokeScreen>(FindObjectsSortMode.None);
-                for (int i = 0; i < screens.Length && idx < MaxClouds; i++)
+                int curFrame = Time.frameCount;
+                if (curFrame != cachedVanillaScreensFrame && now >= nextVanillaScreenScanAt)
                 {
-                    SmokeScreen s = screens[i];
+                    cachedVanillaScreens = UnityEngine.Object.FindObjectsByType<SmokeScreen>(FindObjectsSortMode.None)
+                        ?? System.Array.Empty<SmokeScreen>();
+                    cachedVanillaScreensFrame = curFrame;
+                    nextVanillaScreenScanAt = now + 0.5f;
+                }
+                for (int i = 0; cachedVanillaScreens != null && i < cachedVanillaScreens.Length && idx < MaxClouds; i++)
+                {
+                    SmokeScreen s = cachedVanillaScreens[i];
                     if (s == null || !s.gameObject.activeInHierarchy) continue;
                     Vector3 p = s.transform.position;
+                    if (!IsFinite(p)) continue;
                     activeVolumes[idx++] = new SmokeCloudVolume
                     {
                         Center = new SimVec3(p.x, p.y + 1.2f, p.z),

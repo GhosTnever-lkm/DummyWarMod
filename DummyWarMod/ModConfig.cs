@@ -18,6 +18,7 @@ namespace DummyWarMod
         public static ConfigEntry<KeyCode> PrisonerCommandKey;
         public static ConfigEntry<KeyCode> SquadCommandKey;
         public static ConfigEntry<KeyCode> DropWeaponKey;
+        public static ConfigEntry<KeyCode> PickupWeaponKey;
 
         // --- Tactical Combat & AI Overhaul ---
         public static ConfigEntry<bool> EnableSuppressionOverhaul;
@@ -166,6 +167,7 @@ namespace DummyWarMod
             PrisonerCommandKey = cfg.Bind("Hotkeys", "PrisonerCommandKey", KeyCode.Y, "Demand enemy surrender / open prisoner command menu (Y)");
             SquadCommandKey = cfg.Bind("Hotkeys", "SquadCommandKey", KeyCode.U, "Open player squad tactical command menu (U — free, no conflict with T SlowMotion)");
             DropWeaponKey = cfg.Bind("Hotkeys", "DropWeaponKey", KeyCode.M, "Drop / throw currently held weapon onto the ground (M)");
+            PickupWeaponKey = cfg.Bind("Controls", "PickupWeaponKey", KeyCode.T, "Dedicated weapon/supply pickup key (default T; set None to follow game Use key unless conflicting with Lean Q/E)");
 
             // One-time migration to v3 clean English letter-only layout (no F-keys, zero vanilla conflicts)
             if (KeybindLayoutVersion.Value < 3)
@@ -213,7 +215,7 @@ namespace DummyWarMod
 
             EnableGunCamera = cfg.Bind("Features", "EnableGunCamera", true, "Add Weapon-Mounted Gun Cam mode to the V camera cycle");
             GunCameraMount = cfg.Bind("Features", "GunCameraMount", 0, new ConfigDescription("Gun Cam mount position: 0 = Receiver Rail, 1 = Side Barrel, 2 = Under Barrel", new AcceptableValueRange<int>(0, 2)));
-            EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (E)");
+            EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (T / PickupWeaponKey, never conflicts with Lean E/Q)");
             EnableContextualRadialMenu = cfg.Bind("Features", "EnableContextualRadialMenu", true, "Contextual Radial Interaction Menu (Hold Y) for prisoners, enemies, allies, doors, vehicles, weapons & tactics");
             EnableRadialSlowMo = cfg.Bind("Features", "EnableRadialSlowMo", true, "Enable tactical slow-motion while the Y radial menu is open (disable for fast real-time combat)");
             RadialSlowMoScale = cfg.Bind("Features", "RadialSlowMoScale", 0.10f, new ConfigDescription("Tactical slow-motion time scale while holding Y radial menu (0.05 = ultra slow-mo, 0.10 = deep slow-mo, 1.0 = off)", new AcceptableValueRange<float>(0.05f, 1.0f)));
@@ -394,8 +396,8 @@ namespace DummyWarMod
                     MsaaLevel.Value = 0;
                     LodBias.Value = 0.75f;
                     FarClipPlane.Value = 450f;
-                    DetailDistanceScale.Value = 0.55f;
-                    HideGrassAndWeeds.Value = true;
+                    DetailDistanceScale.Value = 0.65f;
+                    HideGrassAndWeeds.Value = false;
                     BloodFieldAtlas.Value = 1024;
                     BloodSimDivisor.Value = 4;
                     BloodDropletScale.Value = 0.5f;
@@ -404,7 +406,7 @@ namespace DummyWarMod
                     ShellCasingRate.Value = 0.4f;
                     ImpactEffectsRate.Value = 0.65f;
                     DisableDecorVfx.Value = true;
-                    MapOptimizationLevel.Value = 2;
+                    MapOptimizationLevel.Value = 1;
                     RagdollSolverPreset.Value = 2;
                     PhysicsTickHz.Value = 50;
                     DistantAiThrottle.Value = 2;

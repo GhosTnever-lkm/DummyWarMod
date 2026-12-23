@@ -170,7 +170,7 @@ namespace DummyWarMod.Tactics
                                 if (toEnemy.sqrMagnitude > 1f) offset = toEnemy.normalized * 2.8f;
                             }
                             SmokeConcealmentSystem.Instance.SpawnCustomSmokeCloud(pos + offset, 4.2f, 16f);
-                            smokeCasevacCooldown = 36f;
+                            smokeCasevacCooldown = 22f;
                             break;
                         }
                     }
@@ -189,7 +189,7 @@ namespace DummyWarMod.Tactics
                     float dist = Vector3.Distance(cam.transform.position, b.Body.Body.Pelvis.Body.position);
                     if (dist <= 3.0f)
                     {
-                        lootPromptText = "[Трофеи рядом] [E] — подобрать оружие / БК";
+                        lootPromptText = $"[Трофеи рядом] [{Weapons.WeaponDropPickupSystem.GetEffectivePickupKeyLabel()}] — подобрать оружие / БК";
                         break;
                     }
                 }

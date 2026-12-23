@@ -35,6 +35,8 @@ namespace DummyWarMod.Tactics
             public AtgmAttackMode Mode;
             public bool ClimbedApex;
             public float ExpireAt;
+            public float SecondsWithoutLos;
+            public int Seed;
         }
 
         private const int MaxActiveMissiles = 4;
@@ -47,7 +49,10 @@ namespace DummyWarMod.Tactics
         private bool fovModified;
 
         private Mesh meshCyl;
+        private Mesh meshCube;
+        private Mesh meshSphere;
         private Material matMissile;
+        private Material matFins;
         private AudioSource seekerAudio;
         private AudioClip seekerToneClip;
         private float nextToneAt;
@@ -68,9 +73,12 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (meshCyl != null) Destroy(meshCyl);
-            if (matMissile != null) Destroy(matMissile);
-            if (seekerToneClip != null) Destroy(seekerToneClip);
+            if (meshCyl != null) { Destroy(meshCyl); meshCyl = null; }
+            if (meshCube != null) { Destroy(meshCube); meshCube = null; }
+            if (meshSphere != null) { Destroy(meshSphere); meshSphere = null; }
+            if (matMissile != null) { Destroy(matMissile); matMissile = null; }
+            if (matFins != null) { Destroy(matFins); matFins = null; }
+            if (seekerToneClip != null) { Destroy(seekerToneClip); seekerToneClip = null; }
             if (Instance == this) Instance = null;
         }
 
@@ -96,9 +104,24 @@ namespace DummyWarMod.Tactics
                 meshCyl = Instantiate(c.GetComponent<MeshFilter>().sharedMesh);
                 meshCyl.hideFlags = HideFlags.HideAndDontSave;
                 Destroy(c);
+                GameObject cb = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                meshCube = Instantiate(cb.GetComponent<MeshFilter>().sharedMesh);
+                meshCube.hideFlags = HideFlags.HideAndDontSave;
+                Destroy(cb);
+                GameObject sp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                meshSphere = Instantiate(sp.GetComponent<MeshFilter>().sharedMesh);
+                meshSphere.hideFlags = HideFlags.HideAndDontSave;
+                Destroy(sp);
                 Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
                 if (sh != null)
-                    matMissile = new Material(sh) { color = new Color(0.28f, 0.34f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
+                {
+                    matMissile = new Material(sh) { color = new Color(0.32f, 0.39f, 0.27f), hideFlags = HideFlags.HideAndDontSave };
+                    if (matMissile.HasProperty("_Metallic")) matMissile.SetFloat("_Metallic", 0.18f);
+                    if (matMissile.HasProperty("_Glossiness")) matMissile.SetFloat("_Glossiness", 0.26f);
+                    matFins = new Material(sh) { color = new Color(0.20f, 0.22f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
+                    if (matFins.HasProperty("_Metallic")) matFins.SetFloat("_Metallic", 0.42f);
+                    if (matFins.HasProperty("_Glossiness")) matFins.SetFloat("_Glossiness", 0.34f);
+                }
             }
 
             if (seekerAudio == null && !TestLabConfig.IsHeadless)
@@ -288,6 +311,31 @@ namespace DummyWarMod.Tactics
             body.transform.localScale = new Vector3(0.14f, 0.55f, 0.14f);
             body.AddComponent<MeshFilter>().sharedMesh = meshCyl;
             body.AddComponent<MeshRenderer>().sharedMaterial = matMissile;
+            if (meshSphere != null)
+            {
+                var nose = new GameObject("NoseCone");
+                nose.transform.SetParent(go.transform, false);
+                nose.transform.localPosition = new Vector3(0f, 0f, 0.56f);
+                nose.transform.localScale = new Vector3(0.145f, 0.145f, 0.26f);
+                nose.AddComponent<MeshFilter>().sharedMesh = meshSphere;
+                nose.AddComponent<MeshRenderer>().sharedMaterial = matFins != null ? matFins : matMissile;
+            }
+            if (meshCube != null)
+            {
+                var finsH = new GameObject("FinsH");
+                finsH.transform.SetParent(go.transform, false);
+                finsH.transform.localPosition = new Vector3(0f, 0f, -0.44f);
+                finsH.transform.localScale = new Vector3(0.44f, 0.03f, 0.20f);
+                finsH.AddComponent<MeshFilter>().sharedMesh = meshCube;
+                finsH.AddComponent<MeshRenderer>().sharedMaterial = matFins != null ? matFins : matMissile;
+
+                var finsV = new GameObject("FinsV");
+                finsV.transform.SetParent(go.transform, false);
+                finsV.transform.localPosition = new Vector3(0f, 0f, -0.44f);
+                finsV.transform.localScale = new Vector3(0.03f, 0.44f, 0.20f);
+                finsV.AddComponent<MeshFilter>().sharedMesh = meshCube;
+                finsV.AddComponent<MeshRenderer>().sharedMaterial = matFins != null ? matFins : matMissile;
+            }
 
             var plume = go.AddComponent<Light>();
             plume.type = LightType.Point;
@@ -304,7 +352,9 @@ namespace DummyWarMod.Tactics
                 FallbackTargetPos = lockedVehicle != null ? lockedVehicle.transform.position : lockedPointPos,
                 Mode = AttackMode,
                 ClimbedApex = false,
-                ExpireAt = Time.time + 12f
+                ExpireAt = Time.time + 12f,
+                SecondsWithoutLos = 0f,
+                Seed = (int)(Time.time * 100f) ^ missiles.Count
             });
 
             ApplyBackblastBehindLauncher(cam.transform.position, cam.transform.forward);
@@ -346,17 +396,38 @@ namespace DummyWarMod.Tactics
                     ? m.TargetVehicle.transform.position
                     : m.FallbackTargetPos;
 
-                SimVec3 aimSim = AtgmModel.ComputeGuidancePoint(
-                    new SimVec3(m.Pos.x, m.Pos.y, m.Pos.z),
-                    new SimVec3(targetPos.x, targetPos.y, targetPos.z),
-                    m.Mode,
-                    m.ClimbedApex,
-                    out bool climbedNow);
-                m.ClimbedApex = climbedNow;
-
-                Vector3 aimPoint = new Vector3(aimSim.X, aimSim.Y, aimSim.Z);
-                Vector3 desiredDir = (aimPoint - m.Pos).normalized;
-                m.Vel = Vector3.RotateTowards(m.Vel.normalized, desiredDir, 4.2f * dt, 0f) * AtgmModel.MissileSpeedMps;
+                bool smokeBlocked = SmokeConcealmentSystem.Instance != null && SmokeConcealmentSystem.Instance.IsSightBlockedBySmoke(m.Pos, targetPos, false);
+                bool hasClearLos = !smokeBlocked;
+                float safeNoLos = hasClearLos ? 0f : (m.SecondsWithoutLos + dt);
+                if (float.IsNaN(safeNoLos) || float.IsInfinity(safeNoLos) || safeNoLos < 0f) safeNoLos = 0f;
+                m.SecondsWithoutLos = safeNoLos;
+                float targetDist = Vector3.Distance(m.Pos, targetPos);
+                if (float.IsNaN(targetDist) || float.IsInfinity(targetDist) || targetDist < 0f) targetDist = 0f;
+                var guidance = AtgmModel.EvaluateGuidanceDisruption(0f, smokeBlocked, hasClearLos, m.SecondsWithoutLos, targetDist, 0f);
+                if (!guidance.AbortToBallistic)
+                {
+                    SimVec3 aimSim = AtgmModel.ComputeGuidancePoint(
+                        new SimVec3(m.Pos.x, m.Pos.y, m.Pos.z),
+                        new SimVec3(targetPos.x, targetPos.y, targetPos.z),
+                        m.Mode,
+                        m.ClimbedApex,
+                        out bool climbedNow);
+                    m.ClimbedApex = climbedNow;
+                    if (guidance.DriftOffsetMeters > 0.01f)
+                        aimSim = AtgmModel.ApplyGuidanceDrift(aimSim, guidance.DriftOffsetMeters, m.Seed, now);
+                    if (!float.IsNaN(aimSim.X) && !float.IsInfinity(aimSim.X) &&
+                        !float.IsNaN(aimSim.Y) && !float.IsInfinity(aimSim.Y) &&
+                        !float.IsNaN(aimSim.Z) && !float.IsInfinity(aimSim.Z))
+                    {
+                        Vector3 aimPoint = new Vector3(aimSim.X, aimSim.Y, aimSim.Z);
+                        Vector3 deltaAim = aimPoint - m.Pos;
+                        if (deltaAim.sqrMagnitude > 1e-6f && m.Vel.sqrMagnitude > 1e-6f)
+                        {
+                            Vector3 desiredDir = deltaAim.normalized;
+                            m.Vel = Vector3.RotateTowards(m.Vel.normalized, desiredDir, 4.2f * dt, 0f) * AtgmModel.MissileSpeedMps;
+                        }
+                    }
+                }
 
                 Vector3 nextPos = m.Pos + m.Vel * dt;
                 float stepDist = (nextPos - m.Pos).magnitude;

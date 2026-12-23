@@ -139,6 +139,25 @@ namespace DummyWarMod.Simulation
     /// </summary>
     public sealed class AnatomyModel
     {
+        public AnatomyPath LastPath { get; private set; }
+        public int PathCount { get; private set; }
+        private float gripShock;
+        private float strideShock;
+
+        public OrganHitOutcome ApplyPath(in AnatomyPath path, float energy)
+        {
+            energy = SimMath.Sanitize(energy);
+            if (energy <= 0f || SimMath.Sanitize((path.End - path.Entry).SqrMagnitude) <= 0f) return default;
+            LastPath = path;
+            PathCount++;
+            float shock = SimMath.Clamp01(energy * 0.48f);
+            if (path.Region == AnatomicalRegion.Forearm || path.Region == AnatomicalRegion.Hand || path.Region == AnatomicalRegion.UpperArm)
+                gripShock = SimMath.Clamp01(gripShock + shock * (path.Side == 1 ? 1f : 0.75f));
+            if (path.Region == AnatomicalRegion.Shin || path.Region == AnatomicalRegion.Thigh || path.Region == AnatomicalRegion.Foot)
+                strideShock = SimMath.Clamp01(strideShock + shock);
+            return ApplyOrganDamage(path.Organs, energy, path.Fractures);
+        }
+
         public AnatomicalOrgan Injuries { get; private set; }
         public BoneFractureFlags Fractures { get; private set; }
         public bool LegsParalyzed { get; private set; }
@@ -168,6 +187,9 @@ namespace DummyWarMod.Simulation
 
         public void Reset()
         {
+            LastPath = default;
+            PathCount = 0;
+            gripShock = strideShock = 0f;
             Injuries = AnatomicalOrgan.None;
             Fractures = BoneFractureFlags.None;
             LegsParalyzed = false;
@@ -185,6 +207,10 @@ namespace DummyWarMod.Simulation
         public void Step(float dt)
         {
             if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return;
+            gripShock = SimMath.Max(0f, gripShock - dt * 0.12f);
+            strideShock = SimMath.Max(0f, strideShock - dt * 0.16f);
+            if (float.IsNaN(WindKnockedOutSec) || float.IsInfinity(WindKnockedOutSec) || WindKnockedOutSec < 0f) WindKnockedOutSec = 0f;
+            if (float.IsNaN(ExtraInternalBleedRate) || float.IsInfinity(ExtraInternalBleedRate) || ExtraInternalBleedRate < 0f) ExtraInternalBleedRate = 0f;
             if (WindKnockedOutSec > 0f)
             {
                 WindKnockedOutSec = SimMath.Max(0f, WindKnockedOutSec - dt);
@@ -798,6 +824,9 @@ namespace DummyWarMod.Simulation
             else if (leftArmBrk || (Injuries & (AnatomicalOrgan.ArmShoulderBone | AnatomicalOrgan.BrachialArtery)) != 0) aimSway = 2.8f;
             else if (LungDamaged || WindKnockedOutSec > 0f) aimSway = 2.3f;
 
+            if ((Injuries & AnatomicalOrgan.RadialArtery) != 0) aimSway = SimMath.Max(aimSway, 1.7f);
+            aimSway = SimMath.Max(aimSway, 1f + 1.5f * gripShock);
+            moveMult = SimMath.Min(moveMult, 1f - 0.35f * strideShock);
             float reloadMult = (leftArmBrk || rightArmBrk) ? 0.45f : (LungDamaged ? 0.82f : 1.0f);
             bool canSprint = !LegsParalyzed && !leftLegBrk && !rightLegBrk && !bothLungs && !LungDamaged && WindKnockedOutSec <= 0f;
             bool canThrowGrenade = !rightArmBrk && !ArmsParalyzed;
@@ -822,7 +851,7 @@ namespace DummyWarMod.Simulation
                 AnyKneeShattered = AnyKneeShattered,
                 HeartStruck = (Injuries & AnatomicalOrgan.Heart) != 0,
                 SpineDamaged = spine,
-                ExtraInternalBleedRate = ExtraInternalBleedRate,
+                ExtraInternalBleedRate = (float.IsNaN(ExtraInternalBleedRate) || float.IsInfinity(ExtraInternalBleedRate)) ? 0f : ExtraInternalBleedRate,
                 MoveSpeedMult = moveMult,
                 AimSwayMult = aimSway,
                 ReloadSpeedMult = reloadMult,
@@ -834,14 +863,20 @@ namespace DummyWarMod.Simulation
 
         private static bool Ellipsoid(SimVec3 a, SimVec3 b, SimVec3 c, SimVec3 r)
         {
+            if (float.IsNaN(r.X) || float.IsNaN(r.Y) || float.IsNaN(r.Z)
+                || float.IsInfinity(r.X) || float.IsInfinity(r.Y) || float.IsInfinity(r.Z)
+                || r.X <= 1e-6f || r.Y <= 1e-6f || r.Z <= 1e-6f) return false;
             var a2 = new SimVec3((a.X - c.X) / r.X, (a.Y - c.Y) / r.Y, (a.Z - c.Z) / r.Z);
             var b2 = new SimVec3((b.X - c.X) / r.X, (b.Y - c.Y) / r.Y, (b.Z - c.Z) / r.Z);
-            return SegmentPointDist(a2, b2, SimVec3.Zero) <= 1.0f;
+            float d = SegmentPointDist(a2, b2, SimVec3.Zero);
+            return !float.IsNaN(d) && !float.IsInfinity(d) && d <= 1.0f;
         }
 
         private static bool Capsule(SimVec3 a, SimVec3 b, SimVec3 c0, SimVec3 c1, float radius)
         {
-            return SegmentSegmentDist(a, b, c0, c1) <= radius;
+            if (float.IsNaN(radius) || float.IsInfinity(radius) || radius < 0f) return false;
+            float d = SegmentSegmentDist(a, b, c0, c1);
+            return !float.IsNaN(d) && !float.IsInfinity(d) && d <= radius;
         }
 
         private static float SegmentPointDist(SimVec3 a, SimVec3 b, SimVec3 p)

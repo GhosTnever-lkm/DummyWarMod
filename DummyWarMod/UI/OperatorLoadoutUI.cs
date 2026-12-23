@@ -129,6 +129,7 @@ namespace DummyWarMod.UI
         private float statusToastUntil;
 
         private bool IsFullScreenGunsmith => activeTab == 2;
+        private bool IsFullScreenOperatorStudio => activeTab == 0;
 
         private OperatorStatSummary stockStats;
         private OperatorStatSummary currentStats;
@@ -169,6 +170,10 @@ namespace DummyWarMod.UI
             Instance.openPopoverSlot = null;
             Instance.showBuildsDropdown = false;
             Instance.hideUiOverlay = false;
+            Instance.openOpDrawerSlot = null;
+            Instance.opSubCustomizeOpen = false;
+            Instance.opIsolatedMode = false;
+            Instance.hoveredOpSlot = null;
             Instance.ShowInternal();
         }
 
@@ -252,6 +257,10 @@ namespace DummyWarMod.UI
             Instance.activeTab = Mathf.Clamp(tabIndex, 0, 4);
             Instance.hideUiOverlay = false;
             Instance.showBuildsDropdown = false;
+            Instance.openOpDrawerSlot = null;
+            Instance.opSubCustomizeOpen = false;
+            Instance.opIsolatedMode = false;
+            Instance.hoveredOpSlot = null;
             if (!IsOpen) Instance.ShowInternal();
 
             if (Instance.studio != null)
@@ -297,6 +306,20 @@ namespace DummyWarMod.UI
         {
             if (!IsOpen) return;
 
+            if (Input.GetKeyDown(KeyCode.Space) && (IsFullScreenGunsmith || IsFullScreenOperatorStudio))
+            {
+                // Avoid hijacking Space while user is typing in an InputField
+                var ev = EventSystem.current;
+                bool typing = ev != null && ev.currentSelectedGameObject != null
+                    && ev.currentSelectedGameObject.GetComponent<InputField>() != null;
+                if (!typing)
+                {
+                    hideUiOverlay = !hideUiOverlay;
+                    RebuildContent();
+                    return;
+                }
+            }
+
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 if (hideUiOverlay)
@@ -305,9 +328,25 @@ namespace DummyWarMod.UI
                     RebuildContent();
                     return;
                 }
+                if (opSubCustomizeOpen)
+                {
+                    opSubCustomizeOpen = false;
+                    RebuildContent();
+                    return;
+                }
+                if (openOpDrawerSlot.HasValue)
+                {
+                    openOpDrawerSlot = null;
+                    opIsolatedMode = false;
+                    hoveredOpSlot = null;
+                    studio?.FocusOperatorZone(null, false);
+                    RebuildContent();
+                    return;
+                }
                 if (openPopoverSlot.HasValue)
                 {
                     openPopoverSlot = null;
+                    studio?.SetHoverAttachmentPreview(GunsmithSlot.None, -1);
                     studio?.FocusSlot(GunsmithSlot.None);
                     RebuildContent();
                     return;
@@ -323,7 +362,8 @@ namespace DummyWarMod.UI
                 return;
             }
 
-            UpdateFloatingCallouts();
+            if (IsFullScreenGunsmith) UpdateFloatingCallouts();
+            if (IsFullScreenOperatorStudio) UpdateOperatorZoneHighlight();
         }
 
         private void ShowInternal()
@@ -359,8 +399,13 @@ namespace DummyWarMod.UI
             hideUiOverlay = false;
             showBuildsDropdown = false;
             openPopoverSlot = null;
+            openOpDrawerSlot = null;
+            opSubCustomizeOpen = false;
+            opIsolatedMode = false;
+            hoveredOpSlot = null;
             if (studio != null)
             {
+                studio.SetHoverAttachmentPreview(GunsmithSlot.None, -1);
                 studio.SetActive(false);
             }
             if (rootCanvas != null)
@@ -420,9 +465,10 @@ namespace DummyWarMod.UI
             bool inBattle = BattleDirector.Instance != null;
 
             studio.SetRightDrawerOpen(IsFullScreenGunsmith && !hideUiOverlay && (openPopoverSlot.HasValue || showBuildsDropdown));
+            WeaponDef wDef = OperatorLoadoutSystem.FindWeaponDef(p.PrimaryWeaponId);
+            OperatorLoadoutSystem.FitProfile(p, wDef);
             studio.SyncProfile(p);
 
-            WeaponDef wDef = OperatorLoadoutSystem.FindWeaponDef(p.PrimaryWeaponId);
             currentStats = EvaluateProfileStats(p, wDef);
             OperatorProfile stockClone = CreateStockWeaponClone(p);
             stockStats = EvaluateProfileStats(stockClone, wDef);
@@ -433,24 +479,32 @@ namespace DummyWarMod.UI
             // 2. Per-Tab Specialized Tactical Layout
             if (IsFullScreenGunsmith)
             {
+                studio.SetHoverAttachmentPreview(GunsmithSlot.None, -1);
                 BuildGunsmithOverlay(contentRoot, p, store, sys, wDef, inBattle);
+            }
+            else if (IsFullScreenOperatorStudio)
+            {
+                studio.SetHoverAttachmentPreview(GunsmithSlot.None, -1);
+                if (!hideUiOverlay)
+                    BuildOperatorStudioOverlay(viewportRt, p, store, sys, wDef, inBattle);
             }
             else if (!hideUiOverlay)
             {
+                studio.SetHoverAttachmentPreview(GunsmithSlot.None, -1);
                 BuildSplitTabLayout(contentRoot, p, store, sys, wDef, inBattle);
             }
 
-            // 3. Full-Width Bottom Navigation Dock (Exact Tarkov / ABI Architecture)
-            if (!hideUiOverlay)
+            // 3. Full-Width Bottom Navigation Dock (shown on split tabs & Gunsmith; Operator Studio uses its frameless OPERATOR bar)
+            if (!hideUiOverlay && !IsFullScreenOperatorStudio)
             {
                 BuildBottomNavigationDock(contentRoot, p, sys, inBattle);
             }
-            else
+            else if (hideUiOverlay)
             {
-                // Minimal subtle hint pill when UI is hidden via RMB
-                Image hint = TacticalTheme.CreatePanel(contentRoot, "HideUiHint", TacticalTheme.BgPanelSoft, TacticalTheme.BorderSubtle, raycast: false);
-                TacticalTheme.Place(hint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 18f), new Vector2(390f, 32f));
-                Text ht = TacticalTheme.CreateText(hint.transform, "ПКМ или ESC — вернуть интерфейс  ·  ЛКМ Вращение  ·  Колесо Зум", 12, TacticalTheme.TextSecondary, TextAnchor.MiddleCenter);
+                // Minimal subtle hint pill when UI is hidden via Space / RMB (Photo Mode)
+                Image hint = TacticalTheme.CreatePanel(contentRoot, "HideUiHint", TacticalTheme.BgPanelSoft, TacticalTheme.AccentGoldDim, raycast: false);
+                TacticalTheme.Place(hint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 18f), new Vector2(430f, 30f));
+                Text ht = TacticalTheme.CreateText(hint.transform, "SPACE / ПКМ / ESC — вернуть интерфейс  ·  ЛКМ Вращать  ·  Колесо Зум", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleCenter);
                 TacticalTheme.Fill(ht.rectTransform);
             }
 
@@ -464,9 +518,9 @@ namespace DummyWarMod.UI
             vpGo.transform.SetParent(parent, false);
             viewportRt = (RectTransform)vpGo.transform;
 
-            if (IsFullScreenGunsmith || hideUiOverlay)
+            if (IsFullScreenGunsmith || IsFullScreenOperatorStudio || hideUiOverlay)
             {
-                TacticalTheme.Fill(viewportRt, 0f, hideUiOverlay ? 0f : DockH, 0f, 0f);
+                TacticalTheme.Fill(viewportRt, 0f, (hideUiOverlay || IsFullScreenOperatorStudio) ? 0f : DockH, 0f, 0f);
             }
             else
             {
@@ -474,8 +528,8 @@ namespace DummyWarMod.UI
                 TacticalTheme.Fill(viewportRt, LeftPanelW, DockH, 0f, 0f);
             }
 
-            float vpW = Mathf.Max(320f, Screen.width * ((IsFullScreenGunsmith || hideUiOverlay) ? 1f : (1f - LeftPanelW / RefW)));
-            float vpH = Mathf.Max(200f, Screen.height * (1f - (hideUiOverlay ? 0f : DockH / RefH)));
+            float vpW = Mathf.Max(320f, Screen.width * ((IsFullScreenGunsmith || IsFullScreenOperatorStudio || hideUiOverlay) ? 1f : (1f - LeftPanelW / RefW)));
+            float vpH = Mathf.Max(200f, Screen.height * (1f - ((hideUiOverlay || IsFullScreenOperatorStudio) ? 0f : DockH / RefH)));
             studio.SetViewportAspect(vpW / vpH);
 
             GameObject rawGo = new GameObject("StudioRawImage", typeof(RectTransform), typeof(RawImage), typeof(StudioViewportInput));
@@ -609,6 +663,7 @@ namespace DummyWarMod.UI
             c.Optic = 0;
             c.Muzzle = 0;
             c.Grip = 0;
+            c.HasUnderbarrelGp25 = false;
             c.Laser = 0;
             c.Flashlight = 0;
             c.MagAmmo = 0;

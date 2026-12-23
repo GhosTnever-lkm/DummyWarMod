@@ -112,6 +112,41 @@ namespace DummyWarMod.Simulation
         }
 
         /// <summary>
+        /// Applies a 3.5m distance deadband hysteresis between living LOD tiers (NearFull..UltraFarMinimal)
+        /// so soldiers near tier boundaries do not thrash solver iterations or interpolation every frame.
+        /// </summary>
+        public static PhysicsLodTier ApplyTierHysteresis(
+            PhysicsLodTier currentTier,
+            PhysicsLodTier candidateTier,
+            float distanceToCamera,
+            float nearBoundaryM,
+            float midBoundaryM,
+            float farBoundaryM)
+        {
+            if (currentTier == candidateTier) return candidateTier;
+            if (currentTier >= PhysicsLodTier.FrozenCorpse || candidateTier >= PhysicsLodTier.FrozenCorpse)
+                return candidateTier;
+            if (float.IsNaN(distanceToCamera) || float.IsInfinity(distanceToCamera) || distanceToCamera < 0f)
+                return candidateTier;
+
+            const float DeadbandM = 3.5f;
+            int cur = (int)currentTier;
+            int cand = (int)candidateTier;
+            if (Math.Abs(cand - cur) > 1) return candidateTier;
+
+            float boundary = Math.Min(cur, cand) == 0 ? nearBoundaryM
+                : (Math.Min(cur, cand) == 1 ? midBoundaryM : farBoundaryM);
+            if (float.IsNaN(boundary) || float.IsInfinity(boundary) || boundary <= 0f)
+                return candidateTier;
+
+            if (cand > cur && distanceToCamera < boundary + DeadbandM * 0.5f)
+                return currentTier;
+            if (cand < cur && distanceToCamera > boundary - DeadbandM * 0.5f)
+                return currentTier;
+            return candidateTier;
+        }
+
+        /// <summary>
         /// Assigns exact PhysX solver + AI tick LOD tier to a single soldier.
         /// rankByDistance = 0 for nearest soldier to camera, increasing with distance.
         /// </summary>

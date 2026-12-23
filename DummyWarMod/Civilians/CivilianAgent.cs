@@ -61,6 +61,13 @@ namespace DummyWarMod.Civilians
 
         private static readonly List<CoverPoint> coverScratch = new List<CoverPoint>(32);
 
+        private static bool IsFinite(Vector3 v)
+        {
+            return !float.IsNaN(v.x) && !float.IsInfinity(v.x)
+                && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
+                && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+        }
+
         public void Initialize(CivilianProfile profile, RagdollBody rag, ArenaTarget target, bool childKinematicMode)
         {
             Profile = profile;
@@ -102,9 +109,11 @@ namespace DummyWarMod.Civilians
 
         public void NotifyGunshotOrBlast(Vector3 source, float intensity = 1f)
         {
-            if (!Alive) return;
-            float d = Vector3.Distance(Position, source);
-            if (d > 85f) return;
+            if (!Alive || !IsFinite(source) || !IsFinite(Position)) return;
+            if (float.IsNaN(intensity) || float.IsInfinity(intensity) || intensity <= 0f) return;
+            float dSqr = (Position - source).sqrMagnitude;
+            if (float.IsNaN(dSqr) || float.IsInfinity(dSqr) || dSqr > 7225f) return;
+            float d = Mathf.Sqrt(dSqr);
             Model.OnGunshotOrBlast(d, intensity);
             lastThreatPos = source;
             lastThreatAt = Time.time;
@@ -147,11 +156,14 @@ namespace DummyWarMod.Civilians
         // Called by TacticalPatches when a bullet hits this civilian
         public void OnBulletHit(HitZone zone, Vector3 point, Vector3 direction, float energy)
         {
+            if (!IsFinite(point)) point = Position;
+            float safeEnergy = (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f) ? 0f : energy;
+            energy = safeEnergy;
             if (Model != null)
             {
                 Model.OnGunshotOrBlast(1f, 2.0f);
             }
-            Vector3 dirNorm = direction.sqrMagnitude > 1e-6f ? direction.normalized : Vector3.forward;
+            Vector3 dirNorm = (IsFinite(direction) && direction.sqrMagnitude > 1e-6f) ? direction.normalized : Vector3.forward;
             lastThreatPos = point - dirNorm * 12f;
             lastThreatAt = Time.time;
 
@@ -223,7 +235,9 @@ namespace DummyWarMod.Civilians
 
         private void OnDestroy()
         {
+            cachedBestCover = null;
             CivilianManager.All.Remove(this);
+            if (CivilianManager.All.Count == 0) coverScratch.Clear();
         }
 
         private void ReleaseChildRagdoll(HitZone hitZone, Vector3 dirNorm, float energy)
@@ -236,8 +250,9 @@ namespace DummyWarMod.Civilians
                 : (Ragdoll.Chest != null ? Ragdoll.Chest.Body : null);
             if (hitRb != null && !hitRb.isKinematic && dirNorm.sqrMagnitude > 1e-4f)
             {
-                float imp = Mathf.Clamp(energy * 2.2f, 1.2f, 7.5f);
-                hitRb.AddForce(dirNorm.normalized * imp, ForceMode.Impulse);
+                float safeEnergy = (float.IsNaN(energy) || float.IsInfinity(energy)) ? 0f : energy;
+                float imp = Mathf.Clamp(safeEnergy * 2.2f, 1.2f, 7.5f);
+                hitRb.AddForce(dirNorm * imp, ForceMode.Impulse);
             }
         }
 
@@ -298,7 +313,7 @@ namespace DummyWarMod.Civilians
             {
                 Vector3 nextWp = AdvanceNavWaypoint(Position, moveGoal);
                 Vector3 diff = nextWp - Position; diff.y = 0f;
-                if (diff.magnitude > 0.45f)
+                if (diff.sqrMagnitude > 0.2025f)
                 {
                     o.Move = true;
                     o.MoveTo = nextWp;
@@ -374,8 +389,10 @@ namespace DummyWarMod.Civilians
 
         private void StepBrain(float dt)
         {
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return;
             Vector3 pos = Position;
-            bool threatRecent = (Time.time - lastThreatAt) < 18f;
+            if (!IsFinite(pos)) return;
+            bool threatRecent = (Time.time - lastThreatAt) < 18f && IsFinite(lastThreatPos);
 
             // Scan nearest soldier + any close armed soldier aiming at this civilian
             float nearestSoldierDist = 999f;
@@ -511,15 +528,14 @@ namespace DummyWarMod.Civilians
             bool inCover = false;
             if (cachedBestCover != null)
             {
-                float dc = Vector3.Distance(pos, cachedBestCover.Position);
-                if (dc < 2.2f && (!threatRecent || cachedBestCover.Protects(lastThreatPos)))
+                if ((pos - cachedBestCover.Position).sqrMagnitude < 4.84f && (!threatRecent || cachedBestCover.Protects(lastThreatPos)))
                 {
                     inCover = true;
                 }
             }
             if (!inCover && Profile.Kind == CivilianKind.Child && nearParent != null
                 && nearParent.Model != null && nearParent.Model.State == CivilianAiState.ShelterCower
-                && Vector3.Distance(pos, nearParent.Position) < 2.2f)
+                && (pos - nearParent.Position).sqrMagnitude < 4.84f)
             {
                 inCover = true;
             }
@@ -567,8 +583,7 @@ namespace DummyWarMod.Civilians
             }
             else if (lastOut.State == CivilianAiState.ProtectChild && nearChild != null)
             {
-                float dChild = Vector3.Distance(pos, nearChild.Position);
-                if (dChild > 2.4f)
+                if ((pos - nearChild.Position).sqrMagnitude > 5.76f)
                 {
                     moveGoal = nearChild.Position;
                     hasMoveGoal = true;
@@ -578,15 +593,14 @@ namespace DummyWarMod.Civilians
                     moveGoal = cachedBestCover.Position;
                     hasMoveGoal = true;
                 }
-                else if (!hasMoveGoal || Vector3.Distance(pos, moveGoal) < 2.2f)
+                else if (!hasMoveGoal || (pos - moveGoal).sqrMagnitude < 4.84f)
                 {
                     TryPickFleeGoal(pos);
                 }
             }
             else if (lastOut.State == CivilianAiState.HelpElderlyOrWounded && nearNeedy != null)
             {
-                float dNeedy = Vector3.Distance(pos, nearNeedy.Position);
-                if (dNeedy > 2.4f)
+                if ((pos - nearNeedy.Position).sqrMagnitude > 5.76f)
                 {
                     moveGoal = nearNeedy.Position;
                     hasMoveGoal = true;
@@ -596,7 +610,7 @@ namespace DummyWarMod.Civilians
                     moveGoal = cachedBestCover.Position;
                     hasMoveGoal = true;
                 }
-                else if (!hasMoveGoal || Vector3.Distance(pos, moveGoal) < 2.2f)
+                else if (!hasMoveGoal || (pos - moveGoal).sqrMagnitude < 4.84f)
                 {
                     TryPickFleeGoal(pos);
                 }
@@ -608,14 +622,14 @@ namespace DummyWarMod.Civilians
                     moveGoal = cachedBestCover.Position;
                     hasMoveGoal = true;
                 }
-                else if (!hasMoveGoal || Vector3.Distance(pos, moveGoal) < 2.2f)
+                else if (!hasMoveGoal || (pos - moveGoal).sqrMagnitude < 4.84f)
                 {
                     TryPickFleeGoal(pos);
                 }
             }
             else if (lastOut.State == CivilianAiState.CalmWander)
             {
-                if (!hasMoveGoal || Vector3.Distance(pos, moveGoal) < 1.6f)
+                if (!hasMoveGoal || (pos - moveGoal).sqrMagnitude < 2.56f)
                 {
                     Vector2 rnd = UnityEngine.Random.insideUnitCircle * 10f;
                     Vector3 probe = pos + new Vector3(rnd.x, 0f, rnd.y);
@@ -643,7 +657,7 @@ namespace DummyWarMod.Civilians
 
                 Vector3 probe = pos + dir * 18f;
                 if (NavMesh.SamplePosition(probe, out NavMeshHit hit, 8f, -1)
-                    && Vector3.Distance(pos, hit.position) > 3.5f)
+                    && (pos - hit.position).sqrMagnitude > 12.25f)
                 {
                     moveGoal = hit.position;
                     hasMoveGoal = true;
@@ -672,7 +686,7 @@ namespace DummyWarMod.Civilians
             while (cornerIdx < cornerCount - 1)
             {
                 Vector3 d = corners[cornerIdx] - from; d.y = 0f;
-                if (d.magnitude < 0.65f) cornerIdx++;
+                if (d.sqrMagnitude < 0.4225f) cornerIdx++;
                 else break;
             }
             return corners[cornerIdx];
@@ -687,9 +701,10 @@ namespace DummyWarMod.Civilians
             {
                 Vector3 wp = AdvanceNavWaypoint(childPos, moveGoal);
                 Vector3 delta = wp - childPos; delta.y = 0f;
-                float dist = delta.magnitude;
-                if (dist > 0.35f)
+                float distSqr = delta.sqrMagnitude;
+                if (distSqr > 0.1225f)
                 {
+                    float dist = Mathf.Sqrt(distSqr);
                     Vector3 dir = delta / dist;
                     Vector3 stepPos = childPos + dir * Mathf.Min(dist, spd * dt);
                     if (NavMesh.SamplePosition(stepPos, out NavMeshHit hit, 1.5f, -1))

@@ -47,23 +47,28 @@ namespace DummyWarMod.Simulation
             float windZ,
             float dt)
         {
-            if (float.IsNaN(dt) || dt < 0f) dt = 0f;
-            if (dt > 0.1f) dt = 0.1f;
+            pos = SimMath.SanitizeVec(pos);
+            vel = SimMath.SanitizeVec(vel);
+            traveledMeters = SimMath.SanitizePositive(traveledMeters);
+            windX = SimMath.Sanitize(windX);
+            windZ = SimMath.Sanitize(windZ);
+            dt = SimMath.SafeDt(dt, 0.1f);
 
-            SimVec3 nextVel = new SimVec3(
+            SimVec3 nextVel = SimMath.SanitizeVec(new SimVec3(
                 vel.X + windX * 0.08f * dt,
                 vel.Y - GravityMps2 * dt,
-                vel.Z + windZ * 0.08f * dt);
+                vel.Z + windZ * 0.08f * dt));
 
-            SimVec3 nextPos = new SimVec3(
+            SimVec3 nextPos = SimMath.SanitizeVec(new SimVec3(
                 pos.X + nextVel.X * dt,
                 pos.Y + nextVel.Y * dt,
-                pos.Z + nextVel.Z * dt);
+                pos.Z + nextVel.Z * dt));
 
             float dx = nextPos.X - pos.X;
             float dy = nextPos.Y - pos.Y;
             float dz = nextPos.Z - pos.Z;
-            float nextDist = traveledMeters + (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            float stepDist = SimMath.Sqrt(dx * dx + dy * dy + dz * dz);
+            float nextDist = SimMath.SanitizePositive(traveledMeters + stepDist, traveledMeters);
 
             return new UglStepResult
             {

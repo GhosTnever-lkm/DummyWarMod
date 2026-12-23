@@ -19,7 +19,19 @@ namespace DummyWarMod.Tactics.TerminalBallistics
         public static LocalFlinchController Instance { get; private set; }
 
         private const int MaxActiveSlots = 48;
+        private const int MaxPendingArmorSlots = 32;
+        private const float PendingArmorWindowSec = 0.25f;
         private const float Deg2Rad = 0.0174532925f;
+
+        private struct PendingArmorHit
+        {
+            public ArenaTarget Target;
+            public ArmorOutcome Outcome;
+            public float BackfaceTrauma;
+            public float Timestamp;
+        }
+
+        private static readonly PendingArmorHit[] pendingArmorHits = new PendingArmorHit[MaxPendingArmorSlots];
 
         private struct FlinchSlot
         {
@@ -66,7 +78,82 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             {
                 slots[i] = default;
             }
+            for (int i = 0; i < MaxPendingArmorSlots; i++)
+            {
+                pendingArmorHits[i] = default;
+            }
             activeCount = 0;
+        }
+
+        /// <summary>
+        /// Records the latest armor plate/helmet evaluation for a target so the immediately following
+        /// impact reaction uses the armor- and caliber-consistent flinch model (T9).
+        /// Zero-GC fixed-size buffer with automatic time-window expiry.
+        /// </summary>
+        public static void NotifyArmorOutcome(ArenaTarget target, ArmorOutcome outcome, float backfaceTrauma)
+        {
+            if (target == null || outcome == ArmorOutcome.NoArmor) return;
+            float safeBackface = (float.IsNaN(backfaceTrauma) || float.IsInfinity(backfaceTrauma))
+                ? 0f : Mathf.Clamp(backfaceTrauma, 0f, 80f);
+            float now = Time.time;
+
+            int freeIdx = -1;
+            int oldestIdx = 0;
+            float oldestTime = float.MaxValue;
+
+            for (int i = 0; i < MaxPendingArmorSlots; i++)
+            {
+                ArenaTarget existing = pendingArmorHits[i].Target;
+                if (existing == target)
+                {
+                    pendingArmorHits[i].Outcome = outcome;
+                    pendingArmorHits[i].BackfaceTrauma = safeBackface;
+                    pendingArmorHits[i].Timestamp = now;
+                    return;
+                }
+                if (existing == null || now - pendingArmorHits[i].Timestamp > PendingArmorWindowSec)
+                {
+                    if (freeIdx < 0) freeIdx = i;
+                }
+                else if (pendingArmorHits[i].Timestamp < oldestTime)
+                {
+                    oldestTime = pendingArmorHits[i].Timestamp;
+                    oldestIdx = i;
+                }
+            }
+
+            int idx = freeIdx >= 0 ? freeIdx : oldestIdx;
+            pendingArmorHits[idx] = new PendingArmorHit
+            {
+                Target = target,
+                Outcome = outcome,
+                BackfaceTrauma = safeBackface,
+                Timestamp = now
+            };
+        }
+
+        private static bool TryConsumePendingArmorOutcome(ArenaTarget target, out ArmorOutcome outcome, out float backfaceTrauma)
+        {
+            outcome = ArmorOutcome.NoArmor;
+            backfaceTrauma = 0f;
+            if (target == null) return false;
+            float now = Time.time;
+
+            for (int i = 0; i < MaxPendingArmorSlots; i++)
+            {
+                if (pendingArmorHits[i].Target == target)
+                {
+                    bool fresh = (now - pendingArmorHits[i].Timestamp) <= PendingArmorWindowSec;
+                    if (fresh)
+                    {
+                        outcome = pendingArmorHits[i].Outcome;
+                        backfaceTrauma = pendingArmorHits[i].BackfaceTrauma;
+                    }
+                    pendingArmorHits[i] = default;
+                    return fresh && outcome != ArmorOutcome.NoArmor;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -91,9 +178,55 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
             bool targetAlive = !target.Body.Dead;
             AnatomicalRegion region = BodyDeformationSystem.MapRegion(zone.Region);
-            BallisticImpulseOutput imp = BallisticHitReactionModel.EvaluateImpactAndFlinch(
-                region, incomingEnergy, energyLost, tissueImpulseMult, bulletStopped, targetAlive);
+            BallisticImpulseOutput imp = TryConsumePendingArmorOutcome(target, out ArmorOutcome armorOutcome, out float backfaceTrauma)
+                ? BallisticHitReactionModel.EvaluateImpactAndFlinch(
+                    region, incomingEnergy, energyLost, tissueImpulseMult, bulletStopped, targetAlive, armorOutcome, backfaceTrauma)
+                : BallisticHitReactionModel.EvaluateImpactAndFlinch(
+                    region, incomingEnergy, energyLost, tissueImpulseMult, bulletStopped, targetAlive);
 
+            ApplyImpulseOutput(target, zone, rb, region, hitPoint, shotDirection, targetAlive, in imp);
+        }
+
+        /// <summary>
+        /// Armor-aware overload aligning kinetic impulse and bounded local flinch with
+        /// armor plate/helmet outcomes and backface blunt trauma (T9).
+        /// </summary>
+        public static void ApplyImpactAndFlinch(
+            ArenaTarget target,
+            HitZone zone,
+            Vector3 hitPoint,
+            Vector3 shotDirection,
+            float incomingEnergy,
+            float energyLost,
+            float tissueImpulseMult,
+            bool bulletStopped,
+            ArmorOutcome armorOutcome,
+            float backfaceTrauma)
+        {
+            if (target == null || target.Body == null || zone == null) return;
+            if (PlayerSandboxController.IsProtectedPlayer(target)) return;
+
+            Rigidbody rb = zone.Body;
+            if (rb == null || rb.isKinematic) return;
+
+            bool targetAlive = !target.Body.Dead;
+            AnatomicalRegion region = BodyDeformationSystem.MapRegion(zone.Region);
+            BallisticImpulseOutput imp = BallisticHitReactionModel.EvaluateImpactAndFlinch(
+                region, incomingEnergy, energyLost, tissueImpulseMult, bulletStopped, targetAlive, armorOutcome, backfaceTrauma);
+
+            ApplyImpulseOutput(target, zone, rb, region, hitPoint, shotDirection, targetAlive, in imp);
+        }
+
+        private static void ApplyImpulseOutput(
+            ArenaTarget target,
+            HitZone zone,
+            Rigidbody rb,
+            AnatomicalRegion region,
+            Vector3 hitPoint,
+            Vector3 shotDirection,
+            bool targetAlive,
+            in BallisticImpulseOutput imp)
+        {
             Vector3 dir = shotDirection.sqrMagnitude > 1e-6f ? shotDirection.normalized : zone.transform.forward;
             Vector3 linImpulse = dir * imp.LinearImpulseNs;
             if (!float.IsNaN(linImpulse.x) && !float.IsNaN(linImpulse.y) && !float.IsNaN(linImpulse.z))

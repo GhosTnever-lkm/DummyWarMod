@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 namespace DummyWarMod.Missions
 {
     /// <summary>
-    /// Live runtime controller for all 10 Tactical Missions across the 6 optimized maps:
+    /// Live runtime controller for all 14 Tactical Missions across the 6 optimized maps:
     /// - Launches the mission map with recommended LightingMode and custom asymmetric forces
     /// - Spawns hostages, HVT commanders, demolition ammo dumps (interactive [E] + 5s C4 + Detonate),
     ///   pre-wounded CASEVAC VIPs, reinforcement waves, and lightweight 3D objective beacons
@@ -32,6 +32,7 @@ namespace DummyWarMod.Missions
         private static MissionDefinition customPendingDef;
         public MissionDefinition ActiveDef { get; private set; }
         public MissionRuntimeState State { get; private set; }
+        public SecondaryObjectiveState SecondaryState { get; private set; }
         public bool IsMissionActive => ActiveDef != null && State.Status != MissionStatus.NotStarted;
         public bool IsAwaitingStart { get; private set; }
         public bool IsResultCardVisible => IsMissionActive && !IsAwaitingStart && (State.Status == MissionStatus.Victory || State.Status == MissionStatus.Defeat) && !resultDismissed;
@@ -59,6 +60,11 @@ namespace DummyWarMod.Missions
         private GameObject hvtBeaconObj;
         private readonly Renderer[] domZoneRends = new Renderer[3];
         private readonly Vector3[] domZonePos = new Vector3[3];
+        private readonly int[] domAScratch = new int[3];
+        private readonly int[] domBScratch = new int[3];
+
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
 
         private Vector3 primaryZoneWorld;
         private Vector3 extractZoneWorld;
@@ -292,10 +298,13 @@ namespace DummyWarMod.Missions
         {
             ActiveDef = null;
             State = default;
+            SecondaryState = default;
             IsAwaitingStart = false;
             InteractPromptText = null;
             resultDismissed = false;
             hvtBrain = null;
+            nextTickAt = 0f;
+            nextDomReinforceAt = 0f;
             primaryBeaconObj = null;
             primaryBeaconRend = null;
             extractBeaconObj = null;
@@ -339,6 +348,8 @@ namespace DummyWarMod.Missions
 
             ActiveDef = def;
             State = MissionModel.CreateInitialState(def);
+            SecondaryObjectiveKind sk = MissionModel.SelectSecondaryObjective(def);
+            SecondaryState = sk != SecondaryObjectiveKind.None ? MissionModel.StepSecondaryObjective(new SecondaryObjectiveState { Kind = sk }, 0f, false, false, 10f) : default;
             IsAwaitingStart = !startImmediately;
             nextTickAt = Time.time + 0.35f;
             nextDomReinforceAt = Time.time + 22f;
@@ -396,7 +407,9 @@ namespace DummyWarMod.Missions
                     extractZoneWorld = O + new Vector3(-28.5f, 0.05f, 0f);
                     break;
                 case MissionMapKind.UrbanCrossroads:
-                    primaryZoneWorld = O + new Vector3(17.0f, 2.55f, 13.5f);   // NE 2nd-floor Hotel HVT HQ
+                    primaryZoneWorld = def.ObjectiveKind == MissionObjectiveKind.WaveDefense
+                        ? O + new Vector3(0f, 0.05f, 0f)                    // Crossroads checkpoint, not HVT hotel
+                        : O + new Vector3(17.0f, 2.55f, 13.5f);
                     extractZoneWorld = O + new Vector3(-28.5f, 0.05f, 0f);
                     break;
                 case MissionMapKind.WarehouseDepot:
@@ -514,6 +527,9 @@ namespace DummyWarMod.Missions
 
         private Vector3 ResolveAllySpawnPos(MissionDefinition def, int i, Vector3 O)
         {
+            if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense && def.MapKind == MissionMapKind.UrbanCrossroads)
+                return O + new Vector3((i % 5 - 2) * 2.2f, 0.05f, i < 5 ? -2.5f : 2.5f);
+
             if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense && def.MapKind == MissionMapKind.AssaultHouse)
             {
                 Vector3[] houseDef =
@@ -669,6 +685,18 @@ namespace DummyWarMod.Missions
 
         private Vector3 ResolveEnemySpawnPos(MissionDefinition def, int i, int waveNum, Vector3 O)
         {
+            if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense && def.MapKind == MissionMapKind.UrbanCrossroads)
+            {
+                float lane = (i / 4 - 2) * 1.6f;
+                switch ((i + waveNum) % 4)
+                {
+                    case 0: return O + new Vector3(-26f, 0.05f, lane);
+                    case 1: return O + new Vector3(26f, 0.05f, lane);
+                    case 2: return O + new Vector3(lane, 0.05f, -19f);
+                    default: return O + new Vector3(lane, 0.05f, 19f);
+                }
+            }
+
             if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense && def.MapKind == MissionMapKind.AssaultHouse)
             {
                 bool west = (i & 1) == 0;
@@ -982,7 +1010,7 @@ namespace DummyWarMod.Missions
                 if (activeHvt)
                 {
                     Vector3 p = TacticalCombatManager.SafePos(hvtBrain);
-                    hvtBeaconObj.transform.position = p + new Vector3(0f, 3.0f, 0f);
+                    if (IsFinite(p)) hvtBeaconObj.transform.position = p + new Vector3(0f, 3.0f, 0f);
                 }
             }
 
@@ -1007,20 +1035,24 @@ namespace DummyWarMod.Missions
         private void StepDemolitionTargets(float dt)
         {
             InteractPromptText = null;
+            if (!IsFinite(dt) || dt < 0f) return;
             BattleDirector dir = BattleDirector.Instance;
             bool canInteract = dir != null && dir.Mode == BattleDirector.ViewMode.Possessed && dir.Possessed != null && dir.Possessed.Alive
                 && !GameMenu.Blocking && !SandboxEditor.Typing && !UI.ModUI.IsAnyWindowOpen;
             Vector3 playerPos = canInteract ? TacticalCombatManager.SafePos(dir.Possessed) : Vector3.zero;
+            bool playerPosFinite = canInteract && IsFinite(playerPos);
 
             for (int i = 0; i < demoTargets.Count; i++)
             {
                 DemoTargetSlot slot = demoTargets[i];
                 if (slot.Destroyed) continue;
+                bool distOk = playerPosFinite && IsFinite(slot.WorldPos);
+                float distSq = distOk ? (playerPos - slot.WorldPos).sqrMagnitude : float.PositiveInfinity;
 
                 if (slot.Planted)
                 {
                     slot.FuseRemaining -= dt;
-                    if (canInteract && Vector3.Distance(playerPos, slot.WorldPos) < 10f)
+                    if (distOk && distSq < 100f)
                     {
                         InteractPromptText = $"ЗАРЯД УСТАНОВЛЕН — ВЗРЫВ ЧЕРЕЗ {Mathf.Max(0f, slot.FuseRemaining):0.0} с (ОТОЙДИТЕ!)";
                     }
@@ -1029,16 +1061,17 @@ namespace DummyWarMod.Missions
                         DetonateAmmoCache(slot);
                     }
                 }
-                else if (canInteract && Vector3.Distance(playerPos, slot.WorldPos) <= 2.9f)
+                else if (distOk && distSq <= 8.41f)
                 {
                     string keyLbl = Keys.Label(Keys.Act.Use);
-                    InteractPromptText = $"[{keyLbl}] Заминировать склад боеприпасов #{i + 1} (таймер 5 с)";
+                    string target = ActiveDef.Number == 13 ? "узел связи" : "склад боеприпасов";
+                    InteractPromptText = $"[{keyLbl}] Заминировать {target} #{i + 1} (таймер 5 с)";
                     if (Keys.Down(Keys.Act.Use))
                     {
                         slot.Planted = true;
                         slot.FuseRemaining = 5.0f;
                         try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.PlantClick", ex); }
-                        dir.Notice?.Invoke($"Заряд на складе БК #{i + 1} установлен! 5 секунд до подрыва — в укрытие!");
+                        dir.Notice?.Invoke($"Заряд #{i + 1} установлен! 5 секунд до подрыва — в укрытие!");
                     }
                 }
             }
@@ -1058,11 +1091,12 @@ namespace DummyWarMod.Missions
             {
                 ModDiagnostics.LogCaught("MissionDirector.DetonateAmmoCache", ex);
             }
-            BattleDirector.Instance?.Notice?.Invoke("Склад боеприпасов УНИЧТОЖЕН!");
+            BattleDirector.Instance?.Notice?.Invoke(ActiveDef.Number == 13 ? "Узел связи уничтожен!" : "Склад боеприпасов уничтожен!");
         }
 
         private void StepMissionLogic(float dt)
         {
+            if (ActiveDef == null || !IsFinite(dt) || dt < 0f) return;
             var all = CombatBrain.All;
             BattleDirector dir = BattleDirector.Instance;
             CombatBrain player = (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed) ? dir.Possessed : null;
@@ -1070,11 +1104,15 @@ namespace DummyWarMod.Missions
             int aliveAllies = 0, aliveEnemies = 0, capturedEnemies = 0;
             int alliesPrimary = 0, enemiesPrimary = 0, alliesExtract = 0;
             bool playerInExtract = false;
-            float capR = Mathf.Max(3.5f, ActiveDef.CaptureRadiusM);
-            float extR = Mathf.Max(4.5f, ActiveDef.ExtractionRadiusM);
+            Vector3 leadPos = primaryZoneWorld;
+            bool haveLead = false;
+            float capR = IsFinite(ActiveDef.CaptureRadiusM) ? Mathf.Max(3.5f, ActiveDef.CaptureRadiusM) : 3.5f;
+            float extR = IsFinite(ActiveDef.ExtractionRadiusM) ? Mathf.Max(4.5f, ActiveDef.ExtractionRadiusM) : 4.5f;
 
-            int[] domA = new int[3];
-            int[] domB = new int[3];
+            Array.Clear(domAScratch, 0, 3);
+            Array.Clear(domBScratch, 0, 3);
+            int[] domA = domAScratch;
+            int[] domB = domBScratch;
 
             for (int i = 0; i < all.Count; i++)
             {
@@ -1082,22 +1120,28 @@ namespace DummyWarMod.Missions
                 if (b == null || !b.Alive) continue;
                 bool isCaptive = b.Captive != CombatBrain.Captivity.None;
                 Vector3 p = TacticalCombatManager.SafePos(b);
+                bool pFinite = IsFinite(p);
 
                 if (b.Team == 0)
                 {
                     if (!isCaptive)
                     {
                         aliveAllies++;
-                        if (FlatAndVertDist(p, primaryZoneWorld) <= capR) alliesPrimary++;
-                        if (FlatAndVertDist(p, extractZoneWorld) <= extR)
+                        if (pFinite && (!haveLead || b == player || (player == null && b.Duty == CombatBrain.Role.Commander)))
+                        {
+                            leadPos = p;
+                            haveLead = true;
+                        }
+                        if (pFinite && IsWithinZone(p, primaryZoneWorld, capR)) alliesPrimary++;
+                        if (pFinite && IsWithinZone(p, extractZoneWorld, extR))
                         {
                             alliesExtract++;
                             if (b == player) playerInExtract = true;
                         }
-                        if (ActiveDef.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination)
+                        if (pFinite && ActiveDef.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination)
                         {
                             for (int z = 0; z < 3; z++)
-                                if (FlatAndVertDist(p, domZonePos[z]) <= capR) domA[z]++;
+                                if (IsWithinZone(p, domZonePos[z], capR)) domA[z]++;
                         }
                     }
                 }
@@ -1110,11 +1154,11 @@ namespace DummyWarMod.Missions
                     else
                     {
                         aliveEnemies++;
-                        if (FlatAndVertDist(p, primaryZoneWorld) <= capR) enemiesPrimary++;
-                        if (ActiveDef.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination)
+                        if (pFinite && IsWithinZone(p, primaryZoneWorld, capR)) enemiesPrimary++;
+                        if (pFinite && ActiveDef.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination)
                         {
                             for (int z = 0; z < 3; z++)
-                                if (FlatAndVertDist(p, domZonePos[z]) <= capR) domB[z]++;
+                                if (IsWithinZone(p, domZonePos[z], capR)) domB[z]++;
                         }
                     }
                 }
@@ -1157,7 +1201,7 @@ namespace DummyWarMod.Missions
                 if (dir != null && Time.time >= nextDomReinforceAt)
                 {
                     nextDomReinforceAt = Time.time + 22f;
-                    if (aliveAllies < 7)
+                    if (aliveAllies > 0 && aliveAllies < 7)
                     {
                         int add = Math.Min(4, ActiveDef.AllyCount - aliveAllies);
                         for (int k = 0; k < add; k++)
@@ -1171,9 +1215,18 @@ namespace DummyWarMod.Missions
                 }
             }
 
+            // Measure lateral displacement from the actual entry-to-objective line.
+            // Highway and hotel objectives aren't on the map's centreline.
+            Vector3 axis = primaryZoneWorld - extractZoneWorld;
+            float advance = (leadPos.x - extractZoneWorld.x) / Mathf.Max(1f, axis.x);
+            float offset = leadPos.z - extractZoneWorld.z - axis.z * Mathf.Clamp01(advance);
+            bool perimeter = ActiveDef.ObjectiveKind == MissionObjectiveKind.WaveDefense ||
+                ActiveDef.ObjectiveKind == MissionObjectiveKind.AmbushCasevac;
             var inp = new MissionTickInput
             {
                 Dt = dt,
+                ApproachReached = haveLead && advance >= 0.45f,
+                Flanking = haveLead && (perimeter ? !IsWithinZone(leadPos, primaryZoneWorld, capR) : Mathf.Abs(offset) >= 5f),
                 AliveAllies = aliveAllies,
                 AliveEnemies = aliveEnemies,
                 CapturedEnemies = capturedEnemies,
@@ -1195,21 +1248,56 @@ namespace DummyWarMod.Missions
             };
 
             MissionStatus prevStatus = State.Status;
+            MissionResponse previousResponse = State.Response;
             bool prevPrimary = State.PrimaryComplete;
             State = MissionModel.Step(ActiveDef, State, in inp);
 
-            // Spawn reinforcement wave if MissionModel requested one
-            if (State.SpawnWaveRequested && dir != null && State.WaveSpawnSize > 0)
+            // Step dynamic secondary objective (T10)
+            if (SecondaryState.Kind != SecondaryObjectiveKind.None && State.Status == MissionStatus.Active)
             {
-                SpawnEnemyWave(dir, ActiveDef, State.WaveSpawnSize, State.CurrentWave);
-                dir.Notice?.Invoke($"ВНИМАНИЕ: Волна #{State.CurrentWave} противника ({State.WaveSpawnSize} бойцов) идёт в атаку!");
+                bool prevSecDone = SecondaryState.Completed;
+                bool secActive = false, secFailed = false;
+                switch (SecondaryState.Kind)
+                {
+                    case SecondaryObjectiveKind.CapturePrisoner:
+                        secActive = capturedEnemies > 0;
+                        secFailed = !State.PrimaryComplete && aliveEnemies <= 0 && capturedEnemies <= 0 && State.ElapsedSec >= 5f;
+                        break;
+                    case SecondaryObjectiveKind.EvacuateWounded:
+                        secActive = stabVips > 0 || (alliesExtract > 0 && aliveAllies > 0);
+                        secFailed = ActiveDef.WoundedVipCount > 0 && aliveVips <= 0 && State.ElapsedSec >= 3f;
+                        break;
+                    case SecondaryObjectiveKind.HoldSideSector:
+                        secActive = alliesPrimary > enemiesPrimary;
+                        break;
+                    case SecondaryObjectiveKind.SecureIntel:
+                        secActive = alliesPrimary > 0 || State.PrimaryComplete;
+                        break;
+                }
+                SecondaryState = MissionModel.StepSecondaryObjective(SecondaryState, dt, secActive, secFailed, 10f);
+                if (!prevSecDone && SecondaryState.Completed)
+                    dir?.Notice?.Invoke($"{SecondaryState.StatusRu} (+{SecondaryState.BonusXp} XP)");
             }
 
+            // Spawn reinforcement wave with anti-snowball balancing (T10)
+            if (State.Status == MissionStatus.Active && State.SpawnWaveRequested && dir != null && State.WaveSpawnSize > 0)
+            {
+                float rawMom = 0.5f + (alliesPrimary - enemiesPrimary) * 0.08f + (SecondaryState.Completed ? 0.12f : 0f);
+                float mom = IsFinite(rawMom) ? Mathf.Clamp01(rawMom) : 0.5f;
+                // Assault counterattacks use their own reserve, not a respawn of the whole garrison.
+                int waveSize = MissionModel.ComputeBalancedWaveSize(State.WaveSpawnSize, 1, 0, aliveAllies, Math.Max(1, ActiveDef.AllyCount), mom);
+                SpawnEnemyWave(dir, ActiveDef, waveSize, State.CurrentWave);
+                dir.Notice?.Invoke($"ВНИМАНИЕ: Волна #{State.CurrentWave} противника ({waveSize} бойцов) идёт в атаку!");
+            }
+
+            if (State.Status == MissionStatus.Active && State.Response != previousResponse && State.Response != MissionResponse.None)
+                IssueResponse(dir, leadPos, player, in inp);
+
             // Activate green extraction beacon as soon as HVT or Demolition primary stage finishes
-            if (!prevPrimary && State.PrimaryComplete && extractBeaconObj != null)
+            if (!prevPrimary && State.PrimaryComplete && extractBeaconObj != null && State.Status == MissionStatus.Active)
             {
                 extractBeaconObj.SetActive(true);
-                dir?.Notice?.Invoke("Основная цель выполнена! Отходите в зону эвакуации (зелёный маяк)!");
+                dir?.Notice?.Invoke(aliveEnemies > 0 ? "Отходите к зелёному маяку! Враг перехватывает отход" : "Отходите к зелёному маяку!");
             }
 
             // Update primary beacon color (green when holding, red when enemy holds)
@@ -1223,12 +1311,81 @@ namespace DummyWarMod.Missions
             if (prevStatus == MissionStatus.Active && (State.Status == MissionStatus.Victory || State.Status == MissionStatus.Defeat))
             {
                 resultDismissed = false;
+                if (SquadCampaignSystem.Instance != null && ActiveDef.ObjectiveKind != MissionObjectiveKind.EmptySandbox)
+                    SquadCampaignSystem.Instance.CompleteMissionAndSaveDetailed(State.Status == MissionStatus.Victory, aliveAllies, Math.Max(0, ActiveDef.EnemyCount - aliveEnemies), aliveVips, SecondaryState.Completed, 2.0f);
                 dir?.Notice?.Invoke(State.StatusBannerRu);
             }
         }
 
+        // Reuse the current garrison. Only redirect on transitions, never chase the player's
+        // position every tick or take control of the player, prisoners or HVT.
+        private void IssueResponse(BattleDirector dir, Vector3 leadPos, CombatBrain player, in MissionTickInput input)
+        {
+            Vector3 target = primaryZoneWorld;
+            string notice = "Резерв противника усиливает рубеж";
+            bool extract = State.Response == MissionResponse.CutOff;
+            switch (State.Response)
+            {
+                case MissionResponse.Reinforce:
+                    if (ActiveDef.ObjectiveKind == MissionObjectiveKind.WaveDefense ||
+                        ActiveDef.ObjectiveKind == MissionObjectiveKind.AmbushCasevac)
+                    {
+                        // Attack the far edge of a compact defense rather than piling onto its centre.
+                        target.z += (State.CurrentWave % 2 == 0 ? -1f : 1f) * ActiveDef.CaptureRadiusM * 0.75f;
+                        notice = "Противник заходит с края периметра";
+                    }
+                    break;
+                case MissionResponse.Intercept:
+                    target = leadPos;
+                    notice = "Резерв выдвигается на перехват фланга";
+                    break;
+                case MissionResponse.GuardLastTarget:
+                    for (int i = 0; i < demoTargets.Count; i++)
+                        if (!demoTargets[i].Destroyed) target = demoTargets[i].WorldPos;
+                    notice = "Охрана стягивается к последней цели";
+                    break;
+                case MissionResponse.CutOff:
+                    target = extractZoneWorld;
+                    break;
+                case MissionResponse.RetakeSector:
+                    int zone = input.Zone1Owner == 0 ? 1 : (input.Zone0Owner == 0 ? 0 : 2);
+                    target = domZonePos[zone];
+                    notice = $"Противник контратакует в секторе {(char)('A' + zone)}";
+                    break;
+                case MissionResponse.Counterattack:
+                    notice = "Противник стягивает силы к цели";
+                    break;
+            }
+            if (NavMesh.SamplePosition(target, out NavMeshHit hit, 3f, -1)) target = hit.position;
+            int limit = State.Stage == MissionStage.Secure ? 4 : 2;
+            int ordered = 0;
+            var all = CombatBrain.All;
+            for (int i = all.Count - 1; i >= 0; i--)
+            {
+                CombatBrain b = all[i];
+                if (b == null || !b.Alive || b == player || b == hvtBrain || b.Captive != CombatBrain.Captivity.None) continue;
+                if (b.Team == 1 && ordered < limit) ordered++;
+                else if (!extract || b.Team != 0) continue;
+                b.Objective = target;
+                b.HasObjective = true;
+                b.Attack = true;
+            }
+            if (ordered > 0 && !extract) dir?.Notice?.Invoke(notice);
+        }
+
+        private static bool IsWithinZone(Vector3 a, Vector3 b, float radius)
+        {
+            if (!IsFinite(a) || !IsFinite(b) || !IsFinite(radius) || radius < 0f) return false;
+            float dy = Mathf.Abs(a.y - b.y);
+            if (dy > 1.8f) return false; // Keeps ground floor & 2nd floor strictly separate!
+            float dx = a.x - b.x;
+            float dz = a.z - b.z;
+            return (dx * dx + dz * dz) <= (radius * radius);
+        }
+
         private static float FlatAndVertDist(Vector3 a, Vector3 b)
         {
+            if (!IsFinite(a) || !IsFinite(b)) return 999f;
             float dy = Mathf.Abs(a.y - b.y);
             if (dy > 1.8f) return 999f; // Keeps ground floor & 2nd floor strictly separate!
             float dx = a.x - b.x;

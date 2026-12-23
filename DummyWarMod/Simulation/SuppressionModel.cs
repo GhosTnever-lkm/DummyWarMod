@@ -34,6 +34,8 @@ namespace DummyWarMod.Simulation
         public float BurstAccumulator { get; private set; }
         private float lastSyncedExternalLevel;
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
         public void Reset()
         {
             Level = 0f;
@@ -46,7 +48,7 @@ namespace DummyWarMod.Simulation
 
         public void SyncExternalLevel(float vanillaSuppression)
         {
-            if (float.IsNaN(vanillaSuppression) || vanillaSuppression <= 0f)
+            if (float.IsNaN(vanillaSuppression) || float.IsInfinity(vanillaSuppression) || vanillaSuppression <= 0f)
             {
                 lastSyncedExternalLevel = 0f;
                 return;
@@ -69,16 +71,18 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public float AddNearMiss(float missDistanceMeters, float bulletMassKg, float bulletSpeedMs, bool inCover, float morale01)
         {
-            if (float.IsNaN(missDistanceMeters) || float.IsNaN(bulletSpeedMs)
+            if (float.IsNaN(missDistanceMeters) || float.IsInfinity(missDistanceMeters) || float.IsNaN(bulletSpeedMs) || float.IsInfinity(bulletSpeedMs)
                 || missDistanceMeters < 0f || missDistanceMeters > 6.5f || bulletSpeedMs <= 10f)
                 return 0f;
 
-            float safeMass = (float.IsNaN(bulletMassKg) || bulletMassKg < 0.002f) ? 0.002f : bulletMassKg;
-            float safeMorale = float.IsNaN(morale01) ? 0.5f : SimMath.Clamp01(morale01);
+            float safeMass = (float.IsNaN(bulletMassKg) || float.IsInfinity(bulletMassKg) || bulletMassKg < 0.002f) ? 0.002f : bulletMassKg;
+            float safeMorale = (float.IsNaN(morale01) || float.IsInfinity(morale01)) ? 0.5f : SimMath.Clamp01(morale01);
             float proximity = SimMath.Clamp01(1f - missDistanceMeters / 6.5f);
             // Energy / crack factor: 5.45/5.56 ~ 1.0, 7.62/PKM ~ 1.35, 12.7mm ~ 1.9, pistol ~ 0.65
             float kinetic = 0.5f * safeMass * bulletSpeedMs * bulletSpeedMs;
-            float caliberFactor = SimMath.Clamp(SimMath.Pow(kinetic / 1400f, 0.35f), 0.55f, 2.2f);
+            float caliberFactor = (float.IsNaN(kinetic) || float.IsInfinity(kinetic))
+                ? 2.2f
+                : SimMath.Clamp(SimMath.Pow(kinetic / 1400f, 0.35f), 0.55f, 2.2f);
             // Supersonic crack sharply increases fear
             float crackBonus = bulletSpeedMs > 340f ? 1.25f : 0.72f;
             // Rapid sustained fire compounds suppression
@@ -105,7 +109,7 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public float AddExplosion(float distanceMeters, float blastPower, bool inCover)
         {
-            if (float.IsNaN(distanceMeters) || float.IsNaN(blastPower) || distanceMeters < 0f || blastPower <= 0f)
+            if (float.IsNaN(distanceMeters) || float.IsInfinity(distanceMeters) || float.IsNaN(blastPower) || float.IsInfinity(blastPower) || distanceMeters < 0f || blastPower <= 0f)
                 return 0f;
 
             float maxRadius = 26f * SimMath.Clamp(blastPower, 0.5f, 2.5f);
@@ -127,33 +131,49 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public void AddCombatShock(float amount)
         {
-            if (float.IsNaN(amount) || amount <= 0f) return;
+            if (float.IsNaN(amount) || float.IsInfinity(amount) || amount <= 0f) return;
             Level = SimMath.Clamp01(Level + amount);
             TimeSinceLastIncoming = 0f;
             FlinchTimer = Math.Max(FlinchTimer, Math.Min(1.6f, amount * 0.9f));
         }
 
+        public static float ComputeCoverSuppressionDecayRate(bool inCover, bool commanderNearby, float timeSinceLastIncomingSec, float morale01)
+        {
+            float safeMorale = (float.IsNaN(morale01) || float.IsInfinity(morale01)) ? 0.5f : SimMath.Clamp01(morale01);
+            float safeAge = (float.IsNaN(timeSinceLastIncomingSec) || float.IsInfinity(timeSinceLastIncomingSec)) ? 0f : Math.Max(0f, timeSinceLastIncomingSec);
+            if (safeAge <= 1.2f) return 0f;
+            float baseDecay = inCover ? 0.24f : 0.14f;
+            if (inCover && safeAge > 2.4f) baseDecay *= 1.12f;
+            if (commanderNearby) baseDecay *= inCover ? 1.37f : 1.35f;
+            return baseDecay * SimMath.Lerp(0.65f, 1.25f, safeMorale);
+        }
+
         public SuppressionSnapshot Step(float dt, bool inCover, bool commanderNearby, float morale01)
         {
-            if (!float.IsNaN(dt) && dt > 0f)
+            if (!IsFinite(Level)) Level = 0f;
+            if (!IsFinite(FlinchTimer)) FlinchTimer = 0f;
+            if (!IsFinite(TimeSinceLastIncoming)) TimeSinceLastIncoming = 99f;
+            if (!IsFinite(PinnedSeconds)) PinnedSeconds = 0f;
+            if (!IsFinite(BurstAccumulator)) BurstAccumulator = 0f;
+
+            if (IsFinite(dt) && dt > 0f)
             {
-                float safeMorale = float.IsNaN(morale01) ? 0.5f : SimMath.Clamp01(morale01);
-                TimeSinceLastIncoming += dt;
+                TimeSinceLastIncoming = Math.Min(999f, TimeSinceLastIncoming + dt);
                 FlinchTimer = Math.Max(0f, FlinchTimer - dt);
                 BurstAccumulator = SimMath.MoveTowards(BurstAccumulator, 0f, dt * 0.45f);
 
                 // Suppression stays sticky for 1.2s right after incoming fire, then decays faster in cover / near commander
-                if (TimeSinceLastIncoming > 1.2f)
+                float decayRate = ComputeCoverSuppressionDecayRate(inCover, commanderNearby, TimeSinceLastIncoming, morale01);
+                if (IsFinite(decayRate) && decayRate > 0f)
                 {
-                    float baseDecay = inCover ? 0.24f : 0.14f;
-                    if (commanderNearby) baseDecay *= 1.35f;
-                    baseDecay *= SimMath.Lerp(0.65f, 1.25f, safeMorale);
-                    Level = SimMath.MoveTowards(Level, 0f, baseDecay * dt);
+                    float rawStep = decayRate * dt;
+                    float decayStep = IsFinite(rawStep) ? Math.Min(1f, rawStep) : 1f;
+                    Level = SimMath.MoveTowards(Level, 0f, decayStep);
                 }
 
                 if (Level >= 0.70f)
                 {
-                    PinnedSeconds += dt;
+                    PinnedSeconds = Math.Min(999f, PinnedSeconds + dt);
                 }
                 else
                 {

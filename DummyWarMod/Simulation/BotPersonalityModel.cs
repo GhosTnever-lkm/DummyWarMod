@@ -869,31 +869,46 @@ namespace DummyWarMod.Simulation
             const float Veto = -999f;
             emergencyOverride = false;
 
+            float sitSup = (!float.IsNaN(sit.Suppression) && !float.IsInfinity(sit.Suppression)) ? SimMath.Clamp01(sit.Suppression) : 0f;
+            float sitMorale = (!float.IsNaN(sit.Morale) && !float.IsInfinity(sit.Morale)) ? SimMath.Clamp(sit.Morale, 0f, 100f) : 50f;
+            float sitInjury = (!float.IsNaN(sit.InjurySeverity) && !float.IsInfinity(sit.InjurySeverity)) ? SimMath.Clamp01(sit.InjurySeverity) : 0f;
+            float sitDist = (!float.IsNaN(sit.NearestEnemyDist) && !float.IsInfinity(sit.NearestEnemyDist)) ? Math.Max(0f, sit.NearestEnemyDist) : 1000f;
+            int sitAllies = Math.Max(0, sit.NearbyAllies);
+            int sitEnemies = Math.Max(0, sit.NearbyEnemies);
+
+            float tAggro = (!float.IsNaN(effTraits.Aggression) && !float.IsInfinity(effTraits.Aggression)) ? SimMath.Clamp01(effTraits.Aggression) : 0.5f;
+            float tCourage = (!float.IsNaN(effTraits.Courage) && !float.IsInfinity(effTraits.Courage)) ? SimMath.Clamp01(effTraits.Courage) : 0.5f;
+            float tCaution = (!float.IsNaN(effTraits.Caution) && !float.IsInfinity(effTraits.Caution)) ? SimMath.Clamp01(effTraits.Caution) : 0.5f;
+            float tDisc = (!float.IsNaN(effTraits.Discipline) && !float.IsInfinity(effTraits.Discipline)) ? SimMath.Clamp01(effTraits.Discipline) : 0.5f;
+            float tSelfPres = (!float.IsNaN(effTraits.SelfPreservation) && !float.IsInfinity(effTraits.SelfPreservation)) ? SimMath.Clamp01(effTraits.SelfPreservation) : 0.5f;
+            float tInit = (!float.IsNaN(effTraits.Initiative) && !float.IsInfinity(effTraits.Initiative)) ? SimMath.Clamp01(effTraits.Initiative) : 0.5f;
+            float tEmpathy = (!float.IsNaN(effTraits.Empathy) && !float.IsInfinity(effTraits.Empathy)) ? SimMath.Clamp01(effTraits.Empathy) : 0.5f;
+
             bool neverSurrender = (memory != null && memory.NeverSurrender)
                 || effTraits.Archetype == BotArchetype.Fanatic
                 || (memory != null && memory.WitnessedPowExecution && memory.VengeanceRage >= 0.72f);
-            float rage = memory != null ? memory.VengeanceRage : 0f;
+            float rage = (memory != null && !float.IsNaN(memory.VengeanceRage) && !float.IsInfinity(memory.VengeanceRage)) ? SimMath.Clamp01(memory.VengeanceRage) : 0f;
             BotArchetype effArch = effTraits.Archetype;
 
-            float forceRatio = (sit.NearbyAllies + 1f) / Math.Max(1f, sit.NearbyEnemies);
-            bool heavilyOutnumbered = sit.NearbyEnemies >= 2 && forceRatio < 0.45f;
-            bool hasAdvantage = sit.NearbyEnemies > 0 && forceRatio >= 1.35f;
+            float forceRatio = (sitAllies + 1f) / Math.Max(1f, sitEnemies);
+            bool heavilyOutnumbered = sitEnemies >= 2 && forceRatio < 0.45f;
+            bool hasAdvantage = sitEnemies > 0 && forceRatio >= 1.35f;
             bool canFight = !sit.Unarmed && !sit.OutOfAmmo;
             float maxPushSup = (effArch == BotArchetype.Stoic || effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful) ? 0.60f : 0.45f;
 
-            // 1. HoldAndEngage (solid disciplined baseline anchor, scales with cover, discipline & active suppression)
-            float sHold = 0.82f
+            // 1. HoldAndEngage (disciplined baseline anchor, tuned to avoid passive Hold bias in CQB)
+            float sHold = 0.72f
                 + (sit.HasCover ? 0.16f : -0.06f)
-                + (sit.NearbyEnemies == 0 ? 0.55f : 0f)
+                + (sitEnemies == 0 ? 0.30f : 0f)
                 - (sit.Unarmed ? 0.45f : 0f)
-                + (effTraits.Discipline - 0.5f) * 0.18f
-                + sit.Suppression * 0.20f;
+                + (tDisc - 0.5f) * 0.18f
+                + sitSup * 0.20f;
 
             // 2. FightToTheDeath (hard-vetoed unless Fanatic/Vengeful cornered with active enemies!)
             float sFightDeath = Veto;
-            bool corneredOutOfAmmo = sit.OutOfAmmo && (sit.NearbyAllies == 0 || sit.NearestEnemyDist < 22f);
-            if (neverSurrender && sit.NearbyEnemies > 0
-                && (sit.Morale < 38f || corneredOutOfAmmo || sit.Unarmed || heavilyOutnumbered))
+            bool corneredOutOfAmmo = sit.OutOfAmmo && (sitAllies == 0 || sitDist < 22f);
+            if (neverSurrender && sitEnemies > 0
+                && (sitMorale < 38f || corneredOutOfAmmo || sit.Unarmed || heavilyOutnumbered))
             {
                 sFightDeath = 2.45f + rage * 0.45f + (effArch == BotArchetype.Fanatic ? 0.25f : 0f);
                 emergencyOverride = true;
@@ -901,96 +916,96 @@ namespace DummyWarMod.Simulation
 
             // 3. ConsiderSurrender (hard-vetoed for Fanatic/Vengeful, distant enemies, or healthy supported troops!)
             float sSurrender = Veto;
-            bool isolatedOrBrokenUnarmed = sit.Unarmed && effTraits.SelfPreservation > 0.52f && (sit.NearbyAllies == 0 || sit.Morale < 42f);
-            bool brokenCornered = sit.Morale < (20f + (1f - effTraits.Courage) * 18f) && sit.NearbyAllies == 0;
-            if (!neverSurrender && sit.NearbyEnemies > 0 && sit.NearestEnemyDist < 28f && (brokenCornered || isolatedOrBrokenUnarmed))
+            bool isolatedOrBrokenUnarmed = sit.Unarmed && tSelfPres > 0.52f && (sitAllies == 0 || sitMorale < 42f);
+            bool brokenCornered = sitMorale < (20f + (1f - tCourage) * 18f) && sitAllies == 0;
+            if (!neverSurrender && sitEnemies > 0 && sitDist < 28f && (brokenCornered || isolatedOrBrokenUnarmed))
             {
-                float despair = SimMath.Clamp01((42f - sit.Morale) / 42f);
-                sSurrender = 1.95f + despair * 0.50f + effTraits.SelfPreservation * 0.30f + (effTraits.Deception >= 0.70f ? 0.20f : 0f);
+                float despair = SimMath.Clamp01((42f - sitMorale) / 42f);
+                sSurrender = 1.95f + despair * 0.50f + tSelfPres * 0.30f + (effTraits.Deception >= 0.70f ? 0.20f : 0f);
                 emergencyOverride = true;
             }
 
             // 4. TacticalWithdraw (hard-vetoed for Fanatic/Vengeful or no enemies)
             float sWithdraw = Veto;
-            bool breakingMorale = sit.Morale < 34f && sit.NearbyEnemies > 0 && effTraits.Courage < 0.82f;
-            bool unarmedFallback = sit.Unarmed && sit.NearbyEnemies > 0;
-            bool exposedReloadFallback = sit.OutOfAmmo && !sit.HasCover && sit.NearbyEnemies > 0 && sit.NearestEnemyDist < 22f;
-            if (!neverSurrender && sit.NearbyEnemies > 0)
+            bool breakingMorale = sitMorale < 34f && sitEnemies > 0 && tCourage < 0.82f;
+            bool unarmedFallback = sit.Unarmed && sitEnemies > 0;
+            bool exposedReloadFallback = sit.OutOfAmmo && !sit.HasCover && sitEnemies > 0 && sitDist < 22f;
+            if (!neverSurrender && sitEnemies > 0)
             {
                 float w = 0.25f;
                 if (unarmedFallback) { w += 1.65f; emergencyOverride = true; }
                 if (exposedReloadFallback) { w += 1.35f; emergencyOverride = true; }
                 if (breakingMorale) { w += 1.45f; emergencyOverride = true; }
-                if (heavilyOutnumbered) w += 0.62f + (1f - effTraits.Aggression) * 0.48f + (sit.HasCover ? 0f : 0.28f);
-                if (sit.InjurySeverity > 0.42f && sit.CautionThresholdCheck(effTraits)) w += 0.58f + sit.InjurySeverity * 0.40f;
-                if (sit.Morale < 58f) w += ((58f - sit.Morale) / 58f) * (0.45f + effTraits.SelfPreservation * 0.35f);
-                w -= effTraits.Aggression * 0.32f + effTraits.Courage * 0.18f;
+                if (heavilyOutnumbered) w += 0.62f + (1f - tAggro) * 0.48f + (sit.HasCover ? 0f : 0.28f);
+                if (sitInjury > 0.42f && (tCaution > 0.65f || tSelfPres > 0.78f)) w += 0.58f + sitInjury * 0.40f;
+                if (sitMorale < 58f) w += ((58f - sitMorale) / 58f) * (0.45f + tSelfPres * 0.35f);
+                w -= tAggro * 0.32f + tCourage * 0.18f;
                 if (w > 0.35f) sWithdraw = w;
             }
 
             // 5. AggressivePush (CQB push / close assault; requires loaded weapon & acceptable suppression)
             float sPush = Veto;
             bool deceiverHoldsAmbush = effArch == BotArchetype.Deceiver && sit.InCloseQuarters && sit.HasCover && !sit.EnemySuppressedOrReloading;
-            if (canFight && !deceiverHoldsAmbush && sit.NearbyEnemies > 0 && sit.Suppression < maxPushSup)
+            if (canFight && !deceiverHoldsAmbush && sitEnemies > 0 && sitSup < maxPushSup)
             {
                 float p = 0.20f
-                    + effTraits.Aggression * 0.85f
-                    + effTraits.Initiative * 0.26f
+                    + tAggro * 0.85f
+                    + tInit * 0.26f
                     + (sit.InCloseQuarters ? 0.38f : -0.20f)
                     + (sit.EnemySuppressedOrReloading ? 0.42f : 0f)
                     + (hasAdvantage ? 0.18f : 0f)
-                    + (sit.NearestEnemyDist <= 18f ? 0.16f : -0.25f)
+                    + (sitDist <= 18f ? 0.16f : -0.25f)
                     + rage * 0.34f
-                    - sit.Suppression * 0.55f
-                    - effTraits.Caution * 0.62f
+                    - sitSup * 0.55f
+                    - tCaution * 0.62f
                     - (sit.HasCover && !sit.EnemySuppressedOrReloading ? 0.12f : 0f)
-                    - sit.InjurySeverity * 0.35f;
-                if (sit.Morale < 42f) p -= 0.45f;
+                    - sitInjury * 0.35f;
+                if (sitMorale < 42f) p -= 0.45f;
                 if (p > 0.38f) sPush = p;
             }
 
             // 6. FlankAndEnvelope (outdoor / medium-range maneuver around enemy; balanced against Hold/Suppress/Push)
             float sFlank = Veto;
-            if (canFight && !deceiverHoldsAmbush && sit.NearbyEnemies > 0 && sit.Suppression < maxPushSup)
+            if (canFight && !deceiverHoldsAmbush && sitEnemies > 0 && sitSup < maxPushSup)
             {
                 float f = 0.12f
-                    + effTraits.Initiative * 0.36f
-                    + effTraits.Aggression * 0.30f
-                    + effTraits.Discipline * 0.14f
+                    + tInit * 0.36f
+                    + tAggro * 0.30f
+                    + tDisc * 0.14f
                     + (!sit.InCloseQuarters ? 0.18f : -0.34f)
                     + (sit.EnemySuppressedOrReloading ? 0.24f : 0f)
                     + (hasAdvantage ? 0.18f : 0f)
-                    + (sit.NearbyAllies >= 1 ? 0.10f : -0.14f)
-                    - sit.Suppression * 0.52f
-                    - sit.InjurySeverity * 0.30f;
-                if (sit.Morale < 42f) f -= 0.40f;
+                    + (sitAllies >= 1 ? 0.10f : -0.14f)
+                    - sitSup * 0.52f
+                    - sitInjury * 0.30f;
+                if (sitMorale < 42f) f -= 0.40f;
                 if (f > 0.42f) sFlank = f;
             }
 
             // 7. AmbushCorner (CQB cover hold; Cautious / Deceiver excel here!)
             float sAmbush = Veto;
-            if (canFight && sit.NearbyEnemies > 0 && sit.InCloseQuarters && sit.HasCover && sit.NearestEnemyDist < 24f)
+            if (canFight && sitEnemies > 0 && sit.InCloseQuarters && sit.HasCover && sitDist < 24f)
             {
                 float a = 0.42f
-                    + effTraits.Caution * 0.88f
-                    + effTraits.Discipline * 0.26f
+                    + tCaution * 0.88f
+                    + tDisc * 0.26f
                     + (effArch == BotArchetype.Deceiver ? 0.44f : 0f)
                     + (effArch == BotArchetype.Cautious ? 0.22f : 0f)
                     + (!sit.EnemySuppressedOrReloading ? 0.22f : -0.28f)
-                    - effTraits.Aggression * 0.42f;
+                    - tAggro * 0.42f;
                 if (a > 0.40f) sAmbush = a;
             }
 
             // 8. SuppressForSquad (disciplined overwatch while >=2 allies maneuver)
             float sSuppress = Veto;
-            if (canFight && sit.NearbyAllies >= 2 && sit.NearbyEnemies > 0 && sit.HasCover && sit.Suppression < 0.55f)
+            if (canFight && sitAllies >= 2 && sitEnemies > 0 && sit.HasCover && sitSup < 0.55f)
             {
                 float sup = 0.34f
-                    + effTraits.Discipline * 0.66f
-                    + effTraits.Empathy * 0.24f
-                    + (sit.NearbyAllies >= 3 ? 0.14f : 0f)
+                    + tDisc * 0.66f
+                    + tEmpathy * 0.24f
+                    + (sitAllies >= 3 ? 0.14f : 0f)
                     + (!sit.InCloseQuarters ? 0.16f : -0.06f)
-                    - effTraits.Aggression * 0.22f;
+                    - tAggro * 0.22f;
                 if (sup > 0.42f) sSuppress = sup;
             }
 
@@ -1021,7 +1036,7 @@ namespace DummyWarMod.Simulation
             {
                 TacticalIntent it = (TacticalIntent)i;
                 float s = scores.Get(it);
-                if (s > maxScore)
+                if (!float.IsNaN(s) && !float.IsInfinity(s) && s > maxScore)
                 {
                     maxScore = s;
                     bestIntent = it;
@@ -1039,8 +1054,9 @@ namespace DummyWarMod.Simulation
             for (int i = 0; i < 8; i++)
             {
                 float s = scores.Get((TacticalIntent)i);
-                if (s <= -500f || (maxScore - s) > 0.95f) continue; // Ignore vetoed & far-inferior options
+                if (float.IsNaN(s) || float.IsInfinity(s) || s <= -500f || (maxScore - s) > 0.95f) continue; // Ignore vetoed & far-inferior options
                 float w = (float)Math.Exp((s - maxScore) / temp);
+                if (float.IsNaN(w) || float.IsInfinity(w) || w <= 0f) continue;
                 sumW += w;
                 switch (i)
                 {
@@ -1055,7 +1071,7 @@ namespace DummyWarMod.Simulation
                 }
             }
 
-            if (sumW <= 1e-6f)
+            if (float.IsNaN(sumW) || float.IsInfinity(sumW) || sumW <= 1e-6f)
             {
                 chosenScore = maxScore;
                 return bestIntent;
@@ -1106,15 +1122,15 @@ namespace DummyWarMod.Simulation
 
             // Softmax temperature: disciplined veterans are sharper (0.18), rookies/impulsives show wider variance (0.32)
             float temp = useSoftmax ? SimMath.Lerp(0.32f, 0.18f, effTraits.Discipline) : 0.05f;
-            int timeBucket = (int)(Math.Max(0f, nowSec) * 0.15f);
-            TacticalIntent candidate = SelectIntentSoftmax(in scores, temp, stableSeed ^ (timeBucket * 265443576), out float candScore);
+            int timeBucket = (int)Math.Min(1e7f, Math.Max(0f, nowSec) * 0.15f);
+            TacticalIntent candidate = SelectIntentSoftmax(in scores, temp, stableSeed ^ unchecked(timeBucket * 265443576), out float candScore);
 
             // Intent Commitment & Strong Hysteresis (3.5-6.0s commitment hold prevents oscillation & raises order completion!)
-            float peakScore = scores.Get(TacticalIntent.HoldAndEngage);
+            float peakScore = SimMath.Sanitize(scores.Get(TacticalIntent.HoldAndEngage), -999f);
             for (int i = 1; i < 8; i++)
             {
                 float sc = scores.Get((TacticalIntent)i);
-                if (sc > peakScore) peakScore = sc;
+                if (!float.IsNaN(sc) && !float.IsInfinity(sc) && sc > peakScore) peakScore = sc;
             }
 
             TacticalIntent chosen = candidate;

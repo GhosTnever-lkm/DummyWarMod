@@ -12,6 +12,9 @@ namespace DummyWarMod.Tactics
 {
     public sealed partial class TacticalCombatManager
     {
+        private readonly Dictionary<int, int> blockedGrenadeStreakBySoldier = new Dictionary<int, int>(64);
+        internal void ClearGrenadeBackoffCache() => blockedGrenadeStreakBySoldier.Clear();
+
         public bool CanThrowTacticalGrenade(CombatBrain thrower, Vector3 targetPos, int clusterCount, bool inCover, out float nextDelay)
         {
             nextDelay = 3f;
@@ -79,6 +82,9 @@ namespace DummyWarMod.Tactics
             float habitRng = inCover
                 ? Mathf.Clamp01(rawRng - (st.Skills.RoomEntryGrenadePropensity - 0.45f) * 0.30f)
                 : rawRng;
+            int soldierKey = thrower.GetInstanceID();
+            int blockedStreak = 0;
+            blockedGrenadeStreakBySoldier.TryGetValue(soldierKey, out blockedStreak);
             var dec = GrenadeDisciplineModel.EvaluateThrow(new GrenadeThrowInput
             {
                 MatchElapsedSec = MatchElapsedSeconds,
@@ -93,18 +99,26 @@ namespace DummyWarMod.Tactics
                 NearestFriendlyToTargetDist = nearestFriendly,
                 NearestCivilianToTargetDist = nearestCiv,
                 Archetype = st.Traits.Archetype,
-                Rng01 = habitRng
+                Rng01 = habitRng,
+                ConsecutiveBlockedChecks = blockedStreak
             });
 
             nextDelay = dec.NextCheckDelaySec;
             if (!dec.AllowThrow)
             {
+                int nextStreak = blockedStreak < 6 ? blockedStreak + 1 : 6;
+                if (blockedGrenadeStreakBySoldier.Count > 256) blockedGrenadeStreakBySoldier.Clear();
+                blockedGrenadeStreakBySoldier[soldierKey] = nextStreak;
+                if (float.IsNaN(nextDelay) || float.IsInfinity(nextDelay) || nextDelay <= 0f)
+                    nextDelay = GrenadeDisciplineModel.ComputeBlockedBackoffDelay(3f, nextStreak);
                 if (dec.Reason == "match_start_hold" || dec.Reason == "team_grenade_cooldown" || dec.Reason == "sector_grenade_cooldown")
                 {
                     TacticalTelemetry.EarlyGrenadesBlocked++;
                 }
                 return false;
             }
+            if (blockedStreak > 0)
+                blockedGrenadeStreakBySoldier[soldierKey] = 0;
             return true;
         }
 
@@ -117,6 +131,7 @@ namespace DummyWarMod.Tactics
             recentGrenadeZones.Add(new GrenadeZoneRecord { Team = team, Target = targetPos, Time = now });
             SoldierTacticalState st = GetState(thrower);
             if (st != null) st.LastSituationalGrenadeAt = now;
+            blockedGrenadeStreakBySoldier[thrower.GetInstanceID()] = 0;
             TacticalTelemetry.GrenadesApproved++;
 
             // Thrower shouts "Граната пошла!" ONLY when a real throw actually started.
@@ -455,17 +470,48 @@ namespace DummyWarMod.Tactics
 
             if (st.StuckEscalation == 1)
             {
-                // Level 1: Vault/Jump low trench lip / debris + snap path to NavMesh
-                body.TryMove(dir, jumpIfNothing: true);
-                ClearDestination(b);
-            }
-            else if (st.StuckEscalation == 2)
-            {
-                // Level 2: Probe BOTH +perp and -perp (plus forward diagonals) via NavMesh.SamplePosition + unobstructed raycast!
+                // Level 1: In tight CQB/doorways, try a gentle lateral side-step before jumping into a wall/frame
                 Vector3 rightPerp = Vector3.Cross(Vector3.up, dir);
                 if (rightPerp.sqrMagnitude < 0.001f) rightPerp = Vector3.right;
                 rightPerp.Normalize();
                 float pref = ((st.InstanceId & 1) == 0) ? 1f : -1f;
+                Vector3 rayStart = pos + Vector3.up * 0.9f;
+                Vector3 fwdProbe = pos + dir * 1.15f + Vector3.up * 0.9f;
+                bool fwdBlocked = Physics.Linecast(rayStart, fwdProbe, -261, QueryTriggerInteraction.Ignore);
+                bool didSideStep = false;
+                if (fwdBlocked)
+                {
+                    for (int s = 0; s < 2; s++)
+                    {
+                        Vector3 sideDir = (s == 0 ? pref : -pref) * rightPerp;
+                        Vector3 sideTarget = pos + sideDir * 1.35f;
+                        if (!NavMesh.SamplePosition(sideTarget, out NavMeshHit sHit, 1.5f, -1)) continue;
+                        if (!Physics.Linecast(rayStart, sHit.position + Vector3.up * 0.9f, -261, QueryTriggerInteraction.Ignore))
+                        {
+                            body.TryMove(sideDir, jumpIfNothing: false);
+                            didSideStep = true;
+                            break;
+                        }
+                    }
+                }
+                if (!didSideStep)
+                {
+                    body.TryMove(dir, jumpIfNothing: true);
+                }
+                ClearDestination(b);
+            }
+            else if (st.StuckEscalation == 2)
+            {
+                // Level 2: Probe short CQB detours (1.4-2.1m) FIRST, then wider 4.5-4.6m detours for open terrain
+                Vector3 rightPerp = Vector3.Cross(Vector3.up, dir);
+                if (rightPerp.sqrMagnitude < 0.001f) rightPerp = Vector3.right;
+                rightPerp.Normalize();
+                float pref = ((st.InstanceId & 1) == 0) ? 1f : -1f;
+
+                Vector3 c1 = pos + rightPerp * (pref * 1.6f);
+                Vector3 c2 = pos - rightPerp * (pref * 1.6f);
+                Vector3 c3 = pos + (dir * 0.72f + rightPerp * (pref * 0.72f)) * 2.1f;
+                Vector3 c4 = pos + (dir * 0.72f - rightPerp * (pref * 0.72f)) * 2.1f;
 
                 Vector3 p1 = pos + rightPerp * (pref * 4.5f) - dir * 1.2f;
                 Vector3 p2 = pos - rightPerp * (pref * 4.5f) - dir * 1.2f;
@@ -476,12 +522,16 @@ namespace DummyWarMod.Tactics
                 bool foundClear = false;
                 Vector3 rayStart = pos + Vector3.up * 0.9f;
 
-                for (int c = 0; c < 4; c++)
+                for (int c = 0; c < 8; c++)
                 {
-                    Vector3 cand = c == 0 ? p1 : (c == 1 ? p2 : (c == 2 ? p3 : p4));
-                    if (!NavMesh.SamplePosition(cand, out NavMeshHit hit, 4.5f, -1)) continue;
+                    bool isShort = c < 4;
+                    Vector3 cand = c == 0 ? c1 : c == 1 ? c2 : c == 2 ? c3 : c == 3 ? c4
+                        : (c == 4 ? p1 : (c == 5 ? p2 : (c == 6 ? p3 : p4)));
+                    float sampleRad = isShort ? 1.8f : 4.5f;
+                    float minDistSq = isShort ? 0.64f : 1.44f;
+                    if (!NavMesh.SamplePosition(cand, out NavMeshHit hit, sampleRad, -1)) continue;
                     Vector3 flatToHit = hit.position - pos; flatToHit.y = 0f;
-                    if (flatToHit.magnitude < 1.2f) continue;
+                    if (flatToHit.sqrMagnitude < minDistSq) continue;
 
                     Vector3 rayEnd = hit.position + Vector3.up * 0.9f;
                     bool physClear = !Physics.Linecast(rayStart, rayEnd, -261, QueryTriggerInteraction.Ignore);
@@ -517,7 +567,8 @@ namespace DummyWarMod.Tactics
                 if (NavMesh.SamplePosition(pos, out NavMeshHit navHit, 6f, -1))
                 {
                     Vector3 pull = navHit.position - pos;
-                    Vector3 impulseDir = pull.magnitude > 0.4f && pull.magnitude < 5.5f
+                    float pullSqr = pull.sqrMagnitude;
+                    Vector3 impulseDir = pullSqr > 0.16f && pullSqr < 30.25f
                         ? pull.normalized
                         : (perp * side - dir * 0.4f).normalized;
                     if (body.Body != null && body.Body.Pelvis != null && body.Body.Pelvis.Body != null)
@@ -932,12 +983,18 @@ namespace DummyWarMod.Tactics
                 ? Mathf.Clamp01(1f - (count / (float)teamInitialCount[team]))
                 : 0f;
             Vector3 squadCenter = Vector3.zero;
+            float avgSuppression = 0f;
+            int aliveOverwatchAllies = 0;
+            int coverCount = 0;
             squadBriefScratch.Clear();
             for (int i = 0; i < count; i++)
             {
                 CombatBrain b = squad[i];
                 SoldierTacticalState st = GetState(b);
                 squadCenter += SafePos(b);
+                avgSuppression += Mathf.Clamp01(b.Suppression);
+                if (b.AtCover) coverCount++;
+                if (b.Alive && b.Enemy != null && b.EnemyVisible && b.Attack) aliveOverwatchAllies++;
                 squadBriefScratch.Add(new SquadMemberBrief
                 {
                     MemberId = st.InstanceId,
@@ -951,10 +1008,34 @@ namespace DummyWarMod.Tactics
                 });
             }
             squadCenter /= count;
+            avgSuppression /= count;
+            bool squadInCover = coverCount * 2 >= count;
+            float allySuppressingFire01 = Mathf.Clamp01(aliveOverwatchAllies / (float)Mathf.Max(1, count));
             bool squadCqb = hasThreat && FlatDist(squadCenter, threatCenter) < 24f;
-            SquadPlanKind prevPlan = TeamPlans[team].Plan;
+            SquadPlanState prevPlanState = TeamPlans[team];
+            SquadPlanKind prevPlan = prevPlanState.Plan;
             TacticalCoordinatorModel.SelectSquadPlan(
                 ref TeamPlans[team], count, enemyRefs, TeamAverageMorale[team], casualtyRatio, squadCqb, Time.time, team * 7919 + 1337);
+            bool planChanged = TeamPlans[team].Plan != prevPlan;
+            if (planChanged && prevPlanState.Initialized)
+            {
+                float elapsedSincePlan = Time.time - prevPlanState.ChosenAtSec;
+                bool isEmergencyPlan = casualtyRatio >= 0.55f || TeamAverageMorale[team] < 0.30f;
+                float curPriority = isEmergencyPlan ? 0.30f : 0.55f;
+                float propPriority = isEmergencyPlan ? 1.0f : Mathf.Clamp01(0.65f + casualtyRatio * 0.25f + (squadCqb ? 0.08f : 0f));
+                float orderCooldown = SquadTacticsExtModel.ComputeOrderSwitchCooldownSec(squadCqb, squadInCover, avgSuppression);
+                bool allowSwitch = elapsedSincePlan >= orderCooldown
+                    ? SquadTacticsExtModel.CanAcceptTacticalOrderChange(
+                        elapsedSincePlan, curPriority, propPriority, squadCqb, squadInCover, avgSuppression, isEmergencyPlan)
+                    : TacticalCoordinatorModel.ShouldSwitchSquadOrder(
+                        PlayerSquadOrderKind.HoldSector, PlayerSquadOrderKind.FlankPoint,
+                        elapsedSincePlan, curPriority, propPriority, isEmergencyPlan, squadCqb);
+                if (!allowSwitch)
+                {
+                    TeamPlans[team] = prevPlanState;
+                    planChanged = false;
+                }
+            }
             TacticalCoordinatorModel.AssignDynamicSquadRoles(squadBriefScratch, ref TeamPlans[team], squadRoleScratch);
 
             // Locate acting commander position for realistic distance-scaled order propagation delay
@@ -968,7 +1049,6 @@ namespace DummyWarMod.Tactics
                     break;
                 }
             }
-            bool planChanged = TeamPlans[team].Plan != prevPlan;
 
             bool anyFlankerMoving = false;
 
@@ -989,9 +1069,25 @@ namespace DummyWarMod.Tactics
                     st.PendingRole = targetRole;
                     st.PendingRoleApplyAt = Time.time + propDelay;
                 }
-                st.BoundingPhase = hasThreat
-                    ? TacticalCoordinatorModel.EvaluateBoundingOverwatch(st.Role, in TeamPlans[team], Time.time)
-                    : BoundingOverwatchPhase.FreeMove;
+                if (!hasThreat)
+                {
+                    st.BoundingPhase = BoundingOverwatchPhase.FreeMove;
+                }
+                else
+                {
+                    float unitSup = Mathf.Clamp01(b.Suppression);
+                    BoundingOverwatchPhaseInfo bw = TacticalCoordinatorModel.EvaluateSafeBoundingWindow(
+                        st.Role, in TeamPlans[team], Time.time, allySuppressingFire01, unitSup, b.AtCover, squadCqb);
+                    if (bw.RecommendedPhase == BoundingOverwatchPhase.MoveBound
+                        && !SquadTacticsExtModel.ShouldStartBoundingDash(allySuppressingFire01, aliveOverwatchAllies, false, unitSup, squadCqb))
+                    {
+                        st.BoundingPhase = BoundingOverwatchPhase.HoldAndCover;
+                    }
+                    else
+                    {
+                        st.BoundingPhase = bw.RecommendedPhase;
+                    }
+                }
 
                 // Realistic vocal Squad Intel sharing ("Контакт! Вижу противника / группу в том секторе!")
                 // Replaces telepathic GPS Reveal(): requires actual forward FOV + LOS (never behind back!),
@@ -1095,14 +1191,15 @@ namespace DummyWarMod.Tactics
                     && b.Attack && st.LastMorale.State < MoraleState.Breaking)
                 {
                     Vector3 unitPos = SafePos(b);
-                    float distToThreat = Vector3.Distance(unitPos, threatCenter);
-                    if (distToThreat > 9f && distToThreat < 110f)
+                    float distSqToThreat = (unitPos - threatCenter).sqrMagnitude;
+                    if (!float.IsNaN(distSqToThreat) && !float.IsInfinity(distSqToThreat) && distSqToThreat > 81f && distSqToThreat < 12100f)
                     {
+                        float distToThreat = Mathf.Sqrt(distSqToThreat);
                         bool isCqb = distToThreat < 24f;
                         float flankOffset = isCqb ? 10f : 22f;
                         float arriveSq = isCqb ? 9f : 49f;
 
-                        if (!st.HasFlankWaypoint || Time.time - st.FlankWaypointSetAt > (isCqb ? 8f : 12f)
+                        if (!st.HasFlankWaypoint || Time.time - st.FlankWaypointSetAt > (isCqb ? 5.0f : 8.0f)
                             || (st.FlankWaypoint - unitPos).sqrMagnitude < arriveSq)
                         {
                             Vector3 probe;

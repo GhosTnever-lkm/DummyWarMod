@@ -50,11 +50,14 @@ namespace DummyWarMod.Audio
             public bool Occluded;
             public float SmoothedGain;
             public float SmoothedCutoffHz;
+            public int ContextualPriority;
+            public float LastDistance;
             public float PendingPlayAt;
             public float EndsAt;
         }
 
         private readonly VoiceDirectorModel director = new VoiceDirectorModel();
+        private readonly Dictionary<VoiceCategory, float> contextualCategoryNextAt = new Dictionary<VoiceCategory, float>(48);
         private readonly Dictionary<string, List<AudioClip>> clipBank = new Dictionary<string, List<AudioClip>>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, List<string>> clipFileIndex = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> lookupKeysScratch = new List<string>(10);
@@ -78,7 +81,7 @@ namespace DummyWarMod.Audio
         private AudioSource foleyActionSource;
         private AudioClip radioSquelchStartClip;
         private AudioClip radioSquelchEndClip;
-        private AudioClip actionReloadFoleyClip;
+
         private AudioClip actionMedicFoleyClip;
         private float lastRadioSquelchAt = -10f;
         public int LoadedClipCount { get; private set; }
@@ -109,7 +112,7 @@ namespace DummyWarMod.Audio
             cachedCam = null;
             if (radioSquelchStartClip != null) Destroy(radioSquelchStartClip);
             if (radioSquelchEndClip != null) Destroy(radioSquelchEndClip);
-            if (actionReloadFoleyClip != null) Destroy(actionReloadFoleyClip);
+
             if (actionMedicFoleyClip != null) Destroy(actionMedicFoleyClip);
             foreach (var kv in clipBank)
             {
@@ -148,6 +151,8 @@ namespace DummyWarMod.Audio
             slot.Occluded = false;
             slot.SmoothedGain = 0f;
             slot.SmoothedCutoffHz = 18000f;
+            slot.ContextualPriority = 0;
+            slot.LastDistance = 0f;
             slot.PendingPlayAt = 0f;
             slot.EndsAt = 0f;
         }
@@ -155,6 +160,7 @@ namespace DummyWarMod.Audio
         public void ResetRuntime()
         {
             director.Reset();
+            contextualCategoryNextAt.Clear();
             speakerPitchCache.Clear();
             for (int i = 0; i < pool.Count; i++)
             {
@@ -239,23 +245,7 @@ namespace DummyWarMod.Audio
                 radioSquelchEndClip = AudioClip.Create("DW_RadioPTT_End", len2, 1, sr, false);
                 radioSquelchEndClip.SetData(d2, 0);
 
-                // 3. Reload metallic mag-latch Foley (120ms dual mechanical clack)
-                int len3 = (int)(sr * 0.120f);
-                float[] d3 = new float[len3];
-                for (int i = 0; i < len3; i++)
-                {
-                    float t = i / (float)sr;
-                    rng = rng * 1664525u + 1013904223u;
-                    float noise = ((rng >> 16) / 32768f) - 1f;
-                    float c1 = Mathf.Exp(-t * 140f) * (Mathf.Sin(2f * 3.14159265f * 2450f * t) * 0.5f + noise * 0.5f);
-                    float t2 = t - 0.055f;
-                    float c2 = t2 > 0f ? Mathf.Exp(-t2 * 110f) * (Mathf.Sin(2f * 3.14159265f * 1950f * t2) * 0.55f + noise * 0.45f) : 0f;
-                    d3[i] = (c1 + c2 * 0.85f) * 0.52f;
-                }
-                actionReloadFoleyClip = AudioClip.Create("DW_ActionReloadFoley", len3, 1, sr, false);
-                actionReloadFoleyClip.SetData(d3, 0);
-
-                // 4. Medic velcro / bandage rip Foley (140ms soft cloth/velcro texture)
+                // 3. Medic velcro / bandage rip Foley (140ms soft cloth/velcro texture)
                 int len4 = (int)(sr * 0.140f);
                 float[] d4 = new float[len4];
                 float prev = 0f;
@@ -830,7 +820,17 @@ namespace DummyWarMod.Audio
             if (varCount <= 0) return false;
 
             Vector3 ear = isHeadless ? Vector3.zero : GetAndSyncListenerPos();
-            float dist = isHeadless ? (isPlayerSelfVoice ? 1.0f : 12f) : Vector3.Distance(ear, worldPos);
+            float dist;
+            if (isHeadless)
+            {
+                dist = isPlayerSelfVoice ? 1.0f : 12f;
+            }
+            else
+            {
+                float distSq = (ear - worldPos).sqrMagnitude;
+                if (float.IsNaN(distSq) || float.IsInfinity(distSq)) return false;
+                dist = Mathf.Sqrt(distSq);
+            }
             VoiceTeamRelation teamRel = ResolveTeamRelation(brain);
             VoiceTeamAcousticProfile preTeamProf = VoiceDirectorModel.ComputeTeamAcousticProfile(
                 previewCat, teamRel, dist, isPlayerSelfVoice);
@@ -857,13 +857,26 @@ namespace DummyWarMod.Audio
                 }
             }
 
-            var dec = director.TryRequest(new VoiceRequest
+            SoldierTacticalState brainSt = brain != null ? TacticalCombatManager.Instance?.GetState(brain) : null;
+            bool underSuppression = brain != null && (brain.Suppression >= 0.45f || (brainSt != null && brainSt.LastSuppression.Level >= 0.45f));
+            bool escortingPrisoner = brain != null && brain.EscortOf != null;
+            float nowSec = Time.time;
+            if (!isPlayerSelfVoice
+                && contextualCategoryNextAt.TryGetValue(previewCat, out float nextCtxAt)
+                && nowSec < nextCtxAt)
+            {
+                TacticalTelemetry.VoiceLinesThrottled++;
+                return false;
+            }
+            int incomingCtxPriority = VoiceDirectorModel.GetContextualPriority(previewCat, underSuppression, escortingPrisoner);
+            int seed = speakerId ^ UnityEngine.Random.Range(1, 0x7FFFFFFF);
+            var voiceReq = new VoiceRequest
             {
                 SpeakerId = speakerId,
                 Category = requestedCategory,
                 SpeakerKind = speakerKind,
                 DistanceToListener = dist,
-                NowSec = Time.time,
+                NowSec = nowSec,
                 IsDead = isDead,
                 IsUnconscious = isUnconscious,
                 ThroatDamaged = throatDamaged,
@@ -873,14 +886,46 @@ namespace DummyWarMod.Audio
                 BypassGlobalCooldown = isPlayerSelfVoice,
                 TeamRelation = teamRel,
                 VariantCount = varCount,
-                Seed = speakerId ^ UnityEngine.Random.Range(1, 0x7FFFFFFF)
-            });
+                Seed = seed
+            };
+
+            var dec = director.TryRequest(voiceReq);
+
+            if (!dec.Approved && string.Equals(dec.RejectReason, "channels_full", StringComparison.Ordinal))
+            {
+                VoiceChannelSlot victim = null;
+                int lowestVictimPrio = int.MaxValue;
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    VoiceChannelSlot candidate = pool[i];
+                    if (candidate.OwnerId == 0 || candidate.IsPlayerSelfVoice) continue;
+                    if (VoiceDirectorModel.ShouldPreemptForTacticalRadio(
+                        previewCat, incomingCtxPriority, dist,
+                        candidate.Category, candidate.ContextualPriority, candidate.LastDistance))
+                    {
+                        if (candidate.ContextualPriority < lowestVictimPrio)
+                        {
+                            lowestVictimPrio = candidate.ContextualPriority;
+                            victim = candidate;
+                        }
+                    }
+                }
+                if (victim != null)
+                {
+                    director.InterruptSpeaker(victim.OwnerId);
+                    ClearSlot(victim, stopSource: true);
+                    dec = director.TryRequest(voiceReq);
+                }
+            }
 
             if (!dec.Approved)
             {
                 TacticalTelemetry.VoiceLinesThrottled++;
                 return false;
             }
+
+            float ctxCooldown = VoiceDirectorModel.GetContextualGlobalCooldown(dec.EffectiveCategory, underSuppression, escortingPrisoner);
+            contextualCategoryNextAt[dec.EffectiveCategory] = nowSec + ctxCooldown;
 
             if (isHeadless)
             {
@@ -896,9 +941,7 @@ namespace DummyWarMod.Audio
 
             if (!clipBank.TryGetValue(finalKey, out List<AudioClip> list) || list.Count == 0)
             {
-                // Graceful zero-neuroslop combat action fallback (when drop-in WAVs for new action banks are not on disk yet):
-                // Friendly: crisp tactical radio PTT squelch + authentic mechanical/medic Foley + radio sitrep feed!
-                // Enemy: subtle 3D physical mechanical click/reload Foley only (no radio bleed).
+                // Missing recordings: radio text and action-specific local cues only.
                 if (VoiceDirectorModel.IsCombatActionCalloutCategory(finalCat))
                 {
                     PlayCombatActionFoleyAndComms(finalCat, teamRel, worldPos, dist, dec.VariantIndex);
@@ -944,7 +987,7 @@ namespace DummyWarMod.Audio
             slot.Category = finalCat;
             float escGain = finalCat == VoiceCategory.PowDemandSurrenderHarsh ? 1.12f
                 : (finalCat == VoiceCategory.PowDemandSurrenderSoft ? 0.92f : 1.0f);
-            slot.BaseGain = ModConfig.VoiceVolume.Value * Mathf.Clamp01(GameSettings.EffectsVolume) * GetCategoryGain(finalCat) * escGain;
+            slot.BaseGain = GetCategoryGain(finalCat) * escGain;
             slot.VolumeMult = dec.VolumeMultiplier;
             slot.RangeMult = dec.RangeMultiplier;
             slot.Occluded = preOccluded;
@@ -958,7 +1001,10 @@ namespace DummyWarMod.Audio
             if (finalCat == VoiceCategory.PowDemandSurrenderHarsh) pitch *= 1.04f;
             pitch = Mathf.Clamp(pitch, 0.82f, 1.15f);
             slot.Source.pitch = pitch;
-            slot.Source.priority = Mathf.Clamp(128 - dec.Priority, 24, 128);
+            int ctxPriority = VoiceDirectorModel.GetContextualPriority(finalCat, underSuppression, escortingPrisoner);
+            slot.ContextualPriority = ctxPriority;
+            slot.LastDistance = dist;
+            slot.Source.priority = Mathf.Clamp(128 - ctxPriority, 24, 128);
 
             VoiceAcoustics3D ac = ApplySpatialAcoustics(slot, ear, worldPos, checkWallRaycast: false, snapImmediate: true);
             if (!isPlayerSelfVoice && !teamProf.UseRadioComms && ac.DirectGain <= 0.002f)
@@ -1013,24 +1059,18 @@ namespace DummyWarMod.Audio
             float effVol = Mathf.Clamp01(ModConfig.VoiceVolume.Value * Mathf.Clamp01(GameSettings.EffectsVolume));
             if (effVol <= 0.01f) return;
 
-            // Physical mechanical / bandage Foley in 3D space (both friendlies and nearby enemies!)
-            if (dist < 22f)
+            // Reload and jam sounds belong to the weapon action, not a delayed voice line.
+            if (dist < 22f && cat == VoiceCategory.MagEmpty)
             {
-                if (cat == VoiceCategory.WeaponJammed || cat == VoiceCategory.MagEmpty)
-                {
-                    try { WeaponAudioManager.PlayDryFireJamClick(worldPos, Mathf.Clamp01(1f - dist / 22f) * 0.72f); }
-                    catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.ActionDryClick", ex); }
-                }
-                else if (foleyActionSource != null)
-                {
-                    AudioClip fClip = (cat == VoiceCategory.ReloadingCoverMe) ? actionReloadFoleyClip : actionMedicFoleyClip;
-                    if (fClip != null)
-                    {
-                        foleyActionSource.transform.position = worldPos;
-                        foleyActionSource.pitch = UnityEngine.Random.Range(0.92f, 1.08f);
-                        foleyActionSource.PlayOneShot(fClip, effVol * Mathf.Clamp01(1f - dist / 22f) * 0.45f);
-                    }
-                }
+                try { WeaponAudioManager.PlayDryFireJamClick(worldPos, Mathf.Clamp01(1f - dist / 22f) * 0.58f); }
+                catch (Exception ex) { ModDiagnostics.LogCaught("VoiceSound.ActionDryClick", ex); }
+            }
+            else if (dist < 22f && (cat == VoiceCategory.MedicEvacDrag || cat == VoiceCategory.MedicTreating)
+                && foleyActionSource != null && actionMedicFoleyClip != null)
+            {
+                foleyActionSource.transform.position = worldPos;
+                foleyActionSource.pitch = UnityEngine.Random.Range(0.92f, 1.08f);
+                foleyActionSource.PlayOneShot(actionMedicFoleyClip, effVol * Mathf.Clamp01(1f - dist / 22f) * 0.45f);
             }
 
             // Friendly radio comms chirp + crisp tactical sitrep feed (never for enemies!)
@@ -1040,7 +1080,14 @@ namespace DummyWarMod.Audio
                 string sitrep = GetActionRadioSitrepRu(cat, variant);
                 if (!string.IsNullOrEmpty(sitrep))
                 {
-                    CombatImmersionSystem.Instance?.PushRadioSitrep(sitrep);
+                    bool isPowVoice = VoiceDirectorModel.IsPowEscortVoiceCategory(cat);
+                    bool urgent = isPowVoice
+                        || cat == VoiceCategory.GrenadeWarning
+                        || cat == VoiceCategory.AllyDownCall
+                        || cat == VoiceCategory.ThreatSniper
+                        || cat == VoiceCategory.ThreatDrone
+                        || cat == VoiceCategory.ThreatMortar;
+                    CombatImmersionSystem.Instance?.PushRadioSitrep(sitrep, isUrgent: urgent, underHeavySuppression: false, escortingPow: isPowVoice);
                 }
             }
         }
@@ -1049,6 +1096,7 @@ namespace DummyWarMod.Audio
         {
             Vector3 delta = ear - srcPos;
             float dist = delta.magnitude;
+            slot.LastDistance = dist;
             if (slot.IsPlayerSelfVoice || dist <= 2.0f)
             {
                 slot.Occluded = false;
@@ -1084,7 +1132,11 @@ namespace DummyWarMod.Audio
                 slot.SmoothedCutoffHz = Mathf.Lerp(slot.SmoothedCutoffHz, targetCutoff, alpha);
             }
 
-            slot.Source.volume = slot.SmoothedGain;
+            float master = SimMath.Clamp01(SimMath.Sanitize(GameSettings.EffectsVolume));
+            float voice = SimMath.SanitizePositive(ModConfig.VoiceVolume.Value);
+            float level = Mathf.Min(0.88f, slot.SmoothedGain * voice) * master;
+            slot.Source.volume = level;
+            if (level > 0.12f && slot.Source.isPlaying) TacticalAcousticsEngine.Instance?.ProtectCue();
             slot.Source.spatialBlend = teamProf.SpatialBlend;
             // Slight natural spread only when standing inside 1.5m of speaker (or player self-voice); pinpoint 4 deg at range!
             slot.Source.spread = slot.IsPlayerSelfVoice

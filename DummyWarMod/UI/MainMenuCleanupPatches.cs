@@ -352,7 +352,7 @@ namespace DummyWarMod.UI
                             () => TacticalFieldGuideUI.OpenGuide(),
                             13,
                             bold: true,
-                            customTextColor: TacticalTheme.AccentSteel,
+                            customTextColor: TacticalTheme.AccentGold,
                             objName: "DW_PauseFieldGuideBtn");
                         if (side != null)
                             TacticalTheme.Place((RectTransform)guideBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, 170f), new Vector2(390f, 38f));
@@ -638,6 +638,30 @@ namespace DummyWarMod.UI
                     }
                 }
             }
+
+            // Keep Pause Controls legend consistent with DummyWarMod's separated Pickup Weapon key (default T, never Lean E)
+            Text[] texts = root.GetComponentsInChildren<Text>(true);
+            string pickupKey = Weapons.WeaponDropPickupSystem.GetEffectivePickupKeyLabel();
+            for (int i = 0; i < texts.Length; i++)
+            {
+                Text tx = texts[i];
+                if (tx == null || string.IsNullOrEmpty(tx.text)) continue;
+                string val = tx.text;
+                if (val.IndexOf("подобрать оружие", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    if (val.IndexOf("[E]", StringComparison.OrdinalIgnoreCase) >= 0)
+                        tx.text = val.Replace("[E]", $"[{pickupKey}]").Replace("[e]", $"[{pickupKey}]");
+                    else if (tx.transform.parent != null)
+                    {
+                        Text[] siblings = tx.transform.parent.GetComponentsInChildren<Text>(true);
+                        for (int si = 0; si < siblings.Length; si++)
+                        {
+                            if (siblings[si] != tx && string.Equals((siblings[si].text ?? "").Trim(), "E", StringComparison.OrdinalIgnoreCase))
+                                siblings[si].text = pickupKey;
+                        }
+                    }
+                }
+            }
         }
 
         internal static void RestyleContainerPanel(GameObject panelGo)
@@ -698,25 +722,32 @@ namespace DummyWarMod.UI
                     if (!styledIds.Add(id)) continue;
 
                     string n = child.name ?? "";
-                    if (n == "Missions" || n.StartsWith("DW_", StringComparison.Ordinal) || n == "Notice")
+                    if (n == "Missions" || n.StartsWith("DW_", StringComparison.Ordinal) || n == "Notice"
+                        || n == "Shade" || n == "Bottom"
+                        || n.IndexOf("Scrim", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Grad", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Shade", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("Backdrop", StringComparison.OrdinalIgnoreCase) >= 0)
                         continue;
 
-                    // Only touch modal-sized panels (>= 320px wide and >= 240px tall) so title logos/buttons stay intact
+                    // Only touch true modal dialogs (>= 320x240 with interactive buttons) so menu scrims/title/soldier backdrop stay intact
                     RectTransform rt = child as RectTransform;
                     Image bg = child.GetComponent<Image>();
                     if (rt == null || bg == null) continue;
                     if (rt.rect.width < 320f && rt.sizeDelta.x < 320f) continue;
                     if (rt.rect.height < 240f && rt.sizeDelta.y < 240f) continue;
 
-                    // Preserve full-screen dimming backdrops (alpha < 0.72 covering screen)
-                    if (rt.anchorMin == Vector2.zero && rt.anchorMax == Vector2.one) continue;
+                    // Preserve full-screen and full-height edge scrims (e.g. vanilla GameMenu left-half Shade gradient)
+                    if (rt.anchorMin.y <= 0.01f && rt.anchorMax.y >= 0.99f) continue;
+
+                    Button[] btns = child.GetComponentsInChildren<Button>(true);
+                    if (btns == null || btns.Length == 0) continue;
 
                     bg.sprite = TacticalTheme.WhiteSprite;
                     bg.color = TacticalTheme.BgPanel;
                     if (child.Find("Border") == null)
                         TacticalTheme.AddBorder(child, TacticalTheme.BorderSubtle);
 
-                    Button[] btns = child.GetComponentsInChildren<Button>(true);
                     for (int b = 0; b < btns.Length; b++)
                     {
                         Button btn = btns[b];
@@ -739,6 +770,337 @@ namespace DummyWarMod.UI
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Injects procedural tactical satellite/blueprint map preview textures into TeamMenus ("НОВЫЙ БОЙ")
+    /// whenever a custom or vanilla map does not ship a Resources texture under CombatSandbox/UI/Maps/.
+    /// </summary>
+    [HarmonyPatch(typeof(TeamMenus), "RefreshSetup")]
+    internal static class TeamMenusMapPreviewPatch
+    {
+        private static readonly FieldInfo fiMap = AccessTools.Field(typeof(TeamMenus), "map");
+        private static readonly FieldInfo fiMapPreview = AccessTools.Field(typeof(TeamMenus), "mapPreview");
+        private static readonly FieldInfo fiMapMissing = AccessTools.Field(typeof(TeamMenus), "mapMissing");
+        private static readonly Dictionary<string, Texture2D> previewCache = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
+
+        private static void Postfix(TeamMenus __instance)
+        {
+            if (__instance == null) return;
+            try
+            {
+                RawImage preview = fiMapPreview?.GetValue(__instance) as RawImage;
+                if (preview == null || preview.texture != null) return;
+
+                int idx = fiMap != null ? (int)fiMap.GetValue(__instance) : 0;
+                var maps = SceneFlow.Maps;
+                if (maps == null || maps.Length == 0) return;
+                idx = Mathf.Clamp(idx, 0, maps.Length - 1);
+                string sceneId = maps[idx].Scene ?? ("map_" + idx);
+
+                Texture2D tex = GetOrBuildPreview(sceneId);
+                if (tex != null)
+                {
+                    preview.texture = tex;
+                    preview.color = Color.white;
+                    preview.enabled = true;
+                    if (!preview.gameObject.activeSelf) preview.gameObject.SetActive(true);
+
+                    Text missing = fiMapMissing?.GetValue(__instance) as Text;
+                    if (missing != null)
+                    {
+                        missing.text = "";
+                        missing.enabled = false;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("TeamMenusMapPreviewPatch.Postfix", ex);
+            }
+        }
+
+        private static Texture2D GetOrBuildPreview(string sceneId)
+        {
+            if (previewCache.TryGetValue(sceneId, out Texture2D cached) && cached != null)
+                return cached;
+
+            const int W = 320;
+            const int H = 180;
+            Texture2D tex = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            Color[] px = new Color[W * H];
+
+            string low = (sceneId ?? "").ToLowerInvariant();
+            if (low.Contains("mirage"))
+                DrawMiragePreview(px, W, H);
+            else if (low.Contains("trench"))
+                DrawTrenchPreview(px, W, H);
+            else if (low.Contains("house") || low.Contains("mansion") || low.Contains("assault"))
+                DrawMansionPreview(px, W, H);
+            else if (low.Contains("highway") || low.Contains("checkpoint"))
+                DrawHighwayPreview(px, W, H);
+            else if (low.Contains("crossroads") || low.Contains("urban"))
+                DrawUrbanPreview(px, W, H);
+            else if (low.Contains("warehouse") || low.Contains("depot"))
+                DrawWarehousePreview(px, W, H);
+            else if (low.Contains("warface") || low.Contains("neon"))
+                DrawNeonPreview(px, W, H);
+            else if (low.Contains("battlefield") || low.Contains("voxel"))
+                DrawVoxelPreview(px, W, H);
+            else
+                DrawCqbPreview(px, W, H);
+
+            // Subtle tactical radar grid + vignette frame
+            DrawGridAndFrame(px, W, H);
+
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            previewCache[sceneId] = tex;
+            return tex;
+        }
+
+        private static void Fill(Color[] px, int w, int h, Color c)
+        {
+            for (int i = 0; i < px.Length; i++) px[i] = c;
+        }
+
+        private static void FillRect(Color[] px, int w, int h, int x0, int y0, int rw, int rh, Color c)
+        {
+            int x1 = Mathf.Clamp(x0 + rw, 0, w);
+            int y1 = Mathf.Clamp(y0 + rh, 0, h);
+            x0 = Mathf.Clamp(x0, 0, w);
+            y0 = Mathf.Clamp(y0, 0, h);
+            for (int y = y0; y < y1; y++)
+            {
+                int row = y * w;
+                for (int x = x0; x < x1; x++) px[row + x] = c;
+            }
+        }
+
+        private static void DrawOutline(Color[] px, int w, int h, int x0, int y0, int rw, int rh, int t, Color c)
+        {
+            FillRect(px, w, h, x0, y0, rw, t, c);
+            FillRect(px, w, h, x0, y0 + rh - t, rw, t, c);
+            FillRect(px, w, h, x0, y0, t, rh, c);
+            FillRect(px, w, h, x0 + rw - t, y0, t, rh, c);
+        }
+
+        private static void DrawCircle(Color[] px, int w, int h, int cx, int cy, int r, Color c)
+        {
+            int r2 = r * r;
+            int y0 = Mathf.Max(0, cy - r), y1 = Mathf.Min(h - 1, cy + r);
+            int x0 = Mathf.Max(0, cx - r), x1 = Mathf.Min(w - 1, cx + r);
+            for (int y = y0; y <= y1; y++)
+            {
+                int dy = y - cy;
+                int row = y * w;
+                for (int x = x0; x <= x1; x++)
+                {
+                    int dx = x - cx;
+                    if (dx * dx + dy * dy <= r2) px[row + x] = c;
+                }
+            }
+        }
+
+        private static void DrawSpawns(Color[] px, int w, int h, int bx, int by, int rx, int ry)
+        {
+            DrawCircle(px, w, h, bx, by, 7, new Color(0.20f, 0.65f, 1f, 1f));
+            DrawCircle(px, w, h, bx, by, 4, new Color(0.85f, 0.96f, 1f, 1f));
+            DrawCircle(px, w, h, rx, ry, 7, new Color(1f, 0.34f, 0.22f, 1f));
+            DrawCircle(px, w, h, rx, ry, 4, new Color(1f, 0.88f, 0.82f, 1f));
+        }
+
+        private static void DrawGridAndFrame(Color[] px, int w, int h)
+        {
+            for (int y = 0; y < h; y++)
+            {
+                bool gy = (y % 24) == 0;
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    if (gy || (x % 24) == 0)
+                    {
+                        Color c = px[row + x];
+                        px[row + x] = new Color(c.r + 0.035f, c.g + 0.045f, c.b + 0.055f, 1f);
+                    }
+                    float dx = (x / (float)w) - 0.5f;
+                    float dy = (y / (float)h) - 0.5f;
+                    float vig = Mathf.Clamp01(1f - (dx * dx + dy * dy) * 0.65f);
+                    Color cur = px[row + x];
+                    px[row + x] = new Color(cur.r * vig, cur.g * vig, cur.b * vig, 1f);
+                }
+            }
+            DrawOutline(px, w, h, 0, 0, w, h, 2, new Color(0.92f, 0.52f, 0.16f, 1f));
+        }
+
+        private static void DrawCqbPreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.11f, 0.14f, 0.18f, 1f));
+            Color floor = new Color(0.19f, 0.23f, 0.28f, 1f);
+            Color wall = new Color(0.68f, 0.74f, 0.80f, 1f);
+            Color cover = new Color(0.42f, 0.48f, 0.54f, 1f);
+            FillRect(px, w, h, 28, 20, 264, 140, floor);
+            DrawOutline(px, w, h, 28, 20, 264, 140, 4, wall);
+            // 13 interconnected CQB rooms
+            FillRect(px, w, h, 108, 20, 4, 54, wall);
+            FillRect(px, w, h, 108, 92, 4, 68, wall);
+            FillRect(px, w, h, 208, 20, 4, 62, wall);
+            FillRect(px, w, h, 208, 100, 4, 60, wall);
+            FillRect(px, w, h, 28, 86, 62, 4, wall);
+            FillRect(px, w, h, 128, 86, 64, 4, wall);
+            FillRect(px, w, h, 224, 86, 68, 4, wall);
+            FillRect(px, w, h, 146, 46, 26, 20, cover);
+            FillRect(px, w, h, 146, 114, 26, 20, cover);
+            DrawSpawns(px, w, h, 52, 52, 268, 128);
+        }
+
+        private static void DrawTrenchPreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.24f, 0.27f, 0.17f, 1f));
+            // Central hill contour
+            DrawCircle(px, w, h, 160, 90, 46, new Color(0.30f, 0.33f, 0.21f, 1f));
+            DrawCircle(px, w, h, 160, 90, 28, new Color(0.36f, 0.38f, 0.25f, 1f));
+            // Deep zig-zag trenches
+            Color trench = new Color(0.14f, 0.11f, 0.08f, 1f);
+            Color duckboard = new Color(0.46f, 0.34f, 0.20f, 1f);
+            for (int seg = 0; seg < 4; seg++)
+            {
+                int y = 26 + seg * 34;
+                FillRect(px, w, h, 38 + (seg % 2) * 14, y, 22, 30, trench);
+                FillRect(px, w, h, 256 - (seg % 2) * 14, y, 22, 30, trench);
+            }
+            FillRect(px, w, h, 56, 84, 208, 12, trench);
+            FillRect(px, w, h, 154, 24, 12, 132, trench);
+            FillRect(px, w, h, 146, 78, 28, 24, duckboard);
+            DrawSpawns(px, w, h, 48, 90, 272, 90);
+        }
+
+        private static void DrawMansionPreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.20f, 0.27f, 0.18f, 1f));
+            // Stone courtyard + 2-story mansion footprint
+            FillRect(px, w, h, 36, 22, 248, 136, new Color(0.30f, 0.29f, 0.26f, 1f));
+            FillRect(px, w, h, 86, 36, 148, 108, new Color(0.50f, 0.44f, 0.36f, 1f));
+            DrawOutline(px, w, h, 86, 36, 148, 108, 5, new Color(0.76f, 0.72f, 0.65f, 1f));
+            // Interior rooms + staircases
+            FillRect(px, w, h, 158, 36, 4, 42, new Color(0.76f, 0.72f, 0.65f, 1f));
+            FillRect(px, w, h, 158, 98, 4, 46, new Color(0.76f, 0.72f, 0.65f, 1f));
+            FillRect(px, w, h, 86, 88, 52, 4, new Color(0.76f, 0.72f, 0.65f, 1f));
+            FillRect(px, w, h, 100, 48, 18, 28, new Color(0.88f, 0.62f, 0.24f, 1f));
+            FillRect(px, w, h, 202, 104, 18, 28, new Color(0.88f, 0.62f, 0.24f, 1f));
+            DrawSpawns(px, w, h, 54, 90, 266, 90);
+        }
+
+        private static void DrawHighwayPreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.22f, 0.25f, 0.18f, 1f));
+            // Asphalt highway
+            FillRect(px, w, h, 0, 56, w, 68, new Color(0.18f, 0.19f, 0.21f, 1f));
+            for (int x = 10; x < w; x += 28)
+                FillRect(px, w, h, x, 88, 14, 3, new Color(0.86f, 0.76f, 0.30f, 1f));
+            // Concrete chicane blocks + trucks + guardhouse
+            FillRect(px, w, h, 118, 60, 12, 34, new Color(0.68f, 0.70f, 0.72f, 1f));
+            FillRect(px, w, h, 190, 86, 12, 34, new Color(0.68f, 0.70f, 0.72f, 1f));
+            FillRect(px, w, h, 138, 68, 38, 18, new Color(0.32f, 0.44f, 0.28f, 1f));
+            FillRect(px, w, h, 144, 18, 36, 26, new Color(0.45f, 0.46f, 0.48f, 1f));
+            // Southern container yard
+            FillRect(px, w, h, 86, 136, 44, 18, new Color(0.68f, 0.26f, 0.20f, 1f));
+            FillRect(px, w, h, 184, 136, 44, 18, new Color(0.22f, 0.42f, 0.64f, 1f));
+            DrawSpawns(px, w, h, 36, 90, 284, 90);
+        }
+
+        private static void DrawUrbanPreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.22f, 0.23f, 0.25f, 1f));
+            // Two intersecting avenues
+            FillRect(px, w, h, 0, 68, w, 44, new Color(0.16f, 0.17f, 0.19f, 1f));
+            FillRect(px, w, h, 134, 0, 52, h, new Color(0.16f, 0.17f, 0.19f, 1f));
+            // 4 corner city blocks
+            Color bldg = new Color(0.46f, 0.48f, 0.52f, 1f);
+            Color roof = new Color(0.34f, 0.36f, 0.40f, 1f);
+            FillRect(px, w, h, 18, 12, 98, 46, bldg);
+            FillRect(px, w, h, 26, 20, 82, 30, roof);
+            FillRect(px, w, h, 204, 12, 98, 46, bldg);
+            FillRect(px, w, h, 212, 20, 82, 30, roof);
+            FillRect(px, w, h, 18, 122, 98, 46, bldg);
+            FillRect(px, w, h, 26, 130, 82, 30, roof);
+            FillRect(px, w, h, 204, 122, 98, 46, bldg);
+            FillRect(px, w, h, 212, 130, 82, 30, roof);
+            // Central intersection barricades
+            FillRect(px, w, h, 148, 82, 24, 16, new Color(0.84f, 0.56f, 0.22f, 1f));
+            DrawSpawns(px, w, h, 36, 90, 284, 90);
+        }
+
+        private static void DrawWarehousePreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.16f, 0.18f, 0.20f, 1f));
+            // Big industrial hangar
+            FillRect(px, w, h, 42, 26, 236, 128, new Color(0.24f, 0.27f, 0.30f, 1f));
+            DrawOutline(px, w, h, 42, 26, 236, 128, 4, new Color(0.68f, 0.72f, 0.76f, 1f));
+            // Shipping container rows
+            FillRect(px, w, h, 82, 46, 52, 20, new Color(0.72f, 0.28f, 0.20f, 1f));
+            FillRect(px, w, h, 184, 46, 52, 20, new Color(0.22f, 0.46f, 0.68f, 1f));
+            FillRect(px, w, h, 82, 114, 52, 20, new Color(0.24f, 0.52f, 0.34f, 1f));
+            FillRect(px, w, h, 184, 114, 52, 20, new Color(0.78f, 0.58f, 0.20f, 1f));
+            FillRect(px, w, h, 146, 78, 28, 24, new Color(0.48f, 0.52f, 0.56f, 1f));
+            DrawSpawns(px, w, h, 56, 90, 264, 90);
+        }
+
+        private static void DrawNeonPreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.06f, 0.08f, 0.14f, 1f));
+            Color cyan = new Color(0.12f, 0.82f, 0.98f, 1f);
+            Color amber = new Color(0.98f, 0.52f, 0.14f, 1f);
+            FillRect(px, w, h, 34, 22, 252, 136, new Color(0.11f, 0.14f, 0.22f, 1f));
+            DrawOutline(px, w, h, 34, 22, 252, 136, 3, cyan);
+            // Symmetrical glowing cover blocks
+            FillRect(px, w, h, 96, 42, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            DrawOutline(px, w, h, 96, 42, 34, 28, 2, cyan);
+            FillRect(px, w, h, 190, 42, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            DrawOutline(px, w, h, 190, 42, 34, 28, 2, amber);
+            FillRect(px, w, h, 96, 110, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            DrawOutline(px, w, h, 96, 110, 34, 28, 2, cyan);
+            FillRect(px, w, h, 190, 110, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            DrawOutline(px, w, h, 190, 110, 34, 28, 2, amber);
+            FillRect(px, w, h, 144, 74, 32, 32, new Color(0.20f, 0.26f, 0.38f, 1f));
+            DrawOutline(px, w, h, 144, 74, 32, 32, 2, Color.white);
+            DrawSpawns(px, w, h, 56, 90, 264, 90);
+        }
+
+        private static void DrawVoxelPreview(Color[] px, int w, int h)
+        {
+            Fill(px, w, h, new Color(0.22f, 0.30f, 0.20f, 1f));
+            // Voxel terraced ridges + watchtowers
+            FillRect(px, w, h, 40, 24, 240, 132, new Color(0.28f, 0.36f, 0.24f, 1f));
+            FillRect(px, w, h, 92, 46, 136, 88, new Color(0.36f, 0.42f, 0.28f, 1f));
+            FillRect(px, w, h, 128, 66, 64, 48, new Color(0.46f, 0.46f, 0.36f, 1f));
+            FillRect(px, w, h, 72, 36, 22, 22, new Color(0.58f, 0.56f, 0.52f, 1f));
+            FillRect(px, w, h, 226, 122, 22, 22, new Color(0.58f, 0.56f, 0.52f, 1f));
+            DrawSpawns(px, w, h, 52, 136, 268, 44);
+        }
+
+        private static void DrawMiragePreview(Color[] px, int w, int h)
+        {
+            // Sandstone desert palette: A-site, Mid, B-site, Palace, Connector
+            Fill(px, w, h, new Color(0.56f, 0.46f, 0.32f, 1f));
+            Color wall = new Color(0.78f, 0.68f, 0.52f, 1f);
+            Color lane = new Color(0.42f, 0.35f, 0.25f, 1f);
+            Color site = new Color(0.86f, 0.42f, 0.18f, 1f);
+            // Mid lane
+            FillRect(px, w, h, 132, 18, 56, 144, lane);
+            // A-site (bottom-left) & B-site (top-left)
+            FillRect(px, w, h, 38, 102, 74, 58, lane);
+            DrawOutline(px, w, h, 48, 112, 36, 36, 3, site);
+            FillRect(px, w, h, 38, 20, 74, 58, lane);
+            DrawOutline(px, w, h, 48, 30, 36, 36, 3, site);
+            // Connector & Palace blocks
+            FillRect(px, w, h, 114, 72, 18, 36, wall);
+            FillRect(px, w, h, 198, 28, 84, 44, wall);
+            FillRect(px, w, h, 198, 108, 84, 44, wall);
+            DrawSpawns(px, w, h, 64, 90, 264, 90);
         }
     }
 }

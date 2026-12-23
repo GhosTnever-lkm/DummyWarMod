@@ -97,6 +97,13 @@ namespace DummyWarMod.Tactics
             }
         }
 
+        // Read-only inspection must not create tactical state or add role markers.
+        public AnatomyModel InspectAnatomy(ArenaTarget target)
+        {
+            return target != null && target.Brain != null && states.TryGetValue(target.Brain.GetInstanceID(), out var state)
+                ? state.Anatomy : null;
+        }
+
         /// <summary>
         /// Full 20-organ anatomical bullet ray trace + localized body deformation + physiological & vocal consequences!
         /// Highlights: Thoracic/Lumbar spinal cord hits cause IMMEDIATE paraplegia/collapse WITHOUT instant death;
@@ -107,45 +114,42 @@ namespace DummyWarMod.Tactics
         {
             if (target == null || target.Body == null || zone == null) return;
             if (PlayerSandboxController.IsProtectedPlayer(target)) return;
+            if (float.IsNaN(worldPoint.x) || float.IsInfinity(worldPoint.x)
+                || float.IsNaN(worldPoint.y) || float.IsInfinity(worldPoint.y)
+                || float.IsNaN(worldPoint.z) || float.IsInfinity(worldPoint.z)) return;
+            if (float.IsNaN(energy) || float.IsInfinity(energy) || energy < 0f) energy = 0f;
 
             RagdollBody rag = target.Body;
-            Vector3 dir = shotDir.sqrMagnitude > 1e-6f ? shotDir.normalized : Vector3.forward;
+            bool validDir = !float.IsNaN(shotDir.x) && !float.IsInfinity(shotDir.x)
+                && !float.IsNaN(shotDir.y) && !float.IsInfinity(shotDir.y)
+                && !float.IsNaN(shotDir.z) && !float.IsInfinity(shotDir.z)
+                && shotDir.sqrMagnitude > 1e-6f;
+            Vector3 dir = validDir ? shotDir.normalized : Vector3.forward;
 
             // Compute exact side index for bilateral limbs (0 = Left, 1 = Right)
             int side = GetLimbSide(rag, zone);
 
-            // 1. Physical AnatomyLayer trigger hits (RaycastNonAlloc + Vessel SphereCastNonAlloc)
-            //    merged with analytical AnatomyModel fallback (covers FarMinimal LOD & non-ballistic ApplyShot)
-            AnatomicalOrgan organs = AnatomicalOrgan.None;
-            BoneFractureFlags bones = BoneFractureFlags.None;
-            OrganHitOutcome outcome = default;
-            if (!helmetStopped && ModConfig.EnableDeepAnatomy.Value)
+            // Resolve this hit synchronously. The round postfix fills its telemetry only
+            // after this callback, so the previous round's handoff is not a safe wound source.
+            AnatomyPath path = default;
+            if (!helmetStopped && validDir && energy > 0f && ModConfig.EnableDeepAnatomy.Value)
             {
-                bool gotPhysical = BallisticPenetrationPipeline.TryConsumeTargetHandoff(
-                    target.GetInstanceID(), 0, out BallisticHitTelemetryHandoff handoff) && handoff.HasPhysicalAnatomyHits;
-                if (gotPhysical)
-                {
-                    organs |= handoff.TracedOrgans;
-                    if (energy >= 0.35f) bones |= handoff.TracedBones;
-                }
-
-                if (!gotPhysical)
-                {
-                    float span = zone.Shape != null ? Mathf.Clamp(zone.Shape.bounds.size.magnitude, 0.25f, 0.70f) : 0.45f;
-                    Vector3 localA = zone.transform.InverseTransformPoint(worldPoint - dir * 0.03f);
-                    Vector3 localB = zone.transform.InverseTransformPoint(worldPoint + dir * span);
-                    AnatomicalRegion reg = BodyDeformationSystem.MapRegion(zone.Region);
-                    int sIdx = side >= 0 ? side : 0;
-                    organs = AnatomyModel.TraceOrgans(reg, ToSim(localA), ToSim(localB), sIdx);
-                    bones = AnatomyModel.TraceBones(reg, ToSim(localA), ToSim(localB), sIdx, energy);
-                }
+                BallisticPenetrationPipeline.ComputeBackfaceFreeExitPoint(zone, worldPoint, dir, out Vector3 exit, out _, out _);
+                path = AnatomyTissueModel.TracePath(BodyDeformationSystem.MapRegion(zone.Region),
+                    ToSim(zone.transform.InverseTransformPoint(worldPoint)),
+                    ToSim(zone.transform.InverseTransformPoint(exit)), side, energy);
             }
-
+            AnatomicalOrgan organs = path.Organs;
+            BoneFractureFlags bones = path.Fractures;
+            OrganHitOutcome outcome = default;
             SoldierTacticalState st = target.Brain != null ? GetState(target.Brain) : null;
-            if (st != null && (organs != AnatomicalOrgan.None || bones != BoneFractureFlags.None))
+            if (st != null && (path.End - path.Entry).SqrMagnitude > 0f)
             {
-                outcome = st.Anatomy.ApplyOrganDamage(organs, energy, bones);
-                st.LastAnatomy = st.Anatomy.GetSnapshot();
+                outcome = st.Anatomy.ApplyPath(in path, energy);
+                var snap = st.Anatomy.GetSnapshot();
+                if (float.IsNaN(snap.ExtraInternalBleedRate) || float.IsInfinity(snap.ExtraInternalBleedRate))
+                    snap.ExtraInternalBleedRate = 0f;
+                st.LastAnatomy = snap;
             }
 
             // 2. Apply localized 3D mesh deformation + cumulative through-and-through perforation + bone kink!

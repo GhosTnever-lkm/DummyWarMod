@@ -34,6 +34,9 @@ namespace DummyWarMod.Simulation
     {
         public const float SpeedOfSoundMs = 343f;
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(SimVec3 v) => IsFinite(v.X) && IsFinite(v.Y) && IsFinite(v.Z);
+
         /// <summary>
         /// Classifies surface material from collider/material names (case-insensitive, zero-alloc,
         /// boundary-aware to prevent false positives like Panel->Glass, Street->Wood, Environment->SteelArmor).
@@ -215,7 +218,8 @@ namespace DummyWarMod.Simulation
                 waveMult = SimMath.Lerp(1.38f, 1.05f, (mach - 1.2f) / 1.2f);
             else
                 waveMult = 1.02f;
-            return baseDrag * waveMult;
+            float result = baseDrag * waveMult;
+            return (IsFinite(result) && result > 0f) ? result : 0f;
         }
 
         /// <summary>
@@ -224,12 +228,22 @@ namespace DummyWarMod.Simulation
         public static void StepFlight(ref SimVec3 pos, ref SimVec3 vel, SimVec3 wind, float baseDrag, float gravityY, float h)
         {
             baseDrag = SimMath.Sanitize(baseDrag); gravityY = SimMath.Sanitize(gravityY); h = SimMath.Sanitize(h);
-            if (!(h > 0f) || float.IsInfinity(h)) return;
+            if (!IsFinite(pos)) pos = SimVec3.Zero;
+            if (!IsFinite(vel)) vel = SimVec3.Zero;
+            if (!IsFinite(wind)) wind = SimVec3.Zero;
+            if (!(h > 0f) || !IsFinite(h)) return;
             SimVec3 rel = vel - wind;
             float speed = rel.Magnitude;
+            if (!IsFinite(speed)) return;
             float effDrag = EffectiveDrag(baseDrag, speed);
-            SimVec3 nextVel = wind + rel * SimMath.Exp(-effDrag * speed * h) + new SimVec3(0f, gravityY * h, 0f);
-            pos = pos + (vel + nextVel) * (0.5f * h);
+            float dragExpArg = effDrag * speed * h;
+            float dragFactor = (IsFinite(dragExpArg) && dragExpArg > 0f) ? SimMath.Exp(-dragExpArg) : 1f;
+            if (!IsFinite(dragFactor)) dragFactor = 0f;
+            SimVec3 nextVel = wind + rel * dragFactor + new SimVec3(0f, gravityY * h, 0f);
+            if (!IsFinite(nextVel)) return;
+            SimVec3 nextPos = pos + (vel + nextVel) * (0.5f * h);
+            if (!IsFinite(nextPos)) return;
+            pos = nextPos;
             vel = nextVel;
         }
 
@@ -239,10 +253,12 @@ namespace DummyWarMod.Simulation
         public static float EnergyOf(float massKg, float speedMs)
         {
             massKg = SimMath.Sanitize(massKg); speedMs = SimMath.Sanitize(speedMs);
-            if (!(speedMs > 0f) || float.IsInfinity(speedMs)) return 0f;
-            float m = (massKg > 0.0001f && !float.IsInfinity(massKg)) ? massKg : 0.0001f;
+            if (!(speedMs > 0f) || !IsFinite(speedMs)) return 0f;
+            float m = (massKg > 0.0001f && IsFinite(massKg)) ? massKg : 0.0001f;
             float ke = 0.5f * m * speedMs * speedMs;
-            return SimMath.Pow(ke / 486f, 0.6f);
+            if (!IsFinite(ke) || !(ke > 0f)) return 0f;
+            float e = SimMath.Pow(ke / 486f, 0.6f);
+            return (IsFinite(e) && e > 0f) ? e : 0f;
         }
 
         /// <summary>
@@ -296,9 +312,11 @@ namespace DummyWarMod.Simulation
             SimVec3 scatterUnitSphere)
         {
             speedMs = SimMath.Sanitize(speedMs); massKg = SimMath.Sanitize(massKg); thicknessMeters = SimMath.Sanitize(thicknessMeters); rng01 = SimMath.Sanitize(rng01);
-            if (!(speedMs > 0f) || float.IsInfinity(speedMs)
-                || !(massKg > 0f) || float.IsInfinity(massKg)
-                || !(direction.SqrMagnitude > 1e-10f))
+            if (!(speedMs > 0f) || !IsFinite(speedMs)
+                || !(massKg > 0f) || !IsFinite(massKg)
+                || !IsFinite(direction)
+                || !(direction.SqrMagnitude > 1e-10f)
+                || !IsFinite(direction.SqrMagnitude))
             {
                 return new PenetrationResult
                 {
@@ -313,33 +331,35 @@ namespace DummyWarMod.Simulation
             }
 
             SimVec3 dir = direction.Normalized();
-            SimVec3 n = hitNormal.SqrMagnitude > 1e-10f ? hitNormal.Normalized() : -dir;
+            SimVec3 n = (IsFinite(hitNormal) && IsFinite(hitNormal.SqrMagnitude) && hitNormal.SqrMagnitude > 1e-10f) ? hitNormal.Normalized() : -dir;
             // Ensure hitNormal faces against incoming ray (prevents inverted backface normals reflecting INTO obstacle)
             if (SimVec3.Dot(dir, n) > 0f) n = -n;
 
             float safeThickness = (thicknessMeters > 0f && !float.IsInfinity(thicknessMeters)) ? thicknessMeters : 10f;
-            float safeRng = float.IsNaN(rng01) ? 0.5f : SimMath.Clamp01(rng01);
-            SimVec3 safeScatter = (float.IsNaN(scatterUnitSphere.X) || float.IsNaN(scatterUnitSphere.Y) || float.IsNaN(scatterUnitSphere.Z))
+            float safeRng = !IsFinite(rng01) ? 0.5f : SimMath.Clamp01(rng01);
+            SimVec3 safeScatter = !IsFinite(scatterUnitSphere)
                 ? SimVec3.Zero
                 : scatterUnitSphere;
 
-            // Grazing angle from surface plane (0 deg = parallel grazing, 90 deg = perpendicular hit)
-            float incidenceFromNormal = SimVec3.AngleDeg(-dir, n);
-            float grazingAngleDeg = Math.Max(0f, 90f - incidenceFromNormal);
-            float cosIncidence = Math.Max(0.20f, (float)Math.Cos(incidenceFromNormal * SimMath.Deg2Rad));
+            // The reverse cast already measures the oblique chord, not the wall's normal thickness.
+            float incidence = SimMath.Clamp01(-SimVec3.Dot(dir, n));
+            float ke = 0.5f * massKg * speedMs * speedMs;
 
             // 1. Check grazing ricochet first
             float hardness = RicochetHardness(material);
-            float maxGlanceDeg = SimMath.Lerp(8f, 24f, hardness);
-            if (grazingAngleDeg < maxGlanceDeg && speedMs > 120f)
+            float glance = SimMath.Clamp01(1f - incidence / SimMath.Lerp(0.14f, 0.41f, hardness));
+            if (glance > 0f && speedMs > 120f && IsFinite(ke))
             {
-                float ricochetProb = hardness * (1f - grazingAngleDeg / maxGlanceDeg) * (isFragment ? 0.35f : 0.90f);
-                if (safeRng < ricochetProb)
+                float energyFactor = SimMath.Clamp01(ke / 300f);
+                float ricochetProb = hardness * glance * energyFactor * (isFragment ? 0.35f : 0.90f);
+                float keep = SimMath.Lerp(0.30f, 0.74f, glance) * (0.70f + 0.30f * hardness);
+                float exitSpd = speedMs * keep;
+                if (safeRng < ricochetProb && exitSpd >= BallisticPenetrationModel.MinExitSpeedMps)
                 {
                     SimVec3 refl = SimVec3.Reflect(dir, n);
-                    SimVec3 outDir = (refl + n * 0.06f + safeScatter * 0.07f).Normalized();
-                    float keep = SimMath.Lerp(0.35f, 0.72f, 1f - grazingAngleDeg / maxGlanceDeg);
-                    float exitSpd = speedMs * keep;
+                    SimVec3 tangentScatter = safeScatter - n * SimVec3.Dot(safeScatter, n);
+                    SimVec3 outCand = refl + n * 0.06f + tangentScatter * 0.07f;
+                    SimVec3 outDir = (IsFinite(outCand) && IsFinite(outCand.SqrMagnitude) && outCand.SqrMagnitude > 1e-10f) ? outCand.Normalized() : refl;
                     return new PenetrationResult
                     {
                         Penetrated = false,
@@ -354,25 +374,29 @@ namespace DummyWarMod.Simulation
             }
 
             // 2. Penetration power scales with kinetic energy & sectional density (heavier rifle rounds punch deeper!)
-            float effThickness = Math.Max(0.01f, safeThickness) / cosIncidence;
+            float effThickness = Math.Max(0.01f, safeThickness);
             // Calibrate so:
             // - 5.45mm (3.4g @ 890m/s) -> power ~ 1.05: penetrates ~35cm wood, ~15cm brick/sandbag, thin sheet metal, NOT thick concrete/armor
             // - 7.62x54R (9.6g @ 830m/s) -> power ~ 2.15: penetrates ~75cm wood, ~22cm brick, ~15cm concrete, light metal
             // - 9mm pistol (7.5g @ 360m/s) -> power ~ 0.42: penetrates drywall, ~14cm wood, NOT brick/concrete/sandbags
-            float ke = 0.5f * Math.Max(0.0005f, massKg) * speedMs * speedMs;
-            float sectionalBonus = SimMath.Clamp(SimMath.Pow(massKg / 0.004f, 0.25f), 0.65f, 1.85f);
-            float penPower = (ke / 1350f) * sectionalBonus * (isFragment ? 0.35f : 1.0f);
+            float rawSec = SimMath.Pow(massKg / 0.004f, 0.25f);
+            float sectionalBonus = IsFinite(rawSec) ? SimMath.Clamp(rawSec, 0.65f, 1.85f) : 1.85f;
+            float penPower = IsFinite(ke) ? (ke / 1350f) * sectionalBonus * (isFragment ? 0.35f : 1.0f) : 0f;
+            if (!IsFinite(penPower) || penPower < 0f) penPower = 0f;
 
-            float barrierCost = effThickness * MaterialResistance(material);
-            if (penPower > barrierCost && speedMs > 140f)
+            float obliquity = 1f - incidence;
+            float barrierCost = effThickness * MaterialResistance(material) * (1f + hardness * obliquity * obliquity);
+            if (IsFinite(barrierCost) && penPower > barrierCost && speedMs > 140f)
             {
                 float ratio = SimMath.Clamp01((penPower - barrierCost) / Math.Max(0.05f, penPower));
-                float exitSpeed = speedMs * SimMath.Sqrt(ratio) * 0.92f;
-                if (exitSpeed >= 105f)
+                float exitSpeed = IsFinite(ratio) ? (speedMs * SimMath.Sqrt(ratio) * 0.92f) : 0f;
+                if (IsFinite(exitSpeed) && exitSpeed >= 105f)
                 {
                     // Denser barriers induce slight tumble/deflection on exit
                     float scatterMag = SimMath.Lerp(0.015f, 0.09f, 1f - ratio);
-                    SimVec3 exitDir = (dir + safeScatter * scatterMag).Normalized();
+                    SimVec3 exitCand = dir + safeScatter * scatterMag;
+                    SimVec3 exitDir = (IsFinite(exitCand) && IsFinite(exitCand.SqrMagnitude) && exitCand.SqrMagnitude > 1e-10f) ? exitCand.Normalized() : dir;
+                    if (SimVec3.Dot(exitDir, n) >= 0f) exitDir = dir;
                     return new PenetrationResult
                     {
                         Penetrated = true,

@@ -8,7 +8,7 @@ using UnityEngine;
 namespace DummyWarMod.Weapons
 {
     /// <summary>
-    /// Registers 15 brand-new diverse weapons into DummyWar's WeaponCatalog (expanding 16 -> 31 weapons!),
+    /// Registers custom weapons into DummyWar's WeaponCatalog, preserving existing IDs,
     /// covering SMGs, integrated-suppressor Spetsnaz 9x39 rifles, battle rifles, heavy .338 / .50 BMG snipers,
     /// SAWs, 4-gauge KS-23M shotgun, and heavy/automatic sidearms — all with native procedural 3D RifleKits!
     /// </summary>
@@ -38,7 +38,7 @@ namespace DummyWarMod.Weapons
             {
                 BuildDefinitions();
 
-                // Inject into WeaponCatalog.All so vanilla SandboxEditor, TeamMenus, Loadouts & our F7 Arsenal see all 31 weapons!
+                // Append unique IDs so vanilla weapon indices and saved loadouts remain stable.
                 WeaponDef[] existing = WeaponCatalog.All;
                 if (existing != null && fiCatalogAll != null)
                 {
@@ -365,6 +365,7 @@ namespace DummyWarMod.Weapons
                 Reload = 5.8f,
                 Auto = true,
                 Semi = false,
+                BoxMagazine = true,
                 Recoil = 0.92f,
                 Dispersion = 3.0f,
                 Mass = 7.8f,
@@ -582,7 +583,7 @@ namespace DummyWarMod.Weapons
                 EffectiveRange = 55f
             });
 
-            // --- Wave 3 Arsenal Expansion (31 -> 40 weapons) ---
+            // --- Wave 3 Arsenal Expansion (31 -> 39 weapons) ---
             Add(new WeaponDef
             {
                 Id = "ak12",
@@ -759,6 +760,7 @@ namespace DummyWarMod.Weapons
                 BulletMass = 0.0038f,
                 Drag = 0.0028f,
                 Pellets = 8,
+                PelletSpread = 120f,
                 Rpm = 240f,
                 Magazine = 8,
                 Reload = 2.35f,
@@ -771,8 +773,8 @@ namespace DummyWarMod.Weapons
                 Pitch = 0.94f,
                 Loudness = 1.30f,
                 Flash = 1.25f,
-                CaseKit = "ak74m",
-                CaseScale = new Vector3(1.85f, 1.85f, 1.25f),
+                CaseKit = "mp153",
+                CaseScale = new Vector3(1.0f, 1.0f, 1.0f),
                 Sight = SightKind.Iron,
                 EyeRelief = 0.10f,
                 Burst = new Vector2Int(1, 2),
@@ -817,10 +819,10 @@ namespace DummyWarMod.Weapons
             {
                 Id = "dvl10",
                 Name = "DVL-10 «Диверсант»",
-                Caliber = ".308 Win Subsonic/AP",
+                Caliber = ".308 Win AP",
                 Class = WeaponClass.Marksman,
                 KitPath = "ModCustom/dvl10",
-                Blurb = "Бесшумная высокоточная болтовая винтовка Лобаева со встроенным глушителем и оптикой 6×.",
+                Blurb = "Бесшумная высокоточная болтовая винтовка Лобаева со встроенным глушителем и оптикой 4–10×.",
                 MuzzleVelocity = 790f,
                 BulletMass = 0.0113f,
                 Drag = 0.00056f,
@@ -880,6 +882,70 @@ namespace DummyWarMod.Weapons
                 EyeRelief = 0.52f,
                 Burst = new Vector2Int(1, 3),
                 EffectiveRange = 60f
+            });
+
+            Add(new WeaponDef
+            {
+                Id = "x95",
+                Name = "IWI X95",
+                Caliber = "5.56×45 мм NATO",
+                Class = WeaponClass.Rifle,
+                KitPath = "ModCustom/x95",
+                Blurb = "Компактный булл-пап для штурмовых групп. Быстрые очереди на коротких дистанциях, магазин за рукояткой.",
+                MuzzleVelocity = 850f,
+                BulletMass = 0.00402f,
+                Drag = 0.00082f,
+                Rpm = 800f,
+                Magazine = 30,
+                Reload = 2.05f,
+                Auto = true,
+                Recoil = 0.83f,
+                Dispersion = 1.55f,
+                Mass = 3.3f,
+                Zero = 100f,
+                TracerEvery = 4,
+                Tracer = NatoTracer,
+                Sound = GunSound.Rifle,
+                Pitch = 1.14f,
+                Loudness = 1.02f,
+                Flash = 0.88f,
+                CaseKit = "ak74m",
+                CaseScale = new Vector3(0.95f, 0.95f, 1.02f),
+                Sight = SightKind.Iron,
+                EyeRelief = 0.095f,
+                Burst = new Vector2Int(2, 5),
+                EffectiveRange = 420f
+            });
+
+            Add(new WeaponDef
+            {
+                Id = "m110",
+                Name = "M110 SASS",
+                Caliber = "7.62×51 мм NATO",
+                Class = WeaponClass.Marksman,
+                KitPath = "ModCustom/m110",
+                Blurb = "Самозарядная винтовка поддержки. Точные повторные выстрелы без передёргивания затвора, магазин на 20 патронов.",
+                MuzzleVelocity = 790f,
+                BulletMass = 0.0113f,
+                Drag = 0.00075f,
+                Rpm = 270f,
+                Magazine = 20,
+                Reload = 2.35f,
+                Auto = false,
+                Recoil = 1.28f,
+                Dispersion = 0.68f,
+                Mass = 5.1f,
+                Zero = 200f,
+                TracerEvery = 0,
+                Sound = GunSound.Sniper,
+                Pitch = 0.96f,
+                Loudness = 1.14f,
+                Flash = 1.05f,
+                CaseKit = "uar10",
+                Sight = SightKind.Iron,
+                EyeRelief = 0.095f,
+                Burst = new Vector2Int(1, 1),
+                EffectiveRange = 800f
             });
         }
 

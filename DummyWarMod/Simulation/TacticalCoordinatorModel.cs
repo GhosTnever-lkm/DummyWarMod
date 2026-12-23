@@ -117,9 +117,9 @@ namespace DummyWarMod.Simulation
         {
             nowSec = SimMath.Sanitize(nowSec);
             return Kind != PlayerSquadOrderKind.FreeRoam
-                && !float.IsNaN(nowSec)
-                && !float.IsNaN(IssuedAtSec)
-                && !float.IsNaN(ExpiresAtSec)
+                && !float.IsNaN(nowSec) && !float.IsInfinity(nowSec)
+                && !float.IsNaN(IssuedAtSec) && !float.IsInfinity(IssuedAtSec)
+                && !float.IsNaN(ExpiresAtSec) && !float.IsInfinity(ExpiresAtSec)
                 && nowSec >= IssuedAtSec
                 && nowSec < ExpiresAtSec;
         }
@@ -142,6 +142,14 @@ namespace DummyWarMod.Simulation
         public bool IsPanicked;
         public bool Armed;
         public float Morale;
+    }
+
+    public struct BoundingOverwatchPhaseInfo
+    {
+        public BoundingOverwatchPhase RecommendedPhase;
+        public bool CanMoveBound;
+        public float RecommendedDurationSec;
+        public float ExposureRisk01;
     }
 
     public struct SquadOrderAssignment
@@ -436,11 +444,47 @@ namespace DummyWarMod.Simulation
                 return role == FireteamRole.BaseOfFire ? BoundingOverwatchPhase.HoldAndCover : BoundingOverwatchPhase.FreeMove;
             }
             nowSec = SimMath.Sanitize(nowSec);
-            float elapsed = Math.Max(0f, nowSec - plan.BoundCycleStartSec);
+            float startSec = (float.IsNaN(plan.BoundCycleStartSec) || float.IsInfinity(plan.BoundCycleStartSec)) ? 0f : plan.BoundCycleStartSec;
+            float elapsed = Math.Max(0f, nowSec - startSec);
             int halfCycle = (int)(elapsed / 5.5f);
             bool elementAMoves = ((halfCycle & 1) == 0) ? plan.OverwatchMovesFirst : !plan.OverwatchMovesFirst;
             bool isElementA = role == FireteamRole.BaseOfFire;
             return (isElementA == elementAMoves) ? BoundingOverwatchPhase.MoveBound : BoundingOverwatchPhase.HoldAndCover;
+        }
+
+        public static bool ShouldSwitchSquadOrder(
+            PlayerSquadOrderKind currentOrder, PlayerSquadOrderKind proposedOrder,
+            float elapsedSinceSwitchSec, float currentPriority01, float proposedPriority01,
+            bool isEmergency, bool isCloseQuarters)
+        {
+            if (currentOrder == proposedOrder) return false;
+            if (isEmergency) return true;
+            float elapsed = (float.IsNaN(elapsedSinceSwitchSec) || float.IsInfinity(elapsedSinceSwitchSec)) ? 0f : Math.Max(0f, elapsedSinceSwitchSec);
+            float curP = (float.IsNaN(currentPriority01) || float.IsInfinity(currentPriority01)) ? 0f : SimMath.Clamp01(currentPriority01);
+            float propP = (float.IsNaN(proposedPriority01) || float.IsInfinity(proposedPriority01)) ? 0f : SimMath.Clamp01(proposedPriority01);
+            float minCd = isCloseQuarters ? 3.2f : 2.0f;
+            if (elapsed < minCd) return propP >= curP + 0.45f;
+            return propP >= curP + (isCloseQuarters ? 0.14f : 0.10f);
+        }
+
+        public static BoundingOverwatchPhaseInfo EvaluateSafeBoundingWindow(
+            FireteamRole role, in SquadPlanState plan, float nowSec,
+            float allySuppressingFire01, float incomingSuppression01, bool targetInCover, bool isCloseQuarters)
+        {
+            float allyFire = (float.IsNaN(allySuppressingFire01) || float.IsInfinity(allySuppressingFire01)) ? 0f : SimMath.Clamp01(allySuppressingFire01);
+            float inSup = (float.IsNaN(incomingSuppression01) || float.IsInfinity(incomingSuppression01)) ? 0f : SimMath.Clamp01(incomingSuppression01);
+            float risk = SimMath.Clamp01(inSup * (isCloseQuarters ? 0.72f : 0.90f) - allyFire * 0.42f - (targetInCover ? 0.14f : 0f));
+            BoundingOverwatchPhase basePhase = EvaluateBoundingOverwatch(role, in plan, nowSec);
+            if (role == FireteamRole.SupportMedic)
+            {
+                bool safe = inSup < 0.80f || allyFire >= 0.40f;
+                return new BoundingOverwatchPhaseInfo { RecommendedPhase = safe ? BoundingOverwatchPhase.FreeMove : BoundingOverwatchPhase.HoldAndCover, CanMoveBound = safe, RecommendedDurationSec = safe ? (isCloseQuarters ? 2.4f : 3.6f) : 0f, ExposureRisk01 = risk };
+            }
+            if (basePhase == BoundingOverwatchPhase.HoldAndCover)
+                return new BoundingOverwatchPhaseInfo { RecommendedPhase = BoundingOverwatchPhase.HoldAndCover, CanMoveBound = false, RecommendedDurationSec = 0f, ExposureRisk01 = risk };
+            bool canMove = !(inSup >= 0.75f && allyFire < 0.35f) && risk <= (isCloseQuarters ? 0.58f : 0.52f);
+            float dur = canMove ? SimMath.Clamp((isCloseQuarters ? 3.2f : 5.2f) - risk * 1.4f + allyFire * 0.6f, 2.0f, 5.5f) : 0f;
+            return new BoundingOverwatchPhaseInfo { RecommendedPhase = canMove ? basePhase : BoundingOverwatchPhase.HoldAndCover, CanMoveBound = canMove, RecommendedDurationSec = dur, ExposureRisk01 = risk };
         }
 
         /// <summary>
@@ -463,10 +507,12 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static SimVec3 ComputeFlankWaypoint(SimVec3 unitPos, SimVec3 targetPos, FireteamRole role, float flankOffsetMeters = 24f)
         {
+            unitPos = new SimVec3(SimMath.Sanitize(unitPos.X), SimMath.Sanitize(unitPos.Y), SimMath.Sanitize(unitPos.Z));
+            targetPos = new SimVec3(SimMath.Sanitize(targetPos.X), SimMath.Sanitize(targetPos.Y), SimMath.Sanitize(targetPos.Z));
             flankOffsetMeters = SimMath.Sanitize(flankOffsetMeters);
             SimVec3 toTarget = (targetPos - unitPos).Flat();
             float dist = toTarget.Magnitude;
-            if (float.IsNaN(dist) || dist < 6f) return targetPos;
+            if (float.IsNaN(dist) || float.IsInfinity(dist) || dist < 6f) return targetPos;
 
             SimVec3 fwd = toTarget / dist;
             // Perpendicular right vector in XZ plane: (fwd.Z, 0, -fwd.X)
@@ -474,7 +520,7 @@ namespace DummyWarMod.Simulation
             float side = role == FireteamRole.FlankLeft ? -1f : (role == FireteamRole.FlankRight ? 1f : 0f);
             if (side == 0f) return targetPos;
 
-            float safeOffset = float.IsNaN(flankOffsetMeters) ? 24f : Math.Max(0f, flankOffsetMeters);
+            float safeOffset = (float.IsNaN(flankOffsetMeters) || float.IsInfinity(flankOffsetMeters)) ? 24f : Math.Max(0f, flankOffsetMeters);
             float lateral = Math.Min(safeOffset, dist * 0.48f);
             float forwardFrac = dist < 14f ? 0.56f : 0.62f;
             SimVec3 wp = unitPos + fwd * (dist * forwardFrac) + right * (lateral * side);
@@ -488,12 +534,13 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float KillzonePenalty(SimVec3 pos, IList<KillzoneEntry> killzones, float now, float memorySeconds = 45f)
         {
-            if (killzones == null || killzones.Count == 0 || memorySeconds <= 0f || float.IsNaN(now)) return 0f;
+            if (killzones == null || killzones.Count == 0 || float.IsNaN(memorySeconds) || float.IsInfinity(memorySeconds) || memorySeconds <= 0f || float.IsNaN(now) || float.IsInfinity(now)) return 0f;
             float penalty = 0f;
             for (int i = 0; i < killzones.Count; i++)
             {
                 KillzoneEntry kz = killzones[i];
-                if (float.IsNaN(kz.DangerWeight) || kz.DangerWeight <= 0f) continue;
+                if (float.IsNaN(kz.DangerWeight) || float.IsInfinity(kz.DangerWeight) || kz.DangerWeight <= 0f) continue;
+                if (float.IsNaN(kz.Timestamp) || float.IsInfinity(kz.Timestamp)) continue;
                 float age = now - kz.Timestamp;
                 if (age < 0f || age > memorySeconds) continue;
                 float d = SimVec3.FlatDistance(pos, kz.Position);
@@ -525,7 +572,7 @@ namespace DummyWarMod.Simulation
             IList<KillzoneEntry> killzones,
             float now)
         {
-            if (candidates == null || candidates.Count == 0 || maxRadius <= 0f || float.IsNaN(maxRadius))
+            if (candidates == null || candidates.Count == 0 || maxRadius <= 0f || float.IsNaN(maxRadius) || float.IsInfinity(maxRadius))
                 return -1;
 
             int bestIndex = -1;
@@ -649,7 +696,8 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static SimVec3 ComputeCaptureInteriorSlot(SimVec3 pointCenter, float radius, int soldierSlotIndex)
         {
-            if (float.IsNaN(radius) || radius <= 0.05f) return pointCenter;
+            pointCenter = new SimVec3(SimMath.Sanitize(pointCenter.X), SimMath.Sanitize(pointCenter.Y), SimMath.Sanitize(pointCenter.Z));
+            if (float.IsNaN(radius) || float.IsInfinity(radius) || radius <= 0.05f) return pointCenter;
 
             int slot = ((soldierSlotIndex % 3) + 3) % 3;
             float desired = radius * (0.30f + slot * 0.16f);
@@ -676,8 +724,8 @@ namespace DummyWarMod.Simulation
             float captureRadiusM = 24f,
             int maxUnits = 6)
         {
-            float safeNow = float.IsNaN(nowSec) ? 0f : nowSec;
-            float safeRadius = float.IsNaN(captureRadiusM) ? 24f : SimMath.Clamp(captureRadiusM, 4f, 40f);
+            float safeNow = (float.IsNaN(nowSec) || float.IsInfinity(nowSec)) ? 0f : nowSec;
+            float safeRadius = (float.IsNaN(captureRadiusM) || float.IsInfinity(captureRadiusM)) ? 24f : SimMath.Clamp(captureRadiusM, 4f, 40f);
             int safeMax = SimMath.Clamp(maxUnits, 1, 6);
 
             if (kind == PlayerSquadOrderKind.FreeRoam)
@@ -704,7 +752,7 @@ namespace DummyWarMod.Simulation
                 default: defaultTtl = 22f; break;
             }
 
-            float ttl = (float.IsNaN(ttlSeconds) || ttlSeconds <= 0f)
+            float ttl = (float.IsNaN(ttlSeconds) || float.IsInfinity(ttlSeconds) || ttlSeconds <= 0f)
                 ? defaultTtl
                 : SimMath.Clamp(ttlSeconds, 18f, 30f);
 
@@ -755,7 +803,7 @@ namespace DummyWarMod.Simulation
                 return false;
 
             float d = SimVec3.FlatDistance(candidate.Position, order.IssuerPos);
-            if (float.IsNaN(d) || d >= order.CaptureRadiusM)
+            if (float.IsNaN(d) || float.IsInfinity(d) || float.IsNaN(order.CaptureRadiusM) || float.IsInfinity(order.CaptureRadiusM) || d >= order.CaptureRadiusM)
                 return false;
 
             distanceToIssuerM = d;

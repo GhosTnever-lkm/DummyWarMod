@@ -32,6 +32,25 @@ namespace DummyWarMod.Simulation
         Defeat = 3
     }
 
+    public enum SecondaryObjectiveKind
+    {
+        None = 0,
+        EvacuateWounded = 1,
+        SecureIntel = 2,
+        HoldSideSector = 3,
+        CapturePrisoner = 4
+    }
+
+    public struct SecondaryObjectiveState
+    {
+        public SecondaryObjectiveKind Kind;
+        public bool Completed;
+        public bool Failed;
+        public float Progress01;
+        public int BonusXp;
+        public string StatusRu;
+    }
+
     public sealed class MissionDefinition
     {
         public string Id;
@@ -67,6 +86,8 @@ namespace DummyWarMod.Simulation
         public int AliveEnemies;
         public int CapturedEnemies;
         public int AlliesInPrimaryZone;
+        public bool ApproachReached;
+        public bool Flanking;
         public int EnemiesInPrimaryZone;
         public int AlliesInExtractZone;
         public bool PlayerInExtractZone;
@@ -87,6 +108,9 @@ namespace DummyWarMod.Simulation
     public struct MissionRuntimeState
     {
         public MissionStatus Status;
+        public MissionStage Stage;
+        public MissionResponse Response;
+        public bool TookFlank;
         public float ElapsedSec;
         public float HoldProgressSec;
         public float EnemyHoldSec;
@@ -105,7 +129,7 @@ namespace DummyWarMod.Simulation
     }
 
     /// <summary>
-    /// Pure deterministic catalog and objective state machine for 10 Tactical Missions across 6 optimized maps.
+    /// Pure deterministic catalog and objective state machine for 14 Tactical Missions across 6 optimized maps.
     /// Zero UnityEngine dependency so every mission transition is 100% unit-testable.
     /// </summary>
     public static class MissionCatalog
@@ -441,6 +465,11 @@ namespace DummyWarMod.Simulation
             return st;
         }
 
+        private static float SanitizeNonNeg(float v, float fallback = 0f)
+        {
+            return (float.IsNaN(v) || float.IsInfinity(v) || v < 0f) ? fallback : v;
+        }
+
         public static MissionRuntimeState Step(MissionDefinition def, MissionRuntimeState st, in MissionTickInput inp)
         {
             st.SpawnWaveRequested = false;
@@ -448,6 +477,13 @@ namespace DummyWarMod.Simulation
 
             if (def == null || st.Status == MissionStatus.Victory || st.Status == MissionStatus.Defeat)
                 return st;
+
+            st.ElapsedSec = SanitizeNonNeg(st.ElapsedSec);
+            st.HoldProgressSec = SanitizeNonNeg(st.HoldProgressSec);
+            st.EnemyHoldSec = SanitizeNonNeg(st.EnemyHoldSec);
+            st.NextWaveCountdownSec = SanitizeNonNeg(st.NextWaveCountdownSec);
+            st.AlphaScore = SanitizeNonNeg(st.AlphaScore);
+            st.BravoScore = SanitizeNonNeg(st.BravoScore);
 
             float dt = (inp.Dt > 0f && !float.IsNaN(inp.Dt) && !float.IsInfinity(inp.Dt)) ? SimMath.Clamp(inp.Dt, 0f, 2f) : 0f;
             st.ElapsedSec += dt;
@@ -497,12 +533,14 @@ namespace DummyWarMod.Simulation
                     break;
             }
 
+            if (st.Status == MissionStatus.Active)
+                MissionTactics.Advance(def, ref st, in inp);
             return st;
         }
 
         private static void StepAssaultAndHold(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
         {
-            float targetSec = Math.Max(5f, def.HoldTargetSec);
+            float targetSec = Math.Max(5f, SanitizeNonNeg(def.HoldTargetSec, 20f));
             bool alliesControl = inp.AlliesInPrimaryZone > 0 && inp.AlliesInPrimaryZone > inp.EnemiesInPrimaryZone;
             bool contested = inp.AlliesInPrimaryZone > 0 && inp.EnemiesInPrimaryZone > 0 && inp.AlliesInPrimaryZone <= inp.EnemiesInPrimaryZone;
 
@@ -534,21 +572,6 @@ namespace DummyWarMod.Simulation
                 return;
             }
 
-            // If all enemies eliminated/captured, fast-track victory once zone touched or immediately after brief clearance
-            if (st.ElapsedSec >= 5f && inp.AliveEnemies <= 0 && st.CurrentWave >= def.TotalWaves)
-            {
-                st.HoldProgressSec = Math.Min(targetSec, st.HoldProgressSec + dt * 3.5f);
-                if (st.HoldProgressSec >= targetSec)
-                {
-                    st.PrimaryComplete = true;
-                    st.Status = MissionStatus.Victory;
-                    st.ResultReasonRu = $"Гарнизон уничтожен, объект под контролем ({FormatTime(st.ElapsedSec)})!";
-                    st.StatusBannerRu = "ПОБЕДА — РАЙОН ЗАЧИЩЕН!";
-                    st.ProgressLineRu = st.ResultReasonRu;
-                    return;
-                }
-            }
-
             string zoneState = alliesControl ? "ЗАХВАТ ИДЁТ" : (contested ? "ОСПАРИВАЕТСЯ" : "ВОЙДИТЕ В ЗОНУ");
             st.StatusBannerRu = $"{def.TitleRu}  |  {zoneState}";
             st.ProgressLineRu = $"Удержание цели: {st.HoldProgressSec:0}/{targetSec:0} с  •  Союзники: {inp.AliveAllies}  •  Враги: {inp.AliveEnemies}";
@@ -557,7 +580,7 @@ namespace DummyWarMod.Simulation
         private static void StepWaveDefense(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
         {
             int totalWaves = Math.Max(1, def.TotalWaves);
-            float enemyCapSec = Math.Max(15f, def.HoldTargetSec);
+            float enemyCapSec = Math.Max(15f, SanitizeNonNeg(def.HoldTargetSec, 25f));
 
             bool enemiesCapturing = inp.EnemiesInPrimaryZone > 0 && inp.AlliesInPrimaryZone == 0;
             if (enemiesCapturing)
@@ -618,10 +641,12 @@ namespace DummyWarMod.Simulation
         private static void StepHostageRescue(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
         {
             int maxLosses = Math.Max(1, def.MaxCivilianLosses);
-            if (inp.DeadHostages >= maxLosses)
+            if (inp.DeadHostages >= maxLosses || (st.ElapsedSec >= 3f && inp.AliveHostages <= 0))
             {
                 st.Status = MissionStatus.Defeat;
-                st.ResultReasonRu = $"Погибло слишком много мирных заложников ({inp.DeadHostages}/{def.HostageCount})!";
+                st.ResultReasonRu = inp.DeadHostages >= maxLosses
+                    ? $"Погибло слишком много мирных заложников ({inp.DeadHostages}/{def.HostageCount})!"
+                    : "Не удалось найти выживших заложников";
                 st.StatusBannerRu = "ПОРАЖЕНИЕ — ПОТЕРИ СРЕДИ ЗАЛОЖНИКОВ";
                 st.ProgressLineRu = st.ResultReasonRu;
                 return;
@@ -658,7 +683,7 @@ namespace DummyWarMod.Simulation
 
             if (st.PrimaryComplete)
             {
-                bool extracted = inp.PlayerInExtractZone || inp.AlliesInExtractZone >= 2 || (inp.AliveEnemies <= 0 && inp.AlliesInExtractZone >= 1);
+                bool extracted = AtExtraction(in inp);
                 if (extracted)
                 {
                     st.HoldProgressSec += dt;
@@ -672,19 +697,7 @@ namespace DummyWarMod.Simulation
                         return;
                     }
                 }
-                else if (inp.AliveEnemies <= 0 && st.ElapsedSec >= 8f)
-                {
-                    st.HoldProgressSec += dt * 0.75f;
-                    if (st.HoldProgressSec >= 4.0f)
-                    {
-                        st.Status = MissionStatus.Victory;
-                        string bonus = st.HvtCapturedAliveBonus ? " [БОНУС: ВЗЯТ ЖИВЫМ В ПЛЕН!]" : "";
-                        st.ResultReasonRu = $"Цель HVT и охрана полностью нейтрализованы ({FormatTime(st.ElapsedSec)})!{bonus}";
-                        st.StatusBannerRu = "ПОБЕДА — РАЙОН ЗАЧИЩЕН!";
-                        st.ProgressLineRu = st.ResultReasonRu;
-                        return;
-                    }
-                }
+                else st.HoldProgressSec = 0f;
 
                 st.StatusBannerRu = $"{def.TitleRu}  |  ЭВАКУАЦИЯ К ЗЕЛЁНОМУ МАЯКУ";
                 st.ProgressLineRu = $"HVT {(st.HvtCapturedAliveBonus ? "В ПЛЕНУ!" : "ЛИКВИДИРОВАН!")}  •  Отходите в зону эвакуации ({st.HoldProgressSec:0}/3 с)  •  Врагов: {inp.AliveEnemies}";
@@ -695,9 +708,13 @@ namespace DummyWarMod.Simulation
             st.ProgressLineRu = $"Цель: Командир (красный маяк; можно взять живым на Y!)  •  Охрана: {inp.AliveEnemies}  •  Отряд: {inp.AliveAllies}";
         }
 
+        private static bool AtExtraction(in MissionTickInput inp) => inp.PlayerInExtractZone ||
+            inp.AlliesInExtractZone >= (inp.AliveAllies <= 1 || inp.AliveEnemies <= 0 ? 1 : 2);
+
         private static void StepDemolitionRaid(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
         {
             int req = Math.Max(1, def.DemolitionTargets);
+            string targets = def.Number == 13 ? "Узлы связи" : "Склады БК";
             if (inp.TargetsDestroyed >= req)
             {
                 st.PrimaryComplete = true;
@@ -705,31 +722,32 @@ namespace DummyWarMod.Simulation
 
             if (st.PrimaryComplete)
             {
-                bool extracted = inp.PlayerInExtractZone || inp.AlliesInExtractZone >= 2 || inp.AliveEnemies <= 0;
+                bool extracted = AtExtraction(in inp);
                 if (extracted)
                 {
                     st.HoldProgressSec += dt;
                     if (st.HoldProgressSec >= 3.0f)
                     {
                         st.Status = MissionStatus.Victory;
-                        st.ResultReasonRu = $"Оба склада боеприпасов уничтожены, группа вышла из зоны ({FormatTime(st.ElapsedSec)})!";
+                        st.ResultReasonRu = $"{targets} уничтожены, группа эвакуирована ({FormatTime(st.ElapsedSec)})!";
                         st.StatusBannerRu = "ПОБЕДА — ДИВЕРСИЯ УСПЕШНА!";
                         st.ProgressLineRu = st.ResultReasonRu;
                         return;
                     }
                 }
-                st.StatusBannerRu = $"{def.TitleRu}  |  УХОД В ТОЧКУ ЭВАКУАЦИИ";
-                st.ProgressLineRu = $"Склады БК: {inp.TargetsDestroyed}/{req} ПОДОРВАНЫ  •  Отходите к зелёному маяку ({st.HoldProgressSec:0}/3 с)";
+                else st.HoldProgressSec = 0f;
+                st.StatusBannerRu = $"{def.TitleRu}  |  ЭВАКУАЦИЯ";
+                st.ProgressLineRu = $"{targets}: {inp.TargetsDestroyed}/{req}  •  Отходите к зелёному маяку ({st.HoldProgressSec:0}/3 с)";
                 return;
             }
 
-            st.StatusBannerRu = $"{def.TitleRu}  |  СКЛАДЫ БК: {inp.TargetsDestroyed}/{req}";
-            st.ProgressLineRu = $"Подойдите к жёлтым ящикам БК и нажмите [E] (минирование 5 с)  •  Охрана: {inp.AliveEnemies}  •  Отряд: {inp.AliveAllies}";
+            st.StatusBannerRu = $"{def.TitleRu}  |  {targets}: {inp.TargetsDestroyed}/{req}";
+            st.ProgressLineRu = $"У жёлтого маяка нажмите [E] (взрыв через 5 с)  •  Охрана: {inp.AliveEnemies}  •  Отряд: {inp.AliveAllies}";
         }
 
         private static void StepAmbushCasevac(MissionDefinition def, ref MissionRuntimeState st, in MissionTickInput inp, float dt)
         {
-            float targetSec = Math.Max(15f, def.HoldTargetSec);
+            float targetSec = Math.Max(15f, SanitizeNonNeg(def.HoldTargetSec, 45f));
             if (st.ElapsedSec >= 3.0f && def.WoundedVipCount > 0 && inp.AliveWoundedVips <= 0)
             {
                 st.Status = MissionStatus.Defeat;
@@ -772,7 +790,7 @@ namespace DummyWarMod.Simulation
             st.AlphaScore = Math.Min(targetScore, st.AlphaScore + alphaRate * dt);
             st.BravoScore = Math.Min(targetScore, st.BravoScore + bravoRate * dt);
 
-            if (st.AlphaScore >= targetScore || (st.ElapsedSec >= 10f && inp.AliveEnemies <= 0 && alphaZones >= bravoZones))
+            if (st.AlphaScore >= targetScore)
             {
                 st.PrimaryComplete = true;
                 st.Status = MissionStatus.Victory;
@@ -798,6 +816,118 @@ namespace DummyWarMod.Simulation
         }
 
         private static string ZoneTag(int owner) => owner == 0 ? "А" : (owner == 1 ? "Б" : "—");
+
+        /// <summary>
+        /// Computes a fair reinforcement wave size with anti-snowball damping:
+        /// shrinks the wave when the player squad has already suffered heavy losses
+        /// and scales mildly up only when the squad is healthy and dominating.
+        /// </summary>
+        public static int ComputeBalancedWaveSize(
+            int baseEnemyCount,
+            int currentWave,
+            int waveEnemyAdd,
+            int aliveAllies,
+            int initialAllies,
+            float playerMomentum01 = 0.5f)
+        {
+            int safeBase = Math.Max(1, baseEnemyCount);
+            int safeWave = Math.Max(1, currentWave);
+            int safeAdd = Math.Max(0, waveEnemyAdd);
+            int safeInitAllies = Math.Max(1, initialAllies);
+            int safeAliveAllies = Math.Max(0, Math.Min(safeInitAllies * 2, aliveAllies));
+
+            float momentum = (float.IsNaN(playerMomentum01) || float.IsInfinity(playerMomentum01))
+                ? 0.5f : SimMath.Clamp01(playerMomentum01);
+
+            float rawWave = safeBase + (safeWave - 1) * safeAdd;
+            float allyRatio = SimMath.Clamp01((float)safeAliveAllies / safeInitAllies);
+
+            // Anti-snowball factor: 0.62x when squad is down to <=25%, ~1.0x at full strength, up to 1.18x when dominating
+            float antiSnowball = SimMath.Lerp(0.62f, 1.0f, allyRatio) * SimMath.Lerp(0.90f, 1.18f, momentum);
+            int balanced = (int)Math.Round(rawWave * antiSnowball);
+
+            int minWave = Math.Max(2, (int)Math.Ceiling(safeBase * 0.45f));
+            int maxWave = Math.Max(minWave, (int)Math.Ceiling(rawWave * 1.25f));
+            if (balanced < minWave) balanced = minWave;
+            if (balanced > maxWave) balanced = maxWave;
+            return balanced;
+        }
+
+        /// <summary>
+        /// Selects a context-appropriate dynamic secondary objective for a mission definition.
+        /// </summary>
+        public static SecondaryObjectiveKind SelectSecondaryObjective(MissionDefinition def)
+        {
+            if (def == null || def.ObjectiveKind == MissionObjectiveKind.EmptySandbox)
+                return SecondaryObjectiveKind.None;
+
+            switch (def.ObjectiveKind)
+            {
+                case MissionObjectiveKind.AssaultAndHold:
+                    return def.MapKind == MissionMapKind.AssaultHouse || def.MapKind == MissionMapKind.UrbanCrossroads
+                        ? SecondaryObjectiveKind.SecureIntel
+                        : SecondaryObjectiveKind.HoldSideSector;
+                case MissionObjectiveKind.WaveDefense:
+                    return SecondaryObjectiveKind.HoldSideSector;
+                case MissionObjectiveKind.HostageRescue:
+                    return SecondaryObjectiveKind.CapturePrisoner;
+                case MissionObjectiveKind.AmbushCasevac:
+                    return SecondaryObjectiveKind.EvacuateWounded;
+                case MissionObjectiveKind.DemolitionRaid:
+                case MissionObjectiveKind.HvtElimination:
+                    return SecondaryObjectiveKind.SecureIntel;
+                default:
+                    return SecondaryObjectiveKind.EvacuateWounded;
+            }
+        }
+
+        /// <summary>
+        /// Pure progression step for a dynamic secondary objective (wounded evac, intel capture,
+        /// side sector hold, or prisoner capture) with full NaN/Infinity guards.
+        /// </summary>
+        public static SecondaryObjectiveState StepSecondaryObjective(
+            SecondaryObjectiveState state,
+            float dt,
+            bool conditionActive,
+            bool failedCondition,
+            float requiredDurationSec = 10f)
+        {
+            if (state.Kind == SecondaryObjectiveKind.None || state.Completed || state.Failed)
+                return state;
+
+            float safeDt = (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) ? 0f : SimMath.Clamp(dt, 0f, 2f);
+            float safeReq = (float.IsNaN(requiredDurationSec) || float.IsInfinity(requiredDurationSec) || requiredDurationSec <= 0.5f)
+                ? 10f : requiredDurationSec;
+            float safeProg = (float.IsNaN(state.Progress01) || float.IsInfinity(state.Progress01))
+                ? 0f : SimMath.Clamp01(state.Progress01);
+
+            if (failedCondition)
+            {
+                state.Failed = true;
+                state.Progress01 = safeProg;
+                state.BonusXp = 0;
+                state.StatusRu = "Вторичная цель провалена";
+                return state;
+            }
+
+            if (conditionActive)
+            {
+                safeProg = SimMath.Clamp01(safeProg + safeDt / safeReq);
+            }
+
+            state.Progress01 = safeProg;
+            if (safeProg >= 1f)
+            {
+                state.Completed = true;
+                state.BonusXp = state.Kind == SecondaryObjectiveKind.CapturePrisoner ? 45 : 35;
+                state.StatusRu = "Вторичная цель выполнена";
+            }
+            else
+            {
+                state.StatusRu = $"Вторичная цель: {(int)Math.Round(safeProg * 100f)}%";
+            }
+            return state;
+        }
 
         public static string FormatTime(float sec)
         {

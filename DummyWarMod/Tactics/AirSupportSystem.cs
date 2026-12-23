@@ -69,6 +69,7 @@ namespace DummyWarMod.Tactics
         private Material matRotor;
         private Material matFlare;
         private Material matMissile;
+        private Material matCanopy;
         private AudioSource seekerSource;
         private AudioClip seekerBeepClip;
         private float nextBeepTime;
@@ -97,15 +98,16 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (meshCube != null) Destroy(meshCube);
-            if (meshCyl != null) Destroy(meshCyl);
-            if (meshSphere != null) Destroy(meshSphere);
-            if (matCamoAlly != null) Destroy(matCamoAlly);
-            if (matCamoEnemy != null) Destroy(matCamoEnemy);
-            if (matRotor != null) Destroy(matRotor);
-            if (matFlare != null) Destroy(matFlare);
-            if (matMissile != null) Destroy(matMissile);
-            if (seekerBeepClip != null) Destroy(seekerBeepClip);
+            if (meshCube != null) { Destroy(meshCube); meshCube = null; }
+            if (meshCyl != null) { Destroy(meshCyl); meshCyl = null; }
+            if (meshSphere != null) { Destroy(meshSphere); meshSphere = null; }
+            if (matCamoAlly != null) { Destroy(matCamoAlly); matCamoAlly = null; }
+            if (matCamoEnemy != null) { Destroy(matCamoEnemy); matCamoEnemy = null; }
+            if (matRotor != null) { Destroy(matRotor); matRotor = null; }
+            if (matFlare != null) { Destroy(matFlare); matFlare = null; }
+            if (matMissile != null) { Destroy(matMissile); matMissile = null; }
+            if (matCanopy != null) { Destroy(matCanopy); matCanopy = null; }
+            if (seekerBeepClip != null) { Destroy(seekerBeepClip); seekerBeepClip = null; }
             if (Instance == this) Instance = null;
         }
 
@@ -159,12 +161,26 @@ namespace DummyWarMod.Tactics
             Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
             if (sh != null)
             {
-                matCamoAlly = new Material(sh) { color = new Color(0.26f, 0.34f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
-                matCamoEnemy = new Material(sh) { color = new Color(0.36f, 0.26f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
-                matRotor = new Material(sh) { color = new Color(0.14f, 0.14f, 0.15f), hideFlags = HideFlags.HideAndDontSave };
-                matFlare = new Material(sh) { color = new Color(1.0f, 0.82f, 0.28f), hideFlags = HideFlags.HideAndDontSave };
-                matMissile = new Material(sh) { color = new Color(0.75f, 0.78f, 0.72f), hideFlags = HideFlags.HideAndDontSave };
+                matCamoAlly = MakePbrMat(sh, "DW_Mi24_Ally", new Color(0.26f, 0.34f, 0.24f), 0.18f, 0.22f);
+                matCamoEnemy = MakePbrMat(sh, "DW_Mi24_Enemy", new Color(0.36f, 0.26f, 0.24f), 0.18f, 0.22f);
+                matRotor = MakePbrMat(sh, "DW_Mi24_Rotor", new Color(0.19f, 0.19f, 0.21f), 0.35f, 0.32f);
+                matFlare = MakePbrMat(sh, "DW_IRFlare", new Color(1.0f, 0.82f, 0.28f), 0.0f, 0.15f);
+                if (matFlare.HasProperty("_EmissionColor"))
+                {
+                    matFlare.EnableKeyword("_EMISSION");
+                    matFlare.SetColor("_EmissionColor", new Color(1.0f, 0.72f, 0.22f) * 1.6f);
+                }
+                matMissile = MakePbrMat(sh, "DW_IglaMissile", new Color(0.75f, 0.78f, 0.72f), 0.40f, 0.38f);
+                matCanopy = MakePbrMat(sh, "DW_Mi24_Canopy", new Color(0.14f, 0.22f, 0.28f), 0.25f, 0.78f);
             }
+        }
+
+        private static Material MakePbrMat(Shader sh, string name, Color col, float metallic, float gloss)
+        {
+            var m = new Material(sh) { name = name, color = col, hideFlags = HideFlags.HideAndDontSave };
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
+            return m;
         }
 
         public void ToggleManpads()
@@ -195,20 +211,39 @@ namespace DummyWarMod.Tactics
             root.transform.rotation = Quaternion.Euler(0f, pose.YawDeg, pose.RollBankDeg);
 
             Material hull = team == 0 ? matCamoAlly : matCamoEnemy;
+            Material glass = matCanopy != null ? matCanopy : matRotor;
             AddPart(root.transform, meshCube, hull, Vector3.zero, new Vector3(1.9f, 1.8f, 7.6f)); // Fuselage
             AddPart(root.transform, meshCube, hull, new Vector3(0f, 0.2f, -5.8f), new Vector3(0.55f, 0.65f, 5.4f)); // Tail boom
+            AddPart(root.transform, meshCube, hull, new Vector3(0f, 0.95f, -8.35f), new Vector3(0.28f, 1.45f, 1.05f)); // Vertical fin
+            AddPart(root.transform, meshCube, hull, new Vector3(0f, 0.15f, -7.8f), new Vector3(2.8f, 0.16f, 0.65f)); // Horizontal stabilizer
+            AddPart(root.transform, meshCube, glass, new Vector3(0f, 0.55f, 3.05f), new Vector3(1.18f, 0.92f, 2.35f)); // Tandem cockpit canopy
+            AddPart(root.transform, meshCyl, matRotor, new Vector3(0f, -0.58f, 3.95f), new Vector3(0.32f, 0.22f, 0.32f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f); // Chin turret housing
+            AddPart(root.transform, meshCyl, matRotor, new Vector3(0f, -0.58f, 4.75f), new Vector3(0.09f, 0.85f, 0.09f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f); // YakB/GSh-30K barrel
             AddPart(root.transform, meshCube, hull, new Vector3(0f, -0.25f, 0.4f), new Vector3(6.2f, 0.25f, 1.3f)); // Stub wings
+            // Wing pylons & UB-32 rocket pods
+            AddPart(root.transform, meshCube, matRotor, new Vector3(-2.15f, -0.55f, 0.45f), new Vector3(0.18f, 0.42f, 0.95f));
+            AddPart(root.transform, meshCube, matRotor, new Vector3(2.15f, -0.55f, 0.45f), new Vector3(0.18f, 0.42f, 0.95f));
+            AddPart(root.transform, meshCyl, matMissile, new Vector3(-2.15f, -0.82f, 0.48f), new Vector3(0.46f, 0.72f, 0.46f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            AddPart(root.transform, meshCyl, matMissile, new Vector3(2.15f, -0.82f, 0.48f), new Vector3(0.46f, 0.72f, 0.46f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+            // Main rotor mast shaft connecting fuselage top (y=0.90) to rotor hub (y=1.35)
+            AddPart(root.transform, meshCyl, matRotor, new Vector3(0f, 1.08f, 0.4f), new Vector3(0.28f, 0.34f, 0.28f));
 
             GameObject mRotor = new GameObject("MainRotor");
             mRotor.transform.SetParent(root.transform, false);
             mRotor.transform.localPosition = new Vector3(0f, 1.35f, 0.4f);
+            AddPart(mRotor.transform, meshCyl, matRotor, Vector3.zero, new Vector3(0.55f, 0.16f, 0.55f)); // Rotor hub
             AddPart(mRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(11.5f, 0.08f, 0.35f));
             AddPart(mRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.35f, 0.08f, 11.5f));
+
+            // Tail rotor gearbox shaft connecting tail boom (x=0.275) to rotor hub (x=0.42)
+            AddPart(root.transform, meshCyl, matRotor, new Vector3(0.34f, 0.45f, -8.2f), new Vector3(0.22f, 0.18f, 0.22f)).transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
 
             GameObject tRotor = new GameObject("TailRotor");
             tRotor.transform.SetParent(root.transform, false);
             tRotor.transform.localPosition = new Vector3(0.42f, 0.45f, -8.2f);
             AddPart(tRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.08f, 2.2f, 0.22f));
+            AddPart(tRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.08f, 0.22f, 2.2f));
 
             gunships.Add(new GunshipInstance
             {
@@ -289,6 +324,15 @@ namespace DummyWarMod.Tactics
             mg.transform.position = startPos;
             mg.transform.rotation = cam.transform.rotation;
             AddPart(mg.transform, meshCyl, matMissile, Vector3.zero, new Vector3(0.14f, 0.85f, 0.14f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            AddPart(mg.transform, meshSphere, matRotor, new Vector3(0f, 0f, 0.86f), new Vector3(0.15f, 0.15f, 0.28f)); // IR seeker nose
+            // 4 rear stabilizer fins
+            AddPart(mg.transform, meshCube, matRotor, new Vector3(0f, 0f, -0.72f), new Vector3(0.46f, 0.03f, 0.22f));
+            AddPart(mg.transform, meshCube, matRotor, new Vector3(0f, 0f, -0.72f), new Vector3(0.03f, 0.46f, 0.22f));
+            Light mPlume = mg.AddComponent<Light>();
+            mPlume.type = LightType.Point;
+            mPlume.color = new Color(1.0f, 0.72f, 0.26f);
+            mPlume.range = 8.5f;
+            mPlume.intensity = 2.6f;
 
             missiles.Add(new ManpadsMissile
             {
@@ -424,8 +468,22 @@ namespace DummyWarMod.Tactics
                         CombatBrain br = brains[b];
                         if (br == null || !br.Alive || br.Team == g.Team || br.Body == null || br.Body.Body == null || br.Body.Body.Pelvis == null || br.Body.Body.Pelvis.Body == null) continue;
                         Vector3 tp = br.Body.Body.Pelvis.Body.position;
-                        if (Vector3.Distance(gunPos, tp) > 95f) continue;
+                        if ((gunPos - tp).sqrMagnitude > 95f * 95f) continue;
                         if (SmokeConcealmentSystem.Instance != null && SmokeConcealmentSystem.Instance.IsSightBlockedBySmoke(gunPos, tp, false))
+                            continue;
+
+                        float nearestFriendlyDistSq = 999f * 999f;
+                        for (int f = 0; f < brains.Count; f++)
+                        {
+                            CombatBrain fb = brains[f];
+                            if (fb == null || !fb.Alive || fb.Team != g.Team || fb.Body == null || fb.Body.Body == null || fb.Body.Body.Pelvis == null || fb.Body.Body.Pelvis.Body == null) continue;
+                            float fdSq = (fb.Body.Body.Pelvis.Body.position - tp).sqrMagnitude;
+                            if (fdSq < nearestFriendlyDistSq) nearestFriendlyDistSq = fdSq;
+                        }
+                        float nearestFriendlyDist = (nearestFriendlyDistSq >= 0f && nearestFriendlyDistSq < 999f * 999f && !float.IsNaN(nearestFriendlyDistSq) && !float.IsInfinity(nearestFriendlyDistSq))
+                            ? Mathf.Sqrt(nearestFriendlyDistSq)
+                            : 999f;
+                        if (AirSupportModel.EvaluateCasDangerClose(CasMunitionKind.Autocannon30mm, 4.0f, nearestFriendlyDist).Status == DangerCloseStatus.Abort)
                             continue;
 
                         ReconstructionDemo.Instance?.Detonate(tp + Vector3.up * 0.3f, null, 3.8f, 3.6f);

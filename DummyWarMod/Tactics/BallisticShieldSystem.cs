@@ -20,6 +20,11 @@ namespace DummyWarMod.Tactics
 
         public BallisticShieldState State { get; private set; } = BallisticShieldState.CreateFresh();
         public bool IsShieldDeployed => State.Deployed;
+        public float ShieldFatigue01 => shieldFatigue01;
+        public float EffectiveMoveSpeedMultiplier { get; private set; } = 1f;
+        private const float ShieldWeightKg = 24f;
+        private float shieldHoldDurationSec;
+        private float shieldFatigue01;
 
         private GameObject shieldGo;
         private Light strobeLight;
@@ -43,9 +48,9 @@ namespace DummyWarMod.Tactics
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
-            if (meshCube != null) Destroy(meshCube);
-            if (matSteel != null) Destroy(matSteel);
-            if (matGlass != null) Destroy(matGlass);
+            if (meshCube != null) { Destroy(meshCube); meshCube = null; }
+            if (matSteel != null) { Destroy(matSteel); matSteel = null; }
+            if (matGlass != null) { Destroy(matGlass); matGlass = null; }
             if (Instance == this) Instance = null;
         }
 
@@ -53,6 +58,9 @@ namespace DummyWarMod.Tactics
         {
             DestroyShieldVisual();
             State = BallisticShieldState.CreateFresh();
+            shieldHoldDurationSec = 0f;
+            shieldFatigue01 = 0f;
+            EffectiveMoveSpeedMultiplier = 1f;
         }
 
         public void ToggleShield()
@@ -65,7 +73,12 @@ namespace DummyWarMod.Tactics
                 return;
             }
             s.Deployed = !s.Deployed;
-            if (!s.Deployed) s.StrobeActive = false;
+            if (!s.Deployed)
+            {
+                s.StrobeActive = false;
+                shieldHoldDurationSec = 0f;
+                EffectiveMoveSpeedMultiplier = 1f;
+            }
             State = s;
 
             if (s.Deployed) EnsureShieldVisual();
@@ -77,7 +90,7 @@ namespace DummyWarMod.Tactics
 
         public void RegisterShieldImpact(float energyKj, bool isExplosive)
         {
-            if (!State.Deployed) return;
+            if (!State.Deployed || float.IsNaN(energyKj) || float.IsInfinity(energyKj) || energyKj < 0f) return;
             State = BallisticShieldModel.ApplyImpact(State, energyKj, isExplosive);
             if (!State.Deployed)
             {
@@ -100,8 +113,12 @@ namespace DummyWarMod.Tactics
                 Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
                 if (sh != null)
                 {
-                    matSteel = new Material(sh) { color = new Color(0.16f, 0.18f, 0.20f), hideFlags = HideFlags.HideAndDontSave };
+                    matSteel = new Material(sh) { color = new Color(0.18f, 0.20f, 0.22f), hideFlags = HideFlags.HideAndDontSave };
+                    if (matSteel.HasProperty("_Metallic")) matSteel.SetFloat("_Metallic", 0.65f);
+                    if (matSteel.HasProperty("_Glossiness")) matSteel.SetFloat("_Glossiness", 0.28f);
                     matGlass = new Material(sh) { color = new Color(0.28f, 0.42f, 0.46f), hideFlags = HideFlags.HideAndDontSave };
+                    if (matGlass.HasProperty("_Metallic")) matGlass.SetFloat("_Metallic", 0.10f);
+                    if (matGlass.HasProperty("_Glossiness")) matGlass.SetFloat("_Glossiness", 0.85f);
                 }
             }
 
@@ -176,7 +193,19 @@ namespace DummyWarMod.Tactics
                 }
             }
 
-            if (!State.Deployed) return;
+            float rawDt = Time.deltaTime;
+            float dt = (float.IsNaN(rawDt) || float.IsInfinity(rawDt) || rawDt < 0f) ? 0f : Mathf.Min(rawDt, 0.05f);
+            if (!State.Deployed)
+            {
+                shieldFatigue01 = Mathf.Max(0f, shieldFatigue01 - dt * 0.035f);
+                EffectiveMoveSpeedMultiplier = 1f;
+                return;
+            }
+            bool isSprinting = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            shieldHoldDurationSec += dt;
+            float fatigueRate = BallisticShieldModel.ComputeShieldHoldFatigueRate(ShieldWeightKg, isSprinting, State.StrobeActive);
+            shieldFatigue01 = Mathf.Clamp01(shieldFatigue01 + fatigueRate * dt);
+            EffectiveMoveSpeedMultiplier = BallisticShieldModel.EvaluateEffectiveMoveSpeed(BallisticShieldModel.ShieldMoveSpeedMultiplier, shieldHoldDurationSec, shieldFatigue01);
 
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
@@ -227,11 +256,12 @@ namespace DummyWarMod.Tactics
             UI.TacticalTheme.DrawHudBar(new Rect(cx - 184f, y + 8f, 368f, 6f), State.Durability01, barCol);
 
             int durPct = Mathf.RoundToInt(State.Durability01 * 100f);
-            int key = (durPct << 1) | (State.StrobeActive ? 1 : 0);
+            int spdPct = Mathf.RoundToInt(EffectiveMoveSpeedMultiplier * 100f);
+            int key = (durPct << 9) | (spdPct << 1) | (State.StrobeActive ? 1 : 0);
             if (key != cachedShieldKey)
             {
                 cachedShieldKey = key;
-                cachedShieldHud = $"ЩИТ «ВАНТ-ВМ» БР-5: {durPct}% · СТРОБ: {(State.StrobeActive ? "ВКЛ" : "ВЫКЛ")} [X] · [F3] убрать";
+                cachedShieldHud = $"ЩИТ «ВАНТ-ВМ» БР-5: {durPct}% · СКОР: {spdPct}% · СТРОБ: {(State.StrobeActive ? "ВКЛ" : "ВЫКЛ")} [X] · [F3]";
             }
             GUIStyle st = UI.TacticalTheme.GetHudStyle(TextAnchor.MiddleCenter, 11, true);
             st.normal.textColor = UI.TacticalTheme.TextPrimary;

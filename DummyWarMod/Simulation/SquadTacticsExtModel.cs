@@ -55,7 +55,7 @@ namespace DummyWarMod.Simulation
         {
             spacing = SimMath.Sanitize(spacing);
             float s = SimMath.Clamp(spacing, 1.5f, 8f);
-            int k = Math.Max(0, slotIndex);
+            int k = Math.Min(1000, Math.Max(0, slotIndex));
             int side = (k % 2 == 0) ? 1 : -1;
             int pair = (k / 2) + 1;
 
@@ -135,6 +135,44 @@ namespace DummyWarMod.Simulation
         public static float ComputeCqbReactionMultiplier(bool isIndoorCqb)
         {
             return isIndoorCqb ? 0.65f : 1.0f;
+        }
+
+        public static float ComputeOrderSwitchCooldownSec(bool isIndoorCqb, bool isInTrenchOrCover, float unitSuppression01)
+        {
+            float sup = (float.IsNaN(unitSuppression01) || float.IsInfinity(unitSuppression01)) ? 0f : SimMath.Clamp01(unitSuppression01);
+            float baseCd = 2.0f + (isIndoorCqb ? 1.0f : 0f) + (isInTrenchOrCover ? 0.6f : 0f) + sup * 0.9f;
+            return SimMath.Clamp(baseCd, 2.0f, 4.5f);
+        }
+
+        public static bool CanAcceptTacticalOrderChange(
+            float elapsedSinceLastOrderSec, float currentScore, float candidateScore,
+            bool isIndoorCqb, bool isInTrenchOrCover, float unitSuppression01, bool isEmergency)
+        {
+            if (isEmergency) return true;
+            float elapsed = (float.IsNaN(elapsedSinceLastOrderSec) || float.IsInfinity(elapsedSinceLastOrderSec)) ? 0f : Math.Max(0f, elapsedSinceLastOrderSec);
+            float cur = (float.IsNaN(currentScore) || float.IsInfinity(currentScore)) ? 0f : currentScore;
+            float cand = (float.IsNaN(candidateScore) || float.IsInfinity(candidateScore)) ? 0f : candidateScore;
+            float cd = ComputeOrderSwitchCooldownSec(isIndoorCqb, isInTrenchOrCover, unitSuppression01);
+            if (elapsed < cd) return (double)cand >= (double)cur + 0.45;
+            return (double)cand >= (double)cur + ((isIndoorCqb || isInTrenchOrCover) ? 0.14 : 0.10);
+        }
+
+        public static float EvaluateBoundingCoverReadiness01(
+            float overwatchSuppressionOnEnemy01, int aliveOverwatchAllies, bool hasSmokeScreen, float moverSuppression01)
+        {
+            float eSup = (float.IsNaN(overwatchSuppressionOnEnemy01) || float.IsInfinity(overwatchSuppressionOnEnemy01)) ? 0f : SimMath.Clamp01(overwatchSuppressionOnEnemy01);
+            float mSup = (float.IsNaN(moverSuppression01) || float.IsInfinity(moverSuppression01)) ? 0f : SimMath.Clamp01(moverSuppression01);
+            float allyBonus = Math.Min(0.30f, Math.Max(0, aliveOverwatchAllies) * 0.12f);
+            float smokeBonus = hasSmokeScreen ? 0.35f : 0f;
+            return SimMath.Clamp01(eSup * 0.55f + allyBonus + smokeBonus - mSup * 0.45f);
+        }
+
+        public static bool ShouldStartBoundingDash(
+            float overwatchSuppressionOnEnemy01, int aliveOverwatchAllies, bool hasSmokeScreen, float moverSuppression01, bool isIndoorCqb)
+        {
+            float mSup = (float.IsNaN(moverSuppression01) || float.IsInfinity(moverSuppression01)) ? 0f : SimMath.Clamp01(moverSuppression01);
+            if (mSup >= 0.82f && !hasSmokeScreen) return false;
+            return EvaluateBoundingCoverReadiness01(overwatchSuppressionOnEnemy01, aliveOverwatchAllies, hasSmokeScreen, mSup) >= (isIndoorCqb ? 0.42f : 0.50f);
         }
     }
 }

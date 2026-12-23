@@ -23,6 +23,8 @@ namespace DummyWarMod.Civilians
 
         private int spawnCounter;
         private readonly List<CombatBrain> soldierScratch = new List<CombatBrain>(32);
+        private readonly List<CoverPoint> coverScratch = new List<CoverPoint>(32);
+        private readonly CivilianCoverCandidate[] coverCandidatesScratch = new CivilianCoverCandidate[32];
 
         private void Awake()
         {
@@ -31,10 +33,30 @@ namespace DummyWarMod.Civilians
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
+        private static bool IsFinite(Vector3 v)
+        {
+            return !float.IsNaN(v.x) && !float.IsInfinity(v.x)
+                && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
+                && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+        }
+
+        private void ClearScratchCaches()
+        {
+            soldierScratch.Clear();
+            coverScratch.Clear();
+            Array.Clear(coverCandidatesScratch, 0, coverCandidatesScratch.Length);
+        }
+
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
-            if (Instance == this) Instance = null;
+            ClearScratchCaches();
+            if (Instance == this)
+            {
+                All.Clear();
+                CivilianVisualBuilder.ClearCaches();
+                Instance = null;
+            }
         }
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
@@ -42,6 +64,8 @@ namespace DummyWarMod.Civilians
             if (m == LoadSceneMode.Single)
             {
                 All.Clear();
+                ClearScratchCaches();
+                CivilianVisualBuilder.ClearCaches();
                 spawnCounter = 0;
             }
             else
@@ -55,12 +79,69 @@ namespace DummyWarMod.Civilians
 
         public void BroadcastDanger(Vector3 origin, float intensity)
         {
+            if (!IsFinite(origin) || float.IsNaN(intensity) || float.IsInfinity(intensity) || intensity <= 0f) return;
             for (int i = All.Count - 1; i >= 0; i--)
             {
                 CivilianAgent c = All[i];
                 if (c == null) { All.RemoveAt(i); continue; }
                 c.NotifyGunshotOrBlast(origin, intensity);
             }
+        }
+
+        public bool TryFindBestSafeCover(Vector3 fromPos, Vector3 threatPos, float fear01, CivilianKind kind, float maxRadius, out Vector3 bestPos)
+        {
+            bestPos = fromPos;
+            if (!IsFinite(fromPos) || !IsFinite(threatPos)) return false;
+            TacticalCombatManager mgr = TacticalCombatManager.Instance;
+            if (mgr == null || mgr.CoverGrid == null) return false;
+
+            float safeFear = (float.IsNaN(fear01) || float.IsInfinity(fear01)) ? 0.5f : Mathf.Clamp01(fear01);
+            float safeRadius = (float.IsNaN(maxRadius) || float.IsInfinity(maxRadius)) ? 20f : Mathf.Clamp(maxRadius, 6f, 60f);
+
+            coverScratch.Clear();
+            mgr.CoverGrid.QueryRadius(fromPos.x, fromPos.z, safeRadius, coverScratch);
+            int count = Mathf.Min(coverScratch.Count, coverCandidatesScratch.Length);
+            if (count <= 0)
+            {
+                coverScratch.Clear();
+                return false;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                CoverPoint cp = coverScratch[i];
+                if (cp == null || !IsFinite(cp.Position))
+                {
+                    coverCandidatesScratch[i] = new CivilianCoverCandidate { DistanceMeters = -1f, ThreatDistanceMeters = -1f };
+                    continue;
+                }
+                Vector3 p = cp.Position;
+                float dist = Vector3.Distance(fromPos, p);
+                float tDist = Vector3.Distance(threatPos, p);
+                bool blocks = cp.Protects(threatPos);
+                coverCandidatesScratch[i] = new CivilianCoverCandidate
+                {
+                    DistanceMeters = dist,
+                    ThreatDistanceMeters = tDist,
+                    CoverQuality01 = blocks ? 0.85f : 0.35f,
+                    BlocksLineOfFire = blocks,
+                    IsInteriorShelter = false,
+                    IsCrowded = cp.Occupant != null
+                };
+            }
+            for (int i = count; i < coverCandidatesScratch.Length; i++)
+            {
+                coverCandidatesScratch[i] = new CivilianCoverCandidate { DistanceMeters = -1f, ThreatDistanceMeters = -1f };
+            }
+
+            int idx = CivilianModel.SelectBestSafeCover(coverCandidatesScratch, safeFear, kind, out _);
+            bool found = idx >= 0 && idx < count && coverScratch[idx] != null;
+            if (found)
+            {
+                bestPos = coverScratch[idx].Position;
+            }
+            coverScratch.Clear();
+            return found;
         }
 
         public CivilianAgent SpawnCivilian(CivilianKind kind, Vector3 at, float? forceYaw = null, CivilianPersonality? forcePersonality = null)
@@ -204,13 +285,14 @@ namespace DummyWarMod.Civilians
 
         public void NotifyCivilianHarmed(CivilianAgent civ, Vector3 at)
         {
-            if (civ == null) return;
+            if (civ == null || !IsFinite(at)) return;
             BroadcastDanger(at, 1.5f);
 
             // Nearby soldiers witness civilian harm and react morally
             TacticalCombatManager tac = TacticalCombatManager.Instance;
             if (tac != null)
             {
+                soldierScratch.Clear();
                 tac.SoldierGrid.QueryRadius(at.x, at.z, 32f, soldierScratch);
                 for (int i = 0; i < soldierScratch.Count; i++)
                 {
@@ -223,6 +305,7 @@ namespace DummyWarMod.Civilians
                         st.Morale.OnAllyRoutedNearby(); // Moral shock
                     }
                 }
+                soldierScratch.Clear();
             }
 
             string msg = $"Гражданский {civ.Profile.DisplayNameRu} ({CivilianModel.KindNameRu(civ.Profile.Kind)}) попал под огонь!";

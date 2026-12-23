@@ -32,9 +32,14 @@ namespace DummyWarMod.Audio
         private const int SampleRate = 22050;
         private const int SurfaceCount = 11;
         private const int VariantsPerSurface = 4;
+        private static readonly string[] SurfaceKeys = Array.ConvertAll(
+            (FootstepSurfaceKind[])Enum.GetValues(typeof(FootstepSurfaceKind)), value => "step_" + value.ToString().ToLowerInvariant());
         private const int WallOcclMask = ~((1 << 2) | (1 << 8) | (1 << 29));
         private static readonly AnimationCurve FlatOneCurve = AnimationCurve.Constant(0f, 1f, 1f);
         private uint stepRngState = 0x51A9F321u;
+
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+        private static bool IsFinite(Vector3 v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
 
         private float StepRange(float min, float max)
         {
@@ -102,6 +107,17 @@ namespace DummyWarMod.Audio
             for (int i = 0; i < ownedClips.Count; i++)
                 if (ownedClips[i] != null) Destroy(ownedClips[i]);
             ownedClips.Clear();
+            for (int i = 0; i < pool.Count; i++)
+            {
+                if (pool[i] != null && pool[i].Source != null)
+                {
+                    pool[i].Source.Stop();
+                    pool[i].Source.clip = null;
+                }
+            }
+            pool.Clear();
+            walkers.Clear();
+            aiScratch.Clear();
             Ready = false;
             if (Instance == this) Instance = null;
         }
@@ -109,10 +125,15 @@ namespace DummyWarMod.Audio
         private void OnSceneLoaded(Scene s, LoadSceneMode mode)
         {
             walkers.Clear();
+            aiScratch.Clear();
             AiFootstepAlertsTriggered = 0;
             for (int i = 0; i < pool.Count; i++)
             {
-                if (pool[i].Source != null && pool[i].Source.isPlaying) pool[i].Source.Stop();
+                if (pool[i].Source != null)
+                {
+                    if (pool[i].Source.isPlaying) pool[i].Source.Stop();
+                    pool[i].Source.clip = null;
+                }
             }
         }
 
@@ -147,7 +168,7 @@ namespace DummyWarMod.Audio
 
         public bool HandleFootstep(Vector3 at, float speed, float crouch, ArenaTarget who)
         {
-            if (float.IsNaN(at.x) || float.IsNaN(at.y) || float.IsNaN(at.z)) return false;
+            if (!IsFinite(at) || !IsFinite(speed) || !IsFinite(crouch)) return false;
 
             float now = Time.time;
             int walkerId = who != null ? who.GetInstanceID() : ((int)(at.x * 10f) * 73856093 ^ (int)(at.z * 10f) * 19349663);
@@ -162,7 +183,7 @@ namespace DummyWarMod.Audio
 
             ws.StepIndex++;
             bool isLeft = (ws.StepIndex & 1) == 0;
-            bool isLanding = speed >= 5.6f || (ws.LastSpeed < 0.8f && speed >= 4.4f);
+            bool isLanding = ws.LastSpeed < 0.8f && speed >= 4.4f;
             ws.LastSpeed = speed;
             ws.LastStepAt = now;
 
@@ -198,7 +219,16 @@ namespace DummyWarMod.Audio
             Camera cam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                 ? BattleDirector.Instance.View
                 : ModCameraUtil.GetActiveCamera();
-            float dist = cam != null ? Vector3.Distance(cam.transform.position, at) : (isPlayerSelf ? 0f : 999f);
+            float dist;
+            if (cam != null)
+            {
+                float distSq = (cam.transform.position - at).sqrMagnitude;
+                dist = (float.IsNaN(distSq) || float.IsInfinity(distSq)) ? 999f : Mathf.Sqrt(distSq);
+            }
+            else
+            {
+                dist = isPlayerSelf ? 0f : 999f;
+            }
 
             FootstepAudioPlan plan = TacticalAudioModel.EvaluateFootstep(
                 surface, speed, crouch, dist, gearWeightKg, isWoundedLimping, isLanding, isLeft, isRaining, in env, isPlayerSelf);
@@ -207,7 +237,7 @@ namespace DummyWarMod.Audio
             if (who != null && who.Brain != null && (now - ws.LastAiAlertAt) >= 0.45f)
             {
                 ws.LastAiAlertAt = now;
-                NotifyAiFootstepAwareness(at, who.Brain, in plan);
+                NotifyAiFootstepAwareness(at, who.Brain, in plan, in env, isRaining);
             }
             walkers[walkerId] = ws;
 
@@ -226,26 +256,30 @@ namespace DummyWarMod.Audio
                 Vector3 footEye = at + Vector3.up * 0.25f;
                 if (Physics.Linecast(listenerPos, footEye, WallOcclMask, QueryTriggerInteraction.Ignore))
                 {
-                    occlGain = 0.52f;
-                    occlCutoff = Mathf.Min(occlCutoff, 1450f);
+                    BarrierAcousticResult barrier = TacticalAudioModel.EvaluateBarrierAttenuation(1f, 1f, 0.52f, env.Environment, true);
+                    occlGain = barrier.AttenuatedGain01;
+                    occlCutoff = Mathf.Min(occlCutoff, barrier.LowPassCutoffHz);
                 }
             }
 
             variantCounter++;
-            int vIdx = (variantCounter + ws.StepIndex) % VariantsPerSurface;
-            string extKey = "step_" + surface.ToString().ToLowerInvariant();
+            int vIdx = (walkerId ^ ws.StepIndex) & (VariantsPerSurface - 1);
+            string extKey = SurfaceKeys[(int)surface];
             AudioClip stepClip = TacticalAcousticsEngine.Instance?.PickExternalBankClip(extKey, variantCounter)
                 ?? surfaceClips[(int)surface, vIdx];
 
             float spatial = isPlayerSelf ? 0.35f : 1.0f;
-            float fxVol = Mathf.Clamp01(GameSettings.EffectsVolume);
+            float fxVol = IsFinite(GameSettings.EffectsVolume) ? Mathf.Clamp01(GameSettings.EffectsVolume) : 1f;
             float jitter = StepRange(0.965f, 1.035f);
-            float stepPitch = Mathf.Clamp(plan.FootPitch * jitter, 0.72f, 1.28f);
+            float stepPitch = IsFinite(plan.FootPitch) ? Mathf.Clamp(plan.FootPitch * jitter, 0.72f, 1.28f) : 1f;
 
             // Layer 1: Primary 2-phase boot footstep
             if (stepClip != null && plan.FootGain01 > 0.012f)
             {
-                PlayStepImmediate(stepClip, at, plan.FootGain01 * occlGain * 0.88f * fxVol, stepPitch, occlCutoff, spatial);
+                float gain = plan.FootGain01 * occlGain * 0.88f * fxVol;
+                if (!isPlayerSelf && dist <= 10f && gain > 0.09f)
+                    TacticalAcousticsEngine.Instance?.ProtectCue();
+                PlayStepImmediate(stepClip, at, gain, stepPitch, occlCutoff, spatial);
             }
 
             // Layer 2: Synchronized tactical gear / webbing / plate-carrier rustle (25ms offset with stride momentum!)
@@ -292,69 +326,73 @@ namespace DummyWarMod.Audio
             return true;
         }
 
-        private static void NotifyAiFootstepAwareness(Vector3 stepPos, CombatBrain walker, in FootstepAudioPlan plan)
+        private static void NotifyAiFootstepAwareness(Vector3 stepPos, CombatBrain walker, in FootstepAudioPlan plan, in AcousticProfile env, bool isRaining)
         {
             if (walker == null || !walker.Alive || plan.AiDetectRadiusM < 2.6f) return;
             TacticalCombatManager mgr = TacticalCombatManager.Instance;
             if (mgr == null || mgr.SoldierGrid == null) return;
 
             float queryR = plan.AiDetectRadiusM;
+            if (!IsFinite(queryR) || queryR < 2.6f) return;
             aiScratch.Clear();
-            mgr.SoldierGrid.QueryRadius(stepPos.x, stepPos.z, queryR, aiScratch);
-            if (aiScratch.Count == 0) return;
-
-            float now = Time.time;
-            int walkerId = walker.GetInstanceID();
-            SimVec3 stepSim = TacticalCombatManager.ToSim(stepPos);
-
-            for (int i = 0; i < aiScratch.Count; i++)
+            try
             {
-                CombatBrain listener = aiScratch[i];
-                if (listener == null || listener == walker || !listener.Alive || listener.PlayerControlled) continue;
-                if (listener.Team == walker.Team) continue;
-                if (listener.Captive != CombatBrain.Captivity.None) continue;
-                if (listener.EnemyVisible && listener.Enemy == walker) continue; // Already has direct visual lock
+                mgr.SoldierGrid.QueryRadius(stepPos.x, stepPos.z, queryR, aiScratch);
+                if (aiScratch.Count == 0) return;
 
-                Vector3 listenerPos = TacticalCombatManager.SafePos(listener);
-                float d = Vector3.Distance(listenerPos, stepPos);
-                if (d > queryR) continue;
+                float now = Time.time;
+                int walkerId = walker.GetInstanceID();
+                SimVec3 stepSim = TacticalCombatManager.ToSim(stepPos);
+                float queryRSq = queryR * queryR;
 
-                SoldierTacticalState lst = mgr.GetState(listener);
-                if (lst == null) continue;
-
-                // Apply individual soldier hearing radius skill & combat gunfire masking!
-                float skillHear = lst.Skills.HearingRadiusMult > 0.2f ? lst.Skills.HearingRadiusMult : 1.0f;
-                float effRadius = queryR * skillHear;
-                if (listener.Suppression > 0.35f) effRadius *= 0.50f;
-                if (d > effRadius) continue;
-
-                // Wall attenuation: footsteps through CQB walls are heard at 0.55x distance
-                if (d > 2.0f && Physics.Linecast(listenerPos + Vector3.up * 1.45f, stepPos + Vector3.up * 0.45f, WallOcclMask, QueryTriggerInteraction.Ignore))
+                for (int i = 0; i < aiScratch.Count; i++)
                 {
-                    if (d > effRadius * 0.55f) continue;
-                }
+                    CombatBrain listener = aiScratch[i];
+                    if (listener == null || listener == walker || !listener.Alive || listener.PlayerControlled) continue;
+                    if (listener.Team == walker.Team) continue;
+                    if (listener.Captive != CombatBrain.Captivity.None) continue;
+                    if (listener.EnemyVisible && listener.Enemy == walker) continue; // Already has direct visual lock
 
-                // Feed approximate acoustic sector into both SquadIntelModel and SoldierBeliefModel (AlertLevel + BeliefState)!
-                int cueSeed = unchecked(walkerId * 31 + (int)(now * 4f));
-                lst.SquadIntel.ReceiveSquadCallout(
-                    walkerId,
-                    TacticalCombatManager.ToSim(listenerPos),
-                    stepSim,
-                    1,
-                    Mathf.Clamp01(listener.Suppression + 0.15f),
-                    lst.Traits.Discipline,
-                    now,
-                    cueSeed);
-                lst.LastSquadReport = lst.SquadIntel.CurrentReport;
-                float stepLoud01 = Mathf.Clamp01(1f - d / Mathf.Max(2.5f, effRadius));
-                lst.Belief.ObserveAcousticCue(BeliefSourceKind.Footstep, stepSim, stepLoud01, d, now, cueSeed);
-                AiFootstepAlertsTriggered++;
+                    Vector3 listenerPos = TacticalCombatManager.SafePos(listener);
+                    float distSq = (listenerPos - stepPos).sqrMagnitude;
+                    if (!IsFinite(distSq) || distSq > queryRSq) continue;
+                    float d = Mathf.Sqrt(distSq);
+
+                    SoldierTacticalState lst = mgr.GetState(listener);
+                    if (lst == null) continue;
+
+                    // Apply individual soldier hearing radius skill & combat gunfire masking!
+                    float skillHear = lst.Skills.HearingRadiusMult > 0.2f ? lst.Skills.HearingRadiusMult : 1.0f;
+                    bool occluded = d > 2.0f && Physics.Linecast(listenerPos + Vector3.up * 1.45f, stepPos + Vector3.up * 0.45f, WallOcclMask, QueryTriggerInteraction.Ignore);
+                    float effRadius = TacticalAudioModel.ComputeAiHearingRadiusM(queryR * skillHear, false, false, occluded ? 1f : 0f, env.Environment, isRaining ? 0.65f : 0.08f, Mathf.Clamp01(listener.Suppression));
+                    if (!IsFinite(effRadius) || d > effRadius) continue;
+
+                    // Feed approximate acoustic sector into both SquadIntelModel and SoldierBeliefModel (AlertLevel + BeliefState)!
+                    int cueSeed = unchecked(walkerId * 31 + (int)(now * 4f));
+                    lst.SquadIntel.ReceiveSquadCallout(
+                        walkerId,
+                        TacticalCombatManager.ToSim(listenerPos),
+                        stepSim,
+                        1,
+                        Mathf.Clamp01(listener.Suppression + 0.15f),
+                        lst.Traits.Discipline,
+                        now,
+                        cueSeed);
+                    lst.LastSquadReport = lst.SquadIntel.CurrentReport;
+                    float stepLoud01 = Mathf.Clamp01(1f - d / Mathf.Max(2.5f, effRadius));
+                    lst.Belief.ObserveAcousticCue(BeliefSourceKind.Footstep, stepSim, stepLoud01, d, now, cueSeed);
+                    AiFootstepAlertsTriggered++;
+                }
+            }
+            finally
+            {
+                aiScratch.Clear();
             }
         }
 
         private void PlayStepImmediate(AudioClip clip, Vector3 worldPos, float volume, float pitch, float cutoffHz, float spatialBlend)
         {
-            if (clip == null || volume <= 0.008f || pool.Count == 0) return;
+            if (clip == null || !IsFinite(volume) || !IsFinite(worldPos) || volume <= 0.008f || pool.Count == 0) return;
             StepVoice slot = pool[nextVoice];
             nextVoice = (nextVoice + 1) % pool.Count;
             if (slot == null || slot.Source == null) return;
@@ -362,13 +400,14 @@ namespace DummyWarMod.Audio
             slot.Source.Stop();
             slot.Go.transform.position = worldPos;
             slot.Source.clip = clip;
-            slot.Source.spatialBlend = Mathf.Clamp01(spatialBlend);
+            slot.Source.spatialBlend = IsFinite(spatialBlend) ? Mathf.Clamp01(spatialBlend) : 1f;
             slot.Source.volume = Mathf.Clamp01(volume);
-            slot.Source.pitch = Mathf.Clamp(pitch, 0.65f, 1.35f);
+            slot.Source.pitch = IsFinite(pitch) ? Mathf.Clamp(pitch, 0.65f, 1.35f) : 1f;
 
             if (slot.LowPass != null)
             {
-                float targetCutoff = cutoffHz < 16500f ? Mathf.Clamp(cutoffHz, 450f, 22000f) : 22000f;
+                float safeCutoff = IsFinite(cutoffHz) ? cutoffHz : 22000f;
+                float targetCutoff = safeCutoff < 16500f ? Mathf.Clamp(safeCutoff, 450f, 22000f) : 22000f;
                 if (Mathf.Abs(targetCutoff - slot.LastCutoffHz) > 80f)
                 {
                     slot.LowPass.cutoffFrequency = targetCutoff;

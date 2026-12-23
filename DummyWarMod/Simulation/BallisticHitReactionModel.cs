@@ -113,5 +113,71 @@ namespace DummyWarMod.Simulation
                 ReturnDamping = region == AnatomicalRegion.Head ? 7.5f : 6.2f
             };
         }
+
+        /// <summary>
+        /// Armor-aware overload aligning kinetic impulse and bounded local flinch with
+        /// armor plate/helmet outcomes and backface blunt trauma (preserving BAL-001..003).
+        /// </summary>
+        public static BallisticImpulseOutput EvaluateImpactAndFlinch(
+            AnatomicalRegion region,
+            float incomingEnergy,
+            float energyLost,
+            float tissueImpulseMultiplier,
+            bool bulletStopped,
+            bool targetAlive,
+            ArmorOutcome armorOutcome,
+            float backfaceTrauma)
+        {
+            float safeBackface = (float.IsNaN(backfaceTrauma) || float.IsInfinity(backfaceTrauma))
+                ? 0f : SimMath.Clamp(backfaceTrauma, 0f, 80f);
+
+            bool stoppedByArmor = armorOutcome == ArmorOutcome.StoppedByPlate
+                || armorOutcome == ArmorOutcome.DeflectedByHelmet;
+            bool effectiveStopped = bulletStopped || stoppedByArmor;
+
+            BallisticImpulseOutput result = EvaluateImpactAndFlinch(
+                region,
+                incomingEnergy,
+                effectiveStopped ? incomingEnergy : energyLost,
+                tissueImpulseMultiplier,
+                effectiveStopped,
+                targetAlive);
+
+            float staggerScale = LethalityModel.GetExpectedFlinchScaleForArmor(
+                armorOutcome, incomingEnergy, safeBackface);
+
+            if (stoppedByArmor)
+            {
+                float bluntBoost = 0.85f + 0.45f * staggerScale;
+                result.LinearImpulseNs = SimMath.Clamp(result.LinearImpulseNs * bluntBoost, 1.2f, targetAlive ? 28.0f : 44.0f);
+                result.TorqueImpulseNm = SimMath.Clamp(result.TorqueImpulseNm * (0.85f + 0.35f * staggerScale), 0.4f, targetAlive ? 10.5f : 17.0f);
+                if (targetAlive)
+                {
+                    result.FlinchTargetAngleDeg = SimMath.Clamp(
+                        result.FlinchTargetAngleDeg * (0.78f + 0.42f * staggerScale),
+                        4.0f,
+                        result.FlinchMaxAngleDeg);
+                    result.FlinchDurationSec = SimMath.Clamp(
+                        result.FlinchDurationSec + 0.06f * staggerScale,
+                        0.16f,
+                        0.38f);
+                    result.ApplyLocalFlinch = true;
+                }
+            }
+            else if (armorOutcome == ArmorOutcome.PenetratedPlate || armorOutcome == ArmorOutcome.PenetratedHelmet)
+            {
+                float breachBoost = 1.0f + 0.18f * staggerScale;
+                result.LinearImpulseNs = SimMath.Clamp(result.LinearImpulseNs * breachBoost, 1.2f, targetAlive ? 28.0f : 44.0f);
+                if (targetAlive)
+                {
+                    result.FlinchTargetAngleDeg = SimMath.Clamp(
+                        result.FlinchTargetAngleDeg * (1.0f + 0.15f * staggerScale),
+                        4.0f,
+                        result.FlinchMaxAngleDeg);
+                }
+            }
+
+            return result;
+        }
     }
 }

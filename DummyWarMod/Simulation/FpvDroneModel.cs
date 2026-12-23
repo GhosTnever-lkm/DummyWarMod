@@ -55,10 +55,39 @@ namespace DummyWarMod.Simulation
 
         public static bool ShouldDetonateOnImpact(float forwardSpeedMps, float distToObstacleMeters)
         {
-            if (float.IsNaN(forwardSpeedMps) || float.IsInfinity(forwardSpeedMps)) forwardSpeedMps = 0f;
-            if (float.IsNaN(distToObstacleMeters) || float.IsInfinity(distToObstacleMeters)) distToObstacleMeters = 0f;
-            forwardSpeedMps = SimMath.Sanitize(forwardSpeedMps); distToObstacleMeters = SimMath.Sanitize(distToObstacleMeters);
+            if (float.IsNaN(forwardSpeedMps) || float.IsInfinity(forwardSpeedMps) ||
+                float.IsNaN(distToObstacleMeters) || float.IsInfinity(distToObstacleMeters) ||
+                distToObstacleMeters < 0f)
+                return false;
             return distToObstacleMeters <= 1.15f && forwardSpeedMps >= 3.0f;
+        }
+
+        public static FpvLinkTelemetry EvaluateLinkWithObstacles(
+            float elapsedSec, float distFromOperatorMeters, bool insideEwJammer,
+            int obstacleWallCount, float jammerProximity01)
+        {
+            FpvLinkTelemetry baseTel = EvaluateLinkAndBattery(elapsedSec, distFromOperatorMeters, insideEwJammer);
+            int walls = Math.Max(0, obstacleWallCount);
+            float prox = (float.IsNaN(jammerProximity01) || float.IsInfinity(jammerProximity01)) ? 0f : SimMath.Clamp01(jammerProximity01);
+            float extraNoise = Math.Min(0.85f, walls * 0.24f) + (insideEwJammer ? prox * 0.16f : 0f);
+            float totalNoise = SimMath.Clamp01(Math.Max(baseTel.StaticNoise01, baseTel.StaticNoise01 * 0.65f + extraNoise));
+            baseTel.StaticNoise01 = totalNoise;
+            baseTel.RssiPercent = SimMath.Clamp((1f - totalNoise) * 100f, 0f, 100f);
+            baseTel.LinkLost = baseTel.LinkLost || totalNoise >= 0.94f || walls >= 4;
+            return baseTel;
+        }
+
+        public static float EvaluateEvasionSuccessChance01(
+            float targetSpeedMs, bool inHardCover, bool underSmoke, bool activeEwJammer, float droneApproachAngleDeg)
+        {
+            float spd = (float.IsNaN(targetSpeedMs) || float.IsInfinity(targetSpeedMs)) ? 0f : Math.Max(0f, targetSpeedMs);
+            float ang = (float.IsNaN(droneApproachAngleDeg) || float.IsInfinity(droneApproachAngleDeg)) ? 0f : Math.Abs(droneApproachAngleDeg);
+            float score = Math.Min(0.28f, spd * 0.045f);
+            if (inHardCover) score += 0.32f;
+            if (underSmoke) score += 0.18f;
+            if (activeEwJammer) score += 0.24f;
+            if (ang >= 45f && ang <= 135f) score += 0.10f; // Lateral break turn
+            return SimMath.Clamp01(score);
         }
     }
 }

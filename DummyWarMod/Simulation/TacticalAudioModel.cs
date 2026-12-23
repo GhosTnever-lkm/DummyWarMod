@@ -75,6 +75,7 @@ namespace DummyWarMod.Simulation
         public float TargetShotGain;       // Calibrated relative loudness (0.46 VSS .. 1.54 Barrett .50)
         public float TargetRmsLinear;      // Reference RMS before clip-compensation
         public float TailStrength;         // Relative tail energy (0.18 suppressed .. 1.45 Barrett)
+        public float TailPitch;            // Optional time/pitch ratio for the environmental response
         public float DistantBoomStrength;  // Distant low-end rumble carry (> 36m)
         public float MaxAudibleRangeM;     // Physical audible horizon (65m suppressed .. 340m .50 BMG)
         public bool EjectsShellCasing;
@@ -131,6 +132,13 @@ namespace DummyWarMod.Simulation
         public bool PlayTinnitus; // ALWAYS false per IDEA-004 [NO]!
     }
 
+    public struct BarrierAcousticResult
+    {
+        public float AttenuatedGain01;
+        public float LowPassCutoffHz;
+        public float Occlusion01;
+    }
+
     /// <summary>
     /// Pure simulation core for DummyWarMod's Tactical Audio v3 overhaul:
     /// 1. Caliber-true loudness calibration (fixes -10dB VSS vs -19dB Barrett WAV imbalance!).
@@ -179,6 +187,24 @@ namespace DummyWarMod.Simulation
             }
 
             // Suppressed supersonic rifles/snipers (quiet muzzle report, but supersonic crack carries downrange!)
+            if (id == "x95" || id == "m110")
+            {
+                bool dmr = id == "m110";
+                return new WeaponLoudnessProfile
+                {
+                    Tier = isSuppressed ? WeaponLoudnessTier.SuppressedSupersonic
+                        : (dmr ? WeaponLoudnessTier.FullPowerRifleMg : WeaponLoudnessTier.IntermediateRifle),
+                    TargetShotGain = isSuppressed ? (dmr ? 0.70f : 0.61f) : (dmr ? 1.20f : 1.04f),
+                    TargetRmsLinear = isSuppressed ? 0.105f : (dmr ? 0.154f : 0.129f),
+                    TailPitch = dmr ? 0.88f : 1.10f,
+                    TailStrength = isSuppressed ? (dmr ? 0.32f : 0.22f) : (dmr ? 1.14f : 0.76f),
+                    DistantBoomStrength = isSuppressed ? (dmr ? 0.20f : 0.11f) : (dmr ? 1.08f : 0.68f),
+                    MaxAudibleRangeM = isSuppressed ? (dmr ? 122f : 98f) : (dmr ? 250f : 195f),
+                    EjectsShellCasing = true,
+                    HasSupersonicCrack = vel >= SpeedOfSoundMps
+                };
+            }
+
             if (isSuppressed)
             {
                 bool heavySup = isMarksman || mass >= 0.009f || id == "dvl10" || id == "scarh" || id == "awm";
@@ -303,7 +329,11 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float ApplySoftLimitedMakeup(float sample, float makeupGain)
         {
-            float x = sample * makeupGain;
+            float s = SimMath.Sanitize(sample);
+            float g = SimMath.Sanitize(makeupGain);
+            float x = s * g;
+            if (float.IsNaN(x)) return 0f;
+            if (float.IsInfinity(x)) return x < 0f ? -0.98f : 0.98f;
             float ax = x < 0f ? -x : x;
             if (ax <= 0.78f) return x;
             float excess = ax - 0.78f;
@@ -342,7 +372,8 @@ namespace DummyWarMod.Simulation
             string id = (weaponId ?? "").Trim().ToLowerInvariant();
             if (isPistol || id == "aps" || id == "g19" || id == "deagle") return SuppressorCaliberClass.Pistol;
             if (id == "mp5sd" || id == "vityaz" || id == "vector" || id == "mp7" || id == "p90") return SuppressorCaliberClass.Smg;
-            if (isMarksman || id == "awm" || id == "m82" || id == "dvl10" || id == "svd" || id == "vss" || bulletMassKg >= 0.010f)
+            float safeMass = SimMath.Sanitize(bulletMassKg);
+            if (isMarksman || id == "awm" || id == "m82" || id == "dvl10" || id == "svd" || id == "vss" || safeMass >= 0.010f)
                 return SuppressorCaliberClass.Sniper;
             return SuppressorCaliberClass.Rifle;
         }
@@ -373,7 +404,8 @@ namespace DummyWarMod.Simulation
             bool isPlayerOwnShot)
         {
             float d = SimMath.Max(0f, SimMath.Sanitize(distanceM));
-            if (d > loudness.MaxAudibleRangeM)
+            float maxAudible = SimMath.Sanitize(loudness.MaxAudibleRangeM);
+            if (maxAudible <= 0f || d > maxAudible)
                 return default;
 
             float burstScale = EvaluateBurstTailScale(secSincePrevShotByShooter, consecutiveShotsInBurst);
@@ -694,7 +726,8 @@ namespace DummyWarMod.Simulation
         public static ExplosionLayerPlan EvaluateExplosionLayers(float distanceM, float blastRadiusM, bool isMortarOrHeavy)
         {
             float d = SimMath.Max(0f, SimMath.Sanitize(distanceM));
-            float scale = isMortarOrHeavy ? 1.32f : 1.0f;
+            float size = SimMath.Clamp(SimMath.Sanitize(blastRadiusM) / 20f, 0f, 1.5f);
+            float scale = (isMortarOrHeavy ? 1.32f : 1f) * (0.68f + 0.32f * size);
             float maxRange = isMortarOrHeavy ? 360f : 240f;
             if (d > maxRange) return default;
 
@@ -705,7 +738,8 @@ namespace DummyWarMod.Simulation
             float debrisDelay = 0.18f + SimMath.Clamp(d * 0.008f, 0f, 0.35f);
 
             float distAtten = 1f / (1f + d * 0.018f);
-            float distantGain = SimMath.Clamp(distAtten * 0.88f * scale, 0.06f, 1.0f);
+            // Complement the direct transient rather than stacking two full-level attacks.
+            float distantGain = SimMath.Clamp(distAtten * 0.88f * scale, 0f, 1f) * (1f - 0.70f * closeGain);
             float distantDelay = d / SpeedOfSoundMps;
             float distantCutoff = SimMath.Clamp(SimMath.Lerp(3400f, 480f, SimMath.Clamp01(d / maxRange)), 420f, 3600f);
 
@@ -719,6 +753,111 @@ namespace DummyWarMod.Simulation
                 DistantRumbleCutoffHz = distantCutoff,
                 PlayTinnitus = false
             };
+        }
+
+        /// <summary>
+        /// Computes gunshot or footstep attenuation through solid barriers across the 6 acoustic
+        /// environments (Room/IndoorCQB, Corridor, Trench, Forest, Urban/SemiEnclosed, Open/Outdoor).
+        /// Strict NaN/Infinity guards keep gains in [0..1] and cutoffs in [450..18000] Hz.
+        /// </summary>
+        public static BarrierAcousticResult EvaluateBarrierAttenuation(
+            float rawGain01,
+            float wallCount,
+            float materialAbsorption01,
+            AcousticEnvironment env,
+            bool isFootstep)
+        {
+            float safeGain = (float.IsNaN(rawGain01) || float.IsInfinity(rawGain01))
+                ? 0f : SimMath.Clamp01(rawGain01);
+            float safeWalls = (float.IsNaN(wallCount) || float.IsInfinity(wallCount))
+                ? 0f : SimMath.Clamp(wallCount, 0f, 6f);
+            float safeAbsorb = (float.IsNaN(materialAbsorption01) || float.IsInfinity(materialAbsorption01))
+                ? 0.5f : SimMath.Clamp01(materialAbsorption01);
+
+            if (safeGain <= 0.0001f)
+            {
+                return new BarrierAcousticResult { AttenuatedGain01 = 0f, LowPassCutoffHz = 18000f, Occlusion01 = 0f };
+            }
+
+            // Environment coupling factor: corridors/rooms carry low-mid energy along walls slightly better than open air
+            float envTransmission = 1.0f;
+            float envCutoffScale = 1.0f;
+            switch (env)
+            {
+                case AcousticEnvironment.IndoorCQB: envTransmission = 0.92f; envCutoffScale = 0.88f; break;
+                case AcousticEnvironment.Corridor: envTransmission = 1.06f; envCutoffScale = 0.94f; break;
+                case AcousticEnvironment.Trench: envTransmission = 0.88f; envCutoffScale = 0.82f; break;
+                case AcousticEnvironment.Forest: envTransmission = 0.84f; envCutoffScale = 0.78f; break;
+                case AcousticEnvironment.SemiEnclosed: envTransmission = 0.96f; envCutoffScale = 0.90f; break;
+                default: envTransmission = 1.0f; envCutoffScale = 1.0f; break;
+            }
+
+            float perWallDrop = isFootstep
+                ? SimMath.Lerp(0.42f, 0.72f, safeAbsorb)
+                : SimMath.Lerp(0.28f, 0.58f, safeAbsorb);
+            float transmit = (float)Math.Pow(1.0f - perWallDrop, safeWalls);
+            float attGain = SimMath.Clamp01(safeGain * transmit * envTransmission);
+            float occ = SimMath.Clamp01(1.0f - transmit);
+
+            float baseCutoff = isFootstep ? 9500f : 14500f;
+            float cutoff = SimMath.Clamp(
+                SimMath.Lerp(baseCutoff, 520f, SimMath.Clamp01(occ * 1.15f)) * envCutoffScale,
+                450f,
+                18000f);
+
+            return new BarrierAcousticResult
+            {
+                AttenuatedGain01 = attGain,
+                LowPassCutoffHz = cutoff,
+                Occlusion01 = occ
+            };
+        }
+
+        /// <summary>
+        /// Computes effective AI hearing radius accounting for suppressors, subsonic ammo,
+        /// intervening walls, environment acoustics, wind/rain masking, and ambient combat noise.
+        /// </summary>
+        public static float ComputeAiHearingRadiusM(
+            float baseAudibleRangeM,
+            bool isSuppressed,
+            bool isSubsonic,
+            float wallCount,
+            AcousticEnvironment env,
+            float windRain01,
+            float combatNoise01)
+        {
+            float baseRange = (float.IsNaN(baseAudibleRangeM) || float.IsInfinity(baseAudibleRangeM))
+                ? 0f : SimMath.Max(0f, baseAudibleRangeM);
+            if (baseRange <= 0.1f) return 0f;
+
+            float safeWalls = (float.IsNaN(wallCount) || float.IsInfinity(wallCount))
+                ? 0f : SimMath.Clamp(wallCount, 0f, 6f);
+            float weatherMask = (float.IsNaN(windRain01) || float.IsInfinity(windRain01))
+                ? 0f : SimMath.Clamp01(windRain01);
+            float battleMask = (float.IsNaN(combatNoise01) || float.IsInfinity(combatNoise01))
+                ? 0f : SimMath.Clamp01(combatNoise01);
+
+            float supMult = 1.0f;
+            if (isSuppressed && isSubsonic) supMult = 0.24f;
+            else if (isSuppressed) supMult = 0.48f;
+            else if (isSubsonic) supMult = 0.62f;
+
+            float envMult = 1.0f;
+            switch (env)
+            {
+                case AcousticEnvironment.IndoorCQB: envMult = 0.86f; break;
+                case AcousticEnvironment.Corridor: envMult = 1.12f; break;
+                case AcousticEnvironment.Trench: envMult = 0.78f; break;
+                case AcousticEnvironment.Forest: envMult = 0.72f; break;
+                case AcousticEnvironment.SemiEnclosed: envMult = 0.94f; break;
+                default: envMult = 1.0f; break;
+            }
+
+            float wallMult = (float)Math.Pow(0.66f, safeWalls);
+            float maskMult = SimMath.Lerp(1.0f, 0.58f, weatherMask) * SimMath.Lerp(1.0f, 0.52f, battleMask);
+            float minFloor = isSuppressed && isSubsonic ? 6.0f : 10.0f;
+            float radius = baseRange * supMult * envMult * wallMult * maskMult;
+            return SimMath.Clamp(radius, SimMath.Min(minFloor, baseRange), baseRange * 1.15f);
         }
     }
 }

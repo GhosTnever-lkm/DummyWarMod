@@ -31,12 +31,31 @@ namespace DummyWarMod.Optimization
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
             SceneManager.sceneLoaded += OnSceneLoaded;
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
         }
 
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
+            CancelWarmup();
             if (Instance == this) Instance = null;
+        }
+
+        private void OnSceneUnloaded(Scene scene)
+        {
+            CancelWarmup();
+        }
+
+        public void CancelWarmup()
+        {
+            warmupGeneration++;
+            if (activeRoutine != null)
+            {
+                StopCoroutine(activeRoutine);
+                activeRoutine = null;
+            }
+            IsWarmingUp = false;
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
@@ -55,13 +74,9 @@ namespace DummyWarMod.Optimization
         public void TriggerWarmup(int expectedSoldiers)
         {
             if (TestLabConfig.IsHeadless || Application.isBatchMode) return;
-            warmupGeneration++;
-            if (activeRoutine != null)
-            {
-                StopCoroutine(activeRoutine);
-                activeRoutine = null;
-            }
-            activeRoutine = StartCoroutine(WarmupRoutine(warmupGeneration, expectedSoldiers));
+            int safeSoldiers = Mathf.Clamp(expectedSoldiers, 0, 200);
+            CancelWarmup();
+            activeRoutine = StartCoroutine(WarmupRoutine(warmupGeneration, safeSoldiers));
         }
 
         private IEnumerator WarmupRoutine(int gen, int expectedSoldiers)

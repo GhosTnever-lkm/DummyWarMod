@@ -187,9 +187,21 @@ namespace DummyWarMod.Weapons
 
             var go = new GameObject("DW_40mm_Round");
             go.transform.position = spawnPos;
+            // Long axis (local Z) of the 40mm grenade ellipsoid must follow the flight direction from the first frame
+            go.transform.rotation = ModCameraUtil.SafeLookRotation(dir);
             go.transform.localScale = new Vector3(0.06f, 0.06f, 0.12f);
             go.AddComponent<MeshFilter>().sharedMesh = meshSphere;
-            go.AddComponent<MeshRenderer>().sharedMaterial = matRound;
+            MeshRenderer roundRenderer = go.AddComponent<MeshRenderer>();
+            roundRenderer.sharedMaterial = matRound;
+            roundRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            roundRenderer.receiveShadows = false;
+            // Per-ammo tint through a property block (no material instance leak): frag olive, smoke grey, incendiary orange-red
+            Color roundTint = SelectedAmmo == UglAmmoKind.Gdm40Smoke
+                ? new Color(0.62f, 0.64f, 0.66f)
+                : (SelectedAmmo == UglAmmoKind.Vg40Incendiary ? new Color(0.78f, 0.30f, 0.12f) : new Color(0.22f, 0.25f, 0.18f));
+            var roundBlock = new MaterialPropertyBlock();
+            roundBlock.SetColor("_Color", roundTint);
+            roundRenderer.SetPropertyBlock(roundBlock);
 
             rounds.Add(new Active40mmRound
             {
@@ -251,6 +263,10 @@ namespace DummyWarMod.Weapons
                 r.Vel = new Vector3(step.Velocity.X, step.Velocity.Y, step.Velocity.Z);
                 r.TraveledM = step.TraveledMeters;
                 r.Go.transform.position = r.Pos;
+                if (r.Vel.sqrMagnitude > 0.01f)
+                {
+                    r.Go.transform.rotation = ModCameraUtil.SafeLookRotation(r.Vel);
+                }
             }
         }
 

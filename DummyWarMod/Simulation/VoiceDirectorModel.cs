@@ -591,7 +591,7 @@ namespace DummyWarMod.Simulation
                 case VoiceCategory.SquadContactCallout: return 8.0f;
                 case VoiceCategory.CommanderNoSurrender: return 14.0f;
                 case VoiceCategory.CommanderFlankAttack: return 12.0f;
-                case VoiceCategory.SuppressionPinned: return 10.0f;
+                case VoiceCategory.SuppressionPinned: return 11.5f;
                 case VoiceCategory.GrenadeThrow: return 4.8f;
                 case VoiceCategory.GrenadeWarning: return 4.8f;
                 case VoiceCategory.WitnessExecutionRage: return 14.0f;
@@ -721,6 +721,76 @@ namespace DummyWarMod.Simulation
         {
             return (c >= VoiceCategory.ReloadingCoverMe && c <= VoiceCategory.MedicTreating)
                 || (c >= VoiceCategory.KillConfirm && c <= VoiceCategory.PowBoundReaction);
+        }
+
+        public static bool IsPowEscortVoiceCategory(VoiceCategory c)
+        {
+            return (c >= VoiceCategory.PowDemandSurrender && c <= VoiceCategory.PowCmdRelease)
+                || (c >= VoiceCategory.PowDemandSurrenderSoft && c <= VoiceCategory.PowDemandSurrenderHarsh)
+                || c == VoiceCategory.PowInterrogated || c == VoiceCategory.PowBoundReaction
+                || c == VoiceCategory.PerfidyAmbush || c == VoiceCategory.PleadMercy;
+        }
+
+        public static int GetContextualPriority(VoiceCategory c, bool underSuppression, bool escortingPrisoner)
+        {
+            int p = GetPriority(c);
+            if (underSuppression)
+            {
+                switch (c)
+                {
+                    case VoiceCategory.SuppressionPinned: p += 17; break;
+                    case VoiceCategory.CoveringRetreat: p += 8; break;
+                    case VoiceCategory.ReloadingCoverMe:
+                    case VoiceCategory.MagEmpty:
+                    case VoiceCategory.WeaponJammed:
+                    case VoiceCategory.MedicHelpCall: p += 6; break;
+                    case VoiceCategory.SquadContactCallout:
+                    case VoiceCategory.LowAmmo: p += 4; break;
+                    case VoiceCategory.GrenadeWarning:
+                    case VoiceCategory.ThreatMortar:
+                    case VoiceCategory.ThreatDrone:
+                    case VoiceCategory.ThreatSniper: p += 3; break;
+                    case VoiceCategory.WoundAgonyGroan:
+                    case VoiceCategory.PainHit:
+                    case VoiceCategory.KillConfirm:
+                    case VoiceCategory.MedicThanks: p -= 8; break;
+                }
+            }
+            if (escortingPrisoner)
+            {
+                if (IsPowEscortVoiceCategory(c)) p += (c == VoiceCategory.PerfidyAmbush || c == VoiceCategory.PowBoundReaction) ? 8 : 6;
+                else if (c == VoiceCategory.WoundAgonyGroan || c == VoiceCategory.KillConfirm || c == VoiceCategory.CqbRoomClear) p -= 6;
+            }
+            return SimMath.Clamp(p, 10, 99);
+        }
+
+        public static float GetContextualGlobalCooldown(VoiceCategory c, bool underSuppression, bool escortingPrisoner)
+        {
+            float baseCd = GetGlobalCooldown(c);
+            if (float.IsNaN(baseCd) || float.IsInfinity(baseCd) || baseCd < 0f) baseCd = 3.0f;
+            if (underSuppression)
+            {
+                if (c == VoiceCategory.SuppressionPinned) return baseCd * 1.45f;
+                if (c == VoiceCategory.WoundAgonyGroan || c == VoiceCategory.PainHit || c == VoiceCategory.KillConfirm || c == VoiceCategory.MedicThanks) return baseCd * 1.35f;
+                if (c == VoiceCategory.GrenadeWarning || c == VoiceCategory.ThreatMortar || c == VoiceCategory.CoveringRetreat) return SimMath.Max(0.8f, baseCd * 0.85f);
+            }
+            if (escortingPrisoner)
+            {
+                if (c == VoiceCategory.PowInterrogated || c == VoiceCategory.PowBoundReaction) return SimMath.Max(1.0f, baseCd);
+                if (c == VoiceCategory.PleadMercy) return baseCd * 1.40f;
+            }
+            return baseCd;
+        }
+
+        public static bool ShouldPreemptForTacticalRadio(VoiceCategory incoming, int incomingContextualPriority, float incomingDist, VoiceCategory active, int activeContextualPriority, float activeDist)
+        {
+            if (float.IsNaN(incomingDist) || float.IsInfinity(incomingDist) || incomingDist < 0f) return false;
+            if (float.IsNaN(activeDist) || float.IsInfinity(activeDist) || activeDist < 0f) activeDist = 0f;
+            if (!IsFriendlyRadioEligible(incoming) && !IsPowEscortVoiceCategory(incoming)) return false;
+            float reqScore = incomingContextualPriority * 1.5f - incomingDist * 0.65f;
+            float actScore = activeContextualPriority * 1.5f - activeDist * 0.65f;
+            float margin = IsFriendlyRadioEligible(active) ? 14f : 8f;
+            return reqScore > actScore + margin;
         }
 
         /// <summary>

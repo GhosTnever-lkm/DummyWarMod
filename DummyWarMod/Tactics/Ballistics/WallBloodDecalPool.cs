@@ -200,6 +200,21 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             Instance?.ClearAllDecals();
         }
 
+        public static void WarmupAssetsStatic()
+        {
+            Instance?.WarmupAssets();
+        }
+
+        /// <summary>
+        /// Eagerly creates shared mipmapped blood textures, quad meshes, and materials
+        /// outside combat so the first hit/explosion does not stall on Texture2D.Apply(true, false).
+        /// </summary>
+        public void WarmupAssets()
+        {
+            if (TestLabConfig.IsHeadless || Application.isBatchMode) return;
+            EnsurePoolInitialized();
+        }
+
         public void SpawnDirectSurfaceSplatter(Vector3 point, Vector3 normal, Vector3 dir, bool arterial, bool heavy)
         {
             if (TestLabConfig.IsHeadless || Application.isBatchMode) return;
@@ -1165,10 +1180,12 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             int deathPoolBatch,
             int footprintBatch)
         {
-            if (TestLabConfig.IsHeadless) return true;
+            if (TestLabConfig.IsHeadless || Application.isBatchMode) return true;
 
             // Pass 0: allocate textures, quad meshes & shared materials on their own frame
-            if (sharedDecalMat == null || sharedDripMat == null || sharedPoolMat == null || sharedBootMat == null || sharedPropBlock == null)
+            if (sharedAtlasTex == null || sharedDripTex == null || sharedPoolTex == null || sharedBootTex == null
+                || tileQuadMeshes[0] == null || dripQuadMesh == null || fullUnitQuadMesh == null
+                || sharedDecalMat == null || sharedDripMat == null || sharedPoolMat == null || sharedBootMat == null || sharedPropBlock == null)
             {
                 EnsurePoolInitialized();
                 return false;
