@@ -412,6 +412,7 @@ namespace DummyWarMod.Maps
             }
             arenaLights.Clear();
             navIgnoredColliders.Clear();
+            DestroyWorldUvMeshes();
         }
 
         private void DestroyMaterials()
@@ -625,6 +626,12 @@ namespace DummyWarMod.Maps
             // 4. Bake crisp real-time NavMesh directly over the procedural arena!
             yield return BakeRoomNavMeshRoutine(gen, kind);
             if (gen != buildGeneration) yield break;
+
+            if (!IsExternalArena(kind) && roomRoot != null)
+            {
+                int propSeed = kind == PendingArenaKind.Labyrinth ? LastLabyrinthSeed : 100 + (int)kind;
+                LoosePropSystem.Scatter(roomRoot.transform, RoomOrigin, GetArenaNavBounds(kind), GetArenaSpawnX(kind), propSeed, matCrate, matContainerRed, matContainerBlue);
+            }
 
             // For imported external 3D maps, auto-generate tactical CoverPoints on the baked NavMesh!
             if (activeExternalMap != null && roomRoot != null)
@@ -1434,6 +1441,7 @@ namespace DummyWarMod.Maps
             if (r != null && mat != null)
             {
                 r.sharedMaterial = mat;
+                ApplyWorldUv(go, size, mat);
             }
 
             if (!withCollider)

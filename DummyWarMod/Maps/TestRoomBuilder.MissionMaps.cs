@@ -31,6 +31,7 @@ namespace DummyWarMod.Maps
                 case MissionMapKind.HighwayCheckpoint: return PendingArenaKind.HighwayCheckpoint;
                 case MissionMapKind.UrbanCrossroads: return PendingArenaKind.UrbanCrossroads;
                 case MissionMapKind.WarehouseDepot: return PendingArenaKind.WarehouseDepot;
+                case MissionMapKind.Labyrinth: return PendingArenaKind.Labyrinth;
                 default: return PendingArenaKind.CqbRoom;
             }
         }

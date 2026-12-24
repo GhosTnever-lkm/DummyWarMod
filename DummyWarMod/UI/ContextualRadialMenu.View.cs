@@ -325,7 +325,7 @@ namespace DummyWarMod.UI
                 barRt.anchorMax = new Vector2(0f, 1f);
                 barRt.pivot = new Vector2(0f, 0.5f);
                 barRt.anchoredPosition = Vector2.zero;
-                barRt.sizeDelta = new Vector2(2.5f, 0f);
+                barRt.sizeDelta = new Vector2(3f, -16f);
 
                 Text keyBadge = TacticalTheme.CreateText(bg.transform, (i + 1).ToString(), 10, TacticalTheme.TextMuted, TextAnchor.UpperRight, true);
                 RectTransform kbRt = keyBadge.rectTransform;
@@ -449,12 +449,12 @@ namespace DummyWarMod.UI
                             bool outerThread = r >= outerR - 1.1f;
                             c = outerThread
                                 ? new Color(0.91f, 0.39f, 0.13f, 0.68f * edgeAlpha)
-                                : new Color(0.24f, 0.27f, 0.32f, 0.82f * edgeAlpha);
+                                : new Color(0.224f, 0.271f, 0.320f, 0.82f * edgeAlpha);
                         }
                         else
                         {
                             float vignette = Mathf.Lerp(0.92f, 0.82f, r / outerR);
-                            c = new Color(0.055f, 0.063f, 0.075f, vignette * edgeAlpha);
+                            c = new Color(0.052f, 0.064f, 0.075f, vignette * edgeAlpha);
                             if (Mathf.Abs(r - deadzoneR) < 1.0f)
                                 c = Color.Lerp(c, new Color(0.32f, 0.36f, 0.42f, 0.55f), 0.55f);
                         }

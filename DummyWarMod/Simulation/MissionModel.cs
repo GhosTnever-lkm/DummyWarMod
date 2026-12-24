@@ -9,7 +9,8 @@ namespace DummyWarMod.Simulation
         AssaultHouse = 2,
         HighwayCheckpoint = 3,
         UrbanCrossroads = 4,
-        WarehouseDepot = 5
+        WarehouseDepot = 5,
+        Labyrinth = 6
     }
 
     public enum MissionObjectiveKind
@@ -386,6 +387,24 @@ namespace DummyWarMod.Simulation
                 HoldTargetSec = 25f,
                 CaptureRadiusM = 6.0f,
                 GiveDefenseBonus = true
+            },
+            new MissionDefinition
+            {
+                Id = "m15_labyrinth_hunt",
+                Number = 15,
+                TitleRu = "15. Сердце лабиринта",
+                MapNameRu = "Лабиринт (60×36 м, новый каждый раз)",
+                BriefRu = "Противник рассредоточен по коридорам. Найдите путь к центру, захватите площадь с маяком и удержите её, когда с востока подойдёт подкрепление.",
+                ObjectiveShortRu = "Захватить центр лабиринта и удержать его (30 с)",
+                MapKind = MissionMapKind.Labyrinth,
+                ObjectiveKind = MissionObjectiveKind.AssaultAndHold,
+                RecommendedLighting = 1,
+                AllyCount = 8,
+                EnemyCount = 10,
+                TotalWaves = 2,
+                WaveEnemyAdd = 4,
+                HoldTargetSec = 30f,
+                CaptureRadiusM = 6.0f
             }
         };
 
@@ -419,6 +438,7 @@ namespace DummyWarMod.Simulation
                 case MissionMapKind.UrbanCrossroads: return "Городской перекрёсток (66×46 м)";
                 case MissionMapKind.WarehouseDepot: return "Склад / Промзона (62×44 м)";
                 case MissionMapKind.TrenchRedoubt: return "Окопный редут (56×36 м)";
+                case MissionMapKind.Labyrinth: return "Лабиринт (60×36 м)";
                 default: return "Комплекс CQB (44×32 м)";
             }
         }

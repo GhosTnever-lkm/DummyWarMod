@@ -304,7 +304,7 @@ namespace DummyWarMod.UI
             // In ADS preview, give stats a dark translucent backing so values never lose contrast against bright metallic scope rims.
             if (studio.AdsPreview)
             {
-                Image adsStatsBg = TacticalTheme.CreatePanel(rt, "AdsStatsScrim", new Color(0.03f, 0.04f, 0.05f, 0.80f), TacticalTheme.BorderHairline, raycast: false);
+                Image adsStatsBg = TacticalTheme.CreatePanel(rt, "AdsStatsScrim", new Color(0.035f, 0.042f, 0.050f, 0.80f), TacticalTheme.BorderHairline, raycast: false);
                 TacticalTheme.Fill(adsStatsBg.rectTransform, -10f, -8f, -10f, -10f);
             }
 
@@ -540,8 +540,8 @@ namespace DummyWarMod.UI
                 bool isSel = openPopoverSlot.HasValue && openPopoverSlot.Value == slot;
 
                 Color lineCol = isSel
-                    ? new Color(0.961f, 0.827f, 0.600f, 0.94f)
-                    : (isEquipped ? new Color(0.875f, 0.816f, 0.643f, 0.50f) : new Color(0.52f, 0.57f, 0.60f, 0.34f));
+                    ? new Color(0.365f, 0.818f, 0.961f, 0.94f)
+                    : (isEquipped ? new Color(0.333f, 0.745f, 0.875f, 0.50f) : new Color(0.52f, 0.57f, 0.60f, 0.34f));
 
                 // Crisp 1.3px leader line BEHIND tiles
                 Image line = TacticalTheme.CreateHairline(linesLayer, "Line_" + slot, lineCol);
@@ -650,7 +650,7 @@ namespace DummyWarMod.UI
                 {
                     tileBg.color = TacticalTheme.BgHover;
                     borderImg.color = TacticalTheme.AccentGold;
-                    line.color = new Color(0.961f, 0.827f, 0.600f, 0.92f);
+                    line.color = new Color(0.365f, 0.818f, 0.961f, 0.92f);
                     ShowSlotTooltip(tipTitle, tipBody, tileRt.anchoredPosition);
                 };
                 hRelay.OnExit = () =>

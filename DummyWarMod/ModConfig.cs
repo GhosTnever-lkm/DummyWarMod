@@ -58,6 +58,7 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnableGunCamera;
         public static ConfigEntry<int> GunCameraMount; // 0 = Top Rail, 1 = Side Barrel, 2 = Under Barrel
         public static ConfigEntry<int> LabyrinthSeed;
+        public static ConfigEntry<bool> EnableLooseProps;
         public static ConfigEntry<bool> EnableSideCamera;
         public static ConfigEntry<int> SideCameraSide; // 1 = Right, -1 = Left
         public static ConfigEntry<bool> SideCameraBodycamEffect;
@@ -228,6 +229,7 @@ namespace DummyWarMod
 
             EnableGunCamera = cfg.Bind("Features", "EnableGunCamera", true, "Add Weapon-Mounted Gun Cam mode to the V camera cycle");
             GunCameraMount = cfg.Bind("Features", "GunCameraMount", 0, new ConfigDescription("Gun Cam mount position: 0 = Receiver Rail, 1 = Side Barrel, 2 = Under Barrel", new AcceptableValueRange<int>(0, 2)));
+            EnableLooseProps = cfg.Bind("Features", "EnableLooseProps", true, "Loose boxes, canisters and barrels on mod arenas that react to bullets, explosions and soldiers");
             LabyrinthSeed = cfg.Bind("Features", "LabyrinthSeed", 0, new ConfigDescription("Labyrinth layout number (0 = new random layout every launch)", new AcceptableValueRange<int>(0, 99999)));
             EnableSideCamera = cfg.Bind("Features", "EnableSideCamera", true, "Add Side Shoulder Camera mode to the V camera cycle (Alt+V swaps Right/Left)");
             SideCameraSide = cfg.Bind("Features", "SideCameraSide", 1, new ConfigDescription("Side Shoulder Camera side: 1 = Right, -1 = Left", new AcceptableValueList<int>(-1, 1)));

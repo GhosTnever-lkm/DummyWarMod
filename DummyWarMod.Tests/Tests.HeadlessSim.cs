@@ -336,7 +336,7 @@ namespace DummyWarMod.Tests
         private static void TestMissionCatalogAndAllTenMissions()
         {
             // 1. Catalog integrity: 10 unique missions covering all 6 maps & all 7 objective types
-            Assert(MissionCatalog.All.Length == 14, $"Expected 14 tactical missions, got {MissionCatalog.All.Length}");
+            Assert(MissionCatalog.All.Length == 15, $"Expected 15 tactical missions, got {MissionCatalog.All.Length}");
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var maps = new HashSet<MissionMapKind>();
             var kinds = new HashSet<MissionObjectiveKind>();
@@ -351,9 +351,9 @@ namespace DummyWarMod.Tests
                 maps.Add(m.MapKind);
                 kinds.Add(m.ObjectiveKind);
             }
-            Assert(maps.Count == 6, $"All 6 maps must be represented in MissionCatalog (got {maps.Count})");
+            Assert(maps.Count == 7, $"All 7 maps must be represented in MissionCatalog (got {maps.Count})");
             Assert(kinds.Count == 7, $"All 7 objective types must be represented in MissionCatalog (got {kinds.Count})");
-            Assert(MissionCatalog.GetNext("m14_checkpoint_defense").Id == "m01_house_assault", "GetNext must wrap m14 -> m01");
+            Assert(MissionCatalog.GetNext("m15_labyrinth_hunt").Id == "m01_house_assault", "GetNext must wrap m15 -> m01");
             Assert(MissionCatalog.LightingLabelRu(0) == "День" && MissionCatalog.LightingLabelRu(1) == "Сумерки" && MissionCatalog.LightingLabelRu(2) == "Ночь",
                 "LightingLabelRu labels mismatch");
 

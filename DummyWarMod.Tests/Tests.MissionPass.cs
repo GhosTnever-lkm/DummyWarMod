@@ -6,7 +6,7 @@ namespace DummyWarMod.Tests
     {
         private static void MissionPass()
         {
-            Assert(MissionCatalog.All.Length == 14, "Mission pass must exercise all 14 scenarios");
+            Assert(MissionCatalog.All.Length == 15, "Mission pass must exercise all 15 scenarios");
             foreach (var def in MissionCatalog.All)
             {
                 Assert(!string.IsNullOrEmpty(MissionTactics.ApproachRu(def.Number)), def.Id + " missing approach hint");

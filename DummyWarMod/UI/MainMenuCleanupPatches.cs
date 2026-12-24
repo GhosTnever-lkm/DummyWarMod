@@ -150,6 +150,8 @@ namespace DummyWarMod.UI
                     float colW = 380f;
                     float lowestY = -206f;
                     bool foundColumn = false;
+                    float highestY = -9999f;
+                    var columnButtons = new List<Transform>(6);
 
                     Button[] nativeBtns = root.GetComponentsInChildren<Button>(true);
                     for (int i = 0; i < nativeBtns.Length; i++)
@@ -187,6 +189,8 @@ namespace DummyWarMod.UI
                             colX = brt.anchoredPosition.x;
                             colW = brt.sizeDelta.x;
                             float bottomEdge = brt.anchoredPosition.y - brt.sizeDelta.y * 0.5f;
+                            highestY = Mathf.Max(highestY, bottomEdge + brt.sizeDelta.y);
+                            columnButtons.Add(brt);
                             if (!foundColumn || bottomEdge < lowestY)
                             {
                                 lowestY = bottomEdge;
@@ -199,6 +203,16 @@ namespace DummyWarMod.UI
                     if (rootRt != null && root.Find("DW_GunsmithBtn") == null)
                     {
                         float sepY = Mathf.Max(lowestY - 10f, -260f);
+                        if (foundColumn)
+                        {
+                            Image columnBg = TacticalTheme.CreatePanel(rootRt, "DW_MenuColumn", TacticalTheme.BgPanelSoft, TacticalTheme.BorderHairline, raycast: false);
+                            columnBg.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+                            columnBg.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+                            columnBg.rectTransform.pivot = new Vector2(0f, 1f);
+                            columnBg.rectTransform.anchoredPosition = new Vector2(colX - 20f, highestY + 20f);
+                            columnBg.rectTransform.sizeDelta = new Vector2(colW + 40f, highestY - (sepY - 154f) + 40f);
+                            for (int i = 0; i < columnButtons.Count; i++) columnButtons[i].SetAsLastSibling();
+                        }
                         Image sep = TacticalTheme.CreateHairline(rootRt, "DW_MenuSep", TacticalTheme.BorderSubtle);
                         sep.rectTransform.anchorMin = new Vector2(0f, 0.5f);
                         sep.rectTransform.anchorMax = new Vector2(0f, 0.5f);
@@ -262,7 +276,7 @@ namespace DummyWarMod.UI
                         brassBar.rectTransform.anchorMax = new Vector2(0f, 1f);
                         brassBar.rectTransform.pivot = new Vector2(0f, 0.5f);
                         brassBar.rectTransform.anchoredPosition = Vector2.zero;
-                        brassBar.rectTransform.sizeDelta = new Vector2(2.5f, 0f);
+                        brassBar.rectTransform.sizeDelta = new Vector2(3f, -16f);
 
                         UIKit.ApplyFont(rootRt);
                     }
@@ -440,7 +454,7 @@ namespace DummyWarMod.UI
             RectTransform canvasRt = (RectTransform)menuCanvas.transform;
 
             // Full-screen dimmed modal backdrop so Missions modal centers cleanly without slicing the logo or 3D soldier
-            Image scrimImg = TacticalTheme.CreatePanel(canvasRt, "Missions", new Color(0.035f, 0.042f, 0.055f, 0.82f), null, raycast: true);
+            Image scrimImg = TacticalTheme.CreatePanel(canvasRt, "Missions", new Color(0.038f, 0.047f, 0.055f, 0.82f), null, raycast: true);
             TacticalTheme.Fill(scrimImg.rectTransform);
             scrimImg.gameObject.AddComponent<TacticalCanvasFade>();
             MissionsPanelField.SetValue(menu, scrimImg.rectTransform);
@@ -472,7 +486,7 @@ namespace DummyWarMod.UI
             topAccent.rectTransform.anchorMin = new Vector2(0f, 1f);
             topAccent.rectTransform.anchorMax = new Vector2(1f, 1f);
             topAccent.rectTransform.pivot = new Vector2(0.5f, 1f);
-            topAccent.rectTransform.sizeDelta = new Vector2(0f, 2f);
+            topAccent.rectTransform.sizeDelta = new Vector2(-28f, 2f);
 
             Text hdr = TacticalTheme.CreateText(panel, $"ОПЕРАЦИИ И МИССИИ ({totalCount})", 18, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
             TacticalTheme.Place(hdr.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -14f), new Vector2(460f, 28f));
@@ -492,12 +506,12 @@ namespace DummyWarMod.UI
                 new Vector2(0f, 1f),
                 new Vector2(18f, -74f),
                 new Vector2(816f, 668f),
-                new Color(0.047f, 0.055f, 0.067f, 0.72f));
+                new Color(0.047f, 0.057f, 0.067f, 0.72f));
 
             float y = -10f;
 
             // 1. All 10 DummyWarMod Tactical Missions
-            y = TacticalTheme.CreateSectionHeader(content, y, 772f, "ТАКТИЧЕСКИЕ МИССИИ С ЦЕЛЯМИ (10)  ·  ОПТИМИЗИРОВАННЫЕ КАРТЫ", 12f);
+            y = TacticalTheme.CreateSectionHeader(content, y, 772f, $"ТАКТИЧЕСКИЕ МИССИИ С ЦЕЛЯМИ ({MissionCatalog.All.Length})", 12f);
 
             for (int i = 0; i < MissionCatalog.All.Length; i++)
             {
@@ -586,7 +600,7 @@ namespace DummyWarMod.UI
             leftStripe.rectTransform.anchorMax = new Vector2(0f, 1f);
             leftStripe.rectTransform.pivot = new Vector2(0f, 0.5f);
             leftStripe.rectTransform.anchoredPosition = Vector2.zero;
-            leftStripe.rectTransform.sizeDelta = new Vector2(2.5f, 0f);
+            leftStripe.rectTransform.sizeDelta = new Vector2(3f, -16f);
 
             Text titleLbl = TacticalTheme.CreateText(card.transform, title, 15, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
             TacticalTheme.Place(titleLbl.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -9f), new Vector2(586f, 22f));
@@ -630,7 +644,7 @@ namespace DummyWarMod.UI
                         if (innerTxt != null && !string.IsNullOrWhiteSpace(innerTxt.text))
                         {
                             img.sprite = TacticalTheme.WhiteSprite;
-                            img.color = new Color(0.135f, 0.155f, 0.188f, 0.96f);
+                            img.color = new Color(0.132f, 0.159f, 0.188f, 0.96f);
                             if (img.transform.Find("Border") == null)
                                 TacticalTheme.AddBorder(img.transform, TacticalTheme.BorderFocus);
                             innerTxt.color = TacticalTheme.TextPrimary;
@@ -933,13 +947,13 @@ namespace DummyWarMod.UI
                     px[row + x] = new Color(cur.r * vig, cur.g * vig, cur.b * vig, 1f);
                 }
             }
-            DrawOutline(px, w, h, 0, 0, w, h, 2, new Color(0.92f, 0.52f, 0.16f, 1f));
+            DrawOutline(px, w, h, 0, 0, w, h, 2, new Color(0.160f, 0.738f, 0.920f, 1f));
         }
 
         private static void DrawCqbPreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.11f, 0.14f, 0.18f, 1f));
-            Color floor = new Color(0.19f, 0.23f, 0.28f, 1f);
+            Fill(px, w, h, new Color(0.126f, 0.152f, 0.180f, 1f));
+            Color floor = new Color(0.196f, 0.237f, 0.280f, 1f);
             Color wall = new Color(0.68f, 0.74f, 0.80f, 1f);
             Color cover = new Color(0.42f, 0.48f, 0.54f, 1f);
             FillRect(px, w, h, 28, 20, 264, 140, floor);
@@ -959,13 +973,13 @@ namespace DummyWarMod.UI
 
         private static void DrawTrenchPreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.24f, 0.27f, 0.17f, 1f));
+            Fill(px, w, h, new Color(0.189f, 0.229f, 0.270f, 1f));
             // Central hill contour
-            DrawCircle(px, w, h, 160, 90, 46, new Color(0.30f, 0.33f, 0.21f, 1f));
+            DrawCircle(px, w, h, 160, 90, 46, new Color(0.231f, 0.280f, 0.330f, 1f));
             DrawCircle(px, w, h, 160, 90, 28, new Color(0.36f, 0.38f, 0.25f, 1f));
             // Deep zig-zag trenches
-            Color trench = new Color(0.14f, 0.11f, 0.08f, 1f);
-            Color duckboard = new Color(0.46f, 0.34f, 0.20f, 1f);
+            Color trench = new Color(0.098f, 0.119f, 0.140f, 1f);
+            Color duckboard = new Color(0.175f, 0.392f, 0.460f, 1f);
             for (int seg = 0; seg < 4; seg++)
             {
                 int y = 26 + seg * 34;
@@ -980,27 +994,27 @@ namespace DummyWarMod.UI
 
         private static void DrawMansionPreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.20f, 0.27f, 0.18f, 1f));
+            Fill(px, w, h, new Color(0.189f, 0.229f, 0.270f, 1f));
             // Stone courtyard + 2-story mansion footprint
-            FillRect(px, w, h, 36, 22, 248, 136, new Color(0.30f, 0.29f, 0.26f, 1f));
-            FillRect(px, w, h, 86, 36, 148, 108, new Color(0.50f, 0.44f, 0.36f, 1f));
+            FillRect(px, w, h, 36, 22, 248, 136, new Color(0.210f, 0.254f, 0.300f, 1f));
+            FillRect(px, w, h, 86, 36, 148, 108, new Color(0.190f, 0.426f, 0.500f, 1f));
             DrawOutline(px, w, h, 86, 36, 148, 108, 5, new Color(0.76f, 0.72f, 0.65f, 1f));
             // Interior rooms + staircases
             FillRect(px, w, h, 158, 36, 4, 42, new Color(0.76f, 0.72f, 0.65f, 1f));
             FillRect(px, w, h, 158, 98, 4, 46, new Color(0.76f, 0.72f, 0.65f, 1f));
             FillRect(px, w, h, 86, 88, 52, 4, new Color(0.76f, 0.72f, 0.65f, 1f));
-            FillRect(px, w, h, 100, 48, 18, 28, new Color(0.88f, 0.62f, 0.24f, 1f));
-            FillRect(px, w, h, 202, 104, 18, 28, new Color(0.88f, 0.62f, 0.24f, 1f));
+            FillRect(px, w, h, 100, 48, 18, 28, new Color(0.240f, 0.726f, 0.880f, 1f));
+            FillRect(px, w, h, 202, 104, 18, 28, new Color(0.240f, 0.726f, 0.880f, 1f));
             DrawSpawns(px, w, h, 54, 90, 266, 90);
         }
 
         private static void DrawHighwayPreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.22f, 0.25f, 0.18f, 1f));
+            Fill(px, w, h, new Color(0.175f, 0.212f, 0.250f, 1f));
             // Asphalt highway
-            FillRect(px, w, h, 0, 56, w, 68, new Color(0.18f, 0.19f, 0.21f, 1f));
+            FillRect(px, w, h, 0, 56, w, 68, new Color(0.147f, 0.178f, 0.210f, 1f));
             for (int x = 10; x < w; x += 28)
-                FillRect(px, w, h, x, 88, 14, 3, new Color(0.86f, 0.76f, 0.30f, 1f));
+                FillRect(px, w, h, x, 88, 14, 3, new Color(0.300f, 0.726f, 0.860f, 1f));
             // Concrete chicane blocks + trucks + guardhouse
             FillRect(px, w, h, 118, 60, 12, 34, new Color(0.68f, 0.70f, 0.72f, 1f));
             FillRect(px, w, h, 190, 86, 12, 34, new Color(0.68f, 0.70f, 0.72f, 1f));
@@ -1014,10 +1028,10 @@ namespace DummyWarMod.UI
 
         private static void DrawUrbanPreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.22f, 0.23f, 0.25f, 1f));
+            Fill(px, w, h, new Color(0.175f, 0.212f, 0.250f, 1f));
             // Two intersecting avenues
-            FillRect(px, w, h, 0, 68, w, 44, new Color(0.16f, 0.17f, 0.19f, 1f));
-            FillRect(px, w, h, 134, 0, 52, h, new Color(0.16f, 0.17f, 0.19f, 1f));
+            FillRect(px, w, h, 0, 68, w, 44, new Color(0.133f, 0.161f, 0.190f, 1f));
+            FillRect(px, w, h, 134, 0, 52, h, new Color(0.133f, 0.161f, 0.190f, 1f));
             // 4 corner city blocks
             Color bldg = new Color(0.46f, 0.48f, 0.52f, 1f);
             Color roof = new Color(0.34f, 0.36f, 0.40f, 1f);
@@ -1030,40 +1044,40 @@ namespace DummyWarMod.UI
             FillRect(px, w, h, 204, 122, 98, 46, bldg);
             FillRect(px, w, h, 212, 130, 82, 30, roof);
             // Central intersection barricades
-            FillRect(px, w, h, 148, 82, 24, 16, new Color(0.84f, 0.56f, 0.22f, 1f));
+            FillRect(px, w, h, 148, 82, 24, 16, new Color(0.220f, 0.691f, 0.840f, 1f));
             DrawSpawns(px, w, h, 36, 90, 284, 90);
         }
 
         private static void DrawWarehousePreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.16f, 0.18f, 0.20f, 1f));
+            Fill(px, w, h, new Color(0.140f, 0.169f, 0.200f, 1f));
             // Big industrial hangar
-            FillRect(px, w, h, 42, 26, 236, 128, new Color(0.24f, 0.27f, 0.30f, 1f));
+            FillRect(px, w, h, 42, 26, 236, 128, new Color(0.210f, 0.254f, 0.300f, 1f));
             DrawOutline(px, w, h, 42, 26, 236, 128, 4, new Color(0.68f, 0.72f, 0.76f, 1f));
             // Shipping container rows
             FillRect(px, w, h, 82, 46, 52, 20, new Color(0.72f, 0.28f, 0.20f, 1f));
             FillRect(px, w, h, 184, 46, 52, 20, new Color(0.22f, 0.46f, 0.68f, 1f));
             FillRect(px, w, h, 82, 114, 52, 20, new Color(0.24f, 0.52f, 0.34f, 1f));
-            FillRect(px, w, h, 184, 114, 52, 20, new Color(0.78f, 0.58f, 0.20f, 1f));
+            FillRect(px, w, h, 184, 114, 52, 20, new Color(0.200f, 0.641f, 0.780f, 1f));
             FillRect(px, w, h, 146, 78, 28, 24, new Color(0.48f, 0.52f, 0.56f, 1f));
             DrawSpawns(px, w, h, 56, 90, 264, 90);
         }
 
         private static void DrawNeonPreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.06f, 0.08f, 0.14f, 1f));
+            Fill(px, w, h, new Color(0.098f, 0.119f, 0.140f, 1f));
             Color cyan = new Color(0.12f, 0.82f, 0.98f, 1f);
-            Color amber = new Color(0.98f, 0.52f, 0.14f, 1f);
-            FillRect(px, w, h, 34, 22, 252, 136, new Color(0.11f, 0.14f, 0.22f, 1f));
+            Color amber = new Color(0.140f, 0.778f, 0.980f, 1f);
+            FillRect(px, w, h, 34, 22, 252, 136, new Color(0.154f, 0.186f, 0.220f, 1f));
             DrawOutline(px, w, h, 34, 22, 252, 136, 3, cyan);
             // Symmetrical glowing cover blocks
-            FillRect(px, w, h, 96, 42, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            FillRect(px, w, h, 96, 42, 34, 28, new Color(0.238f, 0.288f, 0.340f, 1f));
             DrawOutline(px, w, h, 96, 42, 34, 28, 2, cyan);
-            FillRect(px, w, h, 190, 42, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            FillRect(px, w, h, 190, 42, 34, 28, new Color(0.238f, 0.288f, 0.340f, 1f));
             DrawOutline(px, w, h, 190, 42, 34, 28, 2, amber);
-            FillRect(px, w, h, 96, 110, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            FillRect(px, w, h, 96, 110, 34, 28, new Color(0.238f, 0.288f, 0.340f, 1f));
             DrawOutline(px, w, h, 96, 110, 34, 28, 2, cyan);
-            FillRect(px, w, h, 190, 110, 34, 28, new Color(0.16f, 0.22f, 0.34f, 1f));
+            FillRect(px, w, h, 190, 110, 34, 28, new Color(0.238f, 0.288f, 0.340f, 1f));
             DrawOutline(px, w, h, 190, 110, 34, 28, 2, amber);
             FillRect(px, w, h, 144, 74, 32, 32, new Color(0.20f, 0.26f, 0.38f, 1f));
             DrawOutline(px, w, h, 144, 74, 32, 32, 2, Color.white);
@@ -1072,7 +1086,7 @@ namespace DummyWarMod.UI
 
         private static void DrawVoxelPreview(Color[] px, int w, int h)
         {
-            Fill(px, w, h, new Color(0.22f, 0.30f, 0.20f, 1f));
+            Fill(px, w, h, new Color(0.210f, 0.254f, 0.300f, 1f));
             // Voxel terraced ridges + watchtowers
             FillRect(px, w, h, 40, 24, 240, 132, new Color(0.28f, 0.36f, 0.24f, 1f));
             FillRect(px, w, h, 92, 46, 136, 88, new Color(0.36f, 0.42f, 0.28f, 1f));
@@ -1085,9 +1099,9 @@ namespace DummyWarMod.UI
         private static void DrawMiragePreview(Color[] px, int w, int h)
         {
             // Sandstone desert palette: A-site, Mid, B-site, Palace, Connector
-            Fill(px, w, h, new Color(0.56f, 0.46f, 0.32f, 1f));
-            Color wall = new Color(0.78f, 0.68f, 0.52f, 1f);
-            Color lane = new Color(0.42f, 0.35f, 0.25f, 1f);
+            Fill(px, w, h, new Color(0.213f, 0.477f, 0.560f, 1f));
+            Color wall = new Color(0.296f, 0.664f, 0.780f, 1f);
+            Color lane = new Color(0.160f, 0.358f, 0.420f, 1f);
             Color site = new Color(0.86f, 0.42f, 0.18f, 1f);
             // Mid lane
             FillRect(px, w, h, 132, 18, 56, 144, lane);

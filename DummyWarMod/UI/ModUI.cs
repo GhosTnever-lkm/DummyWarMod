@@ -138,7 +138,7 @@ namespace DummyWarMod.UI
             bar.rectTransform.anchorMax = new Vector2(0f, 1f);
             bar.rectTransform.pivot = new Vector2(0f, 0.5f);
             bar.rectTransform.anchoredPosition = Vector2.zero;
-            bar.rectTransform.sizeDelta = new Vector2(2.5f, 0f);
+            bar.rectTransform.sizeDelta = new Vector2(3f, -16f);
             return box;
         }
 
@@ -659,7 +659,7 @@ namespace DummyWarMod.UI
             topLine.rectTransform.anchorMin = new Vector2(0f, 1f);
             topLine.rectTransform.anchorMax = new Vector2(1f, 1f);
             topLine.rectTransform.pivot = new Vector2(0.5f, 1f);
-            topLine.rectTransform.sizeDelta = new Vector2(0f, 2f);
+            topLine.rectTransform.sizeDelta = new Vector2(-28f, 2f);
 
             Place(TacticalTheme.CreateText(bar.transform, $"{def.TitleRu}   ·   ПОДГОТОВКА (МОЖНО ДОБАВИТЬ БОЙЦОВ И НАЖАТЬ СТАРТ)", 14, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, true).rectTransform,
                 new Vector2(0f, 1f), new Vector2(16f, -10f), new Vector2(748f, 22f));
@@ -715,7 +715,7 @@ namespace DummyWarMod.UI
             topLine.rectTransform.anchorMin = new Vector2(0f, 1f);
             topLine.rectTransform.anchorMax = new Vector2(1f, 1f);
             topLine.rectTransform.pivot = new Vector2(0.5f, 1f);
-            topLine.rectTransform.sizeDelta = new Vector2(0f, 2f);
+            topLine.rectTransform.sizeDelta = new Vector2(-28f, 2f);
 
             Place(TacticalTheme.CreateText(card.transform, win ? "МИССИЯ ВЫПОЛНЕНА" : "МИССИЯ ПРОВАЛЕНА", 24, headerCol, TextAnchor.MiddleCenter, true).rectTransform,
                 new Vector2(0.5f, 1f), new Vector2(0f, -20f), new Vector2(500f, 34f));
@@ -819,43 +819,25 @@ namespace DummyWarMod.UI
         {
             if (menuPanelObj != null) Destroy(menuPanelObj);
 
-            Image panel = TacticalTheme.CreatePanel(root, "ModMenuPanel", TacticalTheme.BgPanel, TacticalTheme.BorderSubtle, raycast: true);
-            panel.gameObject.AddComponent<TacticalCanvasFade>();
-            // Top-anchored leaving >=250px bottom clearance so it NEVER collides with bottom-left Health HUD!
-            Place(panel.rectTransform, new Vector2(0f, 1f), new Vector2(28f, -42f), new Vector2(764f, 774f));
-            menuPanelObj = panel.gameObject;
+            // Dimmed backdrop, then one centred window with the section list on the left
+            Image scrim = TacticalTheme.CreatePanel(root, "ModMenuPanel", new Color(0.02f, 0.03f, 0.045f, 0.62f), null, raycast: true);
+            scrim.sprite = TacticalTheme.WhiteSprite;
+            TacticalTheme.Fill(scrim.rectTransform);
+            menuPanelObj = scrim.gameObject;
 
-            Image topLine = TacticalTheme.CreateHairline(panel.transform, "TopAccent", TacticalTheme.AccentOrange);
-            topLine.rectTransform.anchorMin = new Vector2(0f, 1f);
-            topLine.rectTransform.anchorMax = new Vector2(1f, 1f);
-            topLine.rectTransform.pivot = new Vector2(0.5f, 1f);
-            topLine.rectTransform.sizeDelta = new Vector2(0f, 2f);
-
-            Place(TacticalTheme.CreateText(panel.transform, "DUMMYWAR  ·  СИСТЕМЫ И ОПТИМИЗАЦИЯ", 19, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(20f, -14f), new Vector2(560f, 30f));
-
-            Button closeBtn = TacticalTheme.CreateButton(panel.transform, "✕  ЗАКРЫТЬ", TacticalButtonStyle.Ghost, () => SetWindows(false, false), 12, bold: true);
-            Place((RectTransform)closeBtn.transform, new Vector2(1f, 1f), new Vector2(-16f, -13f), new Vector2(118f, 32f));
-
-            Image hdrSep = TacticalTheme.CreateHairline(panel.transform, "HdrSep", TacticalTheme.BorderHairline);
-            Place(hdrSep.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -52f), new Vector2(728f, 1f));
-
-            // 5 unified tactical tabs
-            string[] tabNames = { "Оптимизация", "Бой / Тесты", $"Миссии ({MissionCatalog.All.Length})", $"Автопилот ({ModConfig.AutopilotKey.Value})", "Клавиши" };
-            for (int t = 0; t < 5; t++)
+            TacticalTheme.NavItem[] nav =
             {
-                int idx = t;
-                bool isSel = menuTab == t;
-                Button tb = TacticalTheme.CreateButton(panel.transform, tabNames[t], isSel ? TacticalButtonStyle.TabActive : TacticalButtonStyle.Secondary, () =>
-                {
-                    menuTab = idx;
-                    RebuildMenu();
-                }, 12, bold: isSel);
-                Place((RectTransform)tb.transform, new Vector2(0f, 1f), new Vector2(18f + t * 146f, -60f), new Vector2(142f, 36f));
-            }
+                new TacticalTheme.NavItem { Title = "Графика и FPS", Hint = "Разрешение, свет, детали" },
+                new TacticalTheme.NavItem { Title = "Бой и ИИ", Hint = "Поведение, ранения, тесты" },
+                new TacticalTheme.NavItem { Title = "Карты и миссии", Hint = $"Миссий: {MissionCatalog.All.Length}, лабиринт" },
+                new TacticalTheme.NavItem { Title = "Автопилот", Hint = $"Бот вместо игрока [{ModConfig.AutopilotKey.Value}]" },
+                new TacticalTheme.NavItem { Title = "Управление", Hint = "Все клавиши" }
+            };
+            Image panel = TacticalTheme.CreateNavWindow(scrim.transform, "ModMenuWindow", "НАСТРОЙКИ МОДА", nav, menuTab,
+                t => { menuTab = t; RebuildMenu(); }, () => SetWindows(false, false), ModConfig.MenuKey.Value.ToString(),
+                new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(TacticalTheme.NavWidth + 768f, 860f));
 
-            // Scroll viewport
-            RectTransform content = CreateScrollArea(panel.transform, new Vector2(18f, -104f), new Vector2(728f, 652f));
+            RectTransform content = CreateScrollArea(panel.transform, new Vector2(TacticalTheme.NavWidth + 20f, -84f), new Vector2(728f, 758f));
             float y = -8f;
 
             if (menuTab == 0)
@@ -1194,6 +1176,7 @@ namespace DummyWarMod.UI
 
             (MissionMapKind mk, string lbl)[] emptyMaps =
             {
+                (MissionMapKind.Labyrinth, "Песочница: Лабиринт"),
                 (MissionMapKind.AssaultHouse, "Песочница: Особняк (2 эт.)"),
                 (MissionMapKind.HighwayCheckpoint, "Песочница: Блокпост на шоссе"),
                 (MissionMapKind.UrbanCrossroads, "Песочница: Городской перекрёсток"),
@@ -1213,9 +1196,10 @@ namespace DummyWarMod.UI
                 }, 13, bold: true);
                 Place((RectTransform)eb.transform, new Vector2(0f, 1f), new Vector2(8f + col * 350f, y - row * 40f), new Vector2(342f, 34f));
             }
-            y -= 130f;
+            y -= ((emptyMaps.Length + 1) / 2) * 40f + 10f;
+            y = AddSwitchRow(content, y, "Подвижные предметы на картах (ящики, канистры, бочки)", ModConfig.EnableLooseProps.Value, b => ModConfig.EnableLooseProps.Value = b);
 
-            y = AddSection(content, y, "10 ТАКТИЧЕСКИХ МИССИЙ С ЦЕЛЯМИ (1 КЛИК — БОЙ)");
+            y = AddSection(content, y, $"МИССИИ С ЦЕЛЯМИ ({MissionCatalog.All.Length})");
             Text intro = TacticalTheme.CreateText(content,
                 "Каждая миссия запускается на оптимизированной карте с живой целью, маяками, авто-выдачей бойца и учётом победы/поражения. Нажми [U] для команд отряду, [E] для закладки C4.",
                 12, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, false, wrap: true);
@@ -1238,7 +1222,7 @@ namespace DummyWarMod.UI
                 stripe.rectTransform.anchorMax = new Vector2(0f, 1f);
                 stripe.rectTransform.pivot = new Vector2(0f, 0.5f);
                 stripe.rectTransform.anchoredPosition = Vector2.zero;
-                stripe.rectTransform.sizeDelta = new Vector2(2.5f, 0f);
+                stripe.rectTransform.sizeDelta = new Vector2(3f, -16f);
 
                 string mapRu = m.MapNameRu;
                 string lightRu = MissionCatalog.LightingLabelRu(m.RecommendedLighting);
@@ -1410,42 +1394,18 @@ namespace DummyWarMod.UI
             if (workbenchPanelObj != null) Destroy(workbenchPanelObj);
             string kWb = ModConfig.WorkbenchKey.Value.ToString();
 
-            Image panel = TacticalTheme.CreatePanel(root, "ModWorkbenchPanel", TacticalTheme.BgPanel, TacticalTheme.BorderSubtle, raycast: true);
-            panel.gameObject.AddComponent<TacticalCanvasFade>();
-            // Top-right anchored leaving >=240px bottom clearance so it NEVER overlaps bottom-right Weapon/Ammo HUD!
-            Place(panel.rectTransform, new Vector2(1f, 1f), new Vector2(-24f, -42f), new Vector2(644f, 782f));
+            TacticalTheme.NavItem[] nav =
+            {
+                new TacticalTheme.NavItem { Title = "Оружие", Hint = "Стволы и гранаты" },
+                new TacticalTheme.NavItem { Title = "Обвесы", Hint = "Прицелы, глушители, цевьё" },
+                new TacticalTheme.NavItem { Title = "Песочница", Hint = "Боец, спавн, техника" }
+            };
+            Image panel = TacticalTheme.CreateNavWindow(root, "ModWorkbenchPanel", "ПОЛЕВОЙ АРСЕНАЛ", nav, arsenalTab,
+                t => { arsenalTab = t; RebuildWorkbench(); }, () => SetWindows(false, false), kWb,
+                new Vector2(1f, 1f), new Vector2(-24f, -42f), new Vector2(TacticalTheme.NavWidth + 652f, 800f));
             workbenchPanelObj = panel.gameObject;
 
-            Image topLine = TacticalTheme.CreateHairline(panel.transform, "TopAccent", TacticalTheme.AccentOrange);
-            topLine.rectTransform.anchorMin = new Vector2(0f, 1f);
-            topLine.rectTransform.anchorMax = new Vector2(1f, 1f);
-            topLine.rectTransform.pivot = new Vector2(0.5f, 1f);
-            topLine.rectTransform.sizeDelta = new Vector2(0f, 2f);
-
-            Place(TacticalTheme.CreateText(panel.transform, $"ПОЛЕВОЙ АРСЕНАЛ И ПЕСОЧНИЦА ({kWb})", 18, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(460f, 28f));
-
-            Button closeBtn = TacticalTheme.CreateButton(panel.transform, $"✕  ЗАКРЫТЬ", TacticalButtonStyle.Ghost, () => SetWindows(false, false), 12, bold: true);
-            Place((RectTransform)closeBtn.transform, new Vector2(1f, 1f), new Vector2(-14f, -12f), new Vector2(118f, 32f));
-
-            Image hdrSep = TacticalTheme.CreateHairline(panel.transform, "HdrSep", TacticalTheme.BorderHairline);
-            Place(hdrSep.rectTransform, new Vector2(0f, 1f), new Vector2(16f, -50f), new Vector2(612f, 1f));
-
-            // 3 top tabs
-            string[] tabLabels = { "Оружие и Гранаты", "Модернизация", "Игрок и Песочница" };
-            for (int t = 0; t < 3; t++)
-            {
-                int idx = t;
-                bool isSel = arsenalTab == t;
-                Button tb = TacticalTheme.CreateButton(panel.transform, tabLabels[t], isSel ? TacticalButtonStyle.TabActive : TacticalButtonStyle.Secondary, () =>
-                {
-                    arsenalTab = idx;
-                    RebuildWorkbench();
-                }, 13, bold: isSel);
-                Place((RectTransform)tb.transform, new Vector2(0f, 1f), new Vector2(16f + t * 205f, -58f), new Vector2(200f, 36f));
-            }
-
-            RectTransform content = CreateScrollArea(panel.transform, new Vector2(16f, -102f), new Vector2(612f, 606f));
+            RectTransform content = CreateScrollArea(panel.transform, new Vector2(TacticalTheme.NavWidth + 20f, -84f), new Vector2(612f, 632f));
             float y = -6f;
 
             if (arsenalTab == 0)
@@ -1465,7 +1425,7 @@ namespace DummyWarMod.UI
 
             // Bottom action bar
             Image botSep = TacticalTheme.CreateHairline(panel.transform, "BotSep", TacticalTheme.BorderHairline);
-            Place(botSep.rectTransform, new Vector2(0f, 0f), new Vector2(16f, 66f), new Vector2(612f, 1f));
+            Place(botSep.rectTransform, new Vector2(0f, 0f), new Vector2(TacticalTheme.NavWidth + 20f, 66f), new Vector2(612f, 1f));
 
             Button healBtn = TacticalTheme.CreateButton(panel.transform, "Вылечить 100%", TacticalButtonStyle.Secondary, () =>
             {
@@ -1473,7 +1433,7 @@ namespace DummyWarMod.UI
                     BattleDirector.Instance?.Notice?.Invoke("Сначала вселитесь в солдата (F)!");
                 RebuildWorkbench();
             }, 13, bold: true, customTextColor: TacticalTheme.AccentPositive);
-            Place((RectTransform)healBtn.transform, new Vector2(0f, 0f), new Vector2(16f, 14f), new Vector2(174f, 40f));
+            Place((RectTransform)healBtn.transform, new Vector2(0f, 0f), new Vector2(TacticalTheme.NavWidth + 20f, 14f), new Vector2(174f, 40f));
 
             Button godBtn = TacticalTheme.CreateButton(panel.transform,
                 PlayerSandboxController.GodModeEnabled ? "● НЕУБИВАЕМЫЙ: ВКЛ" : "○ Неубиваемый: ВЫКЛ",
@@ -1483,10 +1443,10 @@ namespace DummyWarMod.UI
                 if (PlayerSandboxController.GodModeEnabled) PlayerSandboxController.FullHealPlayer();
                 RebuildWorkbench();
             }, 13, bold: PlayerSandboxController.GodModeEnabled);
-            Place((RectTransform)godBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, 14f), new Vector2(226f, 40f));
+            Place((RectTransform)godBtn.transform, new Vector2(0f, 0f), new Vector2(TacticalTheme.NavWidth + 204f, 14f), new Vector2(226f, 40f));
 
             Button doneBtn = TacticalTheme.CreateButton(panel.transform, $"ГОТОВО ({kWb})", TacticalButtonStyle.PrimaryOrange, () => SetWindows(false, false), 13, bold: true);
-            Place((RectTransform)doneBtn.transform, new Vector2(1f, 0f), new Vector2(-16f, 14f), new Vector2(174f, 40f));
+            Place((RectTransform)doneBtn.transform, new Vector2(1f, 0f), new Vector2(-20f, 14f), new Vector2(182f, 40f));
 
             UIKit.ApplyFont(panel.transform);
         }
@@ -2084,7 +2044,7 @@ namespace DummyWarMod.UI
 
             y -= 6f;
             y = AddSection(content, y, "10 ТАКТИЧЕСКИХ МИССИЙ И 6 ОПТИМИЗИРОВАННЫХ КАРТ");
-            Button misBtn = TacticalTheme.CreateButton(content, "Открыть 10 Тактических Миссий с целями", TacticalButtonStyle.PrimaryOrange, () =>
+            Button misBtn = TacticalTheme.CreateButton(content, $"Открыть миссии с целями ({MissionCatalog.All.Length})", TacticalButtonStyle.PrimaryOrange, () =>
             {
                 menuTab = 2;
                 SetWindows(true, false);
@@ -2392,7 +2352,7 @@ namespace DummyWarMod.UI
                 new Vector2(0f, 1f),
                 pos,
                 size,
-                new Color(0.047f, 0.055f, 0.067f, 0.65f));
+                new Color(0.047f, 0.057f, 0.067f, 0.65f));
         }
 
         private static float AddSection(RectTransform parent, float y, string title)

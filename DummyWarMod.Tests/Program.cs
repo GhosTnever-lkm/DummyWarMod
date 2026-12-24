@@ -220,6 +220,7 @@ namespace DummyWarMod.Tests
             Run("SideCam: V-cycle order, Right/Left side pose, aim zoom, lean & wiring", TestSideCameraModelCyclePoseAndWiring);
 
             Run("Labyrinth: connected, mirrored for both teams, looped, seeded", TestLabyrinthConnectedMirroredAndLooped);
+            Run("Loose props: bullet and blast pushes stay bounded", TestLoosePropPushesBounded);
             Run("Labyrinth: spawns, objectives and covers stay clear of walls", TestLabyrinthSpawnsAndCoversStayClearOfWalls);
 
             totalSw.Stop();

@@ -146,7 +146,7 @@ namespace DummyWarMod.UI
             RectTransform root = (RectTransform)canvas.transform;
 
             // Full-screen dark scrim backdrop
-            Image scrim = TacticalTheme.CreatePanel(root, "QuickBattleScrim", new Color(0.032f, 0.038f, 0.048f, 0.86f), null, raycast: true);
+            Image scrim = TacticalTheme.CreatePanel(root, "QuickBattleScrim", new Color(0.034f, 0.041f, 0.048f, 0.86f), null, raycast: true);
             TacticalTheme.Fill(scrim.rectTransform);
             panelRoot = scrim.gameObject;
 

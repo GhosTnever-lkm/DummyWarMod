@@ -228,7 +228,7 @@ namespace DummyWarMod.UI
 
                 Image bg = rowGo.GetComponent<Image>();
                 bg.sprite = TacticalTheme.WhiteSprite;
-                bg.color = isHov ? TacticalTheme.BgHover : new Color(0.05f, 0.055f, 0.045f, 0.34f);
+                bg.color = isHov ? TacticalTheme.BgHover : new Color(0.038f, 0.047f, 0.055f, 0.34f);
 
                 // Ultra-thin bottom hairline divider (frameless OPERATOR feel!)
                 Image under = TacticalTheme.CreateHairline(rt, "Rule", isHov ? TacticalTheme.AccentGold : TacticalTheme.BorderHairline);
@@ -275,7 +275,7 @@ namespace DummyWarMod.UI
                 hr.OnExit = () =>
                 {
                     if (hoveredOpSlot.HasValue && hoveredOpSlot.Value == captured) hoveredOpSlot = null;
-                    bg.color = new Color(0.05f, 0.055f, 0.045f, 0.34f);
+                    bg.color = new Color(0.038f, 0.047f, 0.055f, 0.34f);
                     under.color = TacticalTheme.BorderHairline;
                     under.rectTransform.sizeDelta = new Vector2(0f, 1f);
                     UpdateOperatorZoneHighlight();
@@ -470,7 +470,7 @@ namespace DummyWarMod.UI
                 wellRule.rectTransform.anchorMin = new Vector2(0f, 1f);
                 wellRule.rectTransform.anchorMax = new Vector2(1f, 1f);
                 wellRule.rectTransform.pivot = new Vector2(0.5f, 1f);
-                wellRule.rectTransform.sizeDelta = new Vector2(0f, 2f);
+                wellRule.rectTransform.sizeDelta = new Vector2(-28f, 2f);
                 Text wSub = TacticalTheme.CreateText(well.transform, meta.NameRu.ToUpperInvariant(), 9, TacticalTheme.TextMuted, TextAnchor.MiddleCenter, bold: true);
                 TacticalTheme.Place(wSub.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 12f), new Vector2(cardW - 32f, 16f));
                 Text wCode = TacticalTheme.CreateText(well.transform, meta.Code + " #" + (i + 1), 17, sel ? TacticalTheme.AccentGoldHot : TacticalTheme.TextPrimary, TextAnchor.MiddleCenter, bold: true);

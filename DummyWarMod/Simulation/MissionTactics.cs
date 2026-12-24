@@ -25,6 +25,7 @@ namespace DummyWarMod.Simulation
                 case 12: return "К редуту через проход или в обход";
                 case 13: return "Первым отключите любой из двух узлов";
                 case 14: return "Укрепите центр или перекройте проспект";
+                case 15: return "К маяку: по центру или по северному и южному коридорам";
                 default: return null;
             }
         }

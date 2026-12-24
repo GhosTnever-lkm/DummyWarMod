@@ -423,6 +423,10 @@ namespace DummyWarMod.Missions
                     primaryZoneWorld = O + new Vector3(0f, 1.48f, 0f);         // Central Hill Redoubt
                     extractZoneWorld = O + new Vector3(-22.5f, 0.05f, 0f);
                     break;
+                case MissionMapKind.Labyrinth:
+                    primaryZoneWorld = O + new Vector3(0f, 0.05f, 2.4f);       // Plaza beside the beacon
+                    extractZoneWorld = O + new Vector3(-LabyrinthLayout.SpawnX, 0.05f, 0f);
+                    break;
                 default: // CqbRoom
                     primaryZoneWorld = O + new Vector3(2.0f, 0.05f, 0f);
                     extractZoneWorld = O + new Vector3(-18.0f, 0.05f, 0f);
@@ -527,6 +531,12 @@ namespace DummyWarMod.Missions
 
         private Vector3 ResolveAllySpawnPos(MissionDefinition def, int i, Vector3 O)
         {
+            if (def.MapKind == MissionMapKind.Labyrinth)
+            {
+                LabyrinthLayout.GetSpawn(0, i, out float ax, out float az, out _, out _);
+                return O + new Vector3(ax, 0.05f, az);
+            }
+
             if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense && def.MapKind == MissionMapKind.UrbanCrossroads)
                 return O + new Vector3((i % 5 - 2) * 2.2f, 0.05f, i < 5 ? -2.5f : 2.5f);
 
@@ -685,6 +695,20 @@ namespace DummyWarMod.Missions
 
         private Vector3 ResolveEnemySpawnPos(MissionDefinition def, int i, int waveNum, Vector3 O)
         {
+            if (def.MapKind == MissionMapKind.Labyrinth)
+            {
+                if (waveNum == 1)
+                {
+                    // Three guards on the plaza, the rest spread over the corridors around it
+                    if (i < 3) return O + new Vector3((i - 1) * 3.4f, 0.05f, i == 1 ? 3.0f : -2.6f);
+                    int col = 4 + ((i - 3) * 3) % 8;
+                    int row = ((i - 3) & 1) == 0 ? LabyrinthLayout.Rows - 2 : 1;
+                    return O + new Vector3(LabyrinthLayout.CellX(col), 0.05f, LabyrinthLayout.CellZ(row));
+                }
+                LabyrinthLayout.GetSpawn(1, i, out float ex0, out float ez0, out _, out _);
+                return O + new Vector3(ex0, 0.05f, ez0);
+            }
+
             if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense && def.MapKind == MissionMapKind.UrbanCrossroads)
             {
                 float lane = (i / 4 - 2) * 1.6f;

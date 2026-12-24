@@ -384,7 +384,7 @@ namespace DummyWarMod.UI
             Image bannerImg = TacticalTheme.CreatePanel(
                 (RectTransform)hudCanvas.transform,
                 "DW_OnboardingBanner",
-                new Color(0.055f, 0.068f, 0.086f, 0.92f),
+                new Color(0.060f, 0.073f, 0.086f, 0.92f),
                 TacticalTheme.AccentBrass,
                 raycast: false);
             bannerRoot = bannerImg.rectTransform;
@@ -421,7 +421,7 @@ namespace DummyWarMod.UI
             Image scrim = TacticalTheme.CreatePanel(
                 (RectTransform)hudCanvas.transform,
                 "DW_FieldGuideModal",
-                new Color(0.03f, 0.038f, 0.048f, 0.88f),
+                new Color(0.034f, 0.041f, 0.048f, 0.88f),
                 null,
                 raycast: true);
             TacticalTheme.Fill(scrim.rectTransform);

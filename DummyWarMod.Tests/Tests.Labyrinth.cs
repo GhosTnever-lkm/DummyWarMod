@@ -58,6 +58,20 @@ namespace DummyWarMod.Tests
             Assert(differs, "Different seeds must give different labyrinths");
         }
 
+        private static void TestLoosePropPushesBounded()
+        {
+            for (int i = 0; i <= 100; i++)
+            {
+                LoosePropSpec s = LoosePropModel.Pick(i / 100f);
+                float dv = LoosePropModel.BulletImpulse(s.MassKg) / s.MassKg;
+                Assert(dv > 0.4f && dv < 3f, $"{s.Kind}: bullet speed {dv:0.00} m/s is out of range");
+            }
+            Assert(LoosePropModel.BlastDeltaV(1f, 1f) > LoosePropModel.BlastDeltaV(4f, 1f), "Blast push must fall with distance");
+            Assert(LoosePropModel.BlastDeltaV(LoosePropModel.BlastRadiusM, 1f) == 0f, "No push outside the blast radius");
+            Assert(LoosePropModel.BlastDeltaV(0f, 100f) <= LoosePropModel.MaxBlastDeltaV, "Blast push must be capped");
+            Assert(LoosePropModel.BlastDeltaV(float.NaN, 1f) == 0f && LoosePropModel.BlastDeltaV(1f, float.NaN) == 0f, "NaN must give no push");
+        }
+
         private static void TestLabyrinthSpawnsAndCoversStayClearOfWalls()
         {
             for (int seed = 1; seed <= 60; seed++)
