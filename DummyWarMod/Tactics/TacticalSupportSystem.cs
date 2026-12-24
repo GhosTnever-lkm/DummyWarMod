@@ -80,6 +80,20 @@ namespace DummyWarMod.Tactics
 
         public bool RequestSupportAtAim(RadioSupportKind kind)
         {
+            Camera cam = ModCameraUtil.GetActiveCamera();
+            if (cam == null) return false;
+
+            Vector3 targetPos = cam.transform.position + cam.transform.forward * 28f;
+            if (Physics.Raycast(cam.transform.position, cam.transform.forward, out RaycastHit hit, 140f, ~((1 << 2) | (1 << 8))))
+            {
+                targetPos = hit.point;
+            }
+
+            return RequestSupportAtWorldPos(kind, targetPos);
+        }
+
+        public bool RequestSupportAtWorldPos(RadioSupportKind kind, Vector3 targetPos)
+        {
             float now = Time.time;
             int idx = (int)kind;
             if (idx < 0 || idx >= nextReadyAt.Length) return false;
@@ -91,13 +105,10 @@ namespace DummyWarMod.Tactics
                 return false;
             }
 
-            Camera cam = ModCameraUtil.GetActiveCamera();
-            if (cam == null) return false;
-
-            Vector3 targetPos = cam.transform.position + cam.transform.forward * 28f;
-            if (Physics.Raycast(cam.transform.position, cam.transform.forward, out RaycastHit hit, 140f, ~((1 << 2) | (1 << 8))))
+            if (float.IsNaN(targetPos.x) || float.IsNaN(targetPos.y) || float.IsNaN(targetPos.z)
+                || float.IsInfinity(targetPos.x) || float.IsInfinity(targetPos.y) || float.IsInfinity(targetPos.z))
             {
-                targetPos = hit.point;
+                return false;
             }
 
             RadioSupportSpec spec = TacticalSupportModel.GetSpec(kind);

@@ -276,12 +276,16 @@ namespace DummyWarMod.Tactics
                 Rigidbody chestRb = chest.Body;
                 Rigidbody pelvisRb = pelvis.Body;
 
+                float leanDampScale = (ModConfig.EnableEnhancedLean == null || ModConfig.EnableEnhancedLean.Value)
+                    ? TacticalLeanModel.ComputeAntiSwayDampScale(target.Leaning, target.Orders.Active ? target.Orders.Lean : 0f)
+                    : 1f;
+
                 // 1. Damp excess pitch/roll angular wobble of chest relative to pelvis (preserve yaw turning!)
                 Vector3 relAng = chestRb.angularVelocity - pelvisRb.angularVelocity;
                 relAng.y *= 0.25f;
                 if (relAng.sqrMagnitude > 0.002f)
                 {
-                    chestRb.angularVelocity -= relAng * antiSway.ChestAngularDampFactor;
+                    chestRb.angularVelocity -= relAng * (antiSway.ChestAngularDampFactor * leanDampScale);
                 }
 
                 // 2. Damp horizontal pendulum lag between chest and pelvis
@@ -289,7 +293,7 @@ namespace DummyWarMod.Tactics
                 relVel.y = 0f;
                 if (relVel.sqrMagnitude > 0.002f)
                 {
-                    chestRb.velocity -= relVel * antiSway.TorsoHorizDampFactor;
+                    chestRb.velocity -= relVel * (antiSway.TorsoHorizDampFactor * leanDampScale);
                 }
 
                 // 3. Gentle pitch/roll wobble damping on pelvis (never resists yaw or vertical movement)

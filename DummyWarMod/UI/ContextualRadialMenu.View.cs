@@ -120,7 +120,8 @@ namespace DummyWarMod.UI
                 else if (targetVehicle != null && player.Body != null && player.Body.Vehicle == null)
                 {
                     markerWorld = (targetVehicle.Body != null ? targetVehicle.Body.position : targetVehicle.transform.position) + Vector3.up * 2.2f;
-                    markerLabel = $"[Y] {(string.IsNullOrEmpty(targetVehicle.Kind) ? Loc("ТЕХНИКА", "VEHICLE") : targetVehicle.Kind)}";
+                    string tag = activeContext == RadialContextKind.HostileVehicle ? Loc("ВРАЖ. ТЕХНИКА · ", "HOSTILE VEH · ") : "";
+                    markerLabel = $"[Y] {tag}{(string.IsNullOrEmpty(targetVehicle.Kind) ? Loc("ТЕХНИКА", "VEHICLE") : targetVehicle.Kind)}";
                 }
 
                 if (!string.IsNullOrEmpty(markerLabel))
@@ -200,6 +201,23 @@ namespace DummyWarMod.UI
                 GUI.color = TacticalTheme.AccentOrange;
                 GUI.DrawTexture(new Rect(bx + 12f, by + 26f, (bw - 24f) * p01, 6f), TacticalTheme.ImGuiPixel);
                 GUI.color = Color.white;
+            }
+
+            // 4. Compact passive [Y] target hint below crosshair (hidden while wheel is open or inside live PiP scope!)
+            if (!isOpen && !string.IsNullOrEmpty(passiveHintText)
+                && (ModConfig.ShowRadialTargetHint == null || ModConfig.ShowRadialTargetHint.Value)
+                && (ScopeSight.Current == null || !ScopeSight.Current.Live))
+            {
+                float hw = Mathf.Clamp(passiveHintText.Length * 7.2f + 26f, 120f, 360f);
+                float hx = (Screen.width - hw) * 0.5f;
+                float hy = Screen.height * 0.62f;
+                TacticalTheme.DrawHudChip(
+                    new Rect(hx, hy, hw, 22f),
+                    passiveHintText,
+                    TacticalTheme.TextPrimary,
+                    AccentColor(passiveHintAccent),
+                    TextAnchor.MiddleCenter,
+                    11);
             }
         }
 
@@ -380,6 +398,7 @@ namespace DummyWarMod.UI
             {
                 case RadialContextKind.Prisoner: return RadialAccentKind.Warn;
                 case RadialContextKind.ArmedEnemy: return RadialAccentKind.Danger;
+                case RadialContextKind.HostileVehicle: return RadialAccentKind.Danger;
                 case RadialContextKind.Ally: return RadialAccentKind.Good;
                 case RadialContextKind.Door: return RadialAccentKind.Warn;
                 case RadialContextKind.Vehicle: return RadialAccentKind.Info;

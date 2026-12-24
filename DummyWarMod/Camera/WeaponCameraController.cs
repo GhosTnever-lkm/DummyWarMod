@@ -3,8 +3,11 @@ using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
+using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace DummyWarMod.CameraFx
 {
@@ -17,6 +20,7 @@ namespace DummyWarMod.CameraFx
     {
         public static WeaponCameraController Instance { get; private set; }
         public static bool GunCamActive { get; private set; }
+        public static bool SideCamActive { get; private set; }
 
         public static readonly string[] MountNamesRu =
         {
@@ -45,6 +49,11 @@ namespace DummyWarMod.CameraFx
         private static bool nearClipSaved;
         private static float smoothFov = 68f;
         private static bool smoothFovPrimed;
+        private static Quaternion sideHeadSteady = Quaternion.identity;
+        private static bool sideHeadSteadySet;
+        private static float sideSmoothFov = SideCameraModel.HipFovDeg;
+        private static bool sideSmoothFovPrimed;
+        private static readonly RaycastHit[] sideAimHitsScratch = new RaycastHit[16];
 
         private static AccessTools.FieldRef<BattleDirector, bool> BindAimOnRef()
         {
@@ -79,10 +88,17 @@ namespace DummyWarMod.CameraFx
         {
             if (Instance != null && Instance != this) { Destroy(this); return; }
             Instance = this;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private void OnSceneLoaded(Scene s, LoadSceneMode m)
+        {
+            if (m == LoadSceneMode.Single) ResetCam();
         }
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
             ResetCam();
             cachedCam = null;
             cachedHelmetCam = null;
@@ -92,21 +108,43 @@ namespace DummyWarMod.CameraFx
         public static void ResetCam()
         {
             GunCamActive = false;
+            SideCamActive = false;
             smoothPrimed = false;
             smoothFovPrimed = false;
+            sideHeadSteadySet = false;
+            sideSmoothFovPrimed = false;
             lastTrackedRifle = null;
             lastPossessedBrain = null;
             droppedGraceUntil = 0f;
             suppressNextViewKey = false;
+            DisableHelmetCamOverlay();
             RestoreNearClip();
+        }
+
+        private static void DisableHelmetCamOverlay()
+        {
+            if (cachedHelmetCam != null && cachedHelmetCam.enabled)
+                cachedHelmetCam.enabled = false;
+            Eyes.Unseen = null;
+        }
+
+        private static int GetSideSign()
+        {
+            return SideCameraModel.NormalizeSide(ModConfig.SideCameraSide != null ? ModConfig.SideCameraSide.Value : 1);
         }
 
         public static string ActiveHudLabel()
         {
-            if (!GunCamActive) return null;
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null)
                 return null;
+            if (SideCamActive)
+            {
+                bool rec = ModConfig.SideCameraBodycamEffect != null && ModConfig.SideCameraBodycamEffect.Value;
+                string sideRu = GetSideSign() > 0 ? "Справа" : "Слева";
+                return $"{(rec ? "● REC  " : "◉ ")}БОКОВАЯ КАМЕРА [{Keys.Label(Keys.Act.View)}]  •  {sideRu} (Alt+V)";
+            }
+            if (!GunCamActive) return null;
             CarriedRifle r = dir.Possessed.Body != null ? dir.Possessed.Body.Rifle : null;
             string wName = (r != null && r.Def != null) ? r.Def.Name : "Оружие";
             int m = Mathf.Clamp(ModConfig.GunCameraMount.Value, 0, MountNamesRu.Length - 1);
@@ -118,19 +156,29 @@ namespace DummyWarMod.CameraFx
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
             {
-                if (GunCamActive) ResetCam();
+                if (GunCamActive || SideCamActive) ResetCam();
                 return;
             }
 
-            if (GunCamActive && !GameMenu.Blocking && !SandboxEditor.Typing
+            if ((GunCamActive || SideCamActive) && !GameMenu.Blocking && !SandboxEditor.Typing
                 && !TreatmentScreen.Active && !UI.ModUI.IsAnyWindowOpen
                 && (Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt))
                 && Keys.Down(Keys.Act.View))
             {
-                int next = (ModConfig.GunCameraMount.Value + 1) % MountNamesRu.Length;
-                ModConfig.GunCameraMount.Value = next;
-                suppressNextViewKey = true;
-                dir.Notice?.Invoke($"Крепление камеры автомата: {MountNamesRu[next]}");
+                if (SideCamActive)
+                {
+                    int nextSide = SideCameraModel.ToggleSide(GetSideSign());
+                    ModConfig.SideCameraSide.Value = nextSide;
+                    suppressNextViewKey = true;
+                    dir.Notice?.Invoke($"Боковая камера: {(nextSide > 0 ? "Справа" : "Слева")}");
+                }
+                else
+                {
+                    int next = (ModConfig.GunCameraMount.Value + 1) % MountNamesRu.Length;
+                    ModConfig.GunCameraMount.Value = next;
+                    suppressNextViewKey = true;
+                    dir.Notice?.Invoke($"Крепление камеры автомата: {MountNamesRu[next]}");
+                }
             }
         }
 
@@ -155,47 +203,70 @@ namespace DummyWarMod.CameraFx
             private static void Prefix(BattleDirector __instance)
             {
                 suppressNextViewKey = false;
-                if (!ModConfig.EnableGunCamera.Value || __instance == null || __instance.Possessed == null)
+                bool gunEnabled = ModConfig.EnableGunCamera != null && ModConfig.EnableGunCamera.Value;
+                bool sideEnabled = ModConfig.EnableSideCamera != null && ModConfig.EnableSideCamera.Value;
+                if ((!gunEnabled && !sideEnabled) || __instance == null || __instance.Possessed == null)
                 {
-                    if (GunCamActive || nearClipSaved) ResetCam();
+                    if (GunCamActive || SideCamActive || nearClipSaved) ResetCam();
                     return;
                 }
 
                 if (TreatmentScreen.Active || UI.ModUI.IsAnyWindowOpen) return;
 
                 bool altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
-                if (altHeld && Keys.Down(Keys.Act.View))
+                if (altHeld && (GunCamActive || SideCamActive) && Keys.Down(Keys.Act.View))
                 {
                     suppressNextViewKey = true;
                     return;
                 }
 
-                if (Keys.Down(Keys.Act.View))
+                if (!altHeld && Keys.Down(Keys.Act.View))
                 {
-                    if (GunCamActive)
+                    TacticalCameraViewMode cur = GunCamActive
+                        ? TacticalCameraViewMode.GunCam
+                        : (SideCamActive
+                            ? TacticalCameraViewMode.SideCam
+                            : (__instance.HelmetCam
+                                ? TacticalCameraViewMode.HelmetCam
+                                : (__instance.FirstPerson ? TacticalCameraViewMode.FirstPerson : TacticalCameraViewMode.ThirdPerson)));
+
+                    CarriedRifle r = __instance.Possessed.Body != null ? __instance.Possessed.Body.Rifle : null;
+                    TacticalCameraViewMode next = SideCameraModel.NextViewMode(cur, GameSettings.HelmetCam, sideEnabled, gunEnabled, r != null);
+
+                    if (cur == TacticalCameraViewMode.SideCam || cur == TacticalCameraViewMode.GunCam
+                        || next == TacticalCameraViewMode.SideCam || next == TacticalCameraViewMode.GunCam)
                     {
-                        // GunCam -> Third Person
                         ResetCam();
-                        __instance.FirstPerson = false;
-                        __instance.HelmetCam = false;
                         suppressNextViewKey = true;
-                        __instance.Notice?.Invoke("Камера: 3-е лицо");
-                    }
-                    else if (__instance.HelmetCam || (__instance.FirstPerson && !GameSettings.HelmetCam))
-                    {
-                        // Enter GunCam right after HelmetCam (or right after FirstPerson if HelmetCam disabled)
-                        CarriedRifle r = __instance.Possessed.Body != null ? __instance.Possessed.Body.Rifle : null;
-                        if (r != null)
+                        switch (next)
                         {
-                            GunCamActive = true;
-                            smoothPrimed = false;
-                            lastTrackedRifle = r;
-                            // Keep FirstPerson=true internally so mouse aim, recoil, & shoulder pocket stay ultra-responsive!
-                            __instance.FirstPerson = true;
-                            __instance.HelmetCam = false;
-                            suppressNextViewKey = true;
-                            int m = Mathf.Clamp(ModConfig.GunCameraMount.Value, 0, MountNamesRu.Length - 1);
-                            __instance.Notice?.Invoke($"Камера: ВИД ОТ АВТОМАТА ({MountNamesRu[m]}) — Alt+V меняет крепление");
+                            case TacticalCameraViewMode.SideCam:
+                                SideCamActive = true;
+                                __instance.FirstPerson = false;
+                                __instance.HelmetCam = false;
+                                __instance.Notice?.Invoke($"Камера: БОКОВАЯ ({(GetSideSign() > 0 ? "Справа" : "Слева")}) — Alt+V меняет сторону");
+                                break;
+                            case TacticalCameraViewMode.GunCam:
+                                GunCamActive = true;
+                                lastTrackedRifle = r;
+                                __instance.FirstPerson = true;
+                                __instance.HelmetCam = false;
+                                int m = Mathf.Clamp(ModConfig.GunCameraMount.Value, 0, MountNamesRu.Length - 1);
+                                __instance.Notice?.Invoke($"Камера: ВИД ОТ АВТОМАТА ({MountNamesRu[m]}) — Alt+V меняет крепление");
+                                break;
+                            case TacticalCameraViewMode.FirstPerson:
+                                __instance.FirstPerson = true;
+                                __instance.HelmetCam = false;
+                                break;
+                            case TacticalCameraViewMode.HelmetCam:
+                                __instance.FirstPerson = false;
+                                __instance.HelmetCam = true;
+                                break;
+                            default:
+                                __instance.FirstPerson = false;
+                                __instance.HelmetCam = false;
+                                __instance.Notice?.Invoke("Камера: 3-е лицо");
+                                break;
                         }
                     }
                 }
@@ -204,6 +275,11 @@ namespace DummyWarMod.CameraFx
             private static void Postfix(BattleDirector __instance)
             {
                 suppressNextViewKey = false;
+                if (SideCamActive && __instance != null && __instance.View != null && __instance.Possessed != null)
+                {
+                    ApplySideCamera(__instance);
+                    return;
+                }
                 if (!GunCamActive || __instance == null || __instance.View == null || __instance.Possessed == null)
                     return;
 
@@ -352,6 +428,167 @@ namespace DummyWarMod.CameraFx
                 {
                     try { miShowOwnHead.Invoke(__instance, new object[] { true, false }); }
                     catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.ShowOwnHead", ex); }
+                }
+            }
+
+            private static void ApplySideCamera(BattleDirector dir)
+            {
+                if (ModConfig.EnableSideCamera == null || !ModConfig.EnableSideCamera.Value
+                    || dir.InGunSight || dir.InPeriscope
+                    || (dir.Possessed.Body != null && dir.Possessed.Body.Vehicle != null))
+                {
+                    DisableHelmetCamOverlay();
+                    RestoreNearClip();
+                    return;
+                }
+
+                CombatBrain possessed = dir.Possessed;
+                if (possessed != lastPossessedBrain)
+                {
+                    lastPossessedBrain = possessed;
+                    smoothPrimed = false;
+                    sideHeadSteadySet = false;
+                    sideSmoothFovPrimed = false;
+                }
+
+                ArenaTarget at = possessed.Body;
+                RagdollBody body = at != null ? at.Body : null;
+                if (body == null || body.Head == null) return;
+
+                Camera cam = dir.View;
+                float camYaw = TacticalReflectionCache.DirectorCamYawRef != null ? TacticalReflectionCache.DirectorCamYawRef(dir) : cam.transform.eulerAngles.y;
+                float camPitch = TacticalReflectionCache.DirectorCamPitchRef != null ? TacticalReflectionCache.DirectorCamPitchRef(dir) : cam.transform.eulerAngles.x;
+                float rawAim = TacticalReflectionCache.DirectorAimBlendRef != null ? TacticalReflectionCache.DirectorAimBlendRef(dir) : 0f;
+                float aimBlend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(rawAim));
+                Vector3 punch = TacticalReflectionCache.DirectorPunchRef != null ? TacticalReflectionCache.DirectorPunchRef(dir) : Vector3.zero;
+
+                Quaternion baseRot = Quaternion.Euler(camPitch, camYaw, 0f);
+                Quaternion aimRot = baseRot * Quaternion.Euler(-punch.x, punch.y, punch.z);
+                Vector3 flatFwd = Vector3.ProjectOnPlane(baseRot * Vector3.forward, Vector3.up);
+                if (flatFwd.sqrMagnitude > 1e-4f) flatFwd.Normalize();
+                else flatFwd = Vector3.forward;
+                Vector3 rightFlat = Vector3.Cross(Vector3.up, flatFwd);
+
+                float leanDepth = ModConfig.LeanDepthMultiplier != null ? ModConfig.LeanDepthMultiplier.Value : 1.0f;
+                SideCameraPose pose = SideCameraModel.ComputePose(GetSideSign(), aimBlend, TacticalLeanSystem.CurrentLean, leanDepth, at.Prone);
+
+                Vector3 headPos = body.Head.transform.position;
+                Vector3 desiredPos = headPos + rightFlat * pose.RightM + Vector3.up * pose.UpM + flatFwd * pose.ForwardM;
+                Vector3 toCam = desiredPos - headPos;
+                float camDist = toCam.magnitude;
+                if (camDist > 0.01f && Physics.SphereCast(headPos, 0.08f, toCam / camDist, out RaycastHit wh, camDist + 0.04f, -261, QueryTriggerInteraction.Ignore))
+                {
+                    desiredPos = headPos + (toCam / camDist) * Mathf.Max(0.02f, wh.distance - 0.03f);
+                }
+
+                float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0.0001f, 0.05f);
+                Quaternion headRot = body.Head.transform.rotation;
+                sideHeadSteady = sideHeadSteadySet ? Quaternion.Slerp(sideHeadSteady, headRot, 1f - Mathf.Exp(-dt * 10f)) : headRot;
+                sideHeadSteadySet = true;
+                (Quaternion.Inverse(sideHeadSteady) * headRot).ToAngleAxis(out float hAng, out Vector3 hAxis);
+                if (hAng > 180f) hAng -= 360f;
+                Quaternion microJitter = (!float.IsNaN(hAng) && hAxis.sqrMagnitude > 0.001f)
+                    ? Quaternion.AngleAxis(Mathf.Clamp(hAng, -2.5f, 2.5f) * 0.45f, hAxis.normalized)
+                    : Quaternion.identity;
+
+                Quaternion finalRot = aimRot * Quaternion.Euler(0f, 0f, pose.RollDeg) * microJitter;
+
+                if (!smoothPrimed || (desiredPos - smoothCamPos).sqrMagnitude > 6.25f)
+                {
+                    smoothCamPos = desiredPos;
+                    smoothCamRot = finalRot;
+                    smoothPrimed = true;
+                }
+                else
+                {
+                    smoothCamPos = Vector3.Lerp(smoothCamPos, desiredPos, 1f - Mathf.Exp(-dt * 38f));
+                    smoothCamRot = finalRot;
+                }
+
+                cam.transform.SetPositionAndRotation(smoothCamPos, smoothCamRot);
+                if (!nearClipSaved || nearClipCam != cam)
+                {
+                    RestoreNearClip();
+                    nearClipCam = cam;
+                    savedNearClip = cam.nearClipPlane;
+                    nearClipSaved = true;
+                }
+                cam.nearClipPlane = 0.018f;
+
+                if (!sideSmoothFovPrimed || float.IsNaN(sideSmoothFov) || float.IsInfinity(sideSmoothFov))
+                {
+                    sideSmoothFov = pose.FovDeg;
+                    sideSmoothFovPrimed = true;
+                }
+                sideSmoothFov = Mathf.Lerp(sideSmoothFov, pose.FovDeg, 1f - Mathf.Exp(-dt * 14f));
+                cam.fieldOfView = sideSmoothFov;
+
+                if (cam != cachedCam)
+                {
+                    cachedCam = cam;
+                    cachedHelmetCam = cam.GetComponent<HelmetCam>();
+                }
+                bool useBodycam = ModConfig.SideCameraBodycamEffect != null && ModConfig.SideCameraBodycamEffect.Value;
+                if (useBodycam)
+                {
+                    if (cachedHelmetCam == null) cachedHelmetCam = cam.gameObject.AddComponent<HelmetCam>();
+                    cachedHelmetCam.Wearer = possessed;
+                    cachedHelmetCam.Placed = Time.frameCount;
+                    if (!cachedHelmetCam.enabled) cachedHelmetCam.enabled = true;
+                    Eyes.Unseen = at;
+                }
+                else
+                {
+                    DisableHelmetCamOverlay();
+                }
+
+                // Hide own head only so right shoulder, sleeve & entire rifle profile remain crisp in frame
+                if (fnShowOwnHead != null)
+                {
+                    try { fnShowOwnHead(dir, false, false); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.SideShowOwnHead", ex); }
+                }
+                else if (miShowOwnHead != null)
+                {
+                    try { miShowOwnHead.Invoke(dir, new object[] { false, false }); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("WeaponCamera.SideShowOwnHeadInvoke", ex); }
+                }
+
+                // Recompute aimPoint from SideCam center reticle so shots land on the crosshair
+                Vector3 rayDir = baseRot * Vector3.forward;
+                Vector3 newAim = smoothCamPos + rayDir * 300f;
+                int hits = Physics.RaycastNonAlloc(smoothCamPos, rayDir, sideAimHitsScratch, 300f, -5, QueryTriggerInteraction.Ignore);
+                float bestDist = float.MaxValue;
+                for (int i = 0; i < hits; i++)
+                {
+                    RaycastHit h = sideAimHitsScratch[i];
+                    if (h.collider == null || h.distance <= 0.5f || h.distance >= bestDist) continue;
+                    HitZone hz = ShotQuery.ZoneOf(h.collider);
+                    if (hz != null && hz.Owner == body) continue;
+                    bestDist = h.distance;
+                    newAim = h.point;
+                }
+                if (TacticalReflectionCache.DirectorAimPointRef != null)
+                    TacticalReflectionCache.DirectorAimPointRef(dir) = newAim;
+
+                PlayerInput inp = possessed.Input;
+                inp.AimPoint = newAim;
+                inp.FirstPerson = true;
+                possessed.Input = inp;
+
+                CarriedRifle rifle = at.Rifle;
+                if (at.Armed && rifle != null && rifle.ReloadProgress == 0f && (aimBlend > 0.1f || inp.Fire) && body.Chest != null)
+                {
+                    Vector3 pkt = TacticalReflectionCache.DirectorPocket != null
+                        ? TacticalReflectionCache.DirectorPocket(body, flatFwd, at.Prone)
+                        : CarriedRifle.ShoulderPocket(body.Chest.transform, flatFwd, at.Prone);
+                    bool isLong = !rifle.Pistol && !rifle.Rocket;
+                    Vector3 v = newAim - (pkt + Vector3.up * (isLong ? (rifle.BoreHeight - 0.02f) : rifle.BoreHeight));
+                    if (v.sqrMagnitude > 0.5f)
+                    {
+                        Quaternion rRot = ModCameraUtil.SafeLookRotation(v.normalized, Vector3.up);
+                        rifle.Drive(isLong ? rifle.GripForButt(pkt, rRot) : pkt, rRot);
+                    }
                 }
             }
         }

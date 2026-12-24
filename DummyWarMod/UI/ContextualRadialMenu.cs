@@ -38,7 +38,8 @@ namespace DummyWarMod.UI
             Actor = 0,
             Vehicle = 1,
             Door = 2,
-            GroundWeapon = 3
+            GroundWeapon = 3,
+            HostileVehicle = 4
         }
 
         private struct TargetCandidate
@@ -51,6 +52,7 @@ namespace DummyWarMod.UI
             public float Distance;
             public float Score;
             public Vector3 WorldPos;
+            public bool IsDirectHit;
         }
 
         private enum TimedPowActionKind : byte
@@ -135,6 +137,11 @@ namespace DummyWarMod.UI
         private string gamepadAxisX;
         private string gamepadAxisY;
 
+        // Passive [Y] target hint cache (~10 Hz while wheel is closed)
+        private float nextPassiveScanAt;
+        private string passiveHintText;
+        private RadialAccentKind passiveHintAccent;
+
         private void Awake()
         {
             if (Instance != null && Instance != this) { Destroy(this); return; }
@@ -180,6 +187,7 @@ namespace DummyWarMod.UI
             {
                 if (isOpen) ForceClose(execute: false);
                 CancelTimedPowAction();
+                passiveHintText = null;
                 keyHeld = false;
                 return;
             }
@@ -190,6 +198,7 @@ namespace DummyWarMod.UI
             {
                 if (isOpen) ForceClose(execute: false);
                 CancelTimedPowAction();
+                passiveHintText = null;
                 keyHeld = false;
                 return;
             }
@@ -288,6 +297,11 @@ namespace DummyWarMod.UI
                         FlipPage(dir, player, +1);
                         return;
                     }
+                    if (aid == RadialActionId.SwitchToEnvironment)
+                    {
+                        SwitchToEnvironmentContext(dir, player);
+                        return;
+                    }
                 }
 
                 if (up || !held)
@@ -307,9 +321,10 @@ namespace DummyWarMod.UI
 
                 TickOpenMenu(dir, player);
             }
-            else if (keyHeld && !held)
+            else
             {
-                keyHeld = false;
+                if (keyHeld && !held) keyHeld = false;
+                TickPassiveTargetHint(dir, player);
             }
 
             TickVisualAnimation();
@@ -348,6 +363,11 @@ namespace DummyWarMod.UI
             if (sec.ActionId == RadialActionId.ToggleNextPage)
             {
                 FlipPage(dir, player, +1);
+                return true;
+            }
+            if (sec.ActionId == RadialActionId.SwitchToEnvironment)
+            {
+                SwitchToEnvironmentContext(dir, player);
                 return true;
             }
             if (sec.RequiresHoldConfirm)
@@ -519,13 +539,34 @@ namespace DummyWarMod.UI
             }
         }
 
+        private void SwitchToEnvironmentContext(BattleDirector dir, CombatBrain player)
+        {
+            activeContext = RadialContextKind.Environment;
+            activeSubmenu = RadialSubmenuKind.None;
+            activePage = 0;
+            targetBrain = null;
+            targetVehicle = null;
+            targetDoor = null;
+            targetWeapon = null;
+            targetDistance = 0f;
+            virtualCursor = Vector2.zero;
+            hoveredIndex = -1;
+            holdConfirmElapsed = 0f;
+            holdConfirmSector = -1;
+            RefreshWheelFromCurrentState(dir, player);
+            try { UISound.Click(); } catch (Exception ex) { ModDiagnostics.LogCaught("ContextualRadialMenu.SwitchEnv", ex); }
+        }
+
         private RadialActionId GetConfiguredQuickTap(RadialContextKind kind)
         {
             RadialActionId def = RadialInteractionModel.GetQuickTapAction(kind);
             switch (kind)
             {
                 case RadialContextKind.ArmedEnemy:
-                    return RadialInteractionModel.ParseActionIdOrDefault(ModConfig.RadialQuickTapEnemy?.Value, def);
+                {
+                    RadialActionId ovr = RadialInteractionModel.ParseActionIdOrDefault(ModConfig.RadialQuickTapEnemy?.Value, RadialActionId.None);
+                    return RadialInteractionModel.GetEffectiveQuickTapAction(kind, targetDistance, ovr);
+                }
                 case RadialContextKind.Prisoner:
                     return RadialInteractionModel.ParseActionIdOrDefault(ModConfig.RadialQuickTapPrisoner?.Value, def);
                 case RadialContextKind.Ally:
@@ -580,6 +621,16 @@ namespace DummyWarMod.UI
                             return;
                         }
                     }
+                }
+                else if (actionToRun == RadialActionId.SwitchToEnvironment)
+                {
+                    BattleDirector dir = BattleDirector.Instance;
+                    if (dir != null && dir.Possessed != null)
+                    {
+                        SwitchToEnvironmentContext(dir, dir.Possessed);
+                        return;
+                    }
+                    actionToRun = RadialActionId.None;
                 }
                 else if (actionToRun == RadialActionId.ToggleNextPage || actionToRun == RadialActionId.SubmenuBack)
                 {

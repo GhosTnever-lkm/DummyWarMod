@@ -1042,9 +1042,22 @@ namespace DummyWarMod.UI
             y = AddSwitchRow(content, y, "Детальные анимации ранений (паралич спины, артерии, шея, глаза, живот, грудь, каска)", ModConfig.EnableDetailedWoundAnimations.Value, b => ModConfig.EnableDetailedWoundAnimations.Value = b);
             y = AddSwitchRow(content, y, "Обман и ложная сдача пленных (прячут оружие, обыск на Y -> [4]!)", ModConfig.EnableFakeSurrenderPerfidy.Value, b => ModConfig.EnableFakeSurrenderPerfidy.Value = b);
             y = AddSwitchRow(content, y, "Камера от автомата в цикле клавиши V (Gun Cam, Alt+V — крепление)", ModConfig.EnableGunCamera.Value, b => ModConfig.EnableGunCamera.Value = b);
+            y = AddSwitchRow(content, y, "Боковая камера у плеча в цикле клавиши V (Alt+V — справа/слева)", ModConfig.EnableSideCamera.Value, b => ModConfig.EnableSideCamera.Value = b);
+            y = AddSelectRow(content, y, "Сторона боковой камеры", new[] { "Справа", "Слева" }, ModConfig.SideCameraSide.Value < 0 ? 1 : 0,
+                i => ModConfig.SideCameraSide.Value = i == 1 ? -1 : 1);
+            y = AddSwitchRow(content, y, "Эффект экшн-камеры / REC для боковой камеры (по умолч. чистая)", ModConfig.SideCameraBodycamEffect.Value, b => ModConfig.SideCameraBodycamEffect.Value = b);
             y = AddSwitchRow(content, y, "Выбросить оружие (M) и подобрать ЛЮБОЕ оружие с земли (E)", ModConfig.EnableWeaponDropPickup.Value, b => ModConfig.EnableWeaponDropPickup.Value = b);
             y = AddSelectRow(content, y, "Перегрев ствола и задержки (R — расчистить клин)", new[] { "Выкл", "Редко (Реком.)", "Реализм" }, ModConfig.WeaponJamMode.Value,
                 i => ModConfig.WeaponJamMode.Value = i);
+
+            y = AddSection(content, y, "НАКЛОНЫ (Q/E) И РАДИАЛЬНОЕ МЕНЮ [Y]");
+            y = AddSwitchRow(content, y, "Улучшенные наклоны (Q/E: быстрый и глубокий вынос + 3-е лицо)", ModConfig.EnableEnhancedLean.Value, b => ModConfig.EnableEnhancedLean.Value = b);
+            y = AddSwitchRow(content, y, "Режим наклона: Переключение (Toggle Q/E вместо удержания)", ModConfig.LeanToggleMode.Value, b => ModConfig.LeanToggleMode.Value = b);
+            y = AddSliderRow(content, y, "Скорость наклона (Q/E)", 0.5f, 2.0f, ModConfig.LeanSpeedMultiplier.Value,
+                v => $"{Mathf.RoundToInt(v * 100f)}%", v => ModConfig.LeanSpeedMultiplier.Value = Mathf.Round(v * 20f) / 20f);
+            y = AddSliderRow(content, y, "Глубина выглядывания (Q/E)", 0.5f, 1.4f, ModConfig.LeanDepthMultiplier.Value,
+                v => $"{Mathf.RoundToInt(v * 100f)}%", v => ModConfig.LeanDepthMultiplier.Value = Mathf.Round(v * 20f) / 20f);
+            y = AddSwitchRow(content, y, "Мини-подсказка цели [Y] под прицелом", ModConfig.ShowRadialTargetHint.Value, b => ModConfig.ShowRadialTargetHint.Value = b);
 
             if (TacticalCombatManager.Instance != null)
             {

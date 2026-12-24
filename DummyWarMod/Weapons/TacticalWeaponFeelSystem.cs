@@ -167,8 +167,9 @@ namespace DummyWarMod.Weapons
             float now = Time.unscaledTime;
             bool altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
 
-            // H (single key!) OR Alt+V -> Procedural multi-phase Weapon Inspect
-            if ((Input.GetKeyDown(KeyCode.H) && !altHeld) || (altHeld && Input.GetKeyDown(KeyCode.V)))
+            // H (single key!) OR Alt+V (when not cycling SideCam/GunCam mounts) -> Procedural multi-phase Weapon Inspect
+            bool sideOrGunCam = CameraFx.WeaponCameraController.GunCamActive || CameraFx.WeaponCameraController.SideCamActive;
+            if ((Input.GetKeyDown(KeyCode.H) && !altHeld) || (altHeld && !sideOrGunCam && Input.GetKeyDown(KeyCode.V)))
             {
                 TriggerWeaponInspect();
             }

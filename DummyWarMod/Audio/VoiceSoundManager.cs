@@ -653,7 +653,7 @@ namespace DummyWarMod.Audio
             if (activeCam != null)
             {
                 // If AudioListener sits on a separate child/rig whose rotation drifted during GunCam, align it and restore on exit!
-                if (cachedListener != null && cachedListener.transform != activeCam.transform && CameraFx.WeaponCameraController.GunCamActive)
+                if (cachedListener != null && cachedListener.transform != activeCam.transform && (CameraFx.WeaponCameraController.GunCamActive || CameraFx.WeaponCameraController.SideCamActive))
                 {
                     if (overriddenGunCamListener != cachedListener)
                     {

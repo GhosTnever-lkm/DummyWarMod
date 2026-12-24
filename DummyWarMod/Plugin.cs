@@ -126,6 +126,7 @@ namespace DummyWarMod
                 runtimeHost.AddComponent<SquadCampaignSystem>();
                 runtimeHost.AddComponent<PhysicalDragAndCrawlSystem>();
                 runtimeHost.AddComponent<TacticalWeaponFeelSystem>();
+                runtimeHost.AddComponent<TacticalLeanSystem>();
                 runtimeHost.AddComponent<TacticalVehicleSystem>();
                 runtimeHost.AddComponent<TacticalMinefieldSystem>();
                 runtimeHost.AddComponent<SmokeConcealmentSystem>();

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
@@ -41,6 +42,10 @@ namespace DummyWarMod.UI
                     case CandidateType.Vehicle:
                         targetVehicle = c.Vehicle;
                         activeContext = RadialContextKind.Vehicle;
+                        break;
+                    case CandidateType.HostileVehicle:
+                        targetVehicle = c.Vehicle;
+                        activeContext = RadialContextKind.HostileVehicle;
                         break;
                     case CandidateType.Door:
                         targetDoor = c.DoorObj;
@@ -143,7 +148,9 @@ namespace DummyWarMod.UI
                 PlayerHasAmmo = playerHasAmmo,
                 PlayerInVehicle = playerInVeh,
                 PlayerWounded = playerWounded,
-                HasFlashbang = hasFlash
+                HasFlashbang = hasFlash,
+                TargetDistanceM = targetDistance,
+                TargetInVehicle = targetBrain != null && targetBrain.Body != null && targetBrain.Body.Vehicle != null
             };
 
             switch (activeContext)
@@ -168,9 +175,27 @@ namespace DummyWarMod.UI
                 {
                     st.TargetArmed = targetBrain != null && targetBrain.Body != null && targetBrain.Body.Armed;
                     title = targetBrain != null ? $"{targetBrain.name} ({targetDistance:0.0} м)" : Loc("Противник", "Hostile");
-                    subtitle = activeSubmenu == RadialSubmenuKind.SurrenderDialogue
-                        ? Loc("Выберите реплику требования сдачи", "Choose surrender callout")
-                        : Loc("Противник в прицеле • [1] Диалог сдачи", "Hostile in sight • [1] Surrender dialogue");
+                    if (activeSubmenu == RadialSubmenuKind.SurrenderDialogue)
+                    {
+                        subtitle = Loc("Выберите реплику требования сдачи", "Choose surrender callout");
+                    }
+                    else if (activePage == 0)
+                    {
+                        subtitle = RadialInteractionModel.IsSurrenderInRange(targetDistance)
+                            ? Loc("Противник в прицеле • [Tab] Ещё команды", "Hostile targeted • [Tab] More orders")
+                            : Loc("Дальний контакт (>26 м) • [Tab] Поддержка", "Distant hostile (>26 m) • [Tab] Support");
+                    }
+                    else
+                    {
+                        subtitle = Loc("Стр. 2: Фокус · Дым · Разведка · CAS · FPV", "Page 2: Focus · Smoke · Recon · CAS · FPV");
+                    }
+                    break;
+                }
+                case RadialContextKind.HostileVehicle:
+                {
+                    string vn = targetVehicle != null && !string.IsNullOrEmpty(targetVehicle.Kind) ? targetVehicle.Kind : Loc("Техника", "Vehicle");
+                    title = $"{vn} ({targetDistance:0.0} м)";
+                    subtitle = Loc("Вражеская техника • Фокус / Миномёт / FPV", "Hostile vehicle • Focus / Mortar / FPV");
                     break;
                 }
                 case RadialContextKind.Ally:
@@ -216,15 +241,64 @@ namespace DummyWarMod.UI
         }
 
         // =========================================================================
-        //  LOS-VERIFIED MULTI-TARGET CONTEXT DETECTION
+        //  RETICLE-FIRST, REAL-BONE, LOS-VERIFIED MULTI-TARGET CONTEXT DETECTION
         // =========================================================================
-        private static bool HasClearLineOfSight(Vector3 eye, Vector3 targetPos)
+        private static readonly RaycastHit[] losHitsScratch = new RaycastHit[12];
+        private static readonly RaycastHit[] reticleHitsScratch = new RaycastHit[16];
+
+        private static bool IsHostileVehicle(Vehicle v, CombatBrain player)
+        {
+            if (v == null || player == null) return false;
+            if (player.Body != null && player.Body.Vehicle == v) return false;
+            if (v.Riders != null)
+            {
+                for (int i = 0; i < v.Riders.Length; i++)
+                {
+                    ArenaTarget r = v.Riders[i];
+                    if (r != null && r.Brain != null && r.Brain.Alive && r.Brain.Team != player.Team
+                        && r.Brain.Captive == CombatBrain.Captivity.None)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return v.Team >= 0 && v.Team != player.Team;
+        }
+
+        private static bool HasClearLineOfSight(Vector3 eye, Vector3 targetPos, CombatBrain player = null, Vehicle targetVeh = null)
         {
             Vector3 diff = targetPos - eye;
             float dist = diff.magnitude;
             if (float.IsNaN(dist) || float.IsInfinity(dist)) return false;
             if (dist <= 0.65f) return true;
-            return !Physics.Raycast(eye + (diff / dist) * 0.25f, diff / dist, dist - 0.45f, LosObstacleMask, QueryTriggerInteraction.Ignore);
+            Vector3 dir = diff / dist;
+            int hits = Physics.RaycastNonAlloc(eye + dir * 0.18f, dir, losHitsScratch, dist - 0.32f, LosObstacleMask, QueryTriggerInteraction.Ignore);
+            Vehicle playerVeh = (player != null && player.Body != null) ? player.Body.Vehicle : null;
+            for (int i = 0; i < hits; i++)
+            {
+                Collider col = losHitsScratch[i].collider;
+                if (col == null) continue;
+                Rigidbody rb = col.attachedRigidbody;
+                if (rb != null && !rb.isKinematic && rb.mass < 95f) continue;
+                if (col.GetComponentInParent<CarriedRifle>() != null || col.GetComponentInParent<RagdollBody>() != null) continue;
+                if (targetVeh != null && targetVeh.Holds(col)) continue;
+                if (playerVeh != null && playerVeh.Holds(col)) continue;
+                return false;
+            }
+            return true;
+        }
+
+        private static void GetActorBodyPoints(CombatBrain c, out Vector3 head, out Vector3 chest, out Vector3 pelvis)
+        {
+            Vector3 basePos = TacticalCombatManager.SafePos(c);
+            pelvis = basePos;
+            chest = basePos + Vector3.up * 0.30f;
+            head = basePos + Vector3.up * 0.65f;
+            RagdollBody rb = (c != null && c.Body != null) ? c.Body.Body : null;
+            if (rb == null) return;
+            if (rb.Pelvis != null && rb.Pelvis.Body != null) pelvis = rb.Pelvis.Body.position;
+            if (rb.Chest != null && rb.Chest.Body != null) chest = rb.Chest.Body.position;
+            if (rb.Head != null && rb.Head.Body != null) head = rb.Head.Body.position;
         }
 
         private static bool LooksLikeDoor(GameObject go)
@@ -242,52 +316,127 @@ namespace DummyWarMod.UI
             Vector3 camPos = cam != null ? cam.transform.position : TacticalCombatManager.SafePos(player) + Vector3.up * 1.5f;
             Vector3 camFwd = cam != null ? cam.transform.forward : player.transform.forward;
             Vector3 playerPos = TacticalCombatManager.SafePos(player);
+            GetActorBodyPoints(player, out Vector3 playerHeadPos, out _, out _);
+            ArenaTarget playerBody = player.Body;
+            RagdollBody playerRagdoll = playerBody != null ? playerBody.Body : null;
+            Vehicle playerVeh = playerBody != null ? playerBody.Vehicle : null;
 
-            // Compute aimed world point & check for Door directly ahead (<= 3.2m)
-            if (Physics.Raycast(camPos + camFwd * 0.35f, camFwd, out RaycastHit aimHit, 95f, LosObstacleMask, QueryTriggerInteraction.Ignore))
+            // 0. Direct reticle raycast (includes layer 8 HitZones so enemies in doorways/windows/cover lock cleanly!)
+            CombatBrain directBrain = null;
+            Vehicle directVehicle = null;
+            GameObject directDoor = null;
+            float directDoorDist = 999f;
+            Vector3 directDoorPoint = Vector3.zero;
+            float bestSolidDist = 999f;
+            Vector3 bestSolidPoint = Vector3.zero;
+            int rMask = ~((1 << 2) | (1 << 29));
+
+            int rHits = Physics.RaycastNonAlloc(camPos + camFwd * 0.15f, camFwd, reticleHitsScratch, 105f, rMask, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < rHits; i++)
             {
-                targetAimPoint = aimHit.point;
-                if (aimHit.distance <= 3.2f && aimHit.collider != null && LooksLikeDoor(aimHit.collider.gameObject))
+                RaycastHit rh = reticleHitsScratch[i];
+                Collider col = rh.collider;
+                if (col == null || rh.distance >= bestSolidDist) continue;
+                HitZone hz = ShotQuery.ZoneOf(col);
+                if (hz != null && hz.Owner != null)
                 {
-                    candidates.Add(new TargetCandidate
+                    if (playerRagdoll != null && hz.Owner == playerRagdoll) continue;
+                    CombatBrain hb = hz.Owner.GetComponent<CombatBrain>();
+                    if (hb == null) hb = hz.Owner.GetComponentInParent<CombatBrain>();
+                    if (hb != null && hb.Alive)
                     {
-                        Type = CandidateType.Door,
-                        DoorObj = aimHit.collider.gameObject,
-                        Distance = aimHit.distance,
-                        Score = RadialInteractionModel.ScoreTargetCandidateSafe(0f, float.IsNaN(aimHit.distance) || float.IsInfinity(aimHit.distance) ? 999f : aimHit.distance, 30f, 3.2f, isPrisoner: false, isDoor: true),
-                        WorldPos = aimHit.point
-                    });
+                        bestSolidDist = rh.distance;
+                        bestSolidPoint = rh.point;
+                        directBrain = hb;
+                        directVehicle = hb.Body != null ? hb.Body.Vehicle : null;
+                        directDoor = null;
+                    }
+                    continue;
                 }
-            }
-            else
-            {
-                targetAimPoint = playerPos + new Vector3(camFwd.x, 0f, camFwd.z).normalized * 18f;
+                if (col.GetComponentInParent<CarriedRifle>() != null) continue;
+                Rigidbody rb = col.attachedRigidbody;
+                if (rb != null && !rb.isKinematic && rb.mass < 95f) continue;
+                if (playerVeh != null && playerVeh.Holds(col)) continue;
+
+                Vehicle hitVeh = col.GetComponentInParent<Vehicle>();
+                if (hitVeh != null)
+                {
+                    bestSolidDist = rh.distance;
+                    bestSolidPoint = rh.point;
+                    directBrain = null;
+                    directVehicle = hitVeh;
+                    directDoor = null;
+                    continue;
+                }
+
+                bestSolidDist = rh.distance;
+                bestSolidPoint = rh.point;
+                directBrain = null;
+                directVehicle = null;
+                directDoor = (rh.distance <= 3.2f && LooksLikeDoor(col.gameObject)) ? col.gameObject : null;
+                if (directDoor != null) { directDoorDist = rh.distance; directDoorPoint = rh.point; }
             }
 
-            // 1. Visible actors (Prisoner / ArmedEnemy / Ally) — STRICT LOS check so walls NEVER leak targets!
+            if (bestSolidDist < 990f)
+                targetAimPoint = bestSolidPoint;
+            else
+                targetAimPoint = playerPos + new Vector3(camFwd.x, 0f, camFwd.z).normalized * 18f;
+
+            if (directDoor != null)
+            {
+                candidates.Add(new TargetCandidate
+                {
+                    Type = CandidateType.Door,
+                    DoorObj = directDoor,
+                    Distance = directDoorDist,
+                    Score = RadialInteractionModel.ScoreTargetCandidateEx(0f, directDoorDist, 30f, 3.2f, RadialContextKind.Door, isDirectReticleHit: true),
+                    WorldPos = directDoorPoint,
+                    IsDirectHit = true
+                });
+            }
+
+            // 1. Visible actors using real Head/Chest/Pelvis bone coordinates (enemies up to 100m, allies/POWs up to 32m)
+            bool checkHeadFallback = !dir.FirstPerson;
             var all = CombatBrain.All;
             for (int i = 0; i < all.Count; i++)
             {
                 CombatBrain c = all[i];
                 if (c == null || c == player || !c.Alive) continue;
-                Vector3 basePos = TacticalCombatManager.SafePos(c);
-                Vector3 chestPos = basePos + Vector3.up * 1.05f;
-                Vector3 headPos = basePos + Vector3.up * 1.52f;
-                Vector3 toC = chestPos - camPos;
-                float distSq = toC.sqrMagnitude;
-                if (distSq < 0.16f || distSq > 576f) continue;
-                float dist = Mathf.Sqrt(distSq);
-
-                float ang = Vector3.Angle(camFwd, toC / dist);
-                float maxAng = c.Team != player.Team ? 24f : 22f;
-                if (ang > maxAng) continue;
-
-                // Two-ray LOS check (chest or head must be genuinely visible!)
-                if (!HasClearLineOfSight(camPos, chestPos) && !HasClearLineOfSight(camPos, headPos))
-                    continue;
-
                 bool isPow = c.Captive != CombatBrain.Captivity.None;
-                float score = RadialInteractionModel.ScoreTargetCandidateSafe(ang, dist, maxAng, 24f, isPow);
+                bool isHostile = c.Team != player.Team && !isPow;
+                float maxDist = isHostile ? RadialInteractionModel.MaxHostileTargetDistM : RadialInteractionModel.MaxAllyTargetDistM;
+
+                GetActorBodyPoints(c, out Vector3 headPos, out Vector3 chestPos, out Vector3 pelvisPos);
+                float dist = Vector3.Distance(camPos, chestPos);
+                if (float.IsNaN(dist) || float.IsInfinity(dist) || dist < 0.35f || dist > maxDist) continue;
+
+                bool isDirect = directBrain == c;
+                float maxAng = RadialInteractionModel.ComputeActorConeDeg(dist, isHostile);
+                float bestAng = 999f;
+                Vector3 bestPt = chestPos;
+                bool hasVisibleBone = isDirect;
+
+                Vector3[] pts = { headPos, chestPos, pelvisPos };
+                for (int p = 0; p < 3; p++)
+                {
+                    Vector3 toP = pts[p] - camPos;
+                    float pd = toP.magnitude;
+                    if (pd < 0.25f) continue;
+                    float ang = Vector3.Angle(camFwd, toP / pd);
+                    if (ang >= bestAng) continue;
+                    if (!isDirect && ang > maxAng) continue;
+                    if (isDirect || HasClearLineOfSight(camPos, pts[p], player, c.Body != null ? c.Body.Vehicle : null)
+                        || (checkHeadFallback && HasClearLineOfSight(playerHeadPos, pts[p], player, c.Body != null ? c.Body.Vehicle : null)))
+                    {
+                        bestAng = ang;
+                        bestPt = pts[p];
+                        hasVisibleBone = true;
+                    }
+                }
+                if (!hasVisibleBone) continue;
+
+                RadialContextKind ctxKind = isPow ? RadialContextKind.Prisoner : (isHostile ? RadialContextKind.ArmedEnemy : RadialContextKind.Ally);
+                float score = RadialInteractionModel.ScoreTargetCandidateEx(isDirect ? 0f : bestAng, dist, maxAng, maxDist, ctxKind, isDirect);
                 if (float.IsNaN(score) || float.IsInfinity(score)) continue;
                 candidates.Add(new TargetCandidate
                 {
@@ -295,11 +444,12 @@ namespace DummyWarMod.UI
                     Brain = c,
                     Distance = dist,
                     Score = score,
-                    WorldPos = headPos
+                    WorldPos = bestPt,
+                    IsDirectHit = isDirect
                 });
             }
 
-            // 2. Ground weapon (only if very close <= 3.4m)
+            // 2. Ground weapon (<= 3.4m AND strictly inside 28 deg cone so dropped guns never hijack enemy aiming!)
             CarriedRifle hoveredWpn = WeaponDropPickupSystem.Instance != null ? WeaponDropPickupSystem.Instance.HoveredWeapon : null;
             if (hoveredWpn != null && hoveredWpn.Def != null && !hoveredWpn.Held)
             {
@@ -310,46 +460,125 @@ namespace DummyWarMod.UI
                     Vector3 toW = hoveredWpn.transform.position - camPos;
                     float toWSq = toW.sqrMagnitude;
                     float wAng = toWSq > 0.01f ? Vector3.Angle(camFwd, toW / Mathf.Sqrt(toWSq)) : 0f;
-                    candidates.Add(new TargetCandidate
+                    if (wAng <= 28f)
                     {
-                        Type = CandidateType.GroundWeapon,
-                        Weapon = hoveredWpn,
-                        Distance = wDist,
-                        Score = RadialInteractionModel.ScoreTargetCandidateSafe(wAng, wDist, 180f, 3.4f, isPrisoner: false) - 1.5f,
-                        WorldPos = hoveredWpn.transform.position
-                    });
+                        float wScore = RadialInteractionModel.ScoreTargetCandidateEx(wAng, wDist, 28f, 3.4f, RadialContextKind.GroundWeapon, false);
+                        if (!float.IsNaN(wScore) && !float.IsInfinity(wScore))
+                        {
+                            candidates.Add(new TargetCandidate
+                            {
+                                Type = CandidateType.GroundWeapon,
+                                Weapon = hoveredWpn,
+                                Distance = wDist,
+                                Score = wScore,
+                                WorldPos = hoveredWpn.transform.position
+                            });
+                        }
+                    }
                 }
             }
 
-            // 3. Nearby visible Vehicle (<= 9.5m)
+            // 3. Visible Vehicles (HostileVehicle up to 100m, friendly/empty up to 10m)
             var vehicles = Vehicle.All;
             if (vehicles != null)
             {
                 for (int i = 0; i < vehicles.Count; i++)
                 {
                     Vehicle v = vehicles[i];
-                    if (v == null) continue;
+                    if (v == null || v == playerVeh) continue;
+                    bool hostileVeh = IsHostileVehicle(v, player);
                     Vector3 vPos = v.Body != null ? v.Body.position : v.transform.position;
-                    Vector3 toV = vPos - camPos;
+                    Vector3 vAim = vPos + Vector3.up * 1.2f;
+                    Vector3 toV = vAim - camPos;
                     float distSq = toV.sqrMagnitude;
-                    if (distSq > 90.25f || distSq < 0.25f) continue;
+                    float vMaxDist = hostileVeh ? RadialInteractionModel.MaxHostileTargetDistM : 10f;
+                    if (distSq > vMaxDist * vMaxDist || distSq < 0.25f) continue;
                     float dist = Mathf.Sqrt(distSq);
                     float ang = Vector3.Angle(camFwd, toV / dist);
-                    if (ang > 30f) continue;
-                    if (!HasClearLineOfSight(camPos, vPos + Vector3.up * 1.1f)) continue;
+                    bool isDirectV = directVehicle == v;
+                    float vMaxAng = hostileVeh ? RadialInteractionModel.ComputeActorConeDeg(dist, true) : 30f;
+                    if (!isDirectV && (ang > vMaxAng || !HasClearLineOfSight(camPos, vAim, player, v))) continue;
+
+                    RadialContextKind vKind = hostileVeh ? RadialContextKind.HostileVehicle : RadialContextKind.Vehicle;
+                    float vScore = RadialInteractionModel.ScoreTargetCandidateEx(isDirectV ? 0f : ang, dist, vMaxAng, vMaxDist, vKind, isDirectV);
+                    if (float.IsNaN(vScore) || float.IsInfinity(vScore)) continue;
                     candidates.Add(new TargetCandidate
                     {
-                        Type = CandidateType.Vehicle,
+                        Type = hostileVeh ? CandidateType.HostileVehicle : CandidateType.Vehicle,
                         Vehicle = v,
                         Distance = dist,
-                        Score = RadialInteractionModel.ScoreTargetCandidateSafe(ang, dist, 30f, 9.5f, isPrisoner: false),
-                        WorldPos = vPos + Vector3.up * 1.5f
+                        Score = vScore,
+                        WorldPos = vPos + Vector3.up * 1.5f,
+                        IsDirectHit = isDirectV
                     });
                 }
             }
 
             candidates.Sort((a, b) => (float.IsNaN(a.Score) ? 1 : (float.IsNaN(b.Score) ? -1 : a.Score.CompareTo(b.Score))));
             if (candidates.Count > 6) candidates.RemoveRange(6, candidates.Count - 6);
+        }
+
+        private void TickPassiveTargetHint(BattleDirector dir, CombatBrain player)
+        {
+            if (isOpen || ModConfig.ShowRadialTargetHint == null || !ModConfig.ShowRadialTargetHint.Value)
+            {
+                passiveHintText = null;
+                return;
+            }
+            if (Time.unscaledTime < nextPassiveScanAt) return;
+            nextPassiveScanAt = Time.unscaledTime + 0.10f;
+
+            ScanVisibleCandidates(dir, player);
+            if (candidates.Count == 0)
+            {
+                passiveHintText = null;
+                return;
+            }
+
+            TargetCandidate top = candidates[0];
+            RadialLanguage lang = ActiveLang;
+            switch (top.Type)
+            {
+                case CandidateType.Actor:
+                    if (top.Brain != null && top.Brain.Captive != CombatBrain.Captivity.None)
+                    {
+                        passiveHintAccent = RadialAccentKind.Warn;
+                        passiveHintText = $"[Y] {RadialInteractionModel.ContextBadge(RadialContextKind.Prisoner, lang)} · {top.Brain.name} ({top.Distance:0} м)";
+                    }
+                    else if (top.Brain != null && top.Brain.Team != player.Team)
+                    {
+                        passiveHintAccent = RadialAccentKind.Danger;
+                        passiveHintText = $"[Y] {RadialInteractionModel.ContextBadge(RadialContextKind.ArmedEnemy, lang)} · {top.Brain.name} ({top.Distance:0} м)";
+                    }
+                    else if (top.Brain != null)
+                    {
+                        passiveHintAccent = RadialAccentKind.Good;
+                        passiveHintText = $"[Y] {RadialInteractionModel.ContextBadge(RadialContextKind.Ally, lang)} · {top.Brain.name} ({top.Distance:0} м)";
+                    }
+                    else passiveHintText = null;
+                    break;
+                case CandidateType.HostileVehicle:
+                {
+                    string vn = top.Vehicle != null && !string.IsNullOrEmpty(top.Vehicle.Kind) ? top.Vehicle.Kind : Loc("Техника", "Vehicle");
+                    passiveHintAccent = RadialAccentKind.Danger;
+                    passiveHintText = $"[Y] {RadialInteractionModel.ContextBadge(RadialContextKind.HostileVehicle, lang)} · {vn} ({top.Distance:0} м)";
+                    break;
+                }
+                case CandidateType.Vehicle:
+                {
+                    string vn = top.Vehicle != null && !string.IsNullOrEmpty(top.Vehicle.Kind) ? top.Vehicle.Kind : Loc("Техника", "Vehicle");
+                    passiveHintAccent = RadialAccentKind.Info;
+                    passiveHintText = $"[Y] {RadialInteractionModel.ContextBadge(RadialContextKind.Vehicle, lang)} · {vn} ({top.Distance:0} м)";
+                    break;
+                }
+                case CandidateType.Door:
+                    passiveHintAccent = RadialAccentKind.Warn;
+                    passiveHintText = $"[Y] {RadialInteractionModel.ContextBadge(RadialContextKind.Door, lang)} ({top.Distance:0.0} м)";
+                    break;
+                default:
+                    passiveHintText = null;
+                    break;
+            }
         }
 
         private static int CountNearbyPrisoners(CombatBrain player, float radius)

@@ -62,6 +62,15 @@ namespace DummyWarMod.UI
             }
         }
 
+        private Vector3 GetResolvedTargetWorldPos()
+        {
+            if (targetBrain != null && targetBrain.Alive)
+                return TacticalCombatManager.SafePos(targetBrain);
+            if (targetVehicle != null)
+                return targetVehicle.Body != null ? targetVehicle.Body.position : targetVehicle.transform.position;
+            return targetAimPoint;
+        }
+
         // =========================================================================
         //  ACTION EXECUTION
         // =========================================================================
@@ -136,16 +145,45 @@ namespace DummyWarMod.UI
                     tac?.TryBlindShoutSurrenderFromPlayer();
                     break;
                 case RadialActionId.EnemySuppressOrder:
-                    tac?.IssuePlayerSquadOrder(PlayerSquadOrderKind.SuppressPoint);
+                    tac?.IssuePlayerSquadOrder(PlayerSquadOrderKind.SuppressPoint, GetResolvedTargetWorldPos(), targetBrain, focusFire: false);
                     break;
                 case RadialActionId.EnemyFlankOrder:
-                    tac?.IssuePlayerSquadOrder(PlayerSquadOrderKind.FlankPoint);
+                    tac?.IssuePlayerSquadOrder(PlayerSquadOrderKind.FlankPoint, GetResolvedTargetWorldPos(), targetBrain, focusFire: false);
+                    break;
+                case RadialActionId.EnemyFocusFire:
+                    tac?.IssuePlayerSquadOrder(PlayerSquadOrderKind.SuppressPoint, GetResolvedTargetWorldPos(), targetBrain, focusFire: true);
                     break;
                 case RadialActionId.EnemyThrowFlash:
                     FlashbangSystem.TryThrowPlayerFlashbang();
                     break;
                 case RadialActionId.EnemyMortarStrike:
-                    TacticalSupportSystem.Instance?.RequestSupportAtAim(RadioSupportKind.MortarStrike);
+                    TacticalSupportSystem.Instance?.RequestSupportAtWorldPos(RadioSupportKind.MortarStrike, GetResolvedTargetWorldPos());
+                    break;
+                case RadialActionId.EnemySmokeScreen:
+                    TacticalSupportSystem.Instance?.RequestSupportAtWorldPos(RadioSupportKind.SmokeBarrage, GetResolvedTargetWorldPos());
+                    break;
+                case RadialActionId.EnemyReconScan:
+                    TacticalSupportSystem.Instance?.RequestSupportAtWorldPos(RadioSupportKind.ReconScan, GetResolvedTargetWorldPos());
+                    break;
+                case RadialActionId.EnemyAirSupport:
+                    if (AirSupportSystem.Instance != null && AirSupportSystem.Instance.SpawnGunship(player.Team))
+                    {
+                        TacticalPingSystem.Instance?.PlacePingAtWorld(
+                            GetResolvedTargetWorldPos() + Vector3.up * 1.4f,
+                            TacticalPingKind.EnemyContact, "CAS", 16f, false);
+                        dir.Notice?.Invoke(Loc("Вертолёт CAS Ми-24П вызван в сектор цели!", "CAS gunship Mi-24P called to target sector!"));
+                    }
+                    else
+                    {
+                        dir.Notice?.Invoke(Loc("Авиаподдержка уже в воздухе или недоступна", "Air support already active or unavailable"));
+                    }
+                    break;
+                case RadialActionId.EnemyLaunchFpv:
+                    TacticalPingSystem.Instance?.PlacePingAtWorld(
+                        GetResolvedTargetWorldPos() + Vector3.up * 1.4f,
+                        activeContext == RadialContextKind.HostileVehicle ? TacticalPingKind.ArmorThreat : TacticalPingKind.EnemyContact,
+                        "FPV ЦЕЛЬ", 20f, true);
+                    FpvDroneSystem.Instance?.LaunchFpvDrone();
                     break;
 
                 // --- Direct Unit Orders (single ally / fireteam) & Squad Orders ---

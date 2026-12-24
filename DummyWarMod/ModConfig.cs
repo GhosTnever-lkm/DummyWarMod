@@ -19,6 +19,10 @@ namespace DummyWarMod
         public static ConfigEntry<KeyCode> SquadCommandKey;
         public static ConfigEntry<KeyCode> DropWeaponKey;
         public static ConfigEntry<KeyCode> PickupWeaponKey;
+        public static ConfigEntry<bool> EnableEnhancedLean;
+        public static ConfigEntry<bool> LeanToggleMode;
+        public static ConfigEntry<float> LeanSpeedMultiplier;
+        public static ConfigEntry<float> LeanDepthMultiplier;
 
         // --- Tactical Combat & AI Overhaul ---
         public static ConfigEntry<bool> EnableSuppressionOverhaul;
@@ -53,8 +57,12 @@ namespace DummyWarMod
         // --- Camera, Weapons & Civilians ---
         public static ConfigEntry<bool> EnableGunCamera;
         public static ConfigEntry<int> GunCameraMount; // 0 = Top Rail, 1 = Side Barrel, 2 = Under Barrel
+        public static ConfigEntry<bool> EnableSideCamera;
+        public static ConfigEntry<int> SideCameraSide; // 1 = Right, -1 = Left
+        public static ConfigEntry<bool> SideCameraBodycamEffect;
         public static ConfigEntry<bool> EnableWeaponDropPickup;
         public static ConfigEntry<bool> EnableContextualRadialMenu;
+        public static ConfigEntry<bool> ShowRadialTargetHint;
         public static ConfigEntry<bool> EnableRadialSlowMo;
         public static ConfigEntry<float> RadialSlowMoScale;
         public static ConfigEntry<string> UiLanguage;
@@ -168,6 +176,10 @@ namespace DummyWarMod
             SquadCommandKey = cfg.Bind("Hotkeys", "SquadCommandKey", KeyCode.U, "Open player squad tactical command menu (U — free, no conflict with T SlowMotion)");
             DropWeaponKey = cfg.Bind("Hotkeys", "DropWeaponKey", KeyCode.M, "Drop / throw currently held weapon onto the ground (M)");
             PickupWeaponKey = cfg.Bind("Controls", "PickupWeaponKey", KeyCode.T, "Dedicated weapon/supply pickup key (default T; set None to follow game Use key unless conflicting with Lean Q/E)");
+            EnableEnhancedLean = cfg.Bind("Controls", "EnableEnhancedLean", true, "Responsive, deeper tactical peeking/leaning (Q/E) in 1st & 3rd person with wall SphereCast safety and zero ADS optic parallax");
+            LeanToggleMode = cfg.Bind("Controls", "LeanToggleMode", false, "Toggle Q/E lean mode instead of Hold (auto-resets on sprint/prone/vehicle)");
+            LeanSpeedMultiplier = cfg.Bind("Controls", "LeanSpeedMultiplier", 1.0f, new ConfigDescription("Lean transition speed multiplier (0.5 = slower, 1.0 = ~0.13s crisp peek, 2.0 = ultra fast)", new AcceptableValueRange<float>(0.5f, 2.0f)));
+            LeanDepthMultiplier = cfg.Bind("Controls", "LeanDepthMultiplier", 1.0f, new ConfigDescription("Lean peek depth multiplier (0.5 = subtle, 1.0 = ~45-50cm / 30 deg torso / 14 deg roll, 1.4 = deep)", new AcceptableValueRange<float>(0.5f, 1.4f)));
 
             // One-time migration to v3 clean English letter-only layout (no F-keys, zero vanilla conflicts)
             if (KeybindLayoutVersion.Value < 3)
@@ -215,8 +227,12 @@ namespace DummyWarMod
 
             EnableGunCamera = cfg.Bind("Features", "EnableGunCamera", true, "Add Weapon-Mounted Gun Cam mode to the V camera cycle");
             GunCameraMount = cfg.Bind("Features", "GunCameraMount", 0, new ConfigDescription("Gun Cam mount position: 0 = Receiver Rail, 1 = Side Barrel, 2 = Under Barrel", new AcceptableValueRange<int>(0, 2)));
+            EnableSideCamera = cfg.Bind("Features", "EnableSideCamera", true, "Add Side Shoulder Camera mode to the V camera cycle (Alt+V swaps Right/Left)");
+            SideCameraSide = cfg.Bind("Features", "SideCameraSide", 1, new ConfigDescription("Side Shoulder Camera side: 1 = Right, -1 = Left", new AcceptableValueList<int>(-1, 1)));
+            SideCameraBodycamEffect = cfg.Bind("Features", "SideCameraBodycamEffect", false, "Enable HelmetCam/Bodycam filter & REC overlay inside Side Camera (false = clean crisp image)");
             EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (T / PickupWeaponKey, never conflicts with Lean E/Q)");
             EnableContextualRadialMenu = cfg.Bind("Features", "EnableContextualRadialMenu", true, "Contextual Radial Interaction Menu (Hold Y) for prisoners, enemies, allies, doors, vehicles, weapons & tactics");
+            ShowRadialTargetHint = cfg.Bind("Features", "ShowRadialTargetHint", true, "Show compact [Y] contextual target hint below crosshair when aiming at enemies, vehicles, prisoners, allies, or doors");
             EnableRadialSlowMo = cfg.Bind("Features", "EnableRadialSlowMo", true, "Enable tactical slow-motion while the Y radial menu is open (disable for fast real-time combat)");
             RadialSlowMoScale = cfg.Bind("Features", "RadialSlowMoScale", 0.10f, new ConfigDescription("Tactical slow-motion time scale while holding Y radial menu (0.05 = ultra slow-mo, 0.10 = deep slow-mo, 1.0 = off)", new AcceptableValueRange<float>(0.05f, 1.0f)));
             UiLanguage = cfg.Bind("Features", "UiLanguage", "ru", "Radial interaction menu language: 'ru' or 'en'");

@@ -667,7 +667,11 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        public void IssuePlayerSquadOrder(PlayerSquadOrderKind kind)
+        public void IssuePlayerSquadOrder(
+            PlayerSquadOrderKind kind,
+            Vector3? explicitTargetPos = null,
+            CombatBrain focusEnemy = null,
+            bool focusFire = false)
         {
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null || dir.Mode != BattleDirector.ViewMode.Possessed || dir.Possessed == null || !dir.Possessed.Alive)
@@ -700,10 +704,10 @@ namespace DummyWarMod.Tactics
                 return;
             }
 
-            // Compute aimed world point (fallback 16m ahead of camera)
+            // Compute aimed world point (fallback 16m ahead of camera) unless caller supplied exact target coords
             Camera cam = dir.View != null ? dir.View : ModCameraUtil.GetActiveCamera();
-            Vector3 targetPos = playerPos;
-            if (kind != PlayerSquadOrderKind.FollowMe && cam != null)
+            Vector3 targetPos = explicitTargetPos.HasValue ? explicitTargetPos.Value : playerPos;
+            if (!explicitTargetPos.HasValue && kind != PlayerSquadOrderKind.FollowMe && cam != null)
             {
                 Vector3 camPos = cam.transform.position;
                 Vector3 camFwd = cam.transform.forward;
@@ -786,6 +790,18 @@ namespace DummyWarMod.Tactics
                 ast.PlayerOrderExpiresAt = order.ExpiresAtSec;
                 ast.Role = a.AssignedRole;
                 ClearDestination(ally);
+                if (focusEnemy != null && focusEnemy.Alive && focusEnemy.Team != team)
+                {
+                    try { ally.Reveal(focusEnemy); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("SquadCoord.RevealFocusEnemy", ex); }
+                    if (focusFire)
+                    {
+                        if (TacticalReflectionCache.BrainEnemyRef != null)
+                            TacticalReflectionCache.BrainEnemyRef(ally) = focusEnemy;
+                        if (TacticalReflectionCache.BrainEnemyLastSeenRef != null)
+                            TacticalReflectionCache.BrainEnemyLastSeenRef(ally) = targetPos;
+                    }
+                }
                 if (voiceSpeaker == null) voiceSpeaker = ally;
             }
 
@@ -797,14 +813,27 @@ namespace DummyWarMod.Tactics
 
             if (kind != PlayerSquadOrderKind.FollowMe && kind != PlayerSquadOrderKind.FreeRoam)
             {
-                TacticalPingKind pk = kind == PlayerSquadOrderKind.SuppressPoint ? TacticalPingKind.EnemyContact : TacticalPingKind.MoveRally;
+                TacticalPingKind pk = (focusFire || kind == PlayerSquadOrderKind.SuppressPoint)
+                    ? TacticalPingKind.EnemyContact
+                    : TacticalPingKind.MoveRally;
+                string pingLabel = focusFire
+                    ? "ФОКУС ОГНЯ"
+                    : $"ОТРЯД: {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}";
                 TacticalPingSystem.Instance?.PlacePingAtWorld(
                     targetPos + Vector3.up * 0.8f, pk,
-                    $"ОТРЯД: {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}",
+                    pingLabel,
                     durationSec: 16f, playSound: false);
             }
 
-            dir.Notice?.Invoke($"Отряд ({assigned} бойцов): {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}");
+            if (focusFire)
+            {
+                string targetLabel = focusEnemy != null ? focusEnemy.name : "цели";
+                dir.Notice?.Invoke($"Отряд ({assigned} бойцов): ФОКУС ОГНЯ по {targetLabel}!");
+            }
+            else
+            {
+                dir.Notice?.Invoke($"Отряд ({assigned} бойцов): {TacticalCoordinatorModel.PlayerOrderNameRu(kind)}");
+            }
         }
 
         /// <summary>

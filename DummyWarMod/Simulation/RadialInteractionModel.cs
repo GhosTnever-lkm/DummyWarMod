@@ -12,7 +12,8 @@ namespace DummyWarMod.Simulation
         Vehicle = 4,
         GroundWeapon = 5,
         Environment = 6,
-        Door = 7
+        Door = 7,
+        HostileVehicle = 8
     }
 
     public enum RadialSubmenuKind
@@ -108,7 +109,15 @@ namespace DummyWarMod.Simulation
         DoorOpenToggle = 80,
         DoorBreachKick = 81,
         DoorPeekCheck = 82,
-        DoorOrderBreach = 83
+        DoorOrderBreach = 83,
+
+        // Extended Enemy & Hostile Vehicle actions (v3)
+        EnemyFocusFire = 90,
+        EnemySmokeScreen = 91,
+        EnemyReconScan = 92,
+        EnemyAirSupport = 93,
+        EnemyLaunchFpv = 94,
+        SwitchToEnvironment = 95
     }
 
     public struct RadialSectorDef
@@ -144,6 +153,8 @@ namespace DummyWarMod.Simulation
         public bool HasFlashbang;
         public bool PlayerWounded;
         public bool DoorIsOpen;
+        public float TargetDistanceM;
+        public bool TargetInVehicle;
     }
 
     public struct RadialReleaseResult
@@ -173,6 +184,29 @@ namespace DummyWarMod.Simulation
 
         public const float ActorAngleWeight = 1.65f;
         public const float ActorDistanceWeight = 0.35f;
+        public const float MaxSurrenderDemandDistM = 26f;
+        public const float MaxHostileTargetDistM = 100f;
+        public const float MaxAllyTargetDistM = 32f;
+
+        public static bool IsSurrenderInRange(float distanceM)
+        {
+            if (float.IsNaN(distanceM) || float.IsInfinity(distanceM)) return false;
+            if (distanceM <= 0f) return true;
+            return distanceM <= MaxSurrenderDemandDistM;
+        }
+
+        public static float ComputeActorConeDeg(float distanceM, bool isHostile)
+        {
+            float d = SimMath.Clamp(SimMath.Sanitize(distanceM), 0f, MaxHostileTargetDistM);
+            if (d <= 8f) return isHostile ? 28f : 25f;
+            if (d <= 28f)
+            {
+                float t = (d - 8f) / 20f;
+                return isHostile ? (28f - 8f * t) : (25f - 7f * t);
+            }
+            float tFar = SimMath.Clamp((d - 28f) / 72f, 0f, 1f);
+            return isHostile ? (20f - 10f * tFar) : (18f - 8f * tFar);
+        }
 
         private static string L(RadialLanguage lang, string ru, string en)
         {
@@ -225,6 +259,53 @@ namespace DummyWarMod.Simulation
             return ScoreTargetCandidate(angleDeg, distanceM, isPrisoner, isDoor);
         }
 
+        /// <summary>
+        /// Extended scoring for v3 reticle-first targeting:
+        /// - Direct reticle raycast hits always dominate (even at 65m vs nearby door/weapon)
+        /// - Distant hostile distance term is compressed so aimed enemies never lose to side clutter
+        /// - Ground weapons receive a small penalty so dropped guns never steal focus from aimed soldiers
+        /// </summary>
+        public static float ScoreTargetCandidateEx(
+            float angleDeg,
+            float distanceM,
+            float maxAngleDeg,
+            float maxDistanceM,
+            RadialContextKind kind,
+            bool isDirectReticleHit)
+        {
+            if (float.IsNaN(angleDeg) || float.IsInfinity(angleDeg)
+                || float.IsNaN(distanceM) || float.IsInfinity(distanceM)
+                || float.IsNaN(maxAngleDeg) || float.IsInfinity(maxAngleDeg)
+                || float.IsNaN(maxDistanceM) || float.IsInfinity(maxDistanceM))
+            {
+                return float.PositiveInfinity;
+            }
+            if (distanceM < 0f || distanceM > maxDistanceM)
+                return float.PositiveInfinity;
+            if (!isDirectReticleHit && (angleDeg < 0f || angleDeg > maxAngleDeg))
+                return float.PositiveInfinity;
+
+            float effDist = distanceM;
+            if ((kind == RadialContextKind.ArmedEnemy || kind == RadialContextKind.HostileVehicle) && effDist > 24f)
+            {
+                effDist = 24f + (effDist - 24f) * 0.14f;
+            }
+
+            float ang = SimMath.Clamp(angleDeg, 0f, 180f);
+            float score = ang * ActorAngleWeight + effDist * ActorDistanceWeight;
+            if (kind == RadialContextKind.Prisoner) score -= 1.8f;
+            else if (kind == RadialContextKind.GroundWeapon) score += 1.2f;
+            else if (kind == RadialContextKind.Door && isDirectReticleHit) score -= 0.9f;
+
+            if (isDirectReticleHit)
+            {
+                score -= 12.0f;
+                if (kind == RadialContextKind.ArmedEnemy || kind == RadialContextKind.Prisoner || kind == RadialContextKind.HostileVehicle)
+                    score -= 2.0f;
+            }
+            return (float.IsNaN(score) || float.IsInfinity(score)) ? float.PositiveInfinity : score;
+        }
+
         public static string ContextBadgeRu(RadialContextKind kind)
         {
             return ContextBadge(kind, RadialLanguage.Ru);
@@ -241,6 +322,7 @@ namespace DummyWarMod.Simulation
                 case RadialContextKind.ArmedEnemy: return L(lang, "ПРОТИВНИК", "HOSTILE");
                 case RadialContextKind.Ally: return L(lang, "СОЮЗНИК", "ALLY");
                 case RadialContextKind.Vehicle: return L(lang, "ТЕХНИКА", "VEHICLE");
+                case RadialContextKind.HostileVehicle: return L(lang, "ВРАЖ. ТЕХНИКА", "HOSTILE VEH");
                 case RadialContextKind.GroundWeapon: return L(lang, "ОРУЖИЕ", "WEAPON");
                 case RadialContextKind.Door: return L(lang, "ДВЕРЬ", "DOOR");
                 case RadialContextKind.Environment: return L(lang, "ТАКТИКА", "TACTICS");
@@ -254,6 +336,7 @@ namespace DummyWarMod.Simulation
             switch (kind)
             {
                 case RadialContextKind.Prisoner:
+                case RadialContextKind.ArmedEnemy:
                 case RadialContextKind.Ally:
                 case RadialContextKind.Environment:
                     return 2;
@@ -352,22 +435,59 @@ namespace DummyWarMod.Simulation
                     break;
 
                 case RadialContextKind.ArmedEnemy:
-                    // Stable muscle-memory layout: Top(0)=Surrender dialogue, Left(5)=Flashbang!
-                    list.Add(Sector(RadialActionId.EnemyOpenSurrenderSubmenu, "!", L(lang, "Сдавайся...", "Surrender..."),
-                        L(lang, "Открыть диалог сдачи (4 реплики)", "Open surrender dialogue (4 options)"), RadialAccentKind.Warn, true));
-                    list.Add(Sector(RadialActionId.EnemySuppressOrder, "///", L(lang, "Подавить", "Suppress"),
-                        L(lang, "Приказ отряду: огонь по цели", "Order squad: suppress target"), RadialAccentKind.Danger, true));
-                    list.Add(Sector(RadialActionId.EnemyFlankOrder, "<>", L(lang, "Фланговать", "Flank"),
-                        L(lang, "Приказ отряду: обойти цель", "Order squad: flank target"), RadialAccentKind.Info, true));
-                    list.Add(Sector(RadialActionId.CommonPingTarget, "o", L(lang, "Отметить", "Ping target"),
-                        L(lang, "Поставить 3D-метку контакта", "Mark hostile with 3D ping"), RadialAccentKind.Warn, true));
+                    if (page == 0)
+                    {
+                        bool inSurrenderRange = IsSurrenderInRange(state.TargetDistanceM);
+                        // Stable muscle-memory layout: Top(0)=Surrender dialogue, Left(5)=Flashbang!
+                        list.Add(Sector(RadialActionId.EnemyOpenSurrenderSubmenu, "!", L(lang, "Сдавайся...", "Surrender..."),
+                            inSurrenderRange
+                                ? L(lang, "Открыть диалог сдачи (4 реплики)", "Open surrender dialogue (4 options)")
+                                : L(lang, "Слишком далеко (>26 м)", "Too far (>26 m)"),
+                            RadialAccentKind.Warn, inSurrenderRange));
+                        list.Add(Sector(RadialActionId.EnemySuppressOrder, "///", L(lang, "Подавить", "Suppress"),
+                            L(lang, "Приказ отряду: огонь по позиции цели", "Order squad: suppress target position"), RadialAccentKind.Danger, true));
+                        list.Add(Sector(RadialActionId.EnemyFlankOrder, "<>", L(lang, "Фланговать", "Flank"),
+                            L(lang, "Приказ отряду: обойти цель", "Order squad: flank target"), RadialAccentKind.Info, true));
+                        list.Add(Sector(RadialActionId.CommonPingTarget, "o", L(lang, "Отметить", "Ping target"),
+                            L(lang, "Поставить 3D-метку контакта", "Mark hostile with 3D ping"), RadialAccentKind.Warn, true));
+                        list.Add(Sector(RadialActionId.EnemyMortarStrike, "M!", L(lang, "Миномёт", "Mortar"),
+                            L(lang, "Залп точно по координатам цели", "Call mortar strike on target"), RadialAccentKind.Danger, true));
+                        list.Add(Sector(RadialActionId.EnemyThrowFlash, "*", L(lang, "Светошумовая", "Flashbang"),
+                            state.HasFlashbang
+                                ? L(lang, "Ослепить цель флешкой (всегда слева)", "Throw flashbang (always left)")
+                                : L(lang, "Нет светошумовых", "No flashbangs left"),
+                            RadialAccentKind.Warn, state.HasFlashbang));
+                    }
+                    else
+                    {
+                        list.Add(Sector(RadialActionId.EnemyFocusFire, "X!", L(lang, "Фокус огня", "Focus fire"),
+                            L(lang, "Весь отряд бьёт по этой цели", "Focus whole squad fire on target"), RadialAccentKind.Danger, true));
+                        list.Add(Sector(RadialActionId.EnemySmokeScreen, "~", L(lang, "Дым по цели", "Smoke screen"),
+                            L(lang, "Радио-дым в точку цели", "Call smoke barrage on target"), RadialAccentKind.Info, true));
+                        list.Add(Sector(RadialActionId.EnemyReconScan, "@", L(lang, "Разведка", "Recon scan"),
+                            L(lang, "Радарный скан вокруг цели (ATAK)", "Scan sector around target (ATAK)"), RadialAccentKind.Info, true));
+                        list.Add(Sector(RadialActionId.EnemyAirSupport, "^!", L(lang, "Вертолёт CAS", "Gunship CAS"),
+                            L(lang, "Вызвать союзный Ми-24П в бой", "Call allied Mi-24P gunship CAS"), RadialAccentKind.Warn, true));
+                        list.Add(Sector(RadialActionId.EnemyLaunchFpv, ">>", L(lang, "FPV-дрон", "FPV drone"),
+                            L(lang, "Запуск дрона + метка на цели", "Launch FPV drone + mark target"), RadialAccentKind.Danger, true));
+                        list.Add(Sector(RadialActionId.SwitchToEnvironment, "..", L(lang, "К тактике", "To tactics"),
+                            L(lang, "Переключить на общее меню отряда", "Switch to general squad wheel"), RadialAccentKind.Neutral, true));
+                    }
+                    break;
+
+                case RadialContextKind.HostileVehicle:
+                    list.Add(Sector(RadialActionId.EnemyFocusFire, "X!", L(lang, "Фокус огня", "Focus fire"),
+                        L(lang, "Сосредоточить огонь по технике", "Focus squad fire on vehicle"), RadialAccentKind.Danger, true));
                     list.Add(Sector(RadialActionId.EnemyMortarStrike, "M!", L(lang, "Миномёт", "Mortar"),
-                        L(lang, "Запросить миномётный залп по цели", "Call mortar strike on target"), RadialAccentKind.Danger, true));
-                    list.Add(Sector(RadialActionId.EnemyThrowFlash, "*", L(lang, "Светошумовая", "Flashbang"),
-                        state.HasFlashbang
-                            ? L(lang, "Ослепить цель флешкой (всегда слева)", "Throw flashbang (always left)")
-                            : L(lang, "Нет светошумовых", "No flashbangs left"),
-                        RadialAccentKind.Warn, state.HasFlashbang));
+                        L(lang, "Залп миномёта по технике", "Call mortar strike on vehicle"), RadialAccentKind.Danger, true));
+                    list.Add(Sector(RadialActionId.EnemyFlankOrder, "<>", L(lang, "Фланговать", "Flank"),
+                        L(lang, "Обойти технику с фланга", "Order squad to flank vehicle"), RadialAccentKind.Info, true));
+                    list.Add(Sector(RadialActionId.CommonPingTarget, "o", L(lang, "Отметить", "Ping armor"),
+                        L(lang, "3D-метка вражеской бронетехники", "Mark hostile armor with 3D ping"), RadialAccentKind.Warn, true));
+                    list.Add(Sector(RadialActionId.EnemySmokeScreen, "~", L(lang, "Дым по цели", "Smoke screen"),
+                        L(lang, "Ослепить технику дымовой завесой", "Blind vehicle with smoke screen"), RadialAccentKind.Info, true));
+                    list.Add(Sector(RadialActionId.EnemyLaunchFpv, ">>", L(lang, "FPV-дрон", "FPV drone"),
+                        L(lang, "Атаковать технику FPV-дроном", "Strike vehicle with FPV drone"), RadialAccentKind.Danger, true));
                     break;
 
                 case RadialContextKind.Ally:
@@ -689,11 +809,23 @@ namespace DummyWarMod.Simulation
                 case RadialContextKind.Prisoner: return RadialActionId.PowFollow;
                 case RadialContextKind.GroundWeapon: return RadialActionId.WpnPickup;
                 case RadialContextKind.Vehicle: return RadialActionId.VehEnterOrExit;
+                case RadialContextKind.HostileVehicle: return RadialActionId.CommonPingTarget;
                 case RadialContextKind.Ally: return RadialActionId.AllyUnitFollow;
                 case RadialContextKind.Door: return RadialActionId.DoorOpenToggle;
                 case RadialContextKind.Environment: return RadialActionId.EnvBlindShoutSurrender;
                 default: return RadialActionId.None;
             }
+        }
+
+        public static RadialActionId GetEffectiveQuickTapAction(
+            RadialContextKind kind,
+            float targetDistanceM,
+            RadialActionId configuredOverride = RadialActionId.None)
+        {
+            if (configuredOverride != RadialActionId.None) return configuredOverride;
+            if (kind == RadialContextKind.ArmedEnemy && !IsSurrenderInRange(targetDistanceM))
+                return RadialActionId.CommonPingTarget;
+            return GetQuickTapAction(kind);
         }
 
         /// <summary>

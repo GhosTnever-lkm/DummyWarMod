@@ -214,6 +214,10 @@ namespace DummyWarMod.Tests
             Run("Sprint 11: NaN/+Inf/-Inf/overflow fuzz guards across 9 core models", TestSprint11NaNInfFuzzNineModels);
             Run("Sprint 12: NaN/+Inf/-Inf/overflow hardening guards across 9 models", TestSprint12HardeningGuards);
             Run("QA T7: .dwmesh assets (DWM1/DWM2) integrity, barrel-muzzle sync & zero empty catch", TestQaDwMeshIntegrityAndBarrelMuzzleSync);
+            Run("Lean v3: fast/deep kinematics, 3rd-person shoulder swing, Toggle Q/E & NaN safety", TestTacticalLeanModelKinematicsToggleAndSafety);
+            Run("Radial Y v3: ArmedEnemy 2 pages, surrender range, HostileVehicle & reticle-first scoring", TestRadialV3EnemyTargetingPagesAndHostileVehicle);
+            Run("Lean & Radial v3: runtime wiring invariants (ADS DriveToEye, exact coords, real bones)", TestLeanAndRadialV3RuntimeWiringInvariants);
+            Run("SideCam: V-cycle order, Right/Left side pose, aim zoom, lean & wiring", TestSideCameraModelCyclePoseAndWiring);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
