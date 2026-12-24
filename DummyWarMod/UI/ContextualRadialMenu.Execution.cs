@@ -166,7 +166,7 @@ namespace DummyWarMod.UI
                     TacticalSupportSystem.Instance?.RequestSupportAtWorldPos(RadioSupportKind.ReconScan, GetResolvedTargetWorldPos());
                     break;
                 case RadialActionId.EnemyAirSupport:
-                    if (AirSupportSystem.Instance != null && AirSupportSystem.Instance.SpawnGunship(player.Team))
+                    if (AirSupportSystem.Instance != null && AirSupportSystem.Instance.SpawnGunship(player.Team, GetResolvedTargetWorldPos()))
                     {
                         TacticalPingSystem.Instance?.PlacePingAtWorld(
                             GetResolvedTargetWorldPos() + Vector3.up * 1.4f,

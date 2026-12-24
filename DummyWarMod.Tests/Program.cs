@@ -219,6 +219,9 @@ namespace DummyWarMod.Tests
             Run("Lean & Radial v3: runtime wiring invariants (ADS DriveToEye, exact coords, real bones)", TestLeanAndRadialV3RuntimeWiringInvariants);
             Run("SideCam: V-cycle order, Right/Left side pose, aim zoom, lean & wiring", TestSideCameraModelCyclePoseAndWiring);
 
+            Run("Labyrinth: connected, mirrored for both teams, looped, seeded", TestLabyrinthConnectedMirroredAndLooped);
+            Run("Labyrinth: spawns, objectives and covers stay clear of walls", TestLabyrinthSpawnsAndCoversStayClearOfWalls);
+
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);
             Console.WriteLine("-----------------------------------------------------------------");

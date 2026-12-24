@@ -1267,9 +1267,10 @@ namespace DummyWarMod.UI
             }
 
             y -= 6f;
-            y = AddSection(content, y, "ВСЕ 6 ОПТИМИЗИРОВАННЫХ КАРТ (СВОБОДНАЯ СХВАТКА)");
+            y = AddSection(content, y, "КАРТЫ ДЛЯ СВОБОДНОЙ СХВАТКИ");
             (PendingArenaKind kind, string label)[] arenas =
             {
+                (PendingArenaKind.Labyrinth, "Лабиринт (новый каждый раз, 60×36м)"),
                 (PendingArenaKind.AssaultHouse, "Штурмовой дом (2 эт., 54×40м)"),
                 (PendingArenaKind.HighwayCheckpoint, "Блокпост на шоссе (64×36м)"),
                 (PendingArenaKind.UrbanCrossroads, "Городской перекрёсток (62×44м)"),
@@ -1290,7 +1291,7 @@ namespace DummyWarMod.UI
                 }, 13, bold: true, customTextColor: TacticalTheme.AccentBrass);
                 Place((RectTransform)ab.transform, new Vector2(0f, 1f), new Vector2(8f + col * 350f, y - row * 42f), new Vector2(342f, 36f));
             }
-            y -= 136f;
+            y -= ((arenas.Length + 1) / 2) * 42f + 10f;
 
             return y;
         }
@@ -2093,6 +2094,7 @@ namespace DummyWarMod.UI
 
             (PendingArenaKind kind, string lbl)[] quickArenas =
             {
+                (PendingArenaKind.Labyrinth, "Лабиринт"),
                 (PendingArenaKind.AssaultHouse, "Штурмовой дом (2 эт.)"),
                 (PendingArenaKind.HighwayCheckpoint, "Блокпост на шоссе"),
                 (PendingArenaKind.UrbanCrossroads, "Городской перекрёсток"),
@@ -2113,7 +2115,7 @@ namespace DummyWarMod.UI
                 }, 12, bold: true);
                 Place((RectTransform)ab.transform, new Vector2(0f, 1f), new Vector2(8f + col * 294f, y - row * 40f), new Vector2(288f, 34f));
             }
-            y -= 130f;
+            y -= ((quickArenas.Length + 1) / 2) * 40f + 10f;
 
             return y;
         }

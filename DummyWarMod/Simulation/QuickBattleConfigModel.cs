@@ -15,7 +15,8 @@ namespace DummyWarMod.Simulation
         AssaultHouse = 5,
         HighwayCheckpoint = 6,
         UrbanCrossroads = 7,
-        WarehouseDepot = 8
+        WarehouseDepot = 8,
+        Labyrinth = 9
     }
 
     public struct QuickBattleConfig
@@ -40,7 +41,7 @@ namespace DummyWarMod.Simulation
             PresetName = PresetName.Trim();
             if (PresetName.Length > 36) PresetName = PresetName.Substring(0, 36);
             int mapInt = (int)Map;
-            if (mapInt < 0 || mapInt > (int)QuickBattleMapId.WarehouseDepot) Map = QuickBattleMapId.CqbRoom;
+            if (mapInt < 0 || mapInt > (int)QuickBattleMapId.Labyrinth) Map = QuickBattleMapId.CqbRoom;
             LightingMode = SimMath.Clamp(LightingMode, 0, 2);
             WeatherMode = SimMath.Clamp(WeatherMode, 0, 3);
             AlphaCount = SimMath.Clamp(AlphaCount, 2, 50);
@@ -67,6 +68,7 @@ namespace DummyWarMod.Simulation
             QuickBattleMapId.HighwayCheckpoint,
             QuickBattleMapId.UrbanCrossroads,
             QuickBattleMapId.WarehouseDepot,
+            QuickBattleMapId.Labyrinth,
             QuickBattleMapId.CombatZone,
             QuickBattleMapId.DeadGround,
             QuickBattleMapId.EasternBattle
@@ -175,6 +177,7 @@ namespace DummyWarMod.Simulation
                 case QuickBattleMapId.HighwayCheckpoint: return "Блокпост на шоссе";
                 case QuickBattleMapId.UrbanCrossroads: return "Город. перекрёсток";
                 case QuickBattleMapId.WarehouseDepot: return "Склад / Промзона";
+                case QuickBattleMapId.Labyrinth: return "Лабиринт";
                 default: return "Комната CQB";
             }
         }
@@ -189,6 +192,7 @@ namespace DummyWarMod.Simulation
                 case QuickBattleMapId.HighwayCheckpoint: return "ШОССЕ · 64×36м";
                 case QuickBattleMapId.UrbanCrossroads: return "КВАРТАЛ · 62×44м";
                 case QuickBattleMapId.WarehouseDepot: return "АНГАР · 58×40м";
+                case QuickBattleMapId.Labyrinth: return "НОВЫЙ КАЖДЫЙ РАЗ";
                 case QuickBattleMapId.CombatZone: return "ОТКРЫТАЯ · ГОРОД";
                 case QuickBattleMapId.DeadGround: return "ОТКРЫТАЯ · ПОЛЕ";
                 case QuickBattleMapId.EasternBattle: return "ОТКРЫТАЯ · РУБЕЖ";

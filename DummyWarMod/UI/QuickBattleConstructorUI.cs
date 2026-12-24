@@ -316,14 +316,14 @@ namespace DummyWarMod.UI
             float startY = 40f;
             float gapX = 8f;
             float gapY = 8f;
-            float cardW = (colW - 28f - gapX * 2f) / 3f;
+            float cardW = (colW - 28f - gapX * 3f) / 4f;
             float cardH = 58f;
 
             for (int i = 0; i < QuickBattleCatalog.AllMaps.Length; i++)
             {
                 QuickBattleMapId mapId = QuickBattleCatalog.AllMaps[i];
-                int row = i / 3;
-                int c = i % 3;
+                int row = i / 4;
+                int c = i % 4;
                 float x = startX + c * (cardW + gapX);
                 float y = startY + row * (cardH + gapY);
                 bool sel = current.Map == mapId;
@@ -669,6 +669,7 @@ namespace DummyWarMod.UI
                 case QuickBattleMapId.HighwayCheckpoint: return PendingArenaKind.HighwayCheckpoint;
                 case QuickBattleMapId.UrbanCrossroads: return PendingArenaKind.UrbanCrossroads;
                 case QuickBattleMapId.WarehouseDepot: return PendingArenaKind.WarehouseDepot;
+                case QuickBattleMapId.Labyrinth: return PendingArenaKind.Labyrinth;
                 default: return PendingArenaKind.CqbRoom;
             }
         }
@@ -757,7 +758,7 @@ namespace DummyWarMod.UI
             Vector3 alphaBase, bravoBase, centerPoint;
             if (isCustom)
             {
-                float sx = arenaKind == PendingArenaKind.TrenchRedoubt ? TestRoomBuilder.TrenchSpawnXOffset : TestRoomBuilder.SpawnXOffset;
+                float sx = TestRoomBuilder.GetArenaSpawnX(arenaKind);
                 alphaBase = TestRoomBuilder.RoomOrigin + new Vector3(-sx, 0.05f, 0f);
                 bravoBase = TestRoomBuilder.RoomOrigin + new Vector3(sx, 0.05f, 0f);
                 centerPoint = TestRoomBuilder.RoomOrigin + new Vector3(0f, 0.05f, 0f);

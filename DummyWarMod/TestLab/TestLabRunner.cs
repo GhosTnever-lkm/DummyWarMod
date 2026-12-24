@@ -295,6 +295,14 @@ namespace DummyWarMod.TestLab
                         TestLabErrorListener.Record("CQB Test Room runtime NavMesh failed to bake!", false);
                     }
                 }
+                else if (scenario == "labyrinth" && TestRoomBuilder.Instance != null)
+                {
+                    yield return TestRoomBuilder.Instance.BuildArenaForTestLab(PendingArenaKind.Labyrinth);
+                    if (!TestRoomBuilder.NavMeshReady)
+                    {
+                        TestLabErrorListener.Record("Labyrinth runtime NavMesh failed to bake!", false);
+                    }
+                }
                 else if (scenario == "trench_lab" && TestRoomBuilder.Instance != null)
                 {
                     yield return TestRoomBuilder.Instance.BuildTrenchRoomForTestLab();
@@ -1197,6 +1205,29 @@ namespace DummyWarMod.TestLab
                     SpawnOpposingFormations(dir, mid - axis * 24f, mid + axis * 24f, right, 5, mid + axis * 24f, mid - axis * 24f, true, true, out spawnedA, out spawnedB);
                     break;
 
+                case "labyrinth":
+                    {
+                        Vector3 lOrg = TestRoomBuilder.RoomOrigin;
+                        float lsx = TestRoomBuilder.GetArenaSpawnX(PendingArenaKind.Labyrinth);
+                        for (int i = 0; i < 16; i++)
+                        {
+                            int team = ((i & 1) == 0) == ((i & 2) == 0) ? 0 : 1;
+                            TestRoomBuilder.GetArenaSpawnSlot(PendingArenaKind.Labyrinth, team, i / 2, out Vector3 p, out float yaw, out CombatBrain.Role role, out Vector3 laneObj);
+                            if (NavMesh.SamplePosition(p, out NavMeshHit hit, 3f, -1)) p = hit.position;
+                            if (NavMesh.SamplePosition(laneObj, out NavMeshHit objHit, 4f, -1)) laneObj = objHit.position;
+                            CombatBrain b = dir.Spawn(team, p, role, yaw);
+                            if (b == null) continue;
+                            b.Objective = laneObj;
+                            b.HasObjective = true;
+                            b.HomeBase = lOrg + new Vector3(team == 0 ? -lsx : lsx, 0.05f, 0f);
+                            b.HasHome = true;
+                            b.Attack = true;
+                            if (team == 0) spawnedA++; else spawnedB++;
+                        }
+                        dir.LookFrom(lOrg + new Vector3(0f, 34f, -26f), lOrg + new Vector3(0f, 0f, -1f));
+                    }
+                    break;
+
                 case "trench_lab":
                     // Procedural Trench Redoubt (56x36m mirrored trench complex with central elevated plateau & >=3.4m trenches)
                     {
@@ -1332,7 +1363,7 @@ namespace DummyWarMod.TestLab
             }
 
             // Position observer camera nicely over the battle (except cqb_room, playtest_cqb, trench_lab & civilians which set custom framing)
-            if (scenario != "cqb_room" && scenario != "playtest_cqb" && scenario != "trench_lab" && scenario != "civilians")
+            if (scenario != "cqb_room" && scenario != "playtest_cqb" && scenario != "trench_lab" && scenario != "labyrinth" && scenario != "civilians")
             {
                 Vector3 lookAt = mid + Vector3.up * 1.5f;
                 dir.LookFrom(mid - right * 28f + Vector3.up * 18f, lookAt);

@@ -340,7 +340,7 @@ namespace DummyWarMod.Tests
 
         private static void TestQuickBattleCatalogPresetsAndJsonRoundTrip()
         {
-            Assert(QuickBattleCatalog.AllMaps.Length == 9, "Quick Battle must expose all 9 maps (6 custom + 3 vanilla)");
+            Assert(QuickBattleCatalog.AllMaps.Length == 10, "Quick Battle must expose all 10 maps (7 custom + 3 vanilla)");
             Assert(QuickBattleCatalog.BuiltInPresets.Length == 4, "Quick Battle must provide 4 curated presets");
             Assert(QuickBattleCatalog.IsCustomArena(QuickBattleMapId.CqbRoom) && !QuickBattleCatalog.IsCustomArena(QuickBattleMapId.CombatZone),
                 "Custom vs vanilla map classification must be exact");

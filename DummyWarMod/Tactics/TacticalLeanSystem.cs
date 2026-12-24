@@ -23,7 +23,7 @@ namespace DummyWarMod.Tactics
     public sealed class TacticalLeanSystem : MonoBehaviour
     {
         public static TacticalLeanSystem Instance { get; private set; }
-        public static float CurrentLean => currentCamLean;
+        public static float CurrentLean => ModConfig.EnableEnhancedLean == null || ModConfig.EnableEnhancedLean.Value ? currentCamLean : 0f;
 
         private const int SolidWallMask = -261;
         private const int AimRayMask = -5;
@@ -128,7 +128,11 @@ namespace DummyWarMod.Tactics
             private static void Prefix(BattleDirector __instance, out ControlLeanState __state)
             {
                 __state = default;
-                if (ModConfig.EnableEnhancedLean == null || !ModConfig.EnableEnhancedLean.Value) return;
+                if (ModConfig.EnableEnhancedLean == null || !ModConfig.EnableEnhancedLean.Value)
+                {
+                    ResetLeanState();
+                    return;
+                }
                 if (__instance == null || __instance.Mode != BattleDirector.ViewMode.Possessed || __instance.Possessed == null || !__instance.Possessed.Alive)
                 {
                     ResetLeanState();

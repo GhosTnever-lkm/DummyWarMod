@@ -23,7 +23,8 @@ namespace DummyWarMod.Maps
         WarehouseDepot = 6,
         WarfaceNeon = 7,
         BattlefieldArena = 8,
-        MirageCs2 = 9
+        MirageCs2 = 9,
+        Labyrinth = 10
     }
 
     /// <summary>
@@ -233,6 +234,11 @@ namespace DummyWarMod.Maps
 
                 var customEntries = new (string Scene, string Name, string Blurb)[]
                 {
+                    (
+                        LabyrinthSceneId,
+                        "Лабиринт",
+                        "Лабиринт 60x36 м, который строится заново при каждом запуске. Маршруты зеркальны для обеих сторон, часть стен простреливается, в центре открытая площадь."
+                    ),
                     (
                         MapSceneId,
                         "Комната CQB (Тест)",
@@ -596,6 +602,9 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.WarehouseDepot:
                     BuildWarehouseDepotGeometry();
                     break;
+                case PendingArenaKind.Labyrinth:
+                    BuildLabyrinthGeometry();
+                    break;
                 case PendingArenaKind.WarfaceNeon:
                 case PendingArenaKind.BattlefieldArena:
                 case PendingArenaKind.MirageCs2:
@@ -724,6 +733,11 @@ namespace DummyWarMod.Maps
                     {
                         dir.LookFrom(RoomOrigin + new Vector3(0f, 24f, -28f), RoomOrigin + new Vector3(0f, 1.0f, -1.0f));
                         dir.Notice?.Invoke($"CQB-комплекс 44x32м готов! F — вселиться, {ModConfig.WorkbenchKey.Value} — арсенал, {ModConfig.MenuKey.Value} — миссии/меню");
+                    }
+                    else if (kind == PendingArenaKind.Labyrinth)
+                    {
+                        dir.LookFrom(RoomOrigin + new Vector3(0f, 34f, -26f), RoomOrigin + new Vector3(0f, 0f, -1f));
+                        dir.Notice?.Invoke($"Лабиринт №{LastLabyrinthSeed} готов! F: вселиться, {ModConfig.WorkbenchKey.Value}: арсенал, {ModConfig.MenuKey.Value}: меню");
                     }
                     else
                     {

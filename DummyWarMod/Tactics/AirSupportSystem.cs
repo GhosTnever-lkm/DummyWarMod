@@ -192,7 +192,7 @@ namespace DummyWarMod.Tactics
                 : "ПЗРК «Игла-С» убран");
         }
 
-        public bool SpawnGunship(int team)
+        public bool SpawnGunship(int team, Vector3? focusPoint = null)
         {
             EnsureAssets();
             if (gunships.Count >= AirSupportModel.MaxGunships)
@@ -201,7 +201,7 @@ namespace DummyWarMod.Tactics
                 gunships.RemoveAt(0);
             }
 
-            Vector3 center = ModCameraUtil.GetActiveCamera() != null ? ModCameraUtil.GetActiveCamera().transform.position : Vector3.zero;
+            Vector3 center = focusPoint ?? (ModCameraUtil.GetActiveCamera() != null ? ModCameraUtil.GetActiveCamera().transform.position : Vector3.zero);
             center.y = 0f;
             float startAngle = team == 0 ? 0f : 3.14159265f;
             var pose = AirSupportModel.ComputeOrbitPose(center.x, center.z, startAngle, AirSupportModel.GunshipOrbitRadius, AirSupportModel.GunshipOrbitAlt, 0.24f);

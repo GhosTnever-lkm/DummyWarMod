@@ -44,6 +44,7 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.HighwayCheckpoint: return HighwayCheckpointSceneId;
                 case PendingArenaKind.UrbanCrossroads: return UrbanCrossroadsSceneId;
                 case PendingArenaKind.WarehouseDepot: return WarehouseDepotSceneId;
+                case PendingArenaKind.Labyrinth: return LabyrinthSceneId;
                 case PendingArenaKind.WarfaceNeon: return WarfaceNeonSceneId;
                 case PendingArenaKind.BattlefieldArena: return BattlefieldArenaSceneId;
                 case PendingArenaKind.MirageCs2: return MirageCs2SceneId;
@@ -59,6 +60,7 @@ namespace DummyWarMod.Maps
             if (scene == HighwayCheckpointSceneId) { kind = PendingArenaKind.HighwayCheckpoint; return true; }
             if (scene == UrbanCrossroadsSceneId) { kind = PendingArenaKind.UrbanCrossroads; return true; }
             if (scene == WarehouseDepotSceneId) { kind = PendingArenaKind.WarehouseDepot; return true; }
+            if (scene == LabyrinthSceneId) { kind = PendingArenaKind.Labyrinth; return true; }
             if (scene == WarfaceNeonSceneId) { kind = PendingArenaKind.WarfaceNeon; return true; }
             if (scene == BattlefieldArenaSceneId) { kind = PendingArenaKind.BattlefieldArena; return true; }
             if (scene == MirageCs2SceneId) { kind = PendingArenaKind.MirageCs2; return true; }
@@ -79,7 +81,7 @@ namespace DummyWarMod.Maps
             yield return BuildArenaRoutine(kind, spawnDefaultSquads: false);
         }
 
-        private static float GetArenaSpawnX(PendingArenaKind kind)
+        public static float GetArenaSpawnX(PendingArenaKind kind)
         {
             switch (kind)
             {
@@ -88,6 +90,7 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.HighwayCheckpoint: return 28.5f;
                 case PendingArenaKind.UrbanCrossroads: return 28.5f;
                 case PendingArenaKind.WarehouseDepot: return 26.5f;
+                case PendingArenaKind.Labyrinth: return LabyrinthLayout.SpawnX;
                 case PendingArenaKind.WarfaceNeon: return 22.0f;
                 case PendingArenaKind.BattlefieldArena: return 20.0f;
                 case PendingArenaKind.MirageCs2: return 28.0f;
@@ -104,6 +107,7 @@ namespace DummyWarMod.Maps
                 case PendingArenaKind.HighwayCheckpoint: return new Vector3(78f, 16f, 52f);
                 case PendingArenaKind.UrbanCrossroads: return new Vector3(78f, 18f, 58f);
                 case PendingArenaKind.WarehouseDepot: return new Vector3(74f, 16f, 56f);
+                case PendingArenaKind.Labyrinth: return new Vector3(72f, 12f, 48f);
                 case PendingArenaKind.WarfaceNeon: return new Vector3(72f, 20f, 50f);
                 case PendingArenaKind.BattlefieldArena: return new Vector3(84f, 34f, 60f);
                 case PendingArenaKind.MirageCs2: return new Vector3(136f, 38f, 136f);
@@ -125,6 +129,8 @@ namespace DummyWarMod.Maps
                     return new[] { new Vector3(-16f, 4.2f, 0f), new Vector3(0f, 4.6f, 0f), new Vector3(16f, 4.6f, 13f) };
                 case PendingArenaKind.WarehouseDepot:
                     return new[] { new Vector3(-20f, 4.0f, 0f), new Vector3(0f, 4.4f, 0f), new Vector3(20f, 4.0f, 0f) };
+                case PendingArenaKind.Labyrinth:
+                    return new[] { new Vector3(-20f, 4.6f, 0f), new Vector3(0f, 5.0f, 0f), new Vector3(20f, 4.6f, 0f) };
                 case PendingArenaKind.WarfaceNeon:
                     return new[] { new Vector3(-18f, 6.0f, 0f), new Vector3(0f, 6.5f, 0f), new Vector3(18f, 6.0f, 0f) };
                 case PendingArenaKind.BattlefieldArena:
@@ -936,6 +942,13 @@ namespace DummyWarMod.Maps
                     northPt = RoomOrigin + new Vector3(0f, 0.2f, 18.0f);
                     southPt = RoomOrigin + new Vector3(0f, 0.2f, -18.0f);
                     break;
+                case PendingArenaKind.Labyrinth:
+                    westPt = RoomOrigin + new Vector3(-LabyrinthLayout.SpawnX, 0.2f, 0f);
+                    eastPt = RoomOrigin + new Vector3(LabyrinthLayout.SpawnX, 0.2f, 0f);
+                    elevPt = RoomOrigin + new Vector3(0f, 0.2f, 2.4f);
+                    northPt = RoomOrigin + new Vector3(0f, 0.2f, LabyrinthLayout.CellZ(LabyrinthLayout.Rows - 1));
+                    southPt = RoomOrigin + new Vector3(0f, 0.2f, LabyrinthLayout.CellZ(0));
+                    break;
                 case PendingArenaKind.WarfaceNeon:
                 case PendingArenaKind.BattlefieldArena:
                 case PendingArenaKind.MirageCs2:
@@ -995,6 +1008,12 @@ namespace DummyWarMod.Maps
 
             float objY = kind == PendingArenaKind.AssaultHouse && (index % 3 == 0) ? 2.65f : 0.05f;
             laneObj = RoomOrigin + new Vector3(team == 0 ? 2f : -2f, objY, zOff * 0.45f);
+            if (kind == PendingArenaKind.Labyrinth)
+            {
+                LabyrinthLayout.GetSpawn(team, index, out float lx, out float lz, out float ox, out float oz);
+                worldPos = RoomOrigin + new Vector3(lx, 0.05f, lz);
+                laneObj = RoomOrigin + new Vector3(ox, 0.05f, oz);
+            }
         }
 
         private void BuildExternalArenaGeometry(PendingArenaKind kind)
