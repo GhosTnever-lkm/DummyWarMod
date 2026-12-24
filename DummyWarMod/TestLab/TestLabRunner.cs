@@ -295,6 +295,12 @@ namespace DummyWarMod.TestLab
                         TestLabErrorListener.Record("CQB Test Room runtime NavMesh failed to bake!", false);
                     }
                 }
+                else if (scenario == "labyrinth_mission" && TestRoomBuilder.Instance != null && MissionDirector.Instance != null)
+                {
+                    yield return TestRoomBuilder.Instance.BuildArenaForTestLab(PendingArenaKind.Labyrinth);
+                    if (!TestRoomBuilder.NavMeshReady) TestLabErrorListener.Record("Labyrinth mission NavMesh failed to bake!", false);
+                    yield return MissionDirector.Instance.StartMissionForTestLab("m15_labyrinth_hunt");
+                }
                 else if (scenario == "labyrinth" && TestRoomBuilder.Instance != null)
                 {
                     yield return TestRoomBuilder.Instance.BuildArenaForTestLab(PendingArenaKind.Labyrinth);
@@ -1261,6 +1267,7 @@ namespace DummyWarMod.TestLab
                     }
                     break;
 
+                case "labyrinth_mission":
                 case "missions_audit":
                     {
                         var all = CombatBrain.All;
@@ -1273,7 +1280,7 @@ namespace DummyWarMod.TestLab
                         }
                         if (MissionDirector.Instance == null || !MissionDirector.Instance.IsMissionActive)
                         {
-                            TestLabErrorListener.Record("missions_audit: Mission 01 failed to activate!", false);
+                            TestLabErrorListener.Record(scenario + ": mission failed to activate!", false);
                         }
                     }
                     break;

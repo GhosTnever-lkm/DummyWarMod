@@ -58,6 +58,17 @@ namespace DummyWarMod.Tests
             Assert(differs, "Different seeds must give different labyrinths");
         }
 
+        private static void TestHitDirectionAngles()
+        {
+            // Camera looks north (+Z). A bullet flying south came from the front, one flying west came from the right.
+            Assert(Math.Abs(HitDirectionModel.ScreenAngleDeg(0f, -1f, 0f)) < 0.01f, "Front hit must be at the top");
+            Assert(Math.Abs(HitDirectionModel.ScreenAngleDeg(-1f, 0f, 0f) - 90f) < 0.01f, "Right hit must be at +90");
+            Assert(Math.Abs(HitDirectionModel.ScreenAngleDeg(1f, 0f, 0f) + 90f) < 0.01f, "Left hit must be at -90");
+            Assert(Math.Abs(Math.Abs(HitDirectionModel.ScreenAngleDeg(0f, 1f, 0f)) - 180f) < 0.01f, "Rear hit must be at the bottom");
+            Assert(Math.Abs(HitDirectionModel.ScreenAngleDeg(-1f, 0f, 90f)) < 0.01f, "Turning towards the source must centre the marker");
+            Assert(HitDirectionModel.Alpha(0f) == 1f && HitDirectionModel.Alpha(HitDirectionModel.ShowSeconds) == 0f && HitDirectionModel.Alpha(float.NaN) == 0f, "Fade bounds");
+        }
+
         private static void TestLoosePropPushesBounded()
         {
             for (int i = 0; i <= 100; i++)

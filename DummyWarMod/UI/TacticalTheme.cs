@@ -177,7 +177,7 @@ namespace DummyWarMod.UI
         public static Image CreateNavWindow(Transform parent, string name, string appTitle, NavItem[] items, int selected,
             Action<int> onSelect, Action onClose, string closeHint, Vector2 anchor, Vector2 pos, Vector2 size)
         {
-            Image win = CreatePanel(parent, name, BgPanel, BorderSubtle, raycast: true);
+            Image win = CreatePanel(parent, name, BgPanelOpaque, BorderSubtle, raycast: true);
             Place(win.rectTransform, anchor, pos, size);
             win.gameObject.AddComponent<TacticalCanvasFade>();
 

@@ -827,7 +827,7 @@ namespace DummyWarMod.UI
 
             TacticalTheme.NavItem[] nav =
             {
-                new TacticalTheme.NavItem { Title = "Графика и FPS", Hint = "Разрешение, свет, детали" },
+                new TacticalTheme.NavItem { Title = "Графика", Hint = "Разрешение, свет, детали" },
                 new TacticalTheme.NavItem { Title = "Бой и ИИ", Hint = "Поведение, ранения, тесты" },
                 new TacticalTheme.NavItem { Title = "Карты и миссии", Hint = $"Миссий: {MissionCatalog.All.Length}, лабиринт" },
                 new TacticalTheme.NavItem { Title = "Автопилот", Hint = $"Бот вместо игрока [{ModConfig.AutopilotKey.Value}]" },
@@ -1000,6 +1000,7 @@ namespace DummyWarMod.UI
         private float BuildTacticsAndTestLabMenuContent(RectTransform content, float y)
         {
             y = AddSection(content, y, "РЕАЛИСТИЧНЫЕ БОЕВЫЕ СИСТЕМЫ И ИСПРАВЛЕНИЯ ИИ");
+            y = AddSwitchRow(content, y, "Показывать, откуда в вас попали", ModConfig.ShowHitDirection.Value, b => ModConfig.ShowHitDirection.Value = b);
             y = AddSwitchRow(content, y, "Система подавления (страх огня, прижимание к земле / лёжа)", ModConfig.EnableSuppressionOverhaul.Value, b => ModConfig.EnableSuppressionOverhaul.Value = b);
             y = AddSwitchRow(content, y, "Мораль подразделений (паника, отступление, потеря боеспособности)", ModConfig.EnableMoraleSystem.Value, b => ModConfig.EnableMoraleSystem.Value = b);
             y = AddSwitchRow(content, y, "Медицинская система (ранения, кровотечение, сортировка, эвакуация)", ModConfig.EnableMedicalOverhaul.Value, b => ModConfig.EnableMedicalOverhaul.Value = b);

@@ -414,3 +414,12 @@
   - Устранена кумулятивная запись `appliedOff` обратно в `BattleDirector.cheek` (приводившая к раздуванию смещения и тряске ADS от колебаний `dt`) и удалён конфликт с `BattleDirector.Steady(eyes)`.
   - Расширены оба лимита эллиптического конуса `Chest.Joint` (`angularYLimit`/`angularZLimit`: `52°/54°` игроку, `46°/48°` ботам) с усиленным `solverIterations` (`36/10`) без stripped `angularYZLimitSpring`; передемпфирован привод груди (`spring * 1.10`, `damping * 1.48`, `smoothing * 0.80`), возвращено полное `AntiSway` (`1.0×`) в удержанном наклоне.
   - В ADS уменьшено избыточное смещение (`0.12 м` / `0.008 м`), сглажен `SphereCast` от `baseCamPos`, добавлено мягкое торможение `SmoothApproach` и компенсация двойного шага `ComputePreVanillaBodyLean`; добавлены регрессионные проверки в `Tests.LeanAndRadialV3.cs`.
+
+## 2026-12-24: Лабиринт, подвижные предметы, новый интерфейс (ветка `sun/overhaul`)
+
+- **Карта «Лабиринт»** (`Simulation/LabyrinthModel.cs`, `Maps/TestRoomBuilder.Labyrinth.cs`): 60×36 м, новая раскладка при каждом запуске, центральная симметрия, тупики в основном открыты в петли, три вида стен (бетон, доска, низкий барьер). Номер раскладки фиксируется в `Features/LabyrinthSeed` (0 = случайный). Доступна в списке карт, `[P]`, быстром бою и песочнице. Миссия `m15_labyrinth_hunt`. Сценарии `labyrinth`, `labyrinth_mission`.
+- **Подвижные предметы** (`Simulation/LoosePropModel.cs`, `Maps/LoosePropSystem.cs`): до 20 ящиков, канистр и бочек у стен на процедурных картах, реагируют на пули, взрывы и бойцов. Ставятся после запекания NavMesh. Настройка `EnableLooseProps`.
+- **Текстуры карт в метрах** (`Maps/TestRoomBuilder.WorldUv.cs`): кирпич, доска и плитка больше не растягиваются по длине стены.
+- **Направление попадания** (`Simulation/HitDirectionModel.cs`, `UI/HitDirectionHud.cs`): дуга вокруг прицела. Настройка `ShowHitDirection`.
+- **Интерфейс** (`UI/TacticalTheme.cs`, `UI/ModUI.cs`, `UI/MainMenuCleanupPatches.cs`): новая палитра, скруглённые панели и кнопки, окна `[P]` и `[O]` с разделами слева (`CreateNavWindow`), общая колонка главного меню.
+- **Исправления**: вертолёт из меню `[Y]` кружит над выбранной целью; `CurrentLean` сбрасывается при отключении улучшенных наклонов; база команд в быстром бою берётся из `GetArenaSpawnX` для каждой карты.
