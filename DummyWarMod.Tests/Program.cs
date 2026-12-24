@@ -39,6 +39,9 @@ namespace DummyWarMod.Tests
             Run("Mission routes and outcomes", MissionPass);
             Run("Vehicle crew roles", TestVehicleCrewRoles);
             Run("Vehicle mobility", TestVehicleMobility);
+            Run("Native vehicles: steering never divides by zero, turrets reach the firing window", TestNativeVehicleDriveTuning);
+            Run("Slope hold: a standing man does not creep downhill", TestSlopeHold);
+            Run("New weapon modules survive saving and have prices", TestNewAttachmentsSurviveSanitize);
             Run("X-ray tissue path", TestXrayTissuePath);
             Run("X-ray grip and recovery", TestXrayGripAndRecovery);
             Run("Gunsmith: triangle contact, outliers and inverted axes", TestMountSurface);

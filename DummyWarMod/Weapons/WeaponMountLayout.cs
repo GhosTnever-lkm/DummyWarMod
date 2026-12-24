@@ -165,7 +165,7 @@ namespace DummyWarMod.Weapons
             fit.StockRadius = Mathf.Clamp(0.78f + 0.24f * length, 0.88f, 1.10f);
             fit.GuardLength = Mathf.Clamp(Mathf.Min(length * 1.12f, (hi - gripZ - 0.026f) / 0.106f), 0.58f, 1.28f);
             if (id == "vector" || id == "aks74u" || id == "mp7") fit.GuardLength = 0.58f;
-            fit.GuardRadius = Mathf.Clamp(Mathf.Max((rx - lx) / 0.048f, (y - bottom) / 0.032f), 0.90f, 1.20f);
+            fit.GuardRadius = Mathf.Clamp(Mathf.Max((rx - lx) / 0.048f, (y - bottom) / 0.032f), 0.90f, 1.45f); // wide fore-ends used to poke through the sleeve
             fit.Guard = new Vector3(x, y, gripZ);
             return fit;
         }

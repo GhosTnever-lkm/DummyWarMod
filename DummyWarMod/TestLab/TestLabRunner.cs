@@ -393,7 +393,13 @@ namespace DummyWarMod.TestLab
                 {
                     RunLiveRealismAuditChecks(dir);
                 }
-                else if (scenario == "vehicle_audit")
+                else if (scenario == "native_vehicle_audit")
+            {
+                if (SandboxEditor.Instance != null) TacticalReflectionCache.SandboxEditorHold?.Invoke(SandboxEditor.Instance, false);
+                    Time.timeScale = 1f;
+                    yield return AuditNativeVehicles(dir, report);
+            }
+            else if (scenario == "vehicle_audit")
                 {
                     yield return AuditVehicles(dir, report);
                 }
@@ -1469,6 +1475,90 @@ namespace DummyWarMod.TestLab
             {
                 TestLabErrorListener.Record("Realism audit threw exception: " + ex.Message, true);
             }
+        }
+
+        /// <summary>Drives and fires the four editor vehicles with a crew, then leaves a man standing on a slope.</summary>
+        private IEnumerator AuditNativeVehicles(BattleDirector dir, ScenarioReport report)
+        {
+            Directory.CreateDirectory(activeScreenshotDir);
+            Vector3 center = Vehicle.OnField(Vector3.zero, 5f) ? Vector3.zero : dir.View.transform.position;
+            if (NavMesh.SamplePosition(center, out NavMeshHit hit, 80f, -1)) center = hit.position;
+            // A clean slab above the map: the numbers must not depend on which wall stands in the way.
+            center += Vector3.up * 60f;
+            GameObject slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            slab.transform.position = center + Vector3.down * 0.5f;
+            slab.transform.localScale = new Vector3(160f, 1f, 160f);
+
+            foreach (string id in new[] { "t72b3", "btr82a", "bmp2m", "tigrm" })
+            {
+                Vector3 from = center - Vector3.forward * 12f;
+                Vehicle v = NativeCustomVehiclePatches.Spawn(id, from + Vector3.up * 0.4f, Quaternion.identity, 0);
+                if (v == null) { TestLabErrorListener.Record($"Native vehicle {id} did not spawn", false); continue; }
+                v.KeepRiders = true;
+                yield return new WaitForSeconds(1.5f);
+                CombatBrain driver = dir.Spawn(0, from + Vector3.right * 5f), gunner = dir.Spawn(0, from + Vector3.right * 7f);
+                yield return null;
+                bool seated = driver.Body.MountAtOnce(v, 0) & gunner.Body.MountAtOnce(v, v.Gun.Seat);
+                driver.enabled = gunner.enabled = false;
+                yield return new WaitForSeconds(1.5f);
+
+                Vector3 start = v.transform.position;
+                float yaw0 = v.transform.eulerAngles.y, best = 0f;
+                Vector3 aim = v.transform.position + new Vector3(60f, 2f, 40f);
+                int rounds = v.Gun.Rounds;
+                for (float t = 0f; t < 6f; t += Time.fixedDeltaTime)
+                {
+                    v.Throttle = t < 4.5f ? 1f : 0f;
+                    v.SteerInput = t > 1.5f && t < 4.5f ? 0.6f : 0f;
+                    v.Brake = t >= 4.5f;
+                    v.Gun.Aim = aim;
+                    v.Gun.Fire = true;
+                    best = Mathf.Max(best, Mathf.Abs(v.Speed));
+                    float now = Time.fixedTime;
+                    while (Time.fixedTime == now) yield return null;
+                    if (!TestLabConfig.IsHeadless && Mathf.Abs(t - 4f) < Time.fixedDeltaTime * 0.6f)
+                    {
+                        dir.LookFrom(v.transform.position + new Vector3(8f, 4f, 9f), v.transform.position + Vector3.up * 1.2f);
+                        yield return new WaitForEndOfFrame();
+                        string shot = Path.Combine(activeScreenshotDir, $"native_{id}.png");
+                        if (PngWriter.CaptureBackbufferToPng(shot, out _, out _)) report.Screenshots.Add(shot);
+                    }
+                }
+                float moved = Vector3.Distance(start, v.transform.position);
+                float turned = Mathf.Abs(Mathf.DeltaAngle(yaw0, v.transform.eulerAngles.y));
+                int fired = rounds - v.Gun.Rounds;
+                bool ok = seated && moved > 4f && turned > 8f && fired > 0 && v.Upright && !float.IsNaN(moved);
+                Plugin.Log.LogInfo($"[NATIVE_VEHICLE] {id} seated={seated} moved={moved:F1}m top={best:F1}m/s turned={turned:F0} fired={fired} off={v.Gun.Off(aim, out _):F1} upright={v.Upright} ok={ok}");
+                if (!ok) TestLabErrorListener.Record($"Native vehicle {id}: moved {moved:F1} m, turned {turned:F0} deg, fired {fired}", false);
+                Destroy(driver.gameObject);
+                Destroy(gunner.gameObject);
+                Destroy(v.gameObject);
+                yield return new WaitForSeconds(0.5f);
+            }
+
+            foreach (float angle in new[] { 12f, 22f, 30f })
+            {
+                slab.transform.rotation = Quaternion.Euler(angle, 0f, 0f);
+                Physics.SyncTransforms();
+                Physics.Raycast(center + Vector3.up * 20f, Vector3.down, out RaycastHit top, 60f, -261);
+                CombatBrain man = dir.Spawn(0, top.point + Vector3.up * 0.02f);
+                man.enabled = false;
+                man.Body.Orders = default;
+                man.Body.PatrolEnabled = false;
+                yield return new WaitForSeconds(2.5f);
+                Vector3 was = man.Body.Body.CenterOfMass;
+                yield return new WaitForSeconds(8f);
+                float drift = Vector3.ProjectOnPlane(man.Body.Body.CenterOfMass - was, Vector3.up).magnitude;
+                Plugin.Log.LogInfo($"[SLOPE] {angle:F0} deg drift={drift:F2} m in 8 s, phase={man.Body.Phase}");
+                if (drift > 0.25f) TestLabErrorListener.Record($"Slope {angle:F0}: drift {drift:F2} m", false);
+                Destroy(man.gameObject);
+                yield return null;
+            }
+            Vector3 fly = (Vector3)HarmonyLib.AccessTools.Method(typeof(BattleDirector), "Fly").Invoke(dir, new object[] { slab.transform.position + Vector3.up * 5f, Vector3.down * 10f });
+            bool through = (fly - (slab.transform.position + Vector3.down * 5f)).magnitude < 0.01f;
+            Plugin.Log.LogInfo($"[NOCLIP] free camera passes through solid ground: {through}");
+            if (!through) TestLabErrorListener.Record("Free camera is still stopped by colliders", false);
+            Destroy(slab);
         }
 
         private IEnumerator AuditVehicles(BattleDirector dir, ScenarioReport report)
@@ -3822,6 +3912,17 @@ namespace DummyWarMod.TestLab
                     yield return ShotFast($"all_{tag}_mod.png", wid,
                         mOpt, mMuz, mGrp, mLas, mFls,
                         -1, -20f, 10f, wDist, mag: mMag);
+                    // Every weapon with the newest modules, rotated so that each is seen on several bodies.
+                    MuzzleType nMuz = (MuzzleType)(5 + wIdx % 3);
+                    yield return ShotFast($"new_{tag}.png", wid,
+                        isPistol || isLauncher ? OpticType.Stock : OpticType.MicroT2_RedDot,
+                        AttachmentCatalog.IsMuzzleCompatible(w, nMuz) ? nMuz : MuzzleType.Stock,
+                        AttachmentCatalog.IsGripCompatible(w, GripType.Skeleton_Vertical) ? (GripType)(6 + wIdx % 2) : GripType.None,
+                        LaserType.Violet_Compact, FlashlightType.Twin_Lamp, -1, wIdx % 2 == 0 ? -24f : 156f, 10f, wDist,
+                        mag: (MagAmmoType)(5 + wIdx % 2),
+                        bar: AttachmentCatalog.IsBarrelCompatible(w, BarrelType.Shrouded) && wIdx % 3 == 0 ? BarrelType.Shrouded : BarrelType.Stock,
+                        stk: AttachmentCatalog.IsStockCompatible(w, StockType.Wire_PDW) ? (StockType)(4 + wIdx % 2) : StockType.Stock,
+                        hg: AttachmentCatalog.IsHandguardCompatible(w, HandguardType.Skeleton_Frame) ? (HandguardType)(4 + wIdx / 2 % 2) : HandguardType.Stock);
                 }
             }
 

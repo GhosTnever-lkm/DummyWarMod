@@ -285,6 +285,7 @@ namespace DummyWarMod.Weapons
             {
                 case LaserType.Green_Perst4: c = new Color(0.12f, 1f, 0.28f, 0.65f); break;
                 case LaserType.IR_Tactical: c = new Color(0.92f, 1f, 0.95f, 0.78f); break;
+                case LaserType.Violet_Compact: c = new Color(0.62f, 0.22f, 1f, 0.70f); break;
                 default: c = new Color(1f, 0.12f, 0.08f, 0.65f); break;
             }
 

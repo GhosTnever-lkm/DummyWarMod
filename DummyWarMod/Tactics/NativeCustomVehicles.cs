@@ -42,6 +42,8 @@ namespace DummyWarMod.Tactics
 
             WeaponDef wdef = BuildWeaponDef();
             int gunnerSeat = Math.Min(1, places.Length - 1);
+            FitDriver();
+            VehicleDriveTuning drive = VehicleDriveTuning.For(TypeId);
             gun = new GunMount(this, gunnerSeat, tPivot, wdef)
             {
                 MaxTraverse = 180f,
@@ -54,11 +56,29 @@ namespace DummyWarMod.Tactics
                 GripR = new Vector3(0.22f, -0.15f, -0.35f),
                 GripsElevate = false,
                 SeatTurn = 1f,
-                Inertia = TypeId == VehicleTypeId.Tank_T72B3 ? 0.45f : 0.22f,
-                Laying = TypeId == VehicleTypeId.Tank_T72B3 ? 1.8f : 3.2f,
-                Damping = 6.5f,
+                Inertia = drive.TurretInertia,
+                Laying = drive.TurretLaying,
+                Damping = drive.TurretDamping,
                 Casings = TypeId != VehicleTypeId.Tank_T72B3
             };
+        }
+
+        // The game divides by SteerInertia: left at zero, steering and wheel torque turn into NaN and nothing moves.
+        private void FitDriver()
+        {
+            VehicleDriveTuning drive = VehicleDriveTuning.For(TypeId);
+            spec.SteerInertia = drive.SteerInertia;
+            spec.SteerArms = drive.SteerArms;
+            spec.MaxSteer = drive.MaxSteer;
+            spec.SteerRatio = spec.Tracked ? 1f : 4f;
+            spec.SteerAxis = spec.Tracked ? Vector3.up : new Vector3(0f, 0.5f, -0.866f);
+            spec.SteerPivot = places[0].Pelvis + new Vector3(0f, 0.20f, 0.37f);
+            spec.GripL = spec.SteerPivot + new Vector3(-0.18f, 0f, 0f);
+            spec.GripR = spec.SteerPivot + new Vector3(0.18f, 0f, 0f);
+            if (!spec.Tracked) return;
+            // Tracked hulls pivot about their middle: the rear stations steer against the front ones.
+            for (int i = 0; i < spec.Wheels.Length; i++)
+                spec.Wheels[i].Steer = spec.Wheels[i].At.z / spec.Wheels[0].At.z;
         }
 
         protected override void Colliders()
@@ -97,7 +117,8 @@ namespace DummyWarMod.Tactics
 
             if (gun != null)
             {
-                Transform turretTr = gun.Build(modelRoot);
+                gun.Build(modelRoot); // returns the gun, not the turret
+                Transform turretTr = gun.Turret;
                 if (turretTr != null && bundle != null)
                 {
                     if (bundle.Turret != null && bundle.Turret.Length > 0)
@@ -160,22 +181,25 @@ namespace DummyWarMod.Tactics
             if (bc != null) Destroy(bc);
         }
 
-        protected static Place MakePlace(SeatRole role, Vector3 pelvis, Vector3 outDir, float stand = 0.05f, float lean = 0f, float yaw = 0f)
+        // Door is a point inside the hull by the exit; Stand is how far from it a man gets on and off.
+        protected Place MakePlace(SeatRole role, Vector3 pelvis, Vector3 outDir, bool standing = false)
         {
+            Vector3 door = outDir.z != 0f
+                ? new Vector3(pelvis.x * 0.5f, 1f, outDir.z * (HullHalfLength - 0.5f))
+                : new Vector3(outDir.x * (HullHalfWidth - 0.5f), 1f, Mathf.Clamp(pelvis.z, -1.4f, 1.4f));
             return new Place
             {
                 Role = role,
                 Pelvis = pelvis,
-                FootL = pelvis + new Vector3(-0.14f, -0.45f, 0.35f),
-                FootR = pelvis + new Vector3(0.14f, -0.45f, 0.35f),
+                FootL = pelvis + (standing ? new Vector3(-0.13f, -0.88f, 0.02f) : new Vector3(-0.12f, -0.56f, 0.50f)),
+                FootR = pelvis + (standing ? new Vector3(0.13f, -0.88f, 0.02f) : new Vector3(0.12f, -0.56f, 0.50f)),
                 HoldL = pelvis + new Vector3(-0.22f, 0.18f, 0.30f),
                 HoldR = pelvis + new Vector3(0.22f, 0.18f, 0.30f),
                 Side = 0,
-                Stand = stand,
-                Lean = lean,
-                Yaw = yaw,
-                Standing = stand > 0.35f,
-                Door = pelvis + outDir * 0.9f,
+                Stand = 1.15f,
+                Lean = 5f,
+                Standing = standing,
+                Door = door,
                 Out = outDir
             };
         }
@@ -195,6 +219,8 @@ namespace DummyWarMod.Tactics
 
     public sealed class NativeT72B3Vehicle : NativeCustomVehicleBase
     {
+        internal const string GunId = "2a46m5_125";
+
         protected override VehicleTypeId TypeId => VehicleTypeId.Tank_T72B3;
         protected override string DisplayName => "Т-72Б3";
         protected override float HullHalfWidth => 1.75f;
@@ -206,7 +232,7 @@ namespace DummyWarMod.Tactics
         {
             return new WeaponDef
             {
-                Id = "2a46m5_125",
+                Id = GunId,
                 Name = "2А46М-5 (125 мм)",
                 Caliber = "125mm HE-FS",
                 MuzzleVelocity = 520f,
@@ -242,26 +268,26 @@ namespace DummyWarMod.Tactics
                 Spring = 180000f,
                 Damper = 26000f,
                 WheelMass = 240f,
-                Grip = 1.35f,
+                Grip = 0.80f,
                 Tracked = true,
                 TrackWidth = 0.58f,
-                PivotTorque = 58000f,
-                MaxTorque = 52000f,
-                ReverseTorque = 28000f,
+                PivotTorque = 118000f,
+                MaxTorque = 26000f,
+                ReverseTorque = 14000f,
                 Power = 480000f,
                 TopSpeed = 16.5f,
                 ReverseTop = 4.8f,
-                BrakeTorque = 90000f,
-                EngineBrake = 18000f,
+                BrakeTorque = 9500f,
+                EngineBrake = 1100f,
                 MaxSteer = 20f,
-                AntiRoll = 36000f,
-                Drag = 0.45f,
+                AntiRoll = 90000f,
+                Drag = 3.5f,
                 ThrottleLag = 1.8f,
                 EngineCentre = new Vector3(0f, 1.0f, -1.9f),
                 EngineSize = new Vector3(1.8f, 0.9f, 1.8f),
                 EngineHealth = 420f,
                 Armoured = true,
-                ArmourEnergy = 85000f,
+                ArmourEnergy = 130f,
                 Hatches = new[] { tPivot + Vector3.up * 0.8f, new Vector3(0f, 1.45f, 1.9f) },
                 EnginePitch = 0.58f,
                 EngineLoudness = 0.95f,
@@ -329,24 +355,24 @@ namespace DummyWarMod.Tactics
                 Spring = 110000f,
                 Damper = 16000f,
                 WheelMass = 140f,
-                Grip = 1.18f,
+                Grip = 1.10f,
                 Tracked = false,
-                MaxTorque = 24000f,
-                ReverseTorque = 14000f,
+                MaxTorque = 17500f,
+                ReverseTorque = 9000f,
                 Power = 260000f,
                 TopSpeed = 22.0f,
                 ReverseTop = 7.0f,
-                BrakeTorque = 55000f,
-                EngineBrake = 11000f,
+                BrakeTorque = 5400f,
+                EngineBrake = 500f,
                 MaxSteer = 28f,
-                AntiRoll = 22000f,
-                Drag = 0.35f,
+                AntiRoll = 80000f,
+                Drag = 2.5f,
                 ThrottleLag = 1.4f,
                 EngineCentre = new Vector3(0f, 1.1f, -2.6f),
                 EngineSize = new Vector3(1.4f, 0.8f, 1.5f),
                 EngineHealth = 280f,
                 Armoured = true,
-                ArmourEnergy = 32000f,
+                ArmourEnergy = 9f,
                 Hatches = new[] { tPivot + Vector3.up * 0.7f, new Vector3(-0.55f, 1.85f, 1.65f) },
                 EnginePitch = 0.72f,
                 EngineLoudness = 0.88f,
@@ -418,26 +444,26 @@ namespace DummyWarMod.Tactics
                 Spring = 135000f,
                 Damper = 20000f,
                 WheelMass = 175f,
-                Grip = 1.30f,
+                Grip = 0.80f,
                 Tracked = true,
                 TrackWidth = 0.38f,
-                PivotTorque = 42000f,
-                MaxTorque = 36000f,
-                ReverseTorque = 20000f,
+                PivotTorque = 66000f,
+                MaxTorque = 15000f,
+                ReverseTorque = 7500f,
                 Power = 300000f,
                 TopSpeed = 18.0f,
                 ReverseTop = 5.5f,
-                BrakeTorque = 65000f,
-                EngineBrake = 14000f,
+                BrakeTorque = 6200f,
+                EngineBrake = 750f,
                 MaxSteer = 22f,
-                AntiRoll = 28000f,
-                Drag = 0.42f,
+                AntiRoll = 70000f,
+                Drag = 3.2f,
                 ThrottleLag = 1.6f,
                 EngineCentre = new Vector3(0.45f, 1.0f, 1.75f),
                 EngineSize = new Vector3(1.1f, 0.8f, 1.6f),
                 EngineHealth = 300f,
                 Armoured = true,
-                ArmourEnergy = 38000f,
+                ArmourEnergy = 14f,
                 Hatches = new[] { tPivot + Vector3.up * 0.7f, new Vector3(-0.6f, 1.55f, 1.65f) },
                 EnginePitch = 0.65f,
                 EngineLoudness = 0.90f,
@@ -510,22 +536,22 @@ namespace DummyWarMod.Tactics
                 WheelMass = 95f,
                 Grip = 1.22f,
                 Tracked = false,
-                MaxTorque = 16000f,
-                ReverseTorque = 10000f,
+                MaxTorque = 12500f,
+                ReverseTorque = 6000f,
                 Power = 185000f,
                 TopSpeed = 27.0f,
                 ReverseTop = 8.5f,
-                BrakeTorque = 38000f,
-                EngineBrake = 8000f,
+                BrakeTorque = 5800f,
+                EngineBrake = 350f,
                 MaxSteer = 32f,
-                AntiRoll = 16000f,
-                Drag = 0.30f,
+                AntiRoll = 40000f,
+                Drag = 1.8f,
                 ThrottleLag = 1.1f,
                 EngineCentre = new Vector3(0f, 1.15f, 1.75f),
                 EngineSize = new Vector3(1.1f, 0.75f, 1.2f),
                 EngineHealth = 220f,
                 Armoured = true,
-                ArmourEnergy = 18000f,
+                ArmourEnergy = 6f,
                 Hatches = new[] { tPivot + Vector3.up * 0.45f },
                 EnginePitch = 0.86f,
                 EngineLoudness = 0.80f,
@@ -538,7 +564,7 @@ namespace DummyWarMod.Tactics
             return new[]
             {
                 MakePlace(SeatRole.Driver, new Vector3(-0.52f, 1.22f, 0.45f), Vector3.left),
-                MakePlace(SeatRole.Gunner, tPivot + new Vector3(0f, -0.45f, -0.05f), Vector3.right, stand: 0.45f),
+                MakePlace(SeatRole.Gunner, tPivot + new Vector3(0f, -0.45f, -0.05f), Vector3.right, standing: true),
                 MakePlace(SeatRole.Holder, new Vector3(0.52f, 1.22f, 0.45f), Vector3.right),
                 MakePlace(SeatRole.Holder, new Vector3(-0.55f, 1.22f, -1.05f), Vector3.left),
                 MakePlace(SeatRole.Holder, new Vector3(0.55f, 1.22f, -1.05f), Vector3.right)
@@ -665,6 +691,13 @@ namespace DummyWarMod.Tactics
             {
                 EnsureRegisteredInEditor();
             }
+        }
+
+        internal static Vehicle Spawn(string vehicleId, Vector3 at, Quaternion rotation, int team)
+        {
+            Type type = ResolveCustomVehicleType(vehicleId);
+            return type == null || mVehicleCreate == null ? null
+                : mVehicleCreate.Invoke(null, new object[] { type, at, rotation, team }) as Vehicle;
         }
 
         public static Type ResolveCustomVehicleType(string vehicleId)

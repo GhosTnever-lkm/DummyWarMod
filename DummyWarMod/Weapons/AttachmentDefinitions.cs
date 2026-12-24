@@ -29,7 +29,10 @@ namespace DummyWarMod.Weapons
         Suppressor_SOCOM = 1,
         Suppressor_Heavy = 2,
         Compensator_DTK = 3,
-        FlashHider = 4
+        FlashHider = 4,
+        Suppressor_Box = 5,
+        Suppressor_Compact = 6,
+        Brake_ThreePort = 7
     }
 
     public enum LaserType
@@ -37,14 +40,16 @@ namespace DummyWarMod.Weapons
         None = 0,
         Red_PEQ15 = 1,
         Green_Perst4 = 2,
-        IR_Tactical = 3
+        IR_Tactical = 3,
+        Violet_Compact = 4
     }
 
     public enum FlashlightType
     {
         None = 0,
         Tactical_SureFire = 1,
-        HighPower_Flood = 2
+        HighPower_Flood = 2,
+        Twin_Lamp = 3
     }
 
     public enum GripType
@@ -54,7 +59,9 @@ namespace DummyWarMod.Weapons
         Angled_AFG = 2,
         Bipod = 3,
         Stubby = 4,
-        HandStop = 5
+        HandStop = 5,
+        Skeleton_Vertical = 6,
+        Compact_Angled = 7
     }
 
     public enum MagAmmoType
@@ -63,7 +70,9 @@ namespace DummyWarMod.Weapons
         ExtendedMag = 1,
         Tracers_Red = 2,
         Tracers_Green = 3,
-        Subsonic_Stealth = 4
+        Subsonic_Stealth = 4,
+        ArmorPiercing = 5,
+        Speed_Mag = 6
     }
 
     public enum BarrelType
@@ -71,7 +80,8 @@ namespace DummyWarMod.Weapons
         Stock = 0,
         Short_CQB = 1,
         Heavy_Long = 2,
-        Fluted_Match = 3
+        Fluted_Match = 3,
+        Shrouded = 4
     }
 
     public enum StockType
@@ -79,7 +89,9 @@ namespace DummyWarMod.Weapons
         Stock = 0,
         Skeleton_Folded = 1,
         Tactical_Buffer = 2,
-        Sniper_CheekRest = 3
+        Sniper_CheekRest = 3,
+        Wire_PDW = 4,
+        Adjustable_DMR = 5
     }
 
     public enum HandguardType
@@ -87,7 +99,9 @@ namespace DummyWarMod.Weapons
         Stock = 0,
         Lightweight_MLOK = 1,
         Tactical_QuadRail = 2,
-        Carbon_FreeFloat = 3
+        Carbon_FreeFloat = 3,
+        Skeleton_Frame = 4,
+        Ribbed_Polymer = 5
     }
 
     public enum ThermalPalette
@@ -115,14 +129,14 @@ namespace DummyWarMod.Weapons
         public int ThermalPalette = 0;
 
         private const int MaxOpticIndex = (int)OpticType.HaloCompact;
-        private const int MaxMuzzleIndex = (int)MuzzleType.FlashHider;
-        private const int MaxLaserIndex = (int)LaserType.IR_Tactical;
-        private const int MaxFlashlightIndex = (int)FlashlightType.HighPower_Flood;
-        private const int MaxGripIndex = (int)GripType.HandStop;
-        private const int MaxMagAmmoIndex = (int)MagAmmoType.Subsonic_Stealth;
-        private const int MaxBarrelIndex = (int)BarrelType.Fluted_Match;
-        private const int MaxStockIndex = (int)StockType.Sniper_CheekRest;
-        private const int MaxHandguardIndex = (int)HandguardType.Carbon_FreeFloat;
+        private const int MaxMuzzleIndex = (int)MuzzleType.Brake_ThreePort;
+        private const int MaxLaserIndex = (int)LaserType.Violet_Compact;
+        private const int MaxFlashlightIndex = (int)FlashlightType.Twin_Lamp;
+        private const int MaxGripIndex = (int)GripType.Compact_Angled;
+        private const int MaxMagAmmoIndex = (int)MagAmmoType.Speed_Mag;
+        private const int MaxBarrelIndex = (int)BarrelType.Shrouded;
+        private const int MaxStockIndex = (int)StockType.Adjustable_DMR;
+        private const int MaxHandguardIndex = (int)HandguardType.Ribbed_Polymer;
         private const int MaxThermalPaletteIndex = (int)Weapons.ThermalPalette.IronAmber;
 
         private static int SafeEnumIndex(int raw, int max) => (raw >= 0 && raw <= max) ? raw : 0;
@@ -240,34 +254,36 @@ namespace DummyWarMod.Weapons
             return Optics[0];
         }
 
-        public static readonly string[] MuzzleNamesRu = { "Штатный", "Глушитель SOCOM / ПБС", "Тяжёлый глушитель (Стелс)", "ДТК Компенсатор (-28% отд.)", "Пламегаситель" };
-        public static readonly string[] MuzzleNamesEn = { "Stock", "SOCOM / PBS Suppressor", "Heavy Stealth Suppressor", "DTK Compensator (-28% recoil)", "Flash Hider" };
+        public static readonly string[] MuzzleNamesRu = { "Штатный", "Глушитель SOCOM / ПБС", "Тяжёлый глушитель (Стелс)", "ДТК Компенсатор (-28% отд.)", "Пламегаситель", "Прямоугольный глушитель", "Компактный глушитель", "Трёхкамерный тормоз (-34% отд.)" };
+        public static readonly string[] MuzzleNamesEn = { "Stock", "SOCOM / PBS Suppressor", "Heavy Stealth Suppressor", "DTK Compensator (-28% recoil)", "Flash Hider", "Box Suppressor", "Compact Suppressor", "Three-Port Brake (-34% recoil)" };
 
-        public static readonly string[] LaserNamesRu = { "Нет", "PEQ-15 Красный ЛЦУ", "Перст-4 Зелёный ЛЦУ", "ИК-Лазер (для Тепло/ПНВ)" };
-        public static readonly string[] LaserNamesEn = { "None", "PEQ-15 Red Laser", "Perst-4 Green Laser", "IR Laser (Thermal/NVG)" };
+        public static readonly string[] LaserNamesRu = { "Нет", "PEQ-15 Красный ЛЦУ", "Перст-4 Зелёный ЛЦУ", "ИК-Лазер (для Тепло/ПНВ)", "Фиолетовый ЛЦУ (компакт)" };
+        public static readonly string[] LaserNamesEn = { "None", "PEQ-15 Red Laser", "Perst-4 Green Laser", "IR Laser (Thermal/NVG)", "Violet Laser (compact)" };
 
-        public static readonly string[] FlashlightNamesRu = { "Нет", "SureFire Тактический фонарь", "Мощный прожектор (70м)" };
-        public static readonly string[] FlashlightNamesEn = { "None", "SureFire Tactical Light", "High-Power Floodlight (70m)" };
+        public static readonly string[] FlashlightNamesRu = { "Нет", "SureFire Тактический фонарь", "Мощный прожектор (70м)", "Двойной фонарь" };
+        public static readonly string[] FlashlightNamesEn = { "None", "SureFire Tactical Light", "High-Power Floodlight (70m)", "Twin Lamp" };
 
-        public static readonly string[] GripNamesRu = { "Нет", "Вертикальная (-20% отд.)", "Угловая AFG (+скор. приц.)", "Тактические сошки (-40% лёжа)", "Короткая рукоятка", "Упор для ладони" };
-        public static readonly string[] GripNamesEn = { "None", "Vertical Grip (-20% recoil)", "Angled AFG (+ADS speed)", "Tactical Bipod (-40% prone)", "Stubby grip", "Hand stop" };
+        public static readonly string[] GripNamesRu = { "Нет", "Вертикальная (-20% отд.)", "Угловая AFG (+скор. приц.)", "Тактические сошки (-40% лёжа)", "Короткая рукоятка", "Упор для ладони", "Скелетная вертикальная", "Компактная угловая" };
+        public static readonly string[] GripNamesEn = { "None", "Vertical Grip (-20% recoil)", "Angled AFG (+ADS speed)", "Tactical Bipod (-40% prone)", "Stubby grip", "Hand stop", "Skeleton vertical", "Compact angled" };
 
-        public static readonly string[] MagAmmoNamesRu = { "Штатный", "Увеличенный магазин (+50%)", "Красные трассеры (все)", "Зелёные трассеры (все)", "Дозвуковые (Тихие)" };
-        public static readonly string[] MagAmmoNamesEn = { "Stock", "Extended Mag (+50%)", "Full Red Tracers", "Full Green Tracers", "Subsonic Stealth" };
+        public static readonly string[] MagAmmoNamesRu = { "Штатный", "Увеличенный магазин (+50%)", "Красные трассеры (все)", "Зелёные трассеры (все)", "Дозвуковые (Тихие)", "Бронебойные (+скорость)", "Быстрый магазин (-25% перезар.)" };
+        public static readonly string[] MagAmmoNamesEn = { "Stock", "Extended Mag (+50%)", "Full Red Tracers", "Full Green Tracers", "Subsonic Stealth", "Armor Piercing (+velocity)", "Speed Mag (-25% reload)" };
 
         public static readonly string[] BarrelNamesRu =
         {
             "Штатный ствол",
             "Укороченный CQB (+Эрго / +ADS)",
             "Удлинённый тяжёлый (+Скор. / +Точн.)",
-            "Каннелированный матчовый (Баланс)"
+            "Каннелированный матчовый (Баланс)",
+            "В перфорированном кожухе (-Отдача)"
         };
         public static readonly string[] BarrelNamesEn =
         {
             "Stock Barrel",
             "Short CQB Barrel (+Ergo / +ADS)",
             "Heavy Extended Barrel (+Vel / +Acc)",
-            "Fluted Match Barrel (Balanced)"
+            "Fluted Match Barrel (Balanced)",
+            "Shrouded Barrel (-Recoil)"
         };
 
         public static readonly string[] StockNamesRu =
@@ -275,14 +291,18 @@ namespace DummyWarMod.Weapons
             "Штатный приклад",
             "Складной скелетный (+Эрго / CQB)",
             "Тактический буфер (-Отдача / +Стаб.)",
-            "Снайперский с щекой (+Точн. / +Стаб.)"
+            "Снайперский с щекой (+Точн. / +Стаб.)",
+            "Проволочный PDW (+Эрго / +ADS)",
+            "Регулируемый DMR (-Отдача / +Точн.)"
         };
         public static readonly string[] StockNamesEn =
         {
             "Stock Buttstock",
             "Skeleton Folding (+Ergo / CQB)",
             "Tactical Buffer (-Recoil / +Stab)",
-            "Marksman Cheek-Rest (+Acc / +Stab)"
+            "Marksman Cheek-Rest (+Acc / +Stab)",
+            "Wire PDW (+Ergo / +ADS)",
+            "Adjustable DMR (-Recoil / +Acc)"
         };
 
         public static readonly string[] HandguardNamesRu =
@@ -290,14 +310,18 @@ namespace DummyWarMod.Weapons
             "Штатное цевьё",
             "Облегчённое M-LOK (+Эрго / +ADS)",
             "Тактический Quad-Rail (-Отд. / +Стаб.)",
-            "Карбон Free-Float (+Точн. / +Эрго)"
+            "Карбон Free-Float (+Точн. / +Эрго)",
+            "Скелетное (+Эрго / легче)",
+            "Ребристый полимер (-Отд.)"
         };
         public static readonly string[] HandguardNamesEn =
         {
             "Stock Handguard",
             "Lightweight M-LOK (+Ergo / +ADS)",
             "Tactical Quad-Rail (-Recoil / +Stab)",
-            "Carbon Free-Float (+Acc / +Ergo)"
+            "Carbon Free-Float (+Acc / +Ergo)",
+            "Skeleton (+Ergo / lighter)",
+            "Ribbed Polymer (-Recoil)"
         };
 
         private static bool HasIdToken(WeaponDef w, string token)
@@ -396,6 +420,8 @@ namespace DummyWarMod.Weapons
         {
             if (w == null || stock == StockType.Stock) return true;
             if (HasIdToken(w, "x95")) return false; // Integral buttplate, independent lower rail.
+            // One piece of wood is both grip and butt: a second stock would stick out beside it.
+            if (HasIdToken(w, "vss") || HasIdToken(w, "svd") || HasIdToken(w, "ks23")) return false;
             if (w.Pistol || IsLauncher(w) || IsMonolithBullpup(w)) return false;
             return true;
         }

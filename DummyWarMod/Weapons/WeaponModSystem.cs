@@ -624,6 +624,11 @@ namespace DummyWarMod.Weapons
                         modDef.Recoil *= 0.94f;
                         modDef.Mass = Mathf.Max(0.75f, modDef.Mass - 0.08f);
                         break;
+                    case BarrelType.Shrouded:
+                        modDef.Recoil *= 0.88f;
+                        modDef.Dispersion *= 0.96f;
+                        modDef.Mass += 0.30f;
+                        break;
                 }
             }
 
@@ -666,6 +671,29 @@ namespace DummyWarMod.Weapons
                         modDef.Flash *= 0.15f;
                         modDef.Recoil *= 0.90f;
                         modDef.Dispersion *= 0.94f;
+                        break;
+                    case MuzzleType.Suppressor_Box:
+                        modDef.Suppressed = true;
+                        modDef.Sound = GunSound.Suppressed;
+                        modDef.Loudness *= 0.30f;
+                        modDef.Flash *= 0.08f;
+                        modDef.Recoil *= 0.88f;
+                        modDef.Dispersion *= 0.90f;
+                        modDef.Mass += 0.42f;
+                        break;
+                    case MuzzleType.Suppressor_Compact:
+                        modDef.Suppressed = true;
+                        modDef.Sound = GunSound.Suppressed;
+                        modDef.Loudness *= 0.52f;
+                        modDef.Flash *= 0.22f;
+                        modDef.Recoil *= 0.95f;
+                        modDef.Mass += 0.22f;
+                        break;
+                    case MuzzleType.Brake_ThreePort:
+                        modDef.Recoil *= 0.66f;
+                        modDef.Loudness *= 1.22f;
+                        modDef.Flash *= 1.35f;
+                        modDef.Mass += 0.18f;
                         break;
                 }
             }
@@ -726,6 +754,15 @@ namespace DummyWarMod.Weapons
                         modDef.Dispersion *= 0.95f;
                         modDef.Mass += 0.035f;
                         break;
+                    case GripType.Skeleton_Vertical:
+                        modDef.Recoil *= 0.84f;
+                        modDef.Dispersion *= 0.95f;
+                        modDef.Mass += 0.07f;
+                        break;
+                    case GripType.Compact_Angled:
+                        modDef.Recoil *= 0.90f;
+                        modDef.Mass = Mathf.Max(1.2f, modDef.Mass * 0.88f);
+                        break;
                     case GripType.Bipod:
                         modDef.Recoil *= 0.85f;
                         modDef.Mass += 0.45f;
@@ -760,6 +797,13 @@ namespace DummyWarMod.Weapons
                     modDef.Recoil *= 0.78f;
                     modDef.Flash *= 0.4f;
                     break;
+                case MagAmmoType.ArmorPiercing:
+                    modDef.MuzzleVelocity *= 1.07f;
+                    modDef.Recoil *= 1.05f;
+                    break;
+                case MagAmmoType.Speed_Mag:
+                    modDef.Reload *= 0.75f;
+                    break;
             }
             if (cfg.MagAmmoEnum != MagAmmoType.Stock)
             {
@@ -786,6 +830,15 @@ namespace DummyWarMod.Weapons
                         modDef.Dispersion *= 0.88f;
                         modDef.Mass += 0.28f;
                         break;
+                    case StockType.Wire_PDW:
+                        modDef.Recoil *= 1.11f;
+                        modDef.Mass = Mathf.Max(0.9f, modDef.Mass - 0.32f);
+                        break;
+                    case StockType.Adjustable_DMR:
+                        modDef.Recoil *= 0.85f;
+                        modDef.Dispersion *= 0.92f;
+                        modDef.Mass += 0.22f;
+                        break;
                 }
             }
 
@@ -807,6 +860,13 @@ namespace DummyWarMod.Weapons
                         modDef.Dispersion *= 0.91f;
                         modDef.Recoil *= 0.95f;
                         modDef.Mass = Mathf.Max(0.9f, modDef.Mass - 0.14f);
+                        break;
+                    case HandguardType.Skeleton_Frame:
+                        modDef.Mass = Mathf.Max(0.9f, modDef.Mass - 0.24f);
+                        break;
+                    case HandguardType.Ribbed_Polymer:
+                        modDef.Recoil *= 0.94f;
+                        modDef.Mass += 0.05f;
                         break;
                 }
             }
@@ -899,6 +959,14 @@ namespace DummyWarMod.Weapons
                 case MagAmmoType.Subsonic_Stealth:
                     albedo = new Color(0.20f, 0.36f, 0.56f, 1f);
                     emission = new Color(0.04f, 0.08f, 0.14f, 1f);
+                    break;
+                case MagAmmoType.ArmorPiercing:
+                    albedo = new Color(0.10f, 0.10f, 0.11f, 1f);
+                    emission = Color.black;
+                    break;
+                case MagAmmoType.Speed_Mag:
+                    albedo = new Color(0.86f, 0.42f, 0.10f, 1f);
+                    emission = new Color(0.10f, 0.04f, 0.01f, 1f);
                     break;
                 case MagAmmoType.ExtendedMag:
                     albedo = new Color(0.78f, 0.56f, 0.18f, 1f);

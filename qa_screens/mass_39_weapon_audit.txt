@@ -15,7 +15,7 @@ FIT pkm x=0,0 y=75,0 rise=51,3 under=40,5 sides=11,7/11,7 removed=0 folded=1
 [WARN] pkm            | topRail=(0.126,0.124) muzZ=0.847 underY=0.034 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
 FIT m60 x=0,0 y=78,0 rise=49,0 under=67,2 sides=12,8/12,8 removed=908 folded=1
 [WARN] m60            | topRail=(0.127,0.055) muzZ=0.787 underY=0.011 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
-FIT svd x=0,0 y=58,0 rise=25,5 under=19,9 sides=22,0/22,0 removed=988 folded=1
+FIT svd x=0,0 y=58,0 rise=25,5 under=19,9 sides=22,0/22,0 removed=988 folded=0
 [WARN] svd            | topRail=(0.083,0.098) muzZ=0.922 underY=0.038 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.4mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
 FIT uar10 x=0,0 y=85,0 rise=30,0 under=23,3 sides=11,4/11,4 removed=2588 folded=1
 [WARN] uar10          | topRail=(0.115,0.092) muzZ=0.717 underY=0.062 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Magazine,Bolt] hidden=[]
@@ -35,7 +35,7 @@ FIT rpg7 x=0,0 y=109,0 rise=32,0 under=34,3 sides=23,3/23,3 removed=0 folded=0
 [WARN] rpg7           | topRail=(0.141,-0.390) muzZ=0.187 underY=0.075 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver] hidden=[]
 FIT asval x=0,0 y=55,0 rise=21,5 under=45,5 sides=20,5/20,5 removed=0 folded=5
 [WARN] asval          | topRail=(0.077,0.038) muzZ=0.571 underY=0.010 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
-FIT vss x=0,0 y=55,0 rise=25,0 under=45,5 sides=20,5/20,5 removed=0 folded=5
+FIT vss x=0,0 y=55,0 rise=25,0 under=45,5 sides=20,5/20,5 removed=0 folded=0
 [WARN] vss            | topRail=(0.080,0.029) muzZ=0.571 underY=0.010 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Part_6,Magazine] hidden=[]
 FIT akm x=0,0 y=55,0 rise=30,5 under=33,6 sides=20,6/20,6 removed=0 folded=3
 [WARN] akm            | topRail=(0.085,0.018) muzZ=0.552 underY=0.021 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
@@ -57,7 +57,7 @@ FIT awm x=0,0 y=58,0 rise=25,0 under=48,7 sides=13,5/13,5 removed=0 folded=6
 [WARN] awm            | topRail=(0.083,0.036) muzZ=0.847 underY=0.009 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Magazine] hidden=[]
 FIT m82 x=0,0 y=56,0 rise=30,5 under=44,0 sides=28,2/28,2 removed=0 folded=5
 [WARN] m82            | topRail=(0.087,0.195) muzZ=1.057 underY=0.012 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Magazine] hidden=[]
-FIT ks23 x=0,0 y=55,0 rise=23,5 under=70,0 sides=17,5/17,5 removed=0 folded=5
+FIT ks23 x=0,0 y=55,0 rise=23,5 under=70,0 sides=17,5/17,5 removed=0 folded=0
 [WARN] ks23           | topRail=(0.079,0.037) muzZ=0.671 underY=-0.015 | optGap=-4.0mm muzOffY=+0.0mm muzD=52.0mm grpGap=-86.0mm flsD=26.5mm brlMuzGap=-6.0mm stkZ=+0.0mm | pieces=[Receiver,Part_1,Part_2,Part_3,Part_4,Part_5,Part_6] hidden=[]
 FIT deagle x=0,0 y=55,0 rise=14,0 under=36,0 sides=2,0/2,0 removed=0 folded=0
 [OK  ] deagle         | topRail=(0.069,0.030) muzZ=0.207 underY=0.019 | optGap=-4.0mm muzOffY=+0.0mm muzD=35.8mm grpGap=+0.0mm flsD=26.5mm brlMuzGap=+0.0mm stkZ=+0.0mm | pieces=[Bolt,Receiver,Part_2,Part_3,Part_4,Magazine] hidden=[]
@@ -102,5 +102,8 @@ MUZZLE Suppressor_SOCOM   | L=225.0mm W=47.9mm H=47.9mm | offY=+0.0mm rearZ=-6.0
 MUZZLE Suppressor_Heavy   | L=285.0mm W=52.0mm H=52.0mm | offY=+0.0mm rearZ=-6.0mm
 MUZZLE Compensator_DTK    | L=90.6mm W=35.7mm H=35.7mm | offY=+0.0mm rearZ=-4.9mm
 MUZZLE FlashHider         | L=84.0mm W=31.6mm H=31.6mm | offY=+0.0mm rearZ=-6.0mm
+MUZZLE Suppressor_Box     | L=171.9mm W=51.0mm H=51.0mm | offY=+0.0mm rearZ=-6.3mm
+MUZZLE Suppressor_Compact | L=135.0mm W=40.8mm H=40.8mm | offY=+0.0mm rearZ=-4.5mm
+MUZZLE Brake_ThreePort    | L=82.0mm W=38.8mm H=38.8mm | offY=+0.0mm rearZ=-7.2mm
 
 SUMMARY: OK=5, WARN=36

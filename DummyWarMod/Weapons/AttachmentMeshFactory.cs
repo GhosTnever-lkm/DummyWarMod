@@ -1054,6 +1054,21 @@ namespace DummyWarMod.Weapons
                     extAddedLen = 0.084f * scale;
                     extMaxDiam = 0.031f * scale;
                     break;
+                case MuzzleType.Suppressor_Box:
+                    extMuzzleKey = "att_silencer_rect";
+                    extAddedLen = 0.200f * scale;
+                    extMaxDiam = 0.050f * scale;
+                    break;
+                case MuzzleType.Suppressor_Compact:
+                    extMuzzleKey = "att_silencer_tac";
+                    extAddedLen = 0.135f * scale;
+                    extMaxDiam = 0.040f * scale;
+                    break;
+                case MuzzleType.Brake_ThreePort:
+                    extMuzzleKey = "att_comp1";
+                    extAddedLen = 0.082f * scale;
+                    extMaxDiam = 0.038f * scale;
+                    break;
             }
             if (extMuzzleKey != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(
                 root.transform, extMuzzleKey, Vector3.zero, 1.0f,
@@ -1063,7 +1078,8 @@ namespace DummyWarMod.Weapons
                 var mb = new PartBuilder(root.transform);
                 float collarInner = Mathf.Max(0.006f * scale, extMaxDiam * 0.28f);
                 float collarThick = Mathf.Max(0.0038f * scale, extMaxDiam * 0.23f);
-                bool isCan = type == MuzzleType.Suppressor_SOCOM || type == MuzzleType.Suppressor_Heavy;
+                bool isCan = type == MuzzleType.Suppressor_SOCOM || type == MuzzleType.Suppressor_Heavy
+                    || type == MuzzleType.Suppressor_Box || type == MuzzleType.Suppressor_Compact;
                 float collarLen = (isCan ? 0.014f : 0.008f) * scale;
                 BuildHollowCircularRing(mb, "QdSeamCollar", new Vector3(0f, 0f, collarLen * 0.45f), collarInner, collarThick, collarLen, matTitaniumCollar);
                 addedLength = extAddedLen;
@@ -1123,6 +1139,13 @@ namespace DummyWarMod.Weapons
                             new Vector3(0.0045f * scale, 0.0045f * scale, 0.032f * scale), matGunmetal);
                     }
                     break;
+
+                default: // imported mesh missing
+                    addedLength = extAddedLen;
+                    b.TubeZ("Nut", new Vector3(0f, 0f, 0.008f * scale), extMaxDiam * 0.72f, 0.018f * scale, matGunmetal);
+                    b.TubeZ("Body", new Vector3(0f, 0f, addedLength * 0.55f), extMaxDiam * 0.92f, addedLength * 0.86f, matAnodizedBlack);
+                    BuildHollowCircularRing(b, "Cap", new Vector3(0f, 0f, addedLength - 0.004f), 0.006f * scale, extMaxDiam * 0.24f, 0.010f * scale, matSteel);
+                    break;
             }
 
             return root;
@@ -1167,6 +1190,14 @@ namespace DummyWarMod.Weapons
                 b.TubeZ("CableJack", new Vector3(0.0135f, 0.002f, -0.036f), 0.006f, 0.006f, matSteel);
                 b.Box("ArmLed", new Vector3(0.020f, 0.0095f, -0.028f), new Vector3(0.0026f, 0.002f, 0.0026f), matGlowRed, sharp: true);
             }
+            else if (type == LaserType.Violet_Compact)
+            {
+                b.Box("Body", new Vector3(0.0115f, 0f, 0.002f), new Vector3(0.018f, 0.019f, 0.040f), matAnodizedBlack);
+                b.Box("SidePlate", new Vector3(0.0212f, 0f, 0f), new Vector3(0.002f, 0.013f, 0.028f), matGunmetal);
+                b.TubeZ("EmitterBezel", new Vector3(0.0115f, 0.0015f, 0.025f), 0.0125f, 0.010f, matSteel);
+                b.TubeZ("EmitterLens", new Vector3(0.0115f, 0.0015f, 0.0305f), 0.0080f, 0.0015f, matGlassThermal);
+                b.TubeX("Switch", new Vector3(0.0225f, 0f, -0.012f), 0.0060f, 0.002f, matSteel);
+            }
             else
             {
                 // Classic AN/PEQ-15 FDE housing with dual windage/elevation turrets & visible red emitter lens
@@ -1184,6 +1215,7 @@ namespace DummyWarMod.Weapons
             GameObject em = new GameObject("LaserEmitter");
             em.transform.SetParent(root.transform, false);
             em.transform.localPosition = type == LaserType.Green_Perst4 ? new Vector3(0.0155f, 0.001f, 0.038f)
+                : type == LaserType.Violet_Compact ? new Vector3(0.0115f, 0.0015f, 0.032f)
                 : type == LaserType.IR_Tactical ? new Vector3(0.0185f, 0.002f, 0.041f) : new Vector3(0.018f, 0.0015f, 0.041f);
             emitterPoint = em.transform;
             return root;
@@ -1201,6 +1233,24 @@ namespace DummyWarMod.Weapons
             root.transform.localRotation = Quaternion.identity;
 
             var b = new PartBuilder(root.transform);
+            if (type == FlashlightType.Twin_Lamp)
+            {
+                const float tx = -0.0115f;
+                b.Box("Mount", new Vector3(-0.002f, 0f, -0.006f), new Vector3(0.008f, 0.012f, 0.034f), matGunmetal);
+                b.Box("Bridge", new Vector3(tx, 0f, -0.004f), new Vector3(0.0125f, 0.028f, 0.044f), matAnodizedBlack);
+                for (int i = -1; i <= 1; i += 2)
+                {
+                    float ty = i * 0.0082f;
+                    b.TubeZ("Head" + i, new Vector3(tx, ty, 0.025f), 0.0150f, 0.020f, matGunmetal);
+                    BuildHollowCircularRing(b, "Crown" + i, new Vector3(tx, ty, 0.036f), 0.0058f, 0.0018f, 0.004f, matSteel);
+                    b.TubeZ("Lens" + i, new Vector3(tx, ty, 0.0355f), 0.0116f, 0.002f, matGlowLamp);
+                }
+                b.Box("Switch", new Vector3(tx, 0f, -0.027f), new Vector3(0.010f, 0.016f, 0.004f), matSteel);
+                lensPoint = new GameObject("FlashlightOrigin").transform;
+                lensPoint.SetParent(root.transform, false);
+                lensPoint.localPosition = new Vector3(tx, 0f, 0.039f);
+                return root;
+            }
             bool big = type == FlashlightType.HighPower_Flood;
             // Realistic compact SureFire Scout Mini (14.5mm) & Tactical Floodlight (17.5mm) proportions
             float d = big ? 0.0175f : 0.0145f;
@@ -1516,6 +1566,23 @@ namespace DummyWarMod.Weapons
                     for (int i = 0; i < 4; i++)
                         b.Box("Tread" + i, new Vector3(0,-0.008f,-0.004f+i*0.007f), new Vector3(0.020f,0.003f,0.004f), matGunmetal);
                     break;
+                case GripType.Skeleton_Vertical:
+                    b.Box("Shoe", new Vector3(0f, -0.004f, 0f), new Vector3(0.024f, 0.011f, 0.040f), matGunmetal);
+                    b.TubeX("Pin", new Vector3(0f, -0.004f, 0f), 0.005f, 0.027f, matSteel);
+                    b.Box("PostF", new Vector3(0f, -0.045f, 0.0115f), new Vector3(0.018f, 0.074f, 0.007f), matAnodizedBlack);
+                    b.Box("PostR", new Vector3(0f, -0.045f, -0.0115f), new Vector3(0.018f, 0.074f, 0.007f), matAnodizedBlack);
+                    for (int i = 0; i < 3; i++)
+                        b.Box("Rung" + i, new Vector3(0f, -0.026f - i * 0.019f, 0f), new Vector3(0.015f, 0.005f, 0.020f), matGunmetal);
+                    b.Box("Foot", new Vector3(0f, -0.084f, 0f), new Vector3(0.021f, 0.007f, 0.032f), matAnodizedBlack);
+                    break;
+                case GripType.Compact_Angled:
+                    b.Box("Shoe", new Vector3(0f, -0.003f, 0f), new Vector3(0.024f, 0.009f, 0.066f), matGunmetal);
+                    b.TubeX("Pin", new Vector3(0f, -0.004f, 0.018f), 0.005f, 0.027f, matSteel);
+                    b.Box("Ramp", new Vector3(0f, -0.018f, -0.003f), new Vector3(0.022f, 0.018f, 0.054f), matAnodizedBlack, new Vector3(28f, 0f, 0f));
+                    b.Box("Heel", new Vector3(0f, -0.022f, 0.022f), new Vector3(0.022f, 0.030f, 0.012f), matAnodizedBlack);
+                    for (int i = 0; i < 3; i++)
+                        b.Box("Rib" + i, new Vector3(0f, -0.016f - i * 0.0070f, -0.018f + i * 0.013f), new Vector3(0.0235f, 0.004f, 0.005f), matFdeTan, new Vector3(28f, 0f, 0f));
+                    break;
                 case GripType.Bipod:
                     // Flush Picatinny rail clamp + swivel stud + tension springs + notched telescoping legs
                     b.Box("RailClamp", new Vector3(0f, -0.002f, 0.030f), new Vector3(0.028f, 0.008f, 0.042f), matAnodizedBlack);
@@ -1581,6 +1648,20 @@ namespace DummyWarMod.Weapons
                             new Vector3(0.0026f * sc, 0.0026f * sc, (addedLength + 0.02f) * 0.85f), matAnodizedBlack);
                     }
                     BuildHollowCircularRing(b, "MatchCrown", new Vector3(0f, 0f, addedLength - 0.002f * sc), 0.0052f * sc, 0.0046f * sc, 0.010f * sc, matGunmetal);
+                    break;
+                case BarrelType.Shrouded:
+                    addedLength = 0.085f * sc;
+                    b.TubeZ("Nut", new Vector3(0f, 0f, -0.010f * sc), 0.026f * sc, 0.024f * sc, matGunmetal);
+                    BuildHollowCircularRing(b, "Tube", new Vector3(0f, 0f, addedLength * 0.5f), 0.0052f * sc, 0.0036f * sc, addedLength, matSteel);
+                    for (int r = 0; r < 4; r++)
+                        BuildHollowCircularRing(b, "Hoop" + r, new Vector3(0f, 0f, (0.006f + r * 0.0235f) * sc), 0.0125f * sc, 0.0030f * sc, 0.007f * sc, matAnodizedBlack);
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float ang = (i * 60f + 30f) * 0.017453292f;
+                        b.Box("Rail" + i, new Vector3(Mathf.Cos(ang) * 0.014f * sc, Mathf.Sin(ang) * 0.014f * sc, 0.0415f * sc),
+                            new Vector3(0.0034f * sc, 0.0034f * sc, 0.076f * sc), matAnodizedBlack);
+                    }
+                    b.TubeZ("Spacer", new Vector3(0f, 0f, 0.0765f * sc), 0.026f * sc, 0.004f * sc, matAnodizedBlack);
                     break;
             }
 
@@ -1648,6 +1729,26 @@ namespace DummyWarMod.Weapons
                     b.Box("HeavyPad", new Vector3(0f, -0.006f, -0.140f), new Vector3(0.044f, 0.120f, 0.026f), matAnodizedBlack);
                     b.Box("PadPlate", new Vector3(0f, -0.006f, -0.126f), new Vector3(0.042f, 0.114f, 0.005f), matSteel);
                     break;
+                case StockType.Wire_PDW:
+                    b.Box("EndPlate", new Vector3(0f, 0.004f, 0.022f), new Vector3(0.036f, 0.044f, 0.016f), matGunmetal);
+                    for (int i = -1; i <= 1; i += 2)
+                    {
+                        b.TubeZ("Rod" + i, new Vector3(i * 0.0135f, 0.012f, -0.055f), 0.0075f, 0.150f, matSteel);
+                        b.TubeZ("Sleeve" + i, new Vector3(i * 0.0135f, 0.012f, 0.004f), 0.0115f, 0.026f, matAnodizedBlack);
+                    }
+                    b.Box("Pad", new Vector3(0f, -0.014f, -0.132f), new Vector3(0.034f, 0.082f, 0.010f), matAnodizedBlack);
+                    b.Box("Rubber", new Vector3(0f, -0.014f, -0.139f), new Vector3(0.032f, 0.078f, 0.006f), matGunmetal);
+                    break;
+                case StockType.Adjustable_DMR:
+                    b.Box("EndPlate", new Vector3(0f, 0.004f, 0.022f), new Vector3(0.037f, 0.048f, 0.016f), matGunmetal);
+                    b.TubeZ("Tube", new Vector3(0f, 0.010f, -0.050f), 0.030f, 0.140f, matAnodizedBlack);
+                    b.Box("LowerSpar", new Vector3(0f, -0.036f, -0.070f), new Vector3(0.022f, 0.012f, 0.100f), matFdeTan, new Vector3(-14f, 0f, 0f));
+                    b.Box("RearSpar", new Vector3(0f, -0.014f, -0.112f), new Vector3(0.030f, 0.086f, 0.014f), matFdeTan);
+                    b.Box("Cheek", new Vector3(0f, 0.031f, -0.060f), new Vector3(0.036f, 0.014f, 0.088f), matFdeTan);
+                    b.TubeX("CheekWheel", new Vector3(0f, 0.021f, -0.060f), 0.013f, 0.046f, matSteel);
+                    b.TubeZ("LengthRod", new Vector3(0f, -0.010f, -0.124f), 0.012f, 0.014f, matSteel);
+                    b.Box("Pad", new Vector3(0f, -0.010f, -0.137f), new Vector3(0.036f, 0.112f, 0.016f), matAnodizedBlack);
+                    break;
             }
 
             return root;
@@ -1663,8 +1764,8 @@ namespace DummyWarMod.Weapons
             root.transform.localPosition = handguardCenter;
             root.transform.localRotation = Quaternion.identity;
             root.transform.localScale = new Vector3(
-                Mathf.Clamp(radialScale, 0.80f, 1.20f),
-                Mathf.Clamp(radialScale, 0.80f, 1.20f),
+                Mathf.Clamp(radialScale, 0.80f, 1.45f),
+                Mathf.Clamp(radialScale, 0.80f, 1.45f),
                 Mathf.Clamp(lengthScale, 0.58f, 1.32f));
 
             var b = new PartBuilder(root.transform);
@@ -1712,6 +1813,31 @@ namespace DummyWarMod.Weapons
                     BuildHollowCircularRing(b, "FrontRing", new Vector3(0f, 0f, 0.102f), 0.0195f, 0.0050f, 0.008f, matAnodizedBlack);
                     b.Box("TopMiniRail", new Vector3(0f, 0.0255f, 0.055f), new Vector3(0.020f, 0.006f, 0.072f), matAnodizedBlack);
                     b.Box("BotMiniRail", new Vector3(0f, -0.0255f, 0.045f), new Vector3(0.018f, 0.005f, 0.056f), matAnodizedBlack);
+                    break;
+                case HandguardType.Skeleton_Frame:
+                    b.Box("Top", new Vector3(0f, 0.0215f, 0f), new Vector3(0.024f, 0.007f, 0.165f), matGunmetal);
+                    b.Box("Bottom", new Vector3(0f, -0.0200f, 0f), new Vector3(0.034f, 0.006f, 0.165f), matGunmetal);
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        b.Box("Beam" + s, new Vector3(s * 0.0240f, 0f, 0f), new Vector3(0.004f, 0.008f, 0.165f), matGunmetal);
+                        for (int i = -2; i <= 2; i++)
+                            b.Box("Strut" + s + "_" + i, new Vector3(s * 0.0225f, 0f, i * 0.0385f), new Vector3(0.005f, 0.040f, 0.007f), matAnodizedBlack);
+                    }
+                    BuildHollowCircularRing(b, "RearLock", new Vector3(0f, 0f, -0.078f), 0.0175f, 0.0085f, 0.014f, matSteel);
+                    for (int i = -3; i <= 3; i++)
+                        b.Box("Tooth" + i, new Vector3(0f, 0.0262f, i * 0.0215f), new Vector3(0.021f, 0.0028f, 0.009f), matAnodizedBlack);
+                    break;
+                case HandguardType.Ribbed_Polymer:
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        b.Box("Side" + s, new Vector3(s * 0.0225f, 0f, 0f), new Vector3(0.007f, 0.034f, 0.165f), matFdeTan);
+                        for (int i = -4; i <= 4; i++)
+                            b.Box("Rib" + s + "_" + i, new Vector3(s * 0.0250f, 0f, i * 0.0175f), new Vector3(0.0035f, 0.030f, 0.007f), matFdeTan);
+                    }
+                    b.Box("Bottom", new Vector3(0f, -0.0195f, 0f), new Vector3(0.042f, 0.007f, 0.165f), matFdeTan);
+                    b.Box("Top", new Vector3(0f, 0.0205f, 0f), new Vector3(0.036f, 0.007f, 0.165f), matFdeTan);
+                    b.Box("CapF", new Vector3(0f, 0f, 0.0845f), new Vector3(0.050f, 0.046f, 0.005f), matGunmetal);
+                    b.Box("CapR", new Vector3(0f, 0f, -0.0845f), new Vector3(0.050f, 0.046f, 0.005f), matGunmetal);
                     break;
             }
 

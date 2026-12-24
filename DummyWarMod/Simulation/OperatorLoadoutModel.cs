@@ -86,14 +86,14 @@ namespace DummyWarMod.Simulation
             if (string.IsNullOrWhiteSpace(SidearmWeaponId)) SidearmWeaponId = "g19";
 
             Optic = ClampInt(Optic, 0, OperatorLoadoutModel.OpticPricesRub.Length - 1);
-            Muzzle = ClampInt(Muzzle, 0, 4);
-            Laser = ClampInt(Laser, 0, 3);
-            Flashlight = ClampInt(Flashlight, 0, 2);
+            Muzzle = ClampInt(Muzzle, 0, OperatorLoadoutModel.MuzzlePricesRub.Length - 1);
+            Laser = ClampInt(Laser, 0, OperatorLoadoutModel.LaserPricesRub.Length - 1);
+            Flashlight = ClampInt(Flashlight, 0, OperatorLoadoutModel.FlashlightPricesRub.Length - 1);
             Grip = ClampInt(Grip, 0, OperatorLoadoutModel.GripPricesRub.Length - 1);
-            MagAmmo = ClampInt(MagAmmo, 0, 4);
-            Barrel = ClampInt(Barrel, 0, 3);
-            Stock = ClampInt(Stock, 0, 3);
-            Handguard = ClampInt(Handguard, 0, 3);
+            MagAmmo = ClampInt(MagAmmo, 0, OperatorLoadoutModel.MagAmmoPricesRub.Length - 1);
+            Barrel = ClampInt(Barrel, 0, OperatorLoadoutModel.BarrelPricesRub.Length - 1);
+            Stock = ClampInt(Stock, 0, OperatorLoadoutModel.StockPricesRub.Length - 1);
+            Handguard = ClampInt(Handguard, 0, OperatorLoadoutModel.HandguardPricesRub.Length - 1);
             ThermalPalette = ClampInt(ThermalPalette, 0, 2);
             GrenadeCount = ClampInt(GrenadeCount, 0, 6);
 
@@ -481,14 +481,14 @@ namespace DummyWarMod.Simulation
 
         // Real tactical equipment prices (₽) per slot index
         public static readonly int[] OpticPricesRub = { 0, 4200, 26500, 34000, 21000, 19500, 46000, 68000, 32000, 74000, 96000, 245000, 118000, 23500 };
-        public static readonly int[] MuzzlePricesRub = { 0, 38000, 62000, 16500, 7500 };
-        public static readonly int[] LaserPricesRub = { 0, 18500, 22000, 31000 };
-        public static readonly int[] FlashlightPricesRub = { 0, 11500, 18000 };
-        public static readonly int[] GripPricesRub = { 0, 14500, 16000, 24000, 12000, 7800 };
-        public static readonly int[] MagAmmoPricesRub = { 0, 14000, 8500, 8500, 16500 };
-        public static readonly int[] BarrelPricesRub = { 0, 24000, 36000, 42000 };
-        public static readonly int[] StockPricesRub = { 0, 17500, 28500, 34000 };
-        public static readonly int[] HandguardPricesRub = { 0, 19000, 23500, 38500 };
+        public static readonly int[] MuzzlePricesRub = { 0, 38000, 62000, 16500, 7500, 41000, 29500, 21000 };
+        public static readonly int[] LaserPricesRub = { 0, 18500, 22000, 31000, 26000 };
+        public static readonly int[] FlashlightPricesRub = { 0, 11500, 18000, 21500 };
+        public static readonly int[] GripPricesRub = { 0, 14500, 16000, 24000, 12000, 7800, 15500, 13500 };
+        public static readonly int[] MagAmmoPricesRub = { 0, 14000, 8500, 8500, 16500, 24000, 9500 };
+        public static readonly int[] BarrelPricesRub = { 0, 24000, 36000, 42000, 31000 };
+        public static readonly int[] StockPricesRub = { 0, 17500, 28500, 34000, 15500, 37000 };
+        public static readonly int[] HandguardPricesRub = { 0, 19000, 23500, 38500, 27500, 14500 };
         public static readonly int[] FinishPricesRub = { 0, 6000, 8500, 8500, 11000, 9500 };
 
         public static int GetAttachmentPriceRub(int slotIndex, int optionIndex)
@@ -864,6 +864,15 @@ namespace DummyWarMod.Simulation
                 case 4: // Flash Hider
                     vRecoilDelta += 6f; hRecoilDelta += 6f; accDelta += 2f; stealthDelta += 12f; massDelta += 0.08f;
                     break;
+                case 5: // Box suppressor
+                    vRecoilDelta += 12f; hRecoilDelta += 11f; accDelta += 2f; stealthDelta += 48f; ergoDelta -= 6f; adsDelta -= 6f; massDelta += 0.42f;
+                    break;
+                case 6: // Compact suppressor
+                    vRecoilDelta += 5f; hRecoilDelta += 5f; stealthDelta += 30f; ergoDelta -= 1f; adsDelta -= 1f; massDelta += 0.22f;
+                    break;
+                case 7: // Three-port brake
+                    vRecoilDelta += 29f; hRecoilDelta += 18f; stealthDelta -= 16f; adsDelta -= 2f; stabDelta += 6f; massDelta += 0.18f;
+                    break;
             }
 
             // Laser & Flashlight
@@ -885,6 +894,12 @@ namespace DummyWarMod.Simulation
                 case 5: // Hand stop
                     vRecoilDelta += 4f; hRecoilDelta += 5f; accDelta += 4f; ergoDelta += 8f; massDelta += 0.035f;
                     break;
+                case 6: // Skeleton vertical
+                    vRecoilDelta += 14f; hRecoilDelta += 12f; ergoDelta += 5f; stabDelta += 7f; massDelta += 0.07f;
+                    break;
+                case 7: // Compact angled
+                    vRecoilDelta += 5f; hRecoilDelta += 9f; ergoDelta += 9f; adsDelta += 9f; massDelta += 0.06f;
+                    break;
                 case 3: // Bipod
                     vRecoilDelta += 22f; hRecoilDelta += 18f; accDelta += 10f; ergoDelta -= 7f; adsDelta -= 8f;
                     stabDelta += 18f; rangeDeltaM += 40f; massDelta += 0.45f;
@@ -899,6 +914,12 @@ namespace DummyWarMod.Simulation
                 case 3: accDelta += 1f; break;
                 case 4: // Subsonic Stealth
                     stealthDelta += 18f; vRecoilDelta += 8f; hRecoilDelta += 8f; velMult *= 0.68f; rangeDeltaM -= 75f;
+                    break;
+                case 5: // Armor piercing
+                    velMult *= 1.07f; rangeDeltaM += 30f; vRecoilDelta -= 4f; hRecoilDelta -= 3f;
+                    break;
+                case 6: // Speed magazine
+                    ergoDelta += 5f; adsDelta += 3f; massDelta -= 0.06f;
                     break;
             }
 
@@ -917,6 +938,9 @@ namespace DummyWarMod.Simulation
                     velMult *= 1.04f; accDelta += 7f; vRecoilDelta += 4f; hRecoilDelta += 5f; stabDelta += 4f;
                     ergoDelta += 2f; adsDelta += 2f; rangeDeltaM += 35f; massDelta -= 0.08f;
                     break;
+                case 4: // Shrouded
+                    vRecoilDelta += 10f; hRecoilDelta += 6f; stabDelta += 6f; accDelta += 2f; ergoDelta -= 4f; adsDelta -= 4f; massDelta += 0.30f;
+                    break;
             }
 
             // Stock (real physical recoil/stability/ADS in WeaponModSystem!)
@@ -932,6 +956,12 @@ namespace DummyWarMod.Simulation
                     accDelta += 8f; vRecoilDelta += 8f; hRecoilDelta += 10f; stabDelta += 16f; ergoDelta -= 5f; adsDelta -= 6f;
                     rangeDeltaM += 30f; massDelta += 0.28f;
                     break;
+                case 4: // Wire PDW
+                    ergoDelta += 13f; adsDelta += 13f; vRecoilDelta -= 7f; hRecoilDelta -= 7f; stabDelta -= 5f; massDelta -= 0.32f;
+                    break;
+                case 5: // Adjustable DMR
+                    accDelta += 6f; vRecoilDelta += 13f; hRecoilDelta += 11f; stabDelta += 13f; ergoDelta -= 3f; adsDelta -= 4f; massDelta += 0.22f;
+                    break;
             }
 
             // Handguard (real ergonomics/recoil/stability in WeaponModSystem!)
@@ -945,6 +975,12 @@ namespace DummyWarMod.Simulation
                     break;
                 case 3: // Carbon Free-Float
                     accDelta += 6f; ergoDelta += 6f; adsDelta += 5f; stabDelta += 6f; hRecoilDelta += 5f; rangeDeltaM += 20f; massDelta -= 0.14f;
+                    break;
+                case 4: // Skeleton frame
+                    ergoDelta += 11f; adsDelta += 9f; stabDelta -= 1f; massDelta -= 0.24f;
+                    break;
+                case 5: // Ribbed polymer
+                    vRecoilDelta += 4f; hRecoilDelta += 6f; stabDelta += 5f; ergoDelta += 3f; massDelta += 0.05f;
                     break;
             }
 

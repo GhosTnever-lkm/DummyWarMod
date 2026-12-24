@@ -1516,86 +1516,21 @@ namespace DummyWarMod.UI
             }
         }
 
-        private static Vector3 GetCanonicalRestBonePos(string partName)
-        {
-            string n = (partName ?? "").ToLowerInvariant();
-            bool left = n.Contains("left") || n.EndsWith("_l") || n.EndsWith(" l");
-            float sgn = left ? -1f : 1f;
-            if (n.Contains("pelvis") || n.Contains("hip")) return new Vector3(0f, 0.985f, 0f);
-            if (n.Contains("chest") || n.Contains("torso") || n.Contains("spine")) return new Vector3(0f, 1.265f, 0f);
-            if (n.Contains("neck")) return new Vector3(0f, 1.485f, 0f);
-            if (n.Contains("head")) return new Vector3(0f, 1.675f, 0f);
-            if (n.Contains("upper") && n.Contains("arm")) return new Vector3(sgn * 0.265f, 1.23f, 0f);
-            if (n.Contains("forearm") || (n.Contains("lower") && n.Contains("arm"))) return new Vector3(sgn * 0.265f, 0.94f, 0f);
-            if (n.Contains("hand")) return new Vector3(sgn * 0.265f, 0.73f, 0.01f);
-            if (n.Contains("thigh") || (n.Contains("upper") && n.Contains("leg"))) return new Vector3(sgn * 0.105f, 0.70f, 0f);
-            if (n.Contains("shin") || n.Contains("calf") || (n.Contains("lower") && n.Contains("leg"))) return new Vector3(sgn * 0.105f, 0.3075f, 0f);
-            if (n.Contains("foot")) return new Vector3(sgn * 0.105f, 0.065f, 0.06f);
-            return new Vector3(0f, 1.0f, 0f);
-        }
-
         private bool TryBuildRealInGameSoldierRig(
             Transform parent,
             OperatorProfile p,
             Color camoTint,
             Texture2D camoTex,
-            Vector3 handLTarget,
-            Vector3 handRTarget,
-            out Transform headBone,
-            out Transform chestBone,
-            out Transform upperArmL,
-            out Transform upperArmR)
+            out StudioSoldierRig soldier)
         {
-            headBone = null;
-            chestBone = null;
-            upperArmL = null;
-            upperArmR = null;
+            soldier = null;
 
             try
             {
                 UniformCatalog.Entry entry = SelectPreviewUniformEntry(p);
-                string[] partNames = UniformSkin.PartNames;
-                if (entry == null || entry.Model == null || partNames == null || partNames.Length == 0)
-                {
-                    return false;
-                }
-
-                GameObject rigGo = new GameObject("RealSoldierRig");
-                rigGo.transform.SetParent(parent, false);
-                rigGo.transform.localPosition = Vector3.zero;
-                rigGo.transform.localRotation = Quaternion.identity;
-
-                var parts = new Transform[partNames.Length];
-                Transform forearmL = null, forearmR = null, handL = null, handR = null;
-                Transform thighL = null, thighR = null, shinL = null, shinR = null, footL = null, footR = null;
-
-                for (int i = 0; i < partNames.Length; i++)
-                {
-                    string pn = partNames[i] ?? ("Part_" + i);
-                    GameObject boneGo = new GameObject(pn);
-                    boneGo.transform.SetParent(rigGo.transform, false);
-                    boneGo.transform.localPosition = GetCanonicalRestBonePos(pn);
-                    boneGo.transform.localRotation = Quaternion.identity;
-                    parts[i] = boneGo.transform;
-
-                    string nl = pn.ToLowerInvariant();
-                    bool isLeft = nl.Contains("left") || nl.EndsWith("_l");
-                    if (nl.Contains("head")) headBone = boneGo.transform;
-                    else if (nl.Contains("chest")) chestBone = boneGo.transform;
-                    else if (nl.Contains("upper") && nl.Contains("arm")) { if (isLeft) upperArmL = boneGo.transform; else upperArmR = boneGo.transform; }
-                    else if (nl.Contains("forearm")) { if (isLeft) forearmL = boneGo.transform; else forearmR = boneGo.transform; }
-                    else if (nl.Contains("hand")) { if (isLeft) handL = boneGo.transform; else handR = boneGo.transform; }
-                    else if (nl.Contains("thigh")) { if (isLeft) thighL = boneGo.transform; else thighR = boneGo.transform; }
-                    else if (nl.Contains("shin")) { if (isLeft) shinL = boneGo.transform; else shinR = boneGo.transform; }
-                    else if (nl.Contains("foot")) { if (isLeft) footL = boneGo.transform; else footR = boneGo.transform; }
-                }
-
-                UniformSkin skin = UniformSkin.WearOn(rigGo, parts, entry);
-                if (skin == null)
-                {
-                    DestroyImmediate(rigGo);
-                    return false;
-                }
+                StudioSoldierRig rig = StudioSoldierRig.Build(parent, entry);
+                if (rig == null) return false;
+                GameObject rigGo = rig.Figure;
 
                 // Clone every material on the real soldier mesh so we NEVER mutate shared UniformCatalog assets,
                 // and apply the player's selected Camo texture + calibrated Linear tint to uniform surfaces!
@@ -1637,7 +1572,9 @@ namespace DummyWarMod.UI
                             hideFlags = HideFlags.HideAndDontSave
                         };
                         string mName = (src.name ?? "").ToLowerInvariant();
-                        bool isSkinOrFace = rName.Contains("head") || rName.Contains("face") || rName.Contains("skin")
+                        // Only the uniform takes the camouflage: face, eyes, hands and gear keep their own look.
+                        bool isUniform = r is SkinnedMeshRenderer && rName.StartsWith("uniform");
+                        bool isSkinOrFace = !isUniform || rName.Contains("head") || rName.Contains("face") || rName.Contains("skin")
                             || mName.Contains("skin") || mName.Contains("face") || mName.Contains("eye")
                             || mName.Contains("hair") || mName.Contains("beard");
                         bool isBootOrGlove = rName.Contains("boot") || rName.Contains("shoe") || rName.Contains("glove")
@@ -1681,60 +1618,9 @@ namespace DummyWarMod.UI
                     return false;
                 }
 
-                // Pose arms & stance naturally to hold the customized weapon at low-ready
-                if (upperArmR != null)
-                {
-                    upperArmR.localPosition = new Vector3(0.245f, 1.27f, 0.055f);
-                    upperArmR.localRotation = Quaternion.Euler(-28f, -14f, -12f);
-                }
-                if (forearmR != null)
-                {
-                    forearmR.localPosition = Vector3.Lerp(new Vector3(0.26f, 1.14f, 0.12f), handRTarget, 0.45f);
-                    forearmR.localRotation = Quaternion.Euler(-68f, -26f, 0f);
-                }
-                if (handR != null)
-                {
-                    handR.localPosition = handRTarget;
-                    handR.localRotation = Quaternion.Euler(-74f, -35f, 0f);
-                }
-
-                if (upperArmL != null)
-                {
-                    upperArmL.localPosition = new Vector3(-0.245f, 1.26f, 0.075f);
-                    upperArmL.localRotation = Quaternion.Euler(-34f, 18f, 10f);
-                }
-                if (forearmL != null)
-                {
-                    forearmL.localPosition = Vector3.Lerp(new Vector3(-0.23f, 1.14f, 0.18f), handLTarget, 0.48f);
-                    forearmL.localRotation = Quaternion.Euler(-72f, 34f, 0f);
-                }
-                if (handL != null)
-                {
-                    handL.localPosition = handLTarget;
-                    handL.localRotation = Quaternion.Euler(-78f, 42f, 0f);
-                }
-
-                // Keep wrist/glove caps compact and seated onto the forearm ends (no oversized floating black spheres)
-                Material matGlove = CreateStudioMat("StudioGlove", new Color(0.16f, 0.165f, 0.175f, 1f), 0.08f, 0.28f, ownedMaterials);
-                if (forearmR != null && handR != null)
-                {
-                    CreateLimbSegment(rigGo.transform, "WristBridgeR", forearmR.localPosition, handRTarget, 0.064f, matGlove);
-                }
-                if (forearmL != null && handL != null)
-                {
-                    CreateLimbSegment(rigGo.transform, "WristBridgeL", forearmL.localPosition, handLTarget, 0.064f, matGlove);
-                }
-
                 // Attach customized 12-slot OPERATOR 3D gear onto the studio soldier rig (same builder used in battle!)
-                OperatorGearVisualBuilder.AttachGearToRig(headBone, chestBone, rigGo.transform.Find("Pelvis") ?? rigGo.transform, p, ownedMaterials, isStudio: true);
-
-                // Subtle grounded tactical stance on legs
-                if (thighL != null) { thighL.localPosition = new Vector3(-0.115f, 0.70f, 0.025f); thighL.localRotation = Quaternion.Euler(-4f, -6f, 2f); }
-                if (shinL != null) { shinL.localPosition = new Vector3(-0.122f, 0.308f, 0.032f); shinL.localRotation = Quaternion.Euler(3f, -6f, 0f); }
-                if (footL != null) { footL.localPosition = new Vector3(-0.122f, 0.065f, 0.088f); footL.localRotation = Quaternion.Euler(0f, -8f, 0f); }
-                if (thighR != null) { thighR.localPosition = new Vector3(0.118f, 0.70f, -0.022f); thighR.localRotation = Quaternion.Euler(4f, 8f, -2f); }
-                if (shinR != null) { shinR.localPosition = new Vector3(0.128f, 0.308f, -0.036f); shinR.localRotation = Quaternion.Euler(2f, 8f, 0f); }
-                if (footR != null) { footR.localPosition = new Vector3(0.128f, 0.065f, 0.022f); footR.localRotation = Quaternion.Euler(0f, 12f, 0f); }
+                OperatorGearVisualBuilder.AttachGearToRig(rig.Head, rig.Chest, rig.Pelvis, p, ownedMaterials, isStudio: true);
+                soldier = rig;
 
                 return true;
             }
@@ -1824,40 +1710,14 @@ namespace DummyWarMod.UI
 
             Transform root = operatorPivot.transform;
 
-            // --- 1. BUILD LIVE CUSTOMIZED WEAPON FIRST so hands align cleanly ---
+            // The soldier first, then the weapon in his shoulder, then his hands onto the weapon.
+            bool usedRealSoldier = TryBuildRealInGameSoldierRig(root, p, camo, camoTex, out StudioSoldierRig soldier);
+            Transform realHead = soldier?.Head, realArmL = null, realArmR = null;
             Vector3 handR = new Vector3(0.14f, 1.07f, 0.25f);
             Vector3 handL = new Vector3(-0.07f, 1.11f, 0.32f);
-
             WeaponDef def = OperatorLoadoutSystem.FindWeaponDef(p.PrimaryWeaponId);
-            if (def != null)
-            {
-                RifleKit kit = CustomWeaponRegistry.EnsureKitBuilt(def) ?? def.Kit;
-                if (kit != null)
-                {
-                    GameObject heldHolder = new GameObject("HeldWeaponHolder");
-                    heldHolder.transform.SetParent(root, false);
-                    heldHolder.transform.localPosition = new Vector3(0.01f, 1.13f, 0.28f);
-                    heldHolder.transform.localRotation = Quaternion.Euler(14f, -68f, 8f);
-
-                    GameObject gun = BuildWeaponAssembly(
-                        heldHolder.transform, def, kit, p,
-                        out _, out _, out _, out _, out _, out _, out _, out _, out _, out _,
-                        out _, out _, out _, out _, out Vector3 underMount, out _, out _, out _, out _, out Vector3 center, out _, out _);
-                    if (gun != null)
-                    {
-                        gun.transform.localPosition = -center;
-                        Vector3 gripLocal = new Vector3(0f, -0.055f, -0.04f) - center;
-                        Vector3 supportLocal = (def.Pistol ? new Vector3(0f, -0.055f, 0.01f) : (underMount + new Vector3(0f, -0.025f, 0f))) - center;
-                        handR = heldHolder.transform.localPosition + heldHolder.transform.localRotation * gripLocal;
-                        handL = heldHolder.transform.localPosition + heldHolder.transform.localRotation * supportLocal;
-                    }
-                }
-            }
-
-            // --- 2. REAL IN-GAME 3D SOLDIER MODEL (via Factions.Uniforms + UniformSkin.WearOn), with textured fallback ---
-            bool usedRealSoldier = TryBuildRealInGameSoldierRig(
-                root, p, camo, camoTex, handL, handR,
-                out Transform realHead, out Transform realChest, out Transform realArmL, out Transform realArmR);
+            RifleKit kit = def != null ? CustomWeaponRegistry.EnsureKitBuilt(def) ?? def.Kit : null;
+            if (kit != null) HoldWeapon(root, def, kit, p, soldier, ref handL, ref handR);
 
             if (!usedRealSoldier)
             {
@@ -2064,6 +1924,55 @@ namespace DummyWarMod.UI
                     CreatePrimitivePart(root, PrimitiveType.Cube, "FpvPack", fpvPos, Vector3.zero, new Vector3(0.22f, 0.25f, 0.095f), matBoot);
                 }
             }
+        }
+
+        /// <summary>Low ready: butt by the right shoulder, muzzle down and to his left, both palms on the furniture.</summary>
+        private void HoldWeapon(Transform root, WeaponDef def, RifleKit kit, OperatorProfile p, StudioSoldierRig soldier, ref Vector3 handL, ref Vector3 handR)
+        {
+            GameObject holder = new GameObject("HeldWeaponHolder");
+            holder.transform.SetParent(root, false);
+            GameObject gun = BuildWeaponAssembly(
+                holder.transform, def, kit, p,
+                out _, out _, out _, out _, out _, out _, out _, out _, out _, out _,
+                out _, out _, out _, out _, out Vector3 under, out _, out _, out _, out _, out _, out _, out _);
+            if (gun == null) return;
+
+            bool pistol = def.Pistol;
+            // The kit's origin is the pistol grip.
+            Vector3 at = pistol ? new Vector3(0.05f, 1.19f, 0.40f) : new Vector3(0.12f, 1.17f, 0.33f);
+            Quaternion aim = pistol ? Quaternion.Euler(24f, -8f, 0f) : Quaternion.Euler(24f, -50f, 4f);
+            holder.transform.localPosition = at;
+            holder.transform.localRotation = aim;
+            Vector3 fwd = aim * Vector3.forward, up = aim * Vector3.up, right = aim * Vector3.right;
+
+            var trigger = new StudioSoldierRig.HandTarget
+            {
+                Palm = at + aim * new Vector3(0.014f, -0.045f, -0.012f),
+                Fingers = fwd - up * 0.25f,
+                Thumb = up
+            };
+            GripType grip = p.HasUnderbarrelGp25 ? GripType.None : (GripType)p.Grip;
+            bool post = grip == GripType.Vertical_Grip || grip == GripType.Stubby || grip == GripType.Skeleton_Vertical;
+            float z = pistol ? 0f : (post ? under.z : Mathf.Min(kit.Support.z > 0.05f ? kit.Support.z : under.z, under.z));
+
+            StudioSoldierRig.HandTarget Support(float along)
+            {
+                if (pistol)
+                    return new StudioSoldierRig.HandTarget { Palm = at + aim * new Vector3(-0.022f, -0.058f, 0.006f), Fingers = fwd + right * 0.5f - up * 0.2f, Thumb = up };
+                if (post)
+                    return new StudioSoldierRig.HandTarget { Palm = at + aim * new Vector3(-0.020f, under.y - 0.045f, along), Fingers = right + fwd * 0.6f, Thumb = up };
+                return new StudioSoldierRig.HandTarget { Palm = at + aim * new Vector3(-0.004f, under.y - 0.024f, along), Fingers = right * 0.8f + fwd, Thumb = -right + up * 0.3f };
+            }
+
+            if (soldier != null)
+            {
+                soldier.Reach(false, trigger, true);
+                // A long fore-end: slide the hand back until the arm reaches it.
+                while (!pistol && !post && z > 0.17f && soldier.Reach(true, Support(z), false) > 0.002f) z -= 0.01f;
+                soldier.Reach(true, Support(z), true);
+            }
+            handR = trigger.Palm;
+            handL = Support(z).Palm;
         }
 
         private static Mesh GetBuiltinPrimitiveMesh(PrimitiveType kind)

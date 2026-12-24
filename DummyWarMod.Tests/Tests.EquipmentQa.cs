@@ -798,7 +798,7 @@ namespace DummyWarMod.Tests
             storeV2.Slots[0].Barrel = 99;
             string serV2 = OperatorLoadoutModel.SerializeStore(storeV2);
             var desV2 = OperatorLoadoutModel.DeserializeStore(serV2);
-            Assert(desV2.Slots[0].Barrel == 3 && desV2.Slots[0].Stock == 2 && desV2.Slots[0].Handguard == 2,
+            Assert(desV2.Slots[0].Barrel == OperatorLoadoutModel.BarrelPricesRub.Length - 1 && desV2.Slots[0].Stock == 2 && desV2.Slots[0].Handguard == 2,
                 $"Barrel/Stock/Handguard must serialize & clamp cleanly (got B={desV2.Slots[0].Barrel}, S={desV2.Slots[0].Stock}, H={desV2.Slots[0].Handguard})");
 
             // BuildCode encode/decode round-trip
