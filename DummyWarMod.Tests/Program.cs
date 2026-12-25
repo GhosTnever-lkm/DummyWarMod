@@ -238,6 +238,7 @@ namespace DummyWarMod.Tests
             Run("Labyrinth: spawns, objectives and covers stay clear of walls", TestLabyrinthSpawnsAndCoversStayClearOfWalls);
             Run("Saves: JSON round trip, damaged files are reported", TestSaveJsonRoundTripAndDamage);
             Run("Saves: campaign squad survives a restart", TestSquadRosterSurvivesRestart);
+            Run("Defence: the zone always has guards, the nearest free man replaces a fallen one", TestZoneGarrison);
             Run("Campaign: squad, team choice, old saves join", TestCampaignStartAndTeam);
             Run("Campaign: each battle changes the next one", TestCampaignLinksBattles);
             Run("Campaign: wounds, deaths, prisoners, recruits, end", TestCampaignSoldierFates);

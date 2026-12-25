@@ -20,6 +20,27 @@ namespace DummyWarMod.Tests
 
         private static CampaignOption CampaignFirst(SquadCampaignRoster r) => CampaignModel.CurrentStage(r).Options[0];
 
+        private static void TestZoneGarrison()
+        {
+            Assert(ZoneGarrisonModel.GuardsNeeded(8) == 3 && ZoneGarrisonModel.GuardsNeeded(3) == 2 && ZoneGarrisonModel.GuardsNeeded(1) == 1 && ZoneGarrisonModel.GuardsNeeded(0) == 0, "Wrong guard size");
+            Assert(ZoneGarrisonModel.GuardRadius(5.5f) < 5.5f, "Guards may leave the zone");
+            var s = new List<GarrisonSoldier>
+            {
+                new GarrisonSoldier { GuardsZone = true, Available = true, DistanceM = 1f },
+                new GarrisonSoldier { GuardsZone = true, Available = false, DistanceM = 1f },
+                new GarrisonSoldier { Available = true, DistanceM = 12f },
+                new GarrisonSoldier { Available = false, DistanceM = 2f },
+                new GarrisonSoldier { Available = true, DistanceM = 7f }
+            };
+            Assert(ZoneGarrisonModel.PickReplacement(s) == 4, "The nearest free man must replace a fallen guard");
+            s[4] = new GarrisonSoldier { GuardsZone = true, Available = true };
+            Assert(ZoneGarrisonModel.PickReplacement(s) == -1, "A complete guard must not grow");
+            Assert(ZoneGarrisonModel.PickReplacement(new List<GarrisonSoldier>()) == -1, "Empty squad");
+            float quiet = 0f;
+            Assert(!ZoneGarrisonModel.IsWaveBroken(0, 11f, ref quiet) && !ZoneGarrisonModel.IsWaveBroken(1, 5f, ref quiet) && quiet == 0f, "An attacker must reset the wait");
+            Assert(!ZoneGarrisonModel.IsWaveBroken(0, 6f, ref quiet) && ZoneGarrisonModel.IsWaveBroken(0, 6f, ref quiet), "A wave without attackers must end");
+        }
+
         private static void TestCampaignStartAndTeam()
         {
             foreach (CampaignStage s in CampaignModel.Stages)

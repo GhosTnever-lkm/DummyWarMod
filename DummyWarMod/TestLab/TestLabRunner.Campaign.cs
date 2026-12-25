@@ -98,9 +98,66 @@ namespace DummyWarMod.TestLab
                     if (s.Fate == SoldierFate.Killed || s.Fate == SoldierFate.Captured) killed++;
                     else if (s.Fate == SoldierFate.Wounded) wounded++;
                 }
-                Plugin.Log.LogInfo($"[CampaignRun] {battle}. {def.Id} {def.AllyCount}v{def.EnemyCount} {(campaign.LastReport.Victory ? "WIN" : (tooLong ? "TIMEOUT" : "LOSS"))} {Time.time - started:0}s lost={killed} wounded={wounded} squadKills={squadKills} enemiesDown={enemiesDown} wave={md.State.CurrentWave} | day={r.Day} stage={r.Stage} squad={r.Members.Count} reserves={r.Reserves} alarm={r.Alarm} reliefs={r.ReliefsLeft} {md.State.ResultReasonRu}");
+                RunLog($"[CampaignRun] {battle}. {def.Id} {def.AllyCount}v{def.EnemyCount} {(campaign.LastReport.Victory ? "WIN" : (tooLong ? "TIMEOUT" : "LOSS"))} {Time.time - started:0}s lost={killed} wounded={wounded} squadKills={squadKills} enemiesDown={enemiesDown} wave={md.State.CurrentWave} | day={r.Day} stage={r.Stage} squad={r.Members.Count} reserves={r.Reserves} alarm={r.Alarm} reliefs={r.ReliefsLeft} {md.State.ResultReasonRu}");
             }
-            Plugin.Log.LogInfo($"[CampaignRun] outcome={campaign.Roster.Outcome} stage={campaign.Roster.Stage} losses={campaign.Roster.TotalLosses}");
+            RunLog($"[CampaignRun] outcome={campaign.Roster.Outcome} stage={campaign.Roster.Stage} losses={campaign.Roster.TotalLosses}");
+        }
+
+        /// <summary>Another copy of the game overwrites the common log, so long runs also keep their own file.</summary>
+        private static void RunLog(string line)
+        {
+            Plugin.Log.LogInfo(line);
+            Directory.CreateDirectory(TestLabConfig.OutputDir);
+            File.AppendAllText(Path.Combine(TestLabConfig.OutputDir, "run_log.txt"), line + "\n");
+        }
+
+        /// <summary>Bots defend every map where a zone has to be held; the campaign defence is fought three times.</summary>
+        private IEnumerator PlayDefences()
+        {
+            const float maxBattleSec = 700f;
+            MissionDirector md = MissionDirector.Instance;
+            SquadCampaignSystem campaign = SquadCampaignSystem.Instance;
+            string[] ids = { "m02_house_defense", "m02_house_defense", "m02_house_defense", "m10_last_stand", "m14_checkpoint_defense" };
+            for (int n = 0; n < ids.Length; n++)
+            {
+                MissionDefinition def = MissionCatalog.FindById(ids[n]);
+                yield return MissionDirector.ClearField(BattleDirector.Instance);
+                yield return TestRoomBuilder.Instance.BuildArenaForTestLab(TestRoomBuilder.ToArenaKind(def.MapKind));
+                if (n < 3)
+                {
+                    campaign.StartNewCampaign();
+                    campaign.Roster.Stage = 2;
+                    def = campaign.PrepareBattle(CampaignModel.CurrentStage(campaign.Roster).Options[0]);
+                    yield return md.StartCampaignMissionForTestLab(def);
+                }
+                else yield return md.StartMissionForTestLab(ids[n]);
+
+                Time.timeScale = TestLabConfig.TimeScale;
+                float started = Time.time, nextLook = 0f;
+                while (md.State.Status == MissionStatus.Active && Time.time - started < maxBattleSec)
+                {
+                    if (Time.time >= nextLook)
+                    {
+                        nextLook = Time.time + 40f;
+                        var line = new System.Text.StringBuilder();
+                        foreach (CombatBrain b in CombatBrain.All)
+                        {
+                            if (b == null || !b.Alive) continue;
+                            Vector3 p = TacticalCombatManager.SafePos(b) - TestRoomBuilder.RoomOrigin;
+                            line.Append($" {(b.Team == 0 ? "A" : "E")}:{b.Current}({p.x:0},{p.y:0.0},{p.z:0})");
+                        }
+                        RunLog($"[DefenceRun] {n + 1} t={Time.time - started:0} wave={md.State.CurrentWave} hold={md.State.EnemyHoldSec:0}{line}");
+                    }
+                    yield return null;
+                }
+                Time.timeScale = 1f;
+                bool won = md.State.Status == MissionStatus.Victory, tooLong = md.State.Status == MissionStatus.Active;
+                int left = 0;
+                foreach (CombatBrain b in CombatBrain.All)
+                    if (b != null && b.Team == 0 && b.Alive) left++;
+                RunLog($"[DefenceRun] {n + 1}. {def.Id} {def.AllyCount}v{def.EnemyCount} {(won ? "WIN" : (tooLong ? "TIMEOUT" : "LOSS"))} {Time.time - started:0}s wave={md.State.CurrentWave} alive={left} {md.State.ResultReasonRu}");
+                if (tooLong && def.IsCampaign) md.RetreatFromCampaign();
+            }
         }
 
         private IEnumerator FinishCampaignAudit(ScenarioReport report)

@@ -459,6 +459,16 @@ namespace DummyWarMod.Tactics
             }
         }
 
+        // Cover posts are measured on the plan, so a man told to hold an upper floor could pick a post on another one.
+        [HarmonyPatch(typeof(CombatBrain), "FindPost")]
+        private static class Patch_CombatBrain_FindPost
+        {
+            private static void Postfix(CombatBrain __instance, ref CoverPoint __result)
+            {
+                if (__result != null && __instance.HoldRadius > 0f && Mathf.Abs(__result.Position.y - __instance.HomeBase.y) > 1.8f) __result = null;
+            }
+        }
+
         // O(1) SpatialGrid Cover Crowding check (eliminates O(C * N^2) CPU stall!)
         [HarmonyPatch(typeof(CombatBrain), "Crowded")]
         private static class Patch_CombatBrain_Crowded

@@ -32,7 +32,7 @@ namespace DummyWarMod.TestLab
 
         public static readonly string[] ExtraScenarios =
         {
-            "campaign", "campaign_run", "playtest", "autopilot", "playtest_cqb", "playtest_trench", "playtest_urban", "ui_qa_audit", "gunsmith_audit", "vehicle_audit", "native_vehicle_audit", "bot_pickup_audit", "labyrinth", "labyrinth_mission"
+            "campaign", "campaign_run", "defence_run", "playtest", "autopilot", "playtest_cqb", "playtest_trench", "playtest_urban", "ui_qa_audit", "gunsmith_audit", "vehicle_audit", "native_vehicle_audit", "bot_pickup_audit", "labyrinth", "labyrinth_mission"
         };
 
         public static bool AutoRunEnabled { get; private set; }

@@ -314,6 +314,10 @@ namespace DummyWarMod.TestLab
                 {
                     yield return PlayWholeCampaign();
                 }
+                else if (scenario == "defence_run" && TestRoomBuilder.Instance != null)
+                {
+                    yield return PlayDefences();
+                }
                 else if (scenario == "labyrinth" && TestRoomBuilder.Instance != null)
                 {
                     yield return TestRoomBuilder.Instance.BuildArenaForTestLab(PendingArenaKind.Labyrinth);
@@ -1295,6 +1299,7 @@ namespace DummyWarMod.TestLab
 
                 case "campaign":
                 case "campaign_run":
+                case "defence_run":
                 case "labyrinth_mission":
                 case "missions_audit":
                     {

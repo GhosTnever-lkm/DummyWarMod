@@ -72,6 +72,10 @@ namespace DummyWarMod.Missions
         private bool resultDismissed;
         private float nextTickAt;
         private float nextDomReinforceAt;
+        private float nextGarrisonAt;
+        private float waveQuietSec;
+        private readonly List<GarrisonSoldier> garrison = new List<GarrisonSoldier>();
+        private readonly List<CombatBrain> garrisonMen = new List<CombatBrain>();
         private Material matBeaconAmber;
         private Material matBeaconGreen;
         private Material matBeaconRed;
@@ -512,6 +516,15 @@ namespace DummyWarMod.Missions
                 CombatBrain b = SpawnOnNavMesh(dir, 0, pos, role, yaw, obj, allyHome, attack: def.ObjectiveKind != MissionObjectiveKind.WaveDefense);
                 if (b != null)
                 {
+                    if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense)
+                    {
+                        if (i < ZoneGarrisonModel.GuardsNeeded(def.AllyCount)) GuardZone(b);
+                        else
+                        {
+                            b.HomeBase = b.transform.position;
+                            b.HoldRadius = ZoneGarrisonModel.PostRadiusM;
+                        }
+                    }
                     if (def.GiveDefenseBonus) b.Bravery = Mathf.Clamp01(b.Bravery + 0.15f);
                     if (member != null) campaign.Enlist(b, member);
                     if (def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac && i >= def.AllyCount - def.WoundedVipCount)
@@ -1179,7 +1192,7 @@ namespace DummyWarMod.Missions
             BattleDirector dir = BattleDirector.Instance;
             CombatBrain player = (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed) ? dir.Possessed : null;
 
-            int aliveAllies = 0, aliveEnemies = 0, capturedEnemies = 0;
+            int aliveAllies = 0, aliveEnemies = 0, capturedEnemies = 0, attackers = 0;
             int alliesPrimary = 0, enemiesPrimary = 0, alliesExtract = 0;
             bool playerInExtract = false;
             Vector3 leadPos = primaryZoneWorld;
@@ -1232,6 +1245,7 @@ namespace DummyWarMod.Missions
                     else
                     {
                         aliveEnemies++;
+                        if (b.Current != CombatBrain.Mode.Down && !(b.Duty == CombatBrain.Role.Medic && b.Current == CombatBrain.Mode.Standby)) attackers++;
                         if (pFinite && IsWithinZone(p, primaryZoneWorld, capR)) enemiesPrimary++;
                         if (pFinite && ActiveDef.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination)
                         {
@@ -1293,6 +1307,8 @@ namespace DummyWarMod.Missions
                 }
             }
 
+            if (ActiveDef.ObjectiveKind == MissionObjectiveKind.WaveDefense && ZoneGarrisonModel.IsWaveBroken(attackers, dt, ref waveQuietSec)) aliveEnemies = 0;
+
             // Measure lateral displacement from the actual entry-to-objective line.
             // Highway and hotel objectives aren't on the map's centreline.
             Vector3 axis = primaryZoneWorld - extractZoneWorld;
@@ -1324,6 +1340,8 @@ namespace DummyWarMod.Missions
                 Zone1Owner = z1,
                 Zone2Owner = z2
             };
+
+            if (ActiveDef.ObjectiveKind == MissionObjectiveKind.WaveDefense && State.Status == MissionStatus.Active) KeepZoneManned(player);
 
             MissionStatus prevStatus = State.Status;
             MissionResponse previousResponse = State.Response;
@@ -1448,6 +1466,52 @@ namespace DummyWarMod.Missions
                 b.Attack = true;
             }
             if (ordered > 0 && !extract) dir?.Notice?.Invoke(notice);
+        }
+
+        // Keeps the defended zone manned: the nearest free defender replaces a fallen guard.
+        private void KeepZoneManned(CombatBrain player)
+        {
+            if (Time.time < nextGarrisonAt) return;
+            nextGarrisonAt = Time.time + 1.5f;
+            garrison.Clear();
+            garrisonMen.Clear();
+            var all = CombatBrain.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                CombatBrain b = all[i];
+                if (b == null || !b.Alive || b.Team != 0) continue;
+                Vector3 p = TacticalCombatManager.SafePos(b);
+                if (!IsFinite(p)) continue;
+                bool ordered = Time.time - b.PlayerOrderedAt < 60f;
+                // The base game sends a man to attack from the team base when his duty changes in battle.
+                if (b.Attack && !ordered && b != player)
+                {
+                    b.Attack = false;
+                    b.HomeBase = p;
+                    b.HasHome = true;
+                    b.HoldRadius = ZoneGarrisonModel.PostRadiusM;
+                }
+                garrisonMen.Add(b);
+                garrison.Add(new GarrisonSoldier
+                {
+                    GuardsZone = !b.Attack && b.HasHome && IsWithinZone(b.HomeBase, primaryZoneWorld, 1.5f),
+                    Available = b != player && !ordered && b.Captive == CombatBrain.Captivity.None && b.Current != CombatBrain.Mode.Down && b.Fighter,
+                    DistanceM = Vector3.Distance(p, primaryZoneWorld)
+                });
+            }
+            int next = ZoneGarrisonModel.PickReplacement(garrison);
+            if (next < 0) return;
+            CombatBrain man = garrisonMen[next];
+            GuardZone(man);
+            man.Ordered();
+        }
+
+        private void GuardZone(CombatBrain b)
+        {
+            b.Attack = false;
+            b.HomeBase = primaryZoneWorld;
+            b.HasHome = true;
+            b.HoldRadius = ZoneGarrisonModel.GuardRadius(ActiveDef.CaptureRadiusM);
         }
 
         private static bool IsWithinZone(Vector3 a, Vector3 b, float radius)
