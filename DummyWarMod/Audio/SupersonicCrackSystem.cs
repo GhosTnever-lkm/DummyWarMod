@@ -20,12 +20,31 @@ namespace DummyWarMod.Audio
         public static SupersonicCrackSystem Instance { get; private set; }
         public float LastMachConeHalfAngleDeg { get; private set; }
 
-        private const int VoicePoolSize = 8;
+        private const int VoicePoolSize = 16;
         private const int SampleRate = 22050;
+        private const int ShockRate = 48000;
+        private const float WhineAudibleM = 60f;
         private const float MinCrackIntervalSec = 0.048f;
         private const float MinRicochetIntervalSec = 0.070f;
 
         private AudioSource[] voices;
+        private AudioLowPassFilter[] filters;
+        private Moving[] moving;
+        private readonly float[] startAt = new float[VoicePoolSize];
+        private AudioClip[] shockClips; // by calibre class, three variants each
+        private AudioClip[] whineClips;
+
+        // A sound that travels with the bullet: Doppler and distance are followed every frame.
+        private struct Moving
+        {
+            public bool Active;
+            public Vector3 Position;
+            public Vector3 Velocity;
+            public float Gain;
+            public float Pitch;
+            public float Slow;
+            public float Until;
+        }
         private int nextVoice;
 
         // Caliber-keyed sculpted fallback banks
@@ -38,8 +57,8 @@ namespace DummyWarMod.Audio
         private AudioClip[] ricochetMetalClips;
         private AudioClip[] ricochetStoneClips;
 
-        private readonly SoundEventWindow passes = new SoundEventWindow(2, MinCrackIntervalSec, 0.42f);
-        private readonly SoundEventWindow ricochets = new SoundEventWindow(2, MinRicochetIntervalSec, 0.5f);
+        private readonly SoundEventWindow passes = new SoundEventWindow(5, MinCrackIntervalSec, 0.42f);
+        private readonly SoundEventWindow ricochets = new SoundEventWindow(3, MinRicochetIntervalSec, 0.5f);
         private float pendingFlinchPitch;
         private float pendingFlinchRoll;
         private int variantCounter;
@@ -58,6 +77,8 @@ namespace DummyWarMod.Audio
             try
             {
                 voices = new AudioSource[VoicePoolSize];
+                filters = new AudioLowPassFilter[VoicePoolSize];
+                moving = new Moving[VoicePoolSize];
                 for (int i = 0; i < VoicePoolSize; i++)
                 {
                     var go = new GameObject($"DW_AcousticVoice_{i}");
@@ -74,7 +95,21 @@ namespace DummyWarMod.Audio
                     src.maxDistance = 38f;
                     src.priority = 55;
                     voices[i] = src;
+                    filters[i] = go.AddComponent<AudioLowPassFilter>();
+                    filters[i].cutoffFrequency = 22000f;
                 }
+
+                shockClips = new AudioClip[15];
+                float[] waveMs = { 0.34f, 0.26f, 0.36f, 0.46f, 0.66f };
+                for (int k = 0; k < 5; k++)
+                    for (int v = 0; v < 3; v++)
+                        shockClips[k * 3 + v] = BuildShockClip($"DW_Shock_{k}_{v}", waveMs[k] * 0.001f, 2100 + k * 31 + v * 7);
+                whineClips = new[]
+                {
+                    BuildWhineClip("DW_Whine_0", 1.15f, 1450f, 620f, 58f, 1511),
+                    BuildWhineClip("DW_Whine_1", 0.95f, 1900f, 820f, 74f, 1627),
+                    BuildWhineClip("DW_Whine_2", 1.30f, 1080f, 470f, 43f, 1777)
+                };
 
                 // 5.56 / 5.45: tight sharp high-speed whip
                 crack556Clips = new[]
@@ -144,6 +179,8 @@ namespace DummyWarMod.Audio
                 }
                 voices = null;
             }
+            DestroyClipArray(shockClips); shockClips = null;
+            DestroyClipArray(whineClips); whineClips = null;
             DestroyClipArray(crack556Clips); crack556Clips = null;
             DestroyClipArray(crack762Clips); crack762Clips = null;
             DestroyClipArray(crack338Clips); crack338Clips = null;
@@ -162,78 +199,132 @@ namespace DummyWarMod.Audio
                 if (clips[i] != null) Destroy(clips[i]);
         }
 
-        public void ProcessBulletSegment(Vector3 a, Vector3 b, float speedMps, float massKg)
-        {
-            ProcessBulletSegment(a, b, speedMps, massKg, isSuppressedAmmo: false);
-        }
+        /// <summary>True when this system voices bullets itself, so the game's own pass-by must stay silent.</summary>
+        internal static bool OwnsFlybys => Instance != null && Instance.shockClips != null && ModConfig.EnableBallisticsOverhaul.Value;
 
-        public void ProcessBulletSegment(Vector3 a, Vector3 b, float speedMps, float massKg, bool isSuppressedAmmo)
+        /// <summary>One flight step. travelledM is the distance flown before the step.</summary>
+        public void ProcessBulletSegment(Vector3 a, Vector3 b, float speedMps, float massKg, float diameterM, bool tumbling, float travelledM)
         {
-            if (IsHeadless || voices == null || crack556Clips == null) return;
+            if (IsHeadless || voices == null || shockClips == null || !IsFinite(speedMps) || speedMps < 90f) return;
             float now = Time.unscaledTime;
             if (passes.Full(now)) return;
-
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
+            Vector3 ear = cam.transform.position;
+            if (!IsFinite(a) || !IsFinite(b) || !IsFinite(ear)) return;
 
-            Vector3 lp = cam.transform.position;
-            Vector3 lr = cam.transform.right;
-            if (!IsFinite(a) || !IsFinite(b) || !IsFinite(lp) || !IsFinite(lr)) return;
+            bool supersonic = speedMps > BulletAcousticModel.SpeedOfSoundMps * 1.02f;
+            float reach = supersonic ? BulletAcousticModel.ShockAudibleM : 9f;
+            if (ear.x < Math.Min(a.x, b.x) - reach || ear.x > Math.Max(a.x, b.x) + reach) return;
+            if (ear.z < Math.Min(a.z, b.z) - reach || ear.z > Math.Max(a.z, b.z) + reach) return;
 
-            // Fast bounding-box pre-reject before full math
-            float maxR = BulletAcousticModel.MaxCrackRadiusM + 0.5f;
-            float minX = Math.Min(a.x, b.x) - maxR;
-            float maxX = Math.Max(a.x, b.x) + maxR;
-            if (lp.x < minX || lp.x > maxX) return;
-            float minZ = Math.Min(a.z, b.z) - maxR;
-            float maxZ = Math.Max(a.z, b.z) + maxR;
-            if (lp.z < minZ || lp.z > maxZ) return;
+            Vector3 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 1e-6f) return;
+            // The closest approach belongs to exactly one step of the flight.
+            float t = Vector3.Dot(ear - a, ab) / lenSq;
+            if (!(t > 0f) || t > 1f) return;
+            float len = Mathf.Sqrt(lenSq);
+            Vector3 dir = ab / len;
+            Vector3 closest = a + ab * t;
+            float miss = Vector3.Distance(closest, ear);
+            float flown = Mathf.Max(0f, travelledM) + len * t;
+            if (miss > reach || flown < 2.5f) return;
 
-            float safeSpeed = IsFinite(speedMps) ? speedMps : 0f;
-            float safeMass = (IsFinite(massKg) && massKg > 0f) ? massKg : 0.004f;
-            bool effectiveSuppressed = isSuppressedAmmo || safeSpeed < BulletAcousticModel.SpeedOfSoundMps;
-            var res = BulletAcousticModel.EvaluateFlybyWithSuppression(
-                new SimVec3(a.x, a.y, a.z),
-                new SimVec3(b.x, b.y, b.z),
-                new SimVec3(lp.x, lp.y, lp.z),
-                new SimVec3(lr.x, lr.y, lr.z),
-                safeSpeed,
-                safeMass,
-                effectiveSuppressed,
-                out float machConeHalfAngleDeg);
-
-            if (res.Kind == BulletPassKind.None || !passes.Admit(now, res.ClosestPoint)) return;
-            LastMachConeHalfAngleDeg = IsFinite(machConeHalfAngleDeg) ? machConeHalfAngleDeg : 0f;
-
-            variantCounter++;
-
-            AudioClip clip = ResolveFlybyClip(res.Kind, res.CaliberClass, variantCounter);
-            Vector3 soundPos = new Vector3(res.ClosestPoint.X, res.ClosestPoint.Y, res.ClosestPoint.Z);
             float fxVol = IsFinite(GameSettings.EffectsVolume) ? Mathf.Clamp01(GameSettings.EffectsVolume) : 1f;
-            float calGain = res.CaliberClass == BulletCaliberAudioClass.AntiMateriel50 ? 0.96f
-                : (res.CaliberClass == BulletCaliberAudioClass.Magnum338 ? 0.90f : 0.80f);
-            float resVol = IsFinite(res.Volume01) ? res.Volume01 : 0f;
-            float resPitch = IsFinite(res.Pitch) ? res.Pitch : 1f;
-            float crack = CombatSoundMix.FlybyGain(resVol, calGain, res.IsNearEarSnap, out float snapGain);
-            PlayVoice(clip, soundPos, crack * fxVol, resPitch);
-
-            // Razor-sharp near-ear snap layer when a supersonic bullet whips right past your head (<= 1.85m)!
-            if (res.IsNearEarSnap)
+            Vector3 velocity = dir * speedMps;
+            if (supersonic && BulletAcousticModel.TryShockWave(speedMps, diameterM, miss, out BulletAcousticModel.ShockWave wave)
+                && wave.LeadM <= flown) // behind the muzzle the cone never reaches the ear: only the shot is heard
             {
-                AudioClip snap = TacticalAcousticsEngine.Instance?.PickExternalBankClip("crack_near_ear", variantCounter)
-                    ?? (nearEarSnapClips != null && nearEarSnapClips.Length > 0 ? nearEarSnapClips[variantCounter % nearEarSnapClips.Length] : null);
-                if (snap != null)
+                Vector3 source = closest - dir * wave.LeadM;
+                if (!passes.Admit(now, new SimVec3(closest.x, closest.y, closest.z))) return;
+                variantCounter++;
+                BulletCaliberAudioClass cal = BulletAcousticModel.ClassifyCaliber(massKg, speedMps);
+                float stretch = Mathf.Clamp(Mathf.Pow(Mathf.Max(1f, miss) / 4f, 0.25f), 0.75f, 1.75f);
+                float pitch = 1f / stretch * (0.97f + (variantCounter % 5) * 0.015f);
+                float gain = wave.Level01 * 0.9f * fxVol;
+                LastMachConeHalfAngleDeg = BulletAcousticModel.ComputeMachConeHalfAngleDeg(speedMps);
+                int voice = PlayVoice(shockClips[(int)cal * 3 + variantCounter % 3], source, gain, pitch, wave.DelaySec);
+                Muffle(voice, miss);
+                if (miss < 10f)
                 {
-                    PlayVoice(snap, soundPos, snapGain * fxVol, 0.96f + (variantCounter % 4) * 0.03f);
+                    // Recorded body under the synthetic wave front, only where the ear can pick it out.
+                    int body = PlayVoice(ResolveFlybyClip(BulletPassKind.SupersonicCrack, cal, variantCounter), source,
+                        gain * 0.30f * (1f - miss / 10f), 1f, wave.DelaySec);
+                    Muffle(body, miss);
                 }
+                if (tumbling && miss < 14f) PlayMoving(whineClips[variantCounter % whineClips.Length], closest, velocity, 0.5f * fxVol, 1.15f, 0.8f);
+
+                if (miss < 1.9f)
+                {
+                    float jolt = (1f - miss / 1.9f) * 0.14f * Mathf.Clamp(massKg / 0.010f, 0.7f, 1.8f);
+                    float side = Vector3.Dot(closest - ear, cam.transform.right) >= 0f ? -1.4f : 1.4f;
+                    pendingFlinchPitch = Mathf.Clamp(pendingFlinchPitch - jolt, -0.35f, 0.35f);
+                    pendingFlinchRoll = Mathf.Clamp(pendingFlinchRoll + jolt * side, -0.45f, 0.45f);
+                    DummyWarMod.Tactics.CombatStaminaSystem.Instance?.NotifyCombatAdrenaline(4.5f);
+                }
+                return;
             }
 
-            if (IsFinite(res.CameraFlinchDeg) && res.CameraFlinchDeg > 0.01f)
+            if (miss > 9f || !passes.Admit(now, new SimVec3(closest.x, closest.y, closest.z))) return;
+            variantCounter++;
+            float near = 1f - miss / 9f;
+            if (tumbling)
+                PlayMoving(whineClips[variantCounter % whineClips.Length], closest - dir * 4f, velocity, 0.75f * near * fxVol, 1.1f, 1.1f);
+            else
+                PlayMoving(ResolveFlybyClip(BulletPassKind.SubsonicWhiz, BulletCaliberAudioClass.PistolSubsonic, variantCounter),
+                    closest - dir * 3f, velocity, 0.55f * near * near * fxVol, 0.95f, 0.5f);
+        }
+
+        private void Muffle(int voice, float distance)
+        {
+            if (voice >= 0 && filters != null && filters[voice] != null)
+                filters[voice].cutoffFrequency = Mathf.Lerp(22000f, 4200f, Mathf.Clamp01(distance / BulletAcousticModel.ShockAudibleM));
+        }
+
+        private void PlayMoving(AudioClip clip, Vector3 position, Vector3 velocity, float gain, float pitch, float seconds)
+        {
+            int v = PlayVoice(clip, position, gain, pitch, 0f);
+            if (v < 0) return;
+            moving[v] = new Moving
             {
-                float safePan = IsFinite(res.StereoPan) ? res.StereoPan : 0f;
-                pendingFlinchPitch = Mathf.Clamp(pendingFlinchPitch - res.CameraFlinchDeg, -0.35f, 0.35f);
-                pendingFlinchRoll = Mathf.Clamp(pendingFlinchRoll + (safePan >= 0f ? -res.CameraFlinchDeg * 1.4f : res.CameraFlinchDeg * 1.4f), -0.45f, 0.45f);
-                DummyWarMod.Tactics.CombatStaminaSystem.Instance?.NotifyCombatAdrenaline(4.5f);
+                Active = true, Position = position, Velocity = velocity, Gain = gain, Pitch = pitch,
+                Slow = 0.9f, Until = Time.time + seconds
+            };
+            FollowVoice(v, 0f);
+        }
+
+        private void FollowVoice(int v, float dt)
+        {
+            Camera cam = ModCameraUtil.GetActiveCamera();
+            AudioSource src = voices[v];
+            if (cam == null || src == null) return;
+            moving[v].Velocity *= Mathf.Exp(-moving[v].Slow * dt);
+            moving[v].Position += moving[v].Velocity * dt;
+            Vector3 away = moving[v].Position - cam.transform.position;
+            float dist = away.magnitude;
+            if (!IsFinite(dist)) { moving[v].Active = false; return; }
+            float radial = dist > 0.1f ? Vector3.Dot(moving[v].Velocity, away) / dist : 0f;
+            src.transform.position = moving[v].Position;
+            src.pitch = Mathf.Clamp(moving[v].Pitch * BulletAcousticModel.DopplerPitch(radial), 0.3f, 2.4f);
+            src.volume = Mathf.Clamp01(moving[v].Gain * 5f / (5f + dist) * Mathf.Clamp01(1.2f - dist / (WhineAudibleM * 2f)));
+            Muffle(v, dist * 0.5f);
+        }
+
+        private void Update()
+        {
+            if (moving == null || voices == null) return;
+            float dt = Time.deltaTime;
+            for (int i = 0; i < moving.Length; i++)
+            {
+                if (startAt[i] > 0f && Time.unscaledTime >= startAt[i])
+                {
+                    startAt[i] = 0f;
+                    if (voices[i] != null) voices[i].Play();
+                }
+                if (!moving[i].Active) continue;
+                if (Time.time > moving[i].Until || voices[i] == null || !voices[i].isPlaying) { moving[i].Active = false; continue; }
+                FollowVoice(i, dt);
             }
         }
 
@@ -263,34 +354,34 @@ namespace DummyWarMod.Audio
                 ?? (fallback != null && fallback.Length > 0 ? fallback[seed % fallback.Length] : crack556Clips[0]);
         }
 
-        public void PlayRicochet(Vector3 point, float exitSpeedMps, bool isMetal)
+        /// <summary>The strike itself, then the tumbling bullet whining away along its new path.</summary>
+        public void PlayRicochet(Vector3 point, Vector3 exitVelocity, float massKg, bool isMetal)
         {
-            if (IsHeadless || voices == null || ricochetMetalClips == null) return;
+            if (IsHeadless || voices == null || whineClips == null || !IsFinite(point) || !IsFinite(exitVelocity)) return;
             float now = Time.unscaledTime;
             if (ricochets.Full(now)) return;
-
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
-
-            Vector3 delta = point - cam.transform.position;
-            float distSq = delta.sqrMagnitude;
-            if (!IsFinite(distSq) || distSq > 32f * 32f || !IsFinite(exitSpeedMps) || exitSpeedMps < 60f) return;
-            float dist = Mathf.Sqrt(distSq);
-            float vol = BulletAcousticModel.EvaluateRicochetVolume(dist, exitSpeedMps, isMetal);
-            if (!IsFinite(vol) || vol <= 0.04f) return;
-
+            float dist = Vector3.Distance(point, cam.transform.position);
+            float exitSpeed = exitVelocity.magnitude;
+            if (!IsFinite(dist) || dist > WhineAudibleM || exitSpeed < 60f) return;
             if (!ricochets.Admit(now, new SimVec3(point.x, point.y, point.z))) return;
             variantCounter++;
 
-            string extKey = isMetal ? "ricochet_metal" : "ricochet_stone";
-            AudioClip[] fb = isMetal ? ricochetMetalClips : ricochetStoneClips;
-            AudioClip clip = TacticalAcousticsEngine.Instance?.PickExternalBankClip(extKey, variantCounter)
-                ?? (fb != null && fb.Length > 0 ? fb[variantCounter % fb.Length] : null);
-            if (clip == null) return;
-
             float fxVol = IsFinite(GameSettings.EffectsVolume) ? Mathf.Clamp01(GameSettings.EffectsVolume) : 1f;
-            float pitch = isMetal ? (0.95f + (variantCounter % 3) * 0.08f) : (0.82f + (variantCounter % 3) * 0.07f);
-            PlayVoice(clip, point, vol * 0.65f * fxVol, pitch);
+            float strike = BulletAcousticModel.EvaluateRicochetVolume(dist, exitSpeed, isMetal);
+            if (strike > 0.04f)
+            {
+                AudioClip[] fb = isMetal ? ricochetMetalClips : ricochetStoneClips;
+                AudioClip clip = TacticalAcousticsEngine.Instance?.PickExternalBankClip(isMetal ? "ricochet_metal" : "ricochet_stone", variantCounter)
+                    ?? (fb != null && fb.Length > 0 ? fb[variantCounter % fb.Length] : null);
+                float pitch = (isMetal ? 0.95f : 0.82f) + (variantCounter % 3) * 0.075f;
+                Muffle(PlayVoice(clip, point, strike * 0.5f * fxVol, pitch, dist / BulletAcousticModel.SpeedOfSoundMps), dist);
+            }
+            // Heavier bullets turn over more slowly and hum lower.
+            float tone = Mathf.Clamp(Mathf.Pow(0.006f / Mathf.Max(0.001f, massKg), 0.22f), 0.6f, 1.35f);
+            float speedGain = Mathf.Clamp01((exitSpeed - 60f) / 260f);
+            PlayMoving(whineClips[variantCounter % whineClips.Length], point, exitVelocity, (isMetal ? 1f : 0.85f) * (0.45f + 0.55f * speedGain) * fxVol, 1.35f * tone, 1.3f);
         }
 
         private void LateUpdate()
@@ -310,19 +401,96 @@ namespace DummyWarMod.Audio
             pendingFlinchRoll = Mathf.Lerp(pendingFlinchRoll, 0f, decay);
         }
 
-        private void PlayVoice(AudioClip clip, Vector3 worldPos, float volume, float pitch)
+        private int PlayVoice(AudioClip clip, Vector3 worldPos, float volume, float pitch, float delay)
         {
-            if (clip == null || voices == null || !IsFinite(volume) || !IsFinite(worldPos) || volume <= 0.005f) return;
-            AudioSource src = voices[nextVoice];
+            if (clip == null || voices == null || !IsFinite(volume) || !IsFinite(worldPos) || volume <= 0.005f) return -1;
+            int v = nextVoice;
             nextVoice = (nextVoice + 1) % voices.Length;
-            if (src == null) return;
+            AudioSource src = voices[v];
+            if (src == null) return -1;
 
+            moving[v].Active = false;
             src.Stop();
             src.transform.position = worldPos;
             src.clip = clip;
             src.volume = Mathf.Clamp01(volume);
-            src.pitch = IsFinite(pitch) ? Mathf.Clamp(pitch, 0.5f, 1.8f) : 1f;
-            src.Play();
+            src.pitch = IsFinite(pitch) ? Mathf.Clamp(pitch, 0.3f, 2.4f) : 1f;
+            if (filters[v] != null) filters[v].cutoffFrequency = 22000f;
+            // The game's audio module ships without PlayDelayed/PlayScheduled: Update starts it on the right frame.
+            startAt[v] = IsFinite(delay) && delay > 0.004f ? Time.unscaledTime + Mathf.Min(delay, 0.4f) : 0f;
+            if (startAt[v] <= 0f) src.Play();
+            return v;
+        }
+
+        /// <summary>N-wave front, its reflection off the ground, then sparse scattering: what a bullet crack looks like on a recording.</summary>
+        private static AudioClip BuildShockClip(string name, float waveSec, int seed)
+        {
+            int len = (int)(ShockRate * 0.24f);
+            float[] data = new float[len];
+            var rng = new SimRng(seed);
+            void Wave(int at, float amp, float seconds)
+            {
+                int n = Math.Max(6, (int)(ShockRate * seconds));
+                for (int i = 0; i < n && at + i < len; i++)
+                {
+                    float u = i / (float)(n - 1);
+                    float edge = Math.Min(1f, Math.Min(u, 1f - u) * n / 2.5f);
+                    data[at + i] += (1f - 2f * u) * amp * edge;
+                }
+            }
+            Wave(24, 1f, waveSec);
+            Wave(24 + (int)(ShockRate * (0.0028f + 0.0030f * rng.NextFloat())), 0.55f, waveSec * 1.25f);
+            float t = 0.008f;
+            while (t < 0.20f)
+            {
+                float amp = 0.30f * (float)Math.Exp(-t * 26f) * (rng.NextFloat() * 1.6f - 0.8f);
+                Wave((int)(t * ShockRate), amp, waveSec * (1.3f + 1.6f * rng.NextFloat()));
+                t += 0.0009f + 0.0035f * rng.NextFloat();
+            }
+            float lp = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                float time = i / (float)ShockRate;
+                lp += ((rng.NextFloat() * 2f - 1f) - lp) * 0.22f;
+                float hiss = time < 0.002f ? 0f : lp * 0.16f * (float)Math.Exp(-(time - 0.002f) * 34f);
+                data[i] = SimMath.Clamp((data[i] + hiss) * 0.92f, -0.98f, 0.98f);
+            }
+            for (int i = 0; i < 480; i++) data[len - 1 - i] *= i / 480f;
+            AudioClip clip = AudioClip.Create(name, len, 1, ShockRate, false);
+            clip.hideFlags = HideFlags.HideAndDontSave;
+            clip.SetData(data, 0);
+            return clip;
+        }
+
+        /// <summary>Hum of a bullet turning end over end: a falling tone chopped twice per turn, with torn-air noise around it.</summary>
+        private static AudioClip BuildWhineClip(string name, float seconds, float fStart, float fEnd, float turnsPerSec, int seed)
+        {
+            int len = (int)(ShockRate * seconds);
+            float[] data = new float[len];
+            var rng = new SimRng(seed);
+            double phase = 0.0, turn = 0.0;
+            float band = 0f, low = 0f, peak = 0.001f;
+            for (int i = 0; i < len; i++)
+            {
+                float u = i / (float)len;
+                float f = fEnd + (fStart - fEnd) * (float)Math.Exp(-2.4f * u);
+                phase += 2.0 * Math.PI * f / ShockRate;
+                turn += 2.0 * Math.PI * turnsPerSec * (1f - 0.45f * u) / ShockRate;
+                float chop = 0.62f + 0.38f * (float)Math.Sin(turn * 2.0);
+                float noise = rng.NextFloat() * 2f - 1f;
+                float q = 2f * (float)Math.Sin(Math.PI * f / ShockRate);
+                low += q * band;
+                band += q * (noise - low - 0.18f * band);
+                float tone = (float)(Math.Sin(phase + 0.35 * Math.Sin(turn)) * 0.55 + Math.Sin(phase * 2.02) * 0.14);
+                float env = Math.Min(1f, i / 140f) * (float)Math.Exp(-2.1f * u) * (1f - u);
+                data[i] = (tone + band * 0.42f) * chop * env;
+                peak = Math.Max(peak, Math.Abs(data[i]));
+            }
+            for (int i = 0; i < len; i++) data[i] *= 0.9f / peak;
+            AudioClip clip = AudioClip.Create(name, len, 1, ShockRate, false);
+            clip.hideFlags = HideFlags.HideAndDontSave;
+            clip.SetData(data, 0);
+            return clip;
         }
 
         private static AudioClip BuildSupersonicCrackClip(string name, float durationSec, float nWaveSec, float snapHz, float decayRate, int seed)

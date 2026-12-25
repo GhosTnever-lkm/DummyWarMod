@@ -807,12 +807,14 @@ namespace DummyWarMod.Weapons
                     break;
                 case MagAmmoType.Subsonic_Stealth:
                     modDef.MuzzleVelocity = Mathf.Min(modDef.MuzzleVelocity, 320f);
+                    DummyWarMod.Tactics.TerminalBallistics.RoundSpecs.SetVariant(modDef, AmmoVariantKind.Subsonic);
                     modDef.Loudness *= 0.55f;
                     modDef.Recoil *= 0.78f;
                     modDef.Flash *= 0.4f;
                     break;
                 case MagAmmoType.ArmorPiercing:
-                    modDef.MuzzleVelocity *= 1.07f;
+                    modDef.MuzzleVelocity *= 1.02f;
+                    DummyWarMod.Tactics.TerminalBallistics.RoundSpecs.SetVariant(modDef, AmmoVariantKind.AP);
                     modDef.Recoil *= 1.05f;
                     break;
                 case MagAmmoType.Speed_Mag:

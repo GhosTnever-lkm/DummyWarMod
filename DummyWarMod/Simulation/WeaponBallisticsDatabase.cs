@@ -101,27 +101,27 @@ namespace DummyWarMod.Simulation
             string s = (caliberText ?? "").ToLowerInvariant().Replace("×", "x").Replace(" ", "");
 
             if (s.Contains("50bmg") || s.Contains("12.7"))
-                return Spec("12.7x99", ".50 BMG (12.7×99)", 0.0430f, 890f, 0.00024f, 2.45f, 3.20f, 2.60f, 1.45f, false, 1);
+                return Spec("12.7x99", ".50 BMG (12.7×99)", 0.0430f, 890f, 0.00054f, 2.45f, 3.20f, 2.60f, 1.45f, false, 1);
             if (s.Contains("338") || s.Contains("8.6"))
-                return Spec("8.6x70", ".338 Lapua Magnum", 0.0162f, 915f, 0.00027f, 1.95f, 2.35f, 1.85f, 1.30f, false, 1);
+                return Spec("8.6x70", ".338 Lapua Magnum", 0.0162f, 915f, 0.00059f, 1.95f, 2.35f, 1.85f, 1.30f, false, 1);
             if (s.Contains("7.62x54"))
-                return Spec("7.62x54R", "7.62×54R", 0.0096f, 830f, 0.00038f, 1.48f, 1.68f, 1.42f, 1.18f, false, 1);
+                return Spec("7.62x54R", "7.62×54R", 0.0096f, 830f, 0.00100f, 1.48f, 1.68f, 1.42f, 1.18f, false, 1);
             if (s.Contains("7.62x51") || s.Contains("308"))
-                return Spec("7.62x51", "7.62×51 NATO", 0.0095f, 840f, 0.00036f, 1.45f, 1.62f, 1.38f, 1.16f, false, 1);
+                return Spec("7.62x51", "7.62×51 NATO", 0.0095f, 840f, 0.00094f, 1.45f, 1.62f, 1.38f, 1.16f, false, 1);
             if (s.Contains("7.62x39"))
-                return Spec("7.62x39", "7.62×39 мм", 0.0079f, 715f, 0.00052f, 1.08f, 1.25f, 1.14f, 1.04f, false, 1);
+                return Spec("7.62x39", "7.62×39 мм", 0.0079f, 715f, 0.00131f, 1.08f, 1.25f, 1.14f, 1.04f, false, 1);
             if (s.Contains("5.56"))
-                return Spec("5.56x45", "5.56×45 NATO", 0.0040f, 910f, 0.00044f, 1.15f, 1.05f, 0.86f, 1.00f, false, 1);
+                return Spec("5.56x45", "5.56×45 NATO", 0.0040f, 910f, 0.00120f, 1.15f, 1.05f, 0.86f, 1.00f, false, 1);
             if (s.Contains("5.45"))
-                return Spec("5.45x39", "5.45×39 мм", 0.0034f, 890f, 0.00045f, 1.12f, 1.02f, 0.78f, 0.98f, false, 1);
+                return Spec("5.45x39", "5.45×39 мм", 0.0034f, 890f, 0.00108f, 1.12f, 1.02f, 0.78f, 0.98f, false, 1);
             if (s.Contains("9x39"))
-                return Spec("9x39", "9×39 мм СП-6", 0.0162f, 295f, 0.00068f, 1.26f, 1.38f, 0.72f, 0.32f, false, 1);
+                return Spec("9x39", "9×39 мм СП-6", 0.0162f, 295f, 0.00036f, 1.26f, 1.38f, 0.72f, 0.32f, false, 1);
             if (s.Contains("45acp") || s.Contains(".45"))
-                return Spec("45acp", ".45 ACP", 0.0149f, 260f, 0.00110f, 0.34f, 0.88f, 0.76f, 0.78f, false, 1);
+                return Spec("45acp", ".45 ACP", 0.0149f, 260f, 0.00083f, 0.34f, 0.88f, 0.76f, 0.78f, false, 1);
             if (s.Contains("9x18") || s.Contains("пм"))
-                return Spec("9x18", "9×18 ПМ", 0.0061f, 315f, 0.00125f, 0.28f, 0.62f, 0.52f, 0.72f, false, 1);
+                return Spec("9x18", "9×18 ПМ", 0.0061f, 315f, 0.00240f, 0.28f, 0.62f, 0.52f, 0.72f, false, 1);
             if (s.Contains("9x19") || s.Contains("9mm") || s.Contains("9мм"))
-                return Spec("9x19", "9×19 Parabellum", 0.0075f, 375f, 0.00105f, 0.36f, 0.72f, 0.58f, 0.78f, false, 1);
+                return Spec("9x19", "9×19 Parabellum", 0.0075f, 375f, 0.00262f, 0.36f, 0.72f, 0.58f, 0.78f, false, 1);
             if (s.Contains("23x75") || s.Contains("4кал") || s.Contains("4-"))
                 return Spec("23x75", "23×75 мм (4 калибр)", 0.0450f, 380f, 0.00220f, 0.62f, 2.85f, 2.15f, 1.28f, true, 12);
             if (s.Contains("12") || s.Contains("buck") || s.Contains("дроб") || s.Contains("gauge"))

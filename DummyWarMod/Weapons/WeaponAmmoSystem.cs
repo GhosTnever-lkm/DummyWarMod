@@ -4,6 +4,7 @@ using System.Reflection;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
+using DummyWarMod.Tactics.TerminalBallistics;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -30,6 +31,7 @@ namespace DummyWarMod.Weapons
 
         private readonly Dictionary<int, RifleAmmoState> states = new Dictionary<int, RifleAmmoState>(32);
         private static readonly FieldInfo fiDef = AccessTools.Field(typeof(CarriedRifle), "def");
+        private static readonly FieldInfo fiDrops = AccessTools.Field(typeof(WeaponDef), "drops");
         private static readonly FieldInfo[] weaponDefFields = typeof(WeaponDef).GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
 
         private void Awake()
@@ -110,12 +112,15 @@ namespace DummyWarMod.Weapons
             var eff = WeaponBallisticsDatabase.ApplyAmmoVariant(in calSpec, variant);
             WeaponDef modDef = CloneDef(st.BaseDef);
             if (modDef == null) return;
+            fiDrops?.SetValue(modDef, null); // the copied hold-over table belongs to the previous ammunition
+            RoundSpecs.SetVariant(modDef, variant);
+            UseRealLoading(ref eff, st.BaseDef, variant);
             modDef.MuzzleVelocity = SanitizePositive(eff.MuzzleVelocityMs, st.BaseDef.MuzzleVelocity);
             modDef.BulletMass = SanitizePositive(eff.BulletMassKg, st.BaseDef.BulletMass);
             modDef.Drag = SanitizeNonNegative(eff.DragCoeff, st.BaseDef.Drag);
             modDef.Recoil = SanitizeNonNegative(st.BaseDef.Recoil * eff.RecoilMultiplier, st.BaseDef.Recoil);
             modDef.Loudness = SanitizeNonNegative(st.BaseDef.Loudness * eff.LoudnessMultiplier, st.BaseDef.Loudness);
-            if (eff.TracerEvery > 0) modDef.TracerEvery = eff.TracerEvery;
+            if (variant != AmmoVariantKind.FMJ) modDef.TracerEvery = eff.TracerEvery;
 
             try
             {
@@ -127,6 +132,22 @@ namespace DummyWarMod.Weapons
             {
                 ModDiagnostics.LogCaught("WeaponAmmoSystem.ApplyVariant", ex);
             }
+        }
+
+        /// <summary>Same barrel, real loading: velocity follows this weapon's own muzzle velocity, not a generic one.</summary>
+        private static void UseRealLoading(ref EffectiveAmmoBallistics eff, WeaponDef baseDef, AmmoVariantKind variant)
+        {
+            BulletSpec ball = BulletSpecModel.Resolve(baseDef.Caliber, baseDef.BulletMass, AmmoVariantKind.FMJ);
+            BulletSpec load = BulletSpecModel.Resolve(baseDef.Caliber, baseDef.BulletMass, variant);
+            if (ball == null || load == null) return;
+            eff.BulletMassKg = load == ball || variant == AmmoVariantKind.HP ? baseDef.BulletMass : load.MassKg;
+            eff.MuzzleVelocityMs = baseDef.MuzzleVelocity * (load.RefVelocityMs / ball.RefVelocityMs);
+            if (variant == AmmoVariantKind.Subsonic) eff.MuzzleVelocityMs = Mathf.Min(eff.MuzzleVelocityMs, 310f);
+            eff.DragCoeff = BulletSpecModel.DragPerMeter(load, eff.MuzzleVelocityMs, false);
+            eff.MuzzleEnergyJoules = WeaponBallisticsDatabase.ComputeMuzzleEnergyJoules(eff.BulletMassKg, eff.MuzzleVelocityMs);
+            float[] drops = new float[9];
+            BulletSpecModel.Tabulate(load, eff.MuzzleVelocityMs, 25f, drops, null);
+            eff.DropAt200mMeters = drops[8];
         }
 
         private static float SanitizePositive(float value, float fallback)

@@ -47,6 +47,7 @@ namespace DummyWarMod.Tactics
         private static readonly System.Reflection.MethodInfo miSetTotalMass =
             piTotalMass != null ? piTotalMass.GetSetMethod(true) : null;
 
+        private static readonly System.Reflection.FieldInfo fiBodyContact = AccessTools.Field(typeof(RagdollBody), "bodyContactMaterial");
         private static int fixedStepCounter;
         private static float lastFixedTime = -1f;
 
@@ -112,6 +113,13 @@ namespace DummyWarMod.Tactics
         public static void ApplyToRagdoll(RagdollBody rag)
         {
             if (rag == null || rag.Parts == null || rag.Parts.Count == 0) return;
+
+            // Cloth and kit on dirt or concrete: a body stays where it fell instead of gliding.
+            if (fiBodyContact != null && fiBodyContact.GetValue(null) is PhysicMaterial cloth)
+            {
+                cloth.staticFriction = 0.62f;
+                cloth.dynamicFriction = 0.52f;
+            }
 
             float totalMass = 0f;
             var parts = rag.Parts;

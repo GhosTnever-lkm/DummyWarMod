@@ -24,12 +24,52 @@ namespace DummyWarMod.Tactics
             obstacleMatCache.Clear();
         }
 
-        private sealed class RoundExtra
+        private const int MaxBarriers = 4;
+        private const int MaxRicochets = 3;
+
+        // Round objects are pooled by the game: forget the previous shot before a new one flies.
+        [HarmonyPatch(typeof(Ballistics), "Take")]
+        private static class Patch_Ballistics_Take
         {
-            public int Penetrations;
-            public float BaseDrag = -1f;
+            private static void Postfix(object __result) => RoundSpecs.OnTaken(__result);
         }
-        private static readonly ConditionalWeakTable<object, RoundExtra> roundExtras = new ConditionalWeakTable<object, RoundExtra>();
+
+        [HarmonyPatch(typeof(Ballistics), nameof(Ballistics.Fire))]
+        private static class Patch_Ballistics_Fire
+        {
+            private static void Prefix(Ballistics __instance)
+            {
+                // Ricochets are resolved below from the bullet and the surface, not by one flat chance.
+                if (RoundSpecs.Enabled && TacticalReflectionCache.RoundRefsReady) __instance.Ricochet = 0f;
+            }
+
+            private static void Postfix(object ___flying, WeaponDef weapon)
+            {
+                if (RoundSpecs.Enabled) RoundSpecs.OnFired(___flying, weapon);
+            }
+        }
+
+        // One bullet, one crack: the game's own pass-by assumes muzzle speed for the whole flight.
+        [HarmonyPatch(typeof(Acoustics), nameof(Acoustics.BulletPassed))]
+        private static class Patch_Acoustics_BulletPassed
+        {
+            private static bool Prefix() => !SupersonicCrackSystem.OwnsFlybys;
+        }
+
+        // Sights, scopes and the AI hold over with the same trajectory the bullet really flies.
+        [HarmonyPatch(typeof(WeaponDef), nameof(WeaponDef.Drop))]
+        private static class Patch_WeaponDef_Drop
+        {
+            private static bool Prefix(WeaponDef __instance, float distance, ref float __result)
+                => !RoundSpecs.Enabled || !RoundSpecs.TryDrop(__instance, distance, out __result);
+        }
+
+        [HarmonyPatch(typeof(WeaponDef), nameof(WeaponDef.FlightTime))]
+        private static class Patch_WeaponDef_FlightTime
+        {
+            private static bool Prefix(WeaponDef __instance, float distance, ref float __result)
+                => !RoundSpecs.Enabled || !RoundSpecs.TryFlightTime(__instance, distance, out __result);
+        }
 
         // =========================================================================
         //  1. BALLISTICS OVERHAUL (Transonic Drag, Obstacle Penetration, Ricochet)
@@ -47,7 +87,7 @@ namespace DummyWarMod.Tactics
                 bool useFast = TacticalReflectionCache.RoundRefsReady;
                 if (!useFast && (TacticalReflectionCache.fiRoundDrag == null || TacticalReflectionCache.fiRoundVel == null)) return;
 
-                RoundExtra ex = roundExtras.GetOrCreateValue(r);
+                RoundSpecs.RoundInfo ex = RoundSpecs.Of(r);
                 float curDrag = useFast ? TacticalReflectionCache.RoundDragRef(r) : (float)TacticalReflectionCache.fiRoundDrag.GetValue(r);
                 if (float.IsNaN(curDrag)||float.IsInfinity(curDrag)) return;
                 if (ex.BaseDrag < 0f) ex.BaseDrag = curDrag;
@@ -55,7 +95,9 @@ namespace DummyWarMod.Tactics
                 Vector3 vel = useFast ? TacticalReflectionCache.RoundVelRef(r) : (Vector3)TacticalReflectionCache.fiRoundVel.GetValue(r);
                 float spd = vel.magnitude;
                 if (float.IsNaN(spd)||float.IsInfinity(spd)) return;
-                float effDrag = BallisticsModel.EffectiveDrag(ex.BaseDrag, spd);
+                float effDrag = ex.Spec != null
+                    ? BulletSpecModel.DragPerMeter(ex.Spec, spd, ex.Tumbling)
+                    : BallisticsModel.EffectiveDrag(ex.BaseDrag, spd);
                 if (float.IsNaN(effDrag)||float.IsInfinity(effDrag)) return;
                 if (useFast) TacticalReflectionCache.RoundDragRef(r) = effDrag;
                 else TacticalReflectionCache.fiRoundDrag.SetValue(r, effDrag);
@@ -80,8 +122,17 @@ namespace DummyWarMod.Tactics
             {
                 __state = default;
                 ActiveSegmentIsBluntHeavyPistol = false;
+                RoundSpecs.ActiveSpec = null;
+                RoundSpecs.ActiveArmorRetained = -1f;
                 if (r == null) return;
                 __state.PreVelocity = velocity;
+                if (RoundSpecs.Enabled)
+                {
+                    RoundSpecs.RoundInfo info = RoundSpecs.Of(r);
+                    RoundSpecs.ActiveSpec = info.Spec;
+                    RoundSpecs.ActiveSpeed = velocity.magnitude;
+                    RoundSpecs.ActiveTumbling = info.Tumbling;
+                }
                 bool useFast = TacticalReflectionCache.RoundRefsReady;
                 __state.PrevLast = useFast
                     ? TacticalReflectionCache.RoundLastRef(r)
@@ -106,6 +157,7 @@ namespace DummyWarMod.Tactics
             private static void Postfix(object r, Vector3 a, Vector3 b, ref Vector3 velocity, ref bool __result, SegmentPreState __state)
             {
                 ActiveSegmentIsBluntHeavyPistol = false;
+                RoundSpecs.ActiveSpec = null;
                 if (!ModConfig.EnableBallisticsOverhaul.Value || r == null) return;
                 bool useFast = TacticalReflectionCache.RoundRefsReady;
                 if (!useFast && (TacticalReflectionCache.fiRoundDone == null || TacticalReflectionCache.fiRoundEnd == null)) return;
@@ -115,7 +167,13 @@ namespace DummyWarMod.Tactics
                 {
                     float segMass = useFast ? TacticalReflectionCache.RoundMassRef(r)
                         : (TacticalReflectionCache.fiRoundMass != null ? (float)TacticalReflectionCache.fiRoundMass.GetValue(r) : 0.008f);
-                    DummyWarMod.Audio.SupersonicCrackSystem.Instance.ProcessBulletSegment(a, b, __state.PreVelocity.magnitude, segMass);
+                    RoundSpecs.RoundInfo passing = RoundSpecs.Of(r);
+                    bool splinter = useFast && TacticalReflectionCache.RoundFragRef(r);
+                    float flown = TacticalReflectionCache.RoundTravelledRef != null ? TacticalReflectionCache.RoundTravelledRef(r) : 10f;
+                    // Stop the pass-by where the bullet really ended this step.
+                    Vector3 reached = __result && useFast ? TacticalReflectionCache.RoundPosRef(r) : b;
+                    DummyWarMod.Audio.SupersonicCrackSystem.Instance.ProcessBulletSegment(a, reached, __state.PreVelocity.magnitude, segMass,
+                        passing.Spec != null ? passing.Spec.DiameterM : 0.006f, passing.Tumbling || splinter, flown);
                 }
 
                 // Trigger physical anatomy penetration whenever vanilla struck a new HitZone (even if vanilla kept Done=false on high-speed pass-through!)
@@ -126,7 +184,10 @@ namespace DummyWarMod.Tactics
                         : (TacticalReflectionCache.fiRoundLast?.GetValue(r) as HitZone);
                     if (curLast != null && curLast != __state.PrevLast)
                     {
-                        if (BallisticPenetrationPipeline.OnSegmentAfterBodyHit(r, a, b, __state.PreVelocity, __state.EntryPoint, curLast, ref velocity))
+                        bool resolved = BallisticPenetrationPipeline.OnSegmentAfterBodyHit(r, a, b, __state.PreVelocity, __state.EntryPoint, curLast, ref velocity);
+                        // A bullet that gave up real energy in a body leaves it yawing.
+                        if (velocity.sqrMagnitude < __state.PreVelocity.sqrMagnitude * 0.72f) RoundSpecs.Of(r).Tumbling = true;
+                        if (resolved)
                         {
                             return;
                         }
@@ -140,15 +201,15 @@ namespace DummyWarMod.Tactics
                 string end = useFast ? TacticalReflectionCache.RoundEndRef(r) : TacticalReflectionCache.fiRoundEnd.GetValue(r) as string;
                 if (string.IsNullOrEmpty(end) || !end.StartsWith("on ")) return;
 
-                RoundExtra ex = roundExtras.GetOrCreateValue(r);
-                if (ex.Penetrations >= 2) return;
+                RoundSpecs.RoundInfo ex = RoundSpecs.Of(r);
+                if (ex.Barriers >= MaxBarriers || ex.Ricochets >= MaxRicochets) return;
 
                 Vector3 seg = b - a;
                 float segLen = seg.magnitude;
                 if (segLen < 1e-4f || float.IsNaN(segLen) || float.IsInfinity(segLen)) return;
                 Vector3 dir = seg / segLen;
                 float speed = velocity.magnitude;
-                if (speed < 140f || float.IsNaN(speed) || float.IsInfinity(speed)) return;
+                if (speed < 90f || float.IsNaN(speed) || float.IsInfinity(speed)) return;
 
                 Vector3 hitPos = useFast ? TacticalReflectionCache.RoundPosRef(r) : (Vector3)TacticalReflectionCache.fiRoundPos.GetValue(r);
                 if (!Physics.Raycast(hitPos - dir * 0.06f, dir, out RaycastHit hit, 0.16f, -5, QueryTriggerInteraction.Ignore))
@@ -165,7 +226,7 @@ namespace DummyWarMod.Tactics
                 Vector3 exitNormal = dir;
                 if (col.Raycast(new Ray(backOrigin, -dir), out RaycastHit backHit, maxProbe))
                 {
-                    thickness = Mathf.Max(0.015f, Vector3.Distance(hit.point, backHit.point));
+                    thickness = Mathf.Max(0.002f, Vector3.Distance(hit.point, backHit.point));
                     exitPoint = backHit.point;
                     exitNormal = backHit.normal;
                 }
@@ -192,20 +253,35 @@ namespace DummyWarMod.Tactics
                 }
 
                 Vector3 rnd = UnityEngine.Random.insideUnitSphere;
-                var pen = BallisticsModel.EvaluateObstacleImpact(
-                    new SimVec3(dir.x, dir.y, dir.z),
-                    new SimVec3(hit.normal.x, hit.normal.y, hit.normal.z),
-                    speed,
-                    mass,
-                    thickness,
-                    mat,
-                    frag,
-                    UnityEngine.Random.value,
-                    new SimVec3(rnd.x, rnd.y, rnd.z));
+                var simDir = new SimVec3(dir.x, dir.y, dir.z);
+                var simNormal = new SimVec3(hit.normal.x, hit.normal.y, hit.normal.z);
+                var simScatter = new SimVec3(rnd.x, rnd.y, rnd.z);
+                PenetrationResult pen;
+                bool tumbles = true;
+                if (ex.Spec != null && !frag)
+                {
+                    BulletSpecModel.BarrierResult real = BulletSpecModel.EvaluateBarrier(ex.Spec, simDir, simNormal, speed, thickness, mat,
+                        ex.Tumbling, UnityEngine.Random.value, UnityEngine.Random.value, simScatter);
+                    tumbles = real.Tumbling;
+                    pen = new PenetrationResult
+                    {
+                        Penetrated = real.Penetrated,
+                        Ricocheted = real.Ricocheted,
+                        ExitSpeed = real.ExitSpeed,
+                        ExitDirection = real.ExitDirection,
+                        EffectiveThickness = thickness,
+                        Material = mat
+                    };
+                }
+                else
+                {
+                    pen = BallisticsModel.EvaluateObstacleImpact(simDir, simNormal, speed, mass, thickness, mat, frag, UnityEngine.Random.value, simScatter);
+                }
 
                 if (pen.Penetrated && thickness < maxProbe)
                 {
-                    ex.Penetrations++;
+                    ex.Barriers++;
+                    ex.Tumbling = tumbles;
                     Vector3 outDir = new Vector3(pen.ExitDirection.X, pen.ExitDirection.Y, pen.ExitDirection.Z);
                     if (useFast)
                     {
@@ -229,7 +305,8 @@ namespace DummyWarMod.Tactics
                 }
                 else if (pen.Ricocheted)
                 {
-                    ex.Penetrations++;
+                    ex.Ricochets++;
+                    ex.Tumbling = true;
                     Vector3 outDir = new Vector3(pen.ExitDirection.X, pen.ExitDirection.Y, pen.ExitDirection.Z);
                     if (useFast)
                     {
@@ -252,7 +329,8 @@ namespace DummyWarMod.Tactics
                     }
                     DummyWarMod.Audio.SupersonicCrackSystem.Instance?.PlayRicochet(
                         hit.point,
-                        pen.ExitSpeed,
+                        outDir * pen.ExitSpeed,
+                        mass,
                         mat == ObstacleMaterial.SheetMetal || mat == ObstacleMaterial.SteelArmor);
                 }
             }

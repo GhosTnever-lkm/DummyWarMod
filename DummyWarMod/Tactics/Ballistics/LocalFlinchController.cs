@@ -168,7 +168,8 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             float incomingEnergy,
             float energyLost,
             float tissueImpulseMult,
-            bool bulletStopped)
+            bool bulletStopped,
+            float momentumNs = -1f)
         {
             if (target == null || target.Body == null || zone == null) return;
             if (PlayerSandboxController.IsProtectedPlayer(target)) return;
@@ -184,6 +185,13 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                 : BallisticHitReactionModel.EvaluateImpactAndFlinch(
                     region, incomingEnergy, energyLost, tissueImpulseMult, bulletStopped, targetAlive);
 
+            if (momentumNs >= 0f)
+            {
+                // The bullet pushes with the momentum it lost and nothing more. The visible jerk of a living man is
+                // his own reflex, driven by the bounded flinch below.
+                imp.LinearImpulseNs = momentumNs;
+                imp.TorqueImpulseNm = momentumNs * (region == AnatomicalRegion.Head ? 0.05f : 0.035f);
+            }
             ApplyImpulseOutput(target, zone, rb, region, hitPoint, shotDirection, targetAlive, in imp);
         }
 

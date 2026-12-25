@@ -425,9 +425,17 @@ namespace DummyWarMod.Tactics
                 int priorHelm = st != null ? st.HelmetDamage : 0;
                 if (st != null) st.PendingArmorResidualEnergy = -1f;
 
-                var eval = LethalityModel.EvaluateArmor(
-                    isChest, isHead, hasPlate, hasHelmet, priorHits, energy, incidenceDot,
-                    UnityEngine.Random.value, ActiveSegmentIsBluntHeavyPistol, priorHelm);
+                var eval = RoundSpecs.ActiveSpec != null
+                    ? BulletSpecModel.EvaluateArmor(RoundSpecs.ActiveSpec, RoundSpecs.ActiveSpeed, RoundSpecs.ActiveTumbling,
+                        isChest, isChest ? priorHits : priorHelm, energy, incidenceDot, UnityEngine.Random.value)
+                    : LethalityModel.EvaluateArmor(
+                        isChest, isHead, hasPlate, hasHelmet, priorHits, energy, incidenceDot,
+                        UnityEngine.Random.value, ActiveSegmentIsBluntHeavyPistol, priorHelm);
+                if (RoundSpecs.ActiveSpec != null && energy > 0f
+                    && (eval.Outcome == ArmorOutcome.PenetratedPlate || eval.Outcome == ArmorOutcome.PenetratedHelmet))
+                {
+                    RoundSpecs.ActiveArmorRetained = Mathf.Clamp01(eval.ResidualEnergy / energy);
+                }
                 if (st != null)
                 {
                     if (isChest && eval.PlateDamageAdded > 0)
@@ -669,7 +677,7 @@ namespace DummyWarMod.Tactics
                     var lethal = LethalityModel.EvaluatePenetratingTorsoHit(
                         zone.Region == BodyRegion.Chest,
                         zone.Region == BodyRegion.Pelvis,
-                        energy,
+                        energy * RoundSpecs.ActiveWoundFactor,
                         curTrauma,
                         vital,
                         isCiv);

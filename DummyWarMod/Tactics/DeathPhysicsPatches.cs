@@ -126,6 +126,30 @@ namespace DummyWarMod.Tactics
         [HarmonyPatch(typeof(ArenaTarget), nameof(ArenaTarget.Hit))]
         private static class Patch_ArenaTarget_Hit_Physics
         {
+            // Vanilla shoves the struck part by 8 * sqrt(energy) N*s, several times a real bullet's momentum.
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+            {
+                System.Reflection.MethodInfo push = AccessTools.Method(typeof(Rigidbody), nameof(Rigidbody.AddForceAtPosition),
+                    new[] { typeof(Vector3), typeof(Vector3), typeof(ForceMode) });
+                System.Reflection.MethodInfo ours = AccessTools.Method(typeof(Patch_ArenaTarget_Hit_Physics), nameof(PushFromHit));
+                foreach (CodeInstruction c in code)
+                {
+                    if (push != null && c.Calls(push))
+                    {
+                        c.opcode = System.Reflection.Emit.OpCodes.Call;
+                        c.operand = ours;
+                    }
+                    yield return c;
+                }
+            }
+
+            private static void PushFromHit(Rigidbody body, Vector3 force, Vector3 point, ForceMode mode)
+            {
+                // The penetration pipeline applies the exact momentum of this bullet right after the hit.
+                if (RoundSpecs.ActiveSpec != null && BallisticPenetrationPipeline.IsActive) return;
+                body.AddForceAtPosition(force, point, mode);
+            }
+
             private static void Prefix(ArenaTarget __instance, HitZone zone, Vector3 point, Vector3 direction, float energy, out bool __state)
             {
                 __state = __instance != null && __instance.Body != null && !__instance.Body.Dead;
@@ -378,9 +402,11 @@ namespace DummyWarMod.Tactics
                 else if (kb.ApplyBuckle)
                 {
                     // 2. Non-CNS deaths break leg/knee support immediately so knees buckle first while upper torso crumples!
-                    ReleaseLegJointsForBuckle(rag.Thighs, 0.16f);
-                    ReleaseLegJointsForBuckle(rag.Shins, 0.14f);
-                    ReleaseLegJointsForBuckle(rag.Feet, 0.12f);
+                    // One leg gives way first: that, not a script, decides which side the man goes down on.
+                    int weak = UnityEngine.Random.value < 0.5f ? 0 : 1;
+                    ReleaseLegJointsForBuckle(rag.Thighs, 0.16f, weak);
+                    ReleaseLegJointsForBuckle(rag.Shins, 0.14f, weak);
+                    ReleaseLegJointsForBuckle(rag.Feet, 0.12f, weak);
                 }
 
                 if (!kb.ApplyBuckle)
@@ -392,10 +418,30 @@ namespace DummyWarMod.Tactics
                     return;
                 }
 
+                // A body topples where its weight already hangs and keeps the way it was moving. Shot momentum itself was
+                // applied by the hit, so only a trace of lean from bracing against it is left here.
+                Vector3 feet = Vector3.zero;
+                int feetCount = 0;
+                if (rag.Feet != null)
+                    for (int i = 0; i < rag.Feet.Length; i++)
+                        if (rag.Feet[i] != null && !rag.Feet[i].Lost && rag.Feet[i].Body != null) { feet += rag.Feet[i].Body.position; feetCount++; }
+                Vector3 hang = Vector3.zero;
+                if (feetCount > 0 && rag.Chest != null && rag.Chest.Body != null)
+                {
+                    hang = (rag.Chest.Body.worldCenterOfMass * 0.55f + rag.Pelvis.Body.worldCenterOfMass * 0.45f) - feet / feetCount;
+                    hang.y = 0f;
+                    hang = Vector3.ClampMagnitude(hang * 3.2f, 1f);
+                }
+                Vector3 moving = rag.Pelvis.Body.velocity;
+                moving.y = 0f;
+                Vector2 stray = UnityEngine.Random.insideUnitCircle * 0.45f;
+                Vector3 topple = Vector3.ClampMagnitude(hang + moving * 0.35f + new Vector3(stray.x, 0f, stray.y) + bodyFwd * 0.22f, 1.25f);
+                shotHoriz *= 0.3f;
+
                 // 3. Drop pelvis vertically under body weight + subtle shot-lean bias
                 if (!rag.Pelvis.Body.isKinematic)
                 {
-                    Vector3 pelvisDelta = Vector3.down * kb.PelvisDropSpeed + shotHoriz * (kb.ShotLeanFollow * 0.42f);
+                    Vector3 pelvisDelta = Vector3.down * kb.PelvisDropSpeed + shotHoriz * (kb.ShotLeanFollow * 0.42f) + topple * 0.18f;
                     rag.Pelvis.Body.AddForce(pelvisDelta, ForceMode.VelocityChange);
                 }
 
@@ -408,7 +454,7 @@ namespace DummyWarMod.Tactics
                         if (shin == null || shin.Lost || shin.Body == null || shin.Body.isKinematic) continue;
                         // Upper end of shin (patella/knee joint) pops slightly forward relative to body facing
                         Vector3 kneePt = shin.Body.worldCenterOfMass + shin.transform.up * 0.16f;
-                        Vector3 kneeImpulse = bodyFwd * (kb.KneeForwardPop * shin.Body.mass * 0.65f);
+                        Vector3 kneeImpulse = bodyFwd * (kb.KneeForwardPop * shin.Body.mass * UnityEngine.Random.Range(0.35f, 0.75f));
                         shin.Body.AddForceAtPosition(kneeImpulse, kneePt, ForceMode.Impulse);
                     }
                 }
@@ -416,21 +462,22 @@ namespace DummyWarMod.Tactics
                 // 5. Fold chest naturally forward/downward over buckling knees, steered by lean & shot momentum
                 if (rag.Chest != null && rag.Chest.Body != null && !rag.Chest.Body.isKinematic)
                 {
-                    Vector3 chestDelta = (bodyFwd * kb.ChestForwardFold
+                    Vector3 chestDelta = (topple * kb.ChestForwardFold
                         + shotHoriz * (kb.ShotLeanFollow * 0.55f)
                         + Vector3.down * (kb.PelvisDropSpeed * 0.32f)) * 0.55f;
                     rag.Chest.Body.AddForce(Vector3.ClampMagnitude(chestDelta, 1.45f), ForceMode.VelocityChange);
+                    rag.Chest.Body.AddTorque(Vector3.up * UnityEngine.Random.Range(-0.9f, 0.9f), ForceMode.VelocityChange);
                 }
             }
 
-            private static void ReleaseLegJointsForBuckle(HitZone[] zones, float dampScale)
+            private static void ReleaseLegJointsForBuckle(HitZone[] zones, float dampScale, int weakSide)
             {
                 if (zones == null) return;
                 for (int i = 0; i < zones.Length; i++)
                 {
                     HitZone z = zones[i];
                     if (z == null || z.Lost || z.Joint == null) continue;
-                    float damp = z.Body != null ? (z.Body.mass * dampScale) : 0f;
+                    float damp = z.Body != null ? (z.Body.mass * dampScale * (i == weakSide ? 0.6f : 2.6f)) : 0f;
                     JointMotor.Apply(z, z.RestRelative, 0f, damp, 1000f, 1f, forceWrite: true);
                 }
             }

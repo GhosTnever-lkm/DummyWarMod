@@ -128,6 +128,46 @@ namespace DummyWarMod.Simulation
             };
         }
 
+        public const float ShockAudibleM = 45f;
+
+        public struct ShockWave
+        {
+            public float PeakPa;       // overpressure at the ear
+            public float DurationSec;  // length of the N-wave
+            public float DelaySec;     // from the moment of closest approach to the moment it is heard
+            public float LeadM;        // how far before the closest point the sound left the bullet
+            public float Level01;
+        }
+
+        /// <summary>
+        /// Whitham far-field N-wave of a slender supersonic bullet at missM metres: pressure falls as r^-3/4,
+        /// duration grows as r^1/4, and the sound comes from the Mach cone, not from the closest point.
+        /// </summary>
+        public static bool TryShockWave(float speedMps, float diameterM, float missM, out ShockWave w)
+        {
+            w = default;
+            speedMps = SimMath.Sanitize(speedMps); missM = SimMath.Sanitize(missM);
+            diameterM = SimMath.Clamp(SimMath.Sanitize(diameterM), 0.004f, 0.03f);
+            float mach = speedMps / SpeedOfSoundMps;
+            if (mach < 1.02f || missM > ShockAudibleM) return false;
+            float r = Math.Max(0.3f, missM), beta2 = mach * mach - 1f, body = SimMath.Pow(diameterM * 4.4f, 0.25f);
+            w.PeakPa = 0.53f * 101325f * SimMath.Pow(beta2, 0.125f) * diameterM / (SimMath.Pow(r, 0.75f) * body);
+            w.DurationSec = 1.82f * mach * diameterM * SimMath.Pow(r, 0.25f) / (SpeedOfSoundMps * SimMath.Pow(beta2, 0.375f) * body);
+            w.DelaySec = missM * SimMath.Sqrt(beta2) / (mach * SpeedOfSoundMps);
+            w.LeadM = missM / SimMath.Sqrt(beta2);
+            float db = 20f * (float)Math.Log10(w.PeakPa / 2e-5f);
+            float far = missM / ShockAudibleM;
+            w.Level01 = SimMath.Clamp01(SimMath.Pow(10f, (db - 153f) / 32f)) * (1f - far * far * far);
+            return true;
+        }
+
+        /// <summary>Pitch of a source moving at radialMps away from the listener (negative: approaching).</summary>
+        public static float DopplerPitch(float radialMps)
+        {
+            float v = SimMath.Clamp(SimMath.Sanitize(radialMps), -SpeedOfSoundMps * 0.6f, SpeedOfSoundMps * 2f);
+            return SpeedOfSoundMps / (SpeedOfSoundMps + v);
+        }
+
         public static float EvaluateRicochetVolume(float distanceToListenerM, float exitSpeedMps, bool isMetal)
         {
             distanceToListenerM = SimMath.Sanitize(distanceToListenerM); exitSpeedMps = SimMath.Sanitize(exitSpeedMps);

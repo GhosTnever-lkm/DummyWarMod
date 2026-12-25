@@ -154,7 +154,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             if (!st.Initialized)
             {
                 st.Initialized = true;
-                st.PenetrationPower = BallisticPenetrationModel.ComputeInitialPenetrationPower(massKg, speedMps, isFragment, isPellet);
+                st.PenetrationPower = RoundSpecs.TissuePower(round, massKg, speedMps, isFragment, isPellet);
                 float initE = (IsFinite(massKg) && IsFinite(speedMps)) ? Ballistics.EnergyOf(massKg, speedMps) : 0.05f;
                 st.InitialEnergy = IsFinite(initE) ? Mathf.Max(0.05f, initE) : 0.05f;
                 st.CurrentEnergy = st.InitialEnergy;
@@ -455,7 +455,8 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                 float stoppedEnergy = Mathf.Max(0.05f, Ballistics.EnergyOf(mass, speed));
                 LocalFlinchController.ApplyImpactAndFlinch(
                     target, zone, hitPos, dir,
-                    stoppedEnergy, stoppedEnergy, 1.15f, bulletStopped: true);
+                    stoppedEnergy, stoppedEnergy, 1.15f, bulletStopped: true,
+                    momentumNs: RoundSpecs.Of(round).Spec != null ? mass * speed : -1f);
                 st.PenetrationPower = 0f;
                 st.CurrentEnergy = 0f;
                 velocity = Vector3.zero;
@@ -490,7 +491,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             float armorPenalty = 0f;
             // A wall or earlier hit may already have slowed this round. Never restore its initial budget.
             st.PenetrationPower = Mathf.Min(st.PenetrationPower,
-                BallisticPenetrationModel.ComputeInitialPenetrationPower(mass, speed, frag, pellet));
+                RoundSpecs.TissuePower(round, mass, speed, frag, pellet));
             float incomingEnergy = Mathf.Min(st.CurrentEnergy, Mathf.Max(0.05f, Ballistics.EnergyOf(mass, speed)));
             Vector3 hitNormal = st.StepHitBone && st.StepBoneNormal.sqrMagnitude > 1e-4f
                 ? st.StepBoneNormal
@@ -499,7 +500,13 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             {
                 bool hasPlate = TacticalReflectionCache.TargetPlateRef != null && TacticalReflectionCache.TargetPlateRef(target);
                 bool hasHelmet = TacticalReflectionCache.TargetHelmetRef != null && TacticalReflectionCache.TargetHelmetRef(target);
-                if ((region == AnatomicalRegion.Chest && hasPlate) || (region == AnatomicalRegion.Head && hasHelmet))
+                if (RoundSpecs.ActiveArmorRetained >= 0f)
+                {
+                    // ArenaTarget.Stops already resolved this very bullet against the armour: pay that loss, once.
+                    armorPenalty = st.PenetrationPower * (1f - RoundSpecs.ActiveArmorRetained);
+                }
+                else if (RoundSpecs.Of(round).Spec == null
+                    && ((region == AnatomicalRegion.Chest && hasPlate) || (region == AnatomicalRegion.Head && hasHelmet)))
                 {
                     Vector3 surface = st.StepSurfaceNormal.sqrMagnitude > 1e-4f ? st.StepSurfaceNormal : -dir;
                     float cosAngle = Mathf.Clamp(Mathf.Abs(Vector3.Dot(dir, surface)), 0.05f, 1.0f);
@@ -581,7 +588,10 @@ namespace DummyWarMod.Tactics.TerminalBallistics
 
                 LocalFlinchController.ApplyImpactAndFlinch(
                     target, zone, hitPos, dir,
-                    incomingEnergy, stepRes.EnergyLost, evalSpec.ImpulseMultiplier, stepRes.BulletStopped);
+                    incomingEnergy, stepRes.EnergyLost, evalSpec.ImpulseMultiplier, stepRes.BulletStopped,
+                    RoundSpecs.Of(round).Spec != null
+                        ? BulletSpecModel.DeliveredMomentumNs(mass, speed, new SimVec3(dir.x, dir.y, dir.z), stepRes.RemainingSpeedMps, stepRes.ExitDirection)
+                        : -1f);
 
                 // Heavy-caliber (.50 BMG / .338 / 4-gauge) or concentrated bone-shattering fire can sever limbs!
                 if (DismembermentModel.CanRegionDismember(region))
