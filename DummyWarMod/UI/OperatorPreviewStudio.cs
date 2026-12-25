@@ -27,7 +27,8 @@ namespace DummyWarMod.UI
         Finish = 6,
         Barrel = 7,
         Stock = 8,
-        Handguard = 9
+        Handguard = 9,
+        Accessory = 10
     }
 
     /// <summary>
@@ -58,6 +59,7 @@ namespace DummyWarMod.UI
         private Transform barrelHolder;
         private Transform stockHolder;
         private Transform handguardHolder;
+        private Transform accessoryHolder;
         private Transform magPieceTransform;
         private Vector3 magBaseLocalPos;
 
@@ -72,6 +74,8 @@ namespace DummyWarMod.UI
         private Vector3 anchorBarrel;
         private Vector3 anchorStock;
         private Vector3 anchorHandguard;
+        private Vector3 anchorAccessory;
+        private Vector3 rawAccessoryPos;
         private Vector3 adsEyeLocalPos;
         private Vector3 adsLookLocalPos;
 
@@ -572,6 +576,12 @@ namespace DummyWarMod.UI
                     targetPitchDeg = 10f;
                     targetDistance = Mathf.Clamp(weaponLengthApprox * 0.68f, 0.42f, 0.68f);
                     break;
+                case GunsmithSlot.Accessory:
+                    targetFocusLocal = anchorAccessory;
+                    targetYawDeg = -38f;
+                    targetPitchDeg = 10f;
+                    targetDistance = Mathf.Clamp(weaponLengthApprox * 0.62f, 0.38f, 0.60f);
+                    break;
                 default:
                     ResetWeaponCamera();
                     break;
@@ -868,6 +878,9 @@ namespace DummyWarMod.UI
                     case GunsmithSlot.Handguard:
                         built = AttachmentMeshFactory.BuildHandguardUnit(tmp.transform, (HandguardType)optionIndex, rawHgAnchor);
                         break;
+                    case GunsmithSlot.Accessory:
+                        built = AttachmentMeshFactory.BuildAccessoryUnit(tmp.transform, (AccessoryType)optionIndex, rawAccessoryPos);
+                        break;
                 }
                 if (built == null)
                 {
@@ -901,7 +914,7 @@ namespace DummyWarMod.UI
             lastSyncedProfile = p;
 
             string sig = $"{p.PrimaryWeaponId}|{p.WeaponFinishIndex}|{p.Optic}|{p.Muzzle}|{p.Grip}|{p.Laser}|{p.Flashlight}|{p.MagAmmo}|" +
-                         $"{p.Barrel}|{p.Stock}|{p.Handguard}|" +
+                         $"{p.Barrel}|{p.Stock}|{p.Handguard}|{p.Accessory}|" +
                          $"{p.CamoIndex}|{p.ArmorTier}|{p.Team}|{p.RoleIndex}|{p.HasNvg}|{p.HasRiotShield}|{p.HasFpvDrone}|{p.HasAtgm}|{p.HasUnderbarrelGp25}|{p.GrenadeCount}|" +
                          $"{p.HelmetStyle}|{p.HelmetColor}|{p.EyewearStyle}|{p.EarproStyle}|{p.FaceStyle}|{p.TopStyle}|{p.PatchStyle}|" +
                          $"{p.VestStyle}|{p.VestColor}|{p.VestPouchPreset}|{p.HasChestPhone}|{p.HasChestRadio}|{p.HasIfakPouch}|" +
@@ -945,6 +958,7 @@ namespace DummyWarMod.UI
             barrelHolder = null;
             stockHolder = null;
             handguardHolder = null;
+            accessoryHolder = null;
             magPieceTransform = null;
 
             if (ghostPreviewRoot != null) { Destroy(ghostPreviewRoot); ghostPreviewRoot = null; }
@@ -993,6 +1007,7 @@ namespace DummyWarMod.UI
             anchorBarrel = barrelAnchor - boundsCenter;
             anchorStock = stockAnchor - boundsCenter;
             anchorHandguard = hgAnchor - boundsCenter;
+            anchorAccessory = rawAccessoryPos - boundsCenter + new Vector3(-0.010f, 0f, 0f);
             // Anchor Finish directly on the solid receiver side instead of empty space below the gun
             anchorFinish = new Vector3(0f, (topRail.y + underPos.y) * 0.52f, (topRail.z + stockAnchor.z) * 0.42f) - boundsCenter;
 
@@ -1088,6 +1103,7 @@ namespace DummyWarMod.UI
             var fit = WeaponMountLayout.For(kit, def, hasCustomOptic, (HandguardType)p.Handguard);
             topRail = fit.Top; muzzlePos = fit.Muzzle; underPos = fit.Bottom; magAnchor = fit.Mag;
             sideRight = fit.Right; sideLeft = fit.Left;
+            rawAccessoryPos = fit.Accessory;
 
             // 1. Instantiate RifleKit pieces (stripping baked-in optics/rear-sights and/or buttstocks cleanly!)
             if (kit.Pieces != null)
@@ -1154,6 +1170,7 @@ namespace DummyWarMod.UI
                                 mr.sharedMaterials = updated;
                             }
                         }
+                        AttachmentMeshFactory.BuildMagazineExtra(pGo.transform, magType);
                     }
                 }
             }
@@ -1245,6 +1262,11 @@ namespace DummyWarMod.UI
                 AttachmentMeshFactory.BuildHandguardUnit(outHandguard, (HandguardType)p.Handguard, hgAnchor, fit.GuardLength, fit.GuardRadius);
             }
 
+            accessoryHolder = new GameObject("Slot_Accessory").transform;
+            accessoryHolder.SetParent(root.transform, false);
+            if (p.Accessory > 0 && AttachmentCatalog.IsAccessoryCompatible(def, (AccessoryType)p.Accessory))
+                AttachmentMeshFactory.BuildAccessoryUnit(accessoryHolder, (AccessoryType)p.Accessory, fit.Accessory);
+
             // Normalize attachment materials on studio clones so dark metal scopes/suppressors stay crisp and never turn black
             NormalizeAttachmentStudioMaterials(outOptic);
             NormalizeAttachmentStudioMaterials(outMuzzle);
@@ -1254,6 +1276,7 @@ namespace DummyWarMod.UI
             NormalizeAttachmentStudioMaterials(outFlash);
             NormalizeAttachmentStudioMaterials(outStock);
             NormalizeAttachmentStudioMaterials(outHandguard);
+            NormalizeAttachmentStudioMaterials(accessoryHolder);
 
             // 4. Measure visual bounds so camera frames pistols, SMGs, rifles & snipers identically
             Bounds combined = new Bounds(Vector3.zero, Vector3.zero);
@@ -2194,6 +2217,7 @@ namespace DummyWarMod.UI
             if (flashHolder != null) flashHolder.localPosition = new Vector3(-0.105f * t, 0.015f * t, 0f);
             if (stockHolder != null) stockHolder.localPosition = new Vector3(0f, 0f, -0.125f * t);
             if (handguardHolder != null) handguardHolder.localPosition = new Vector3(0f, 0.032f * t, 0.035f * t);
+            if (accessoryHolder != null) accessoryHolder.localPosition = new Vector3(-0.105f * t, -0.030f * t, 0f);
             if (magPieceTransform != null) magPieceTransform.localPosition = magBaseLocalPos + new Vector3(0f, -0.095f * t, 0f);
         }
 
@@ -2215,6 +2239,7 @@ namespace DummyWarMod.UI
                 case GunsmithSlot.MagAmmo: localAnchor = anchorMag + new Vector3(0f, -0.095f * explodeT, 0f); break;
                 case GunsmithSlot.Stock: localAnchor = anchorStock + new Vector3(0f, 0f, -0.125f * explodeT); break;
                 case GunsmithSlot.Handguard: localAnchor = anchorHandguard + new Vector3(0f, 0.032f * explodeT, 0.035f * explodeT); break;
+                case GunsmithSlot.Accessory: localAnchor = anchorAccessory + new Vector3(-0.105f * explodeT, -0.030f * explodeT, 0f); break;
                 case GunsmithSlot.Finish: localAnchor = anchorFinish; break;
                 default: return false;
             }
@@ -2419,7 +2444,7 @@ namespace DummyWarMod.UI
                         }
                         break;
                     case GunsmithSlot.MagAmmo:
-                        AttachmentMeshFactory.BuildMagazinePreviewMesh(holder.transform, (MagAmmoType)Mathf.Clamp(optionIndex, 0, 4));
+                        AttachmentMeshFactory.BuildMagazinePreviewMesh(holder.transform, (MagAmmoType)Mathf.Clamp(optionIndex, 0, (int)MagAmmoType.Overpressure));
                         built = true;
                         break;
                     case GunsmithSlot.Barrel:
@@ -2441,6 +2466,13 @@ namespace DummyWarMod.UI
                     case GunsmithSlot.Handguard:
                         AttachmentMeshFactory.BuildHandguardUnit(holder.transform, optionIndex > 0 ? (HandguardType)optionIndex : HandguardType.Lightweight_MLOK, Vector3.zero);
                         built = true;
+                        break;
+                    case GunsmithSlot.Accessory:
+                        if (optionIndex > 0)
+                        {
+                            AttachmentMeshFactory.BuildAccessoryUnit(holder.transform, (AccessoryType)optionIndex, Vector3.zero);
+                            built = true;
+                        }
                         break;
                     case GunsmithSlot.Finish:
                     {

@@ -116,7 +116,20 @@ namespace DummyWarMod.Simulation
                 opticTypeId: 12,
                 mwpOffsetX: -0.0051f, mwpOffsetY: -0.0276f, mwpOffsetZ: 0.0000f,
                 lensY: 0.0430f, lensRearZ: -0.1035f, lensFrontZ: 0.1110f, lensRadius: 0.0184f,
-                bodyRearZ: -0.1050f, bodyFrontZ: 0.1050f, studioReticleZ: -0.1075f)
+                bodyRearZ: -0.1050f, bodyFrontZ: 0.1050f, studioReticleZ: -0.1075f),
+
+            // Own art (ModelArt/attachments.py) is authored at the mount, so it needs no offset.
+            new ScopeOpticalCalibration(
+                opticTypeId: 16,
+                mwpOffsetX: 0f, mwpOffsetY: 0f, mwpOffsetZ: 0f,
+                lensY: 0.0340f, lensRearZ: -0.0571f, lensFrontZ: 0.0662f, lensRadius: 0.0144f,
+                bodyRearZ: -0.0586f, bodyFrontZ: 0.0602f, studioReticleZ: -0.0611f),
+
+            new ScopeOpticalCalibration(
+                opticTypeId: 17,
+                mwpOffsetX: 0f, mwpOffsetY: 0f, mwpOffsetZ: 0f,
+                lensY: 0.0460f, lensRearZ: -0.1691f, lensFrontZ: 0.1782f, lensRadius: 0.0182f,
+                bodyRearZ: -0.1706f, bodyFrontZ: 0.1722f, studioReticleZ: -0.1731f)
         };
 
         // Raw X centers of the DWM1 lens submeshes before MwpOffsetX compensation (used for invariant checks).

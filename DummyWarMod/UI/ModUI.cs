@@ -2301,9 +2301,9 @@ namespace DummyWarMod.UI
                     if (idx != 0) c.FlashlightOn = true;
                     ApplyCfg(c);
                 }, 12, bold: sel);
-                Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + i * 196f, y), new Vector2(190f, 32f));
+                Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + (i % 3) * 196f, y - (i / 3) * 37f), new Vector2(190f, 32f));
             }
-            y -= 39f;
+            y -= 2f + 37f * ((AttachmentCatalog.FlashlightNamesRu.Length + 2) / 3);
             if (cfg.Flashlight != 0)
             {
                 y = AddSwitchRow(content, y, "Фонарик сейчас включён", cfg.FlashlightOn, b =>
@@ -2329,6 +2329,26 @@ namespace DummyWarMod.UI
                     Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
                 }
                 y -= 37f;
+            }
+
+            // 10. ACCESSORY
+            if (AttachmentCatalog.IsAccessoryCompatible(orig, AccessoryType.Rangefinder))
+            {
+                y = AddSection(content, y, "АКСЕССУАР");
+                for (int i = 0; i < AttachmentCatalog.AccessoryNamesRu.Length; i++)
+                {
+                    int idx = i;
+                    bool sel = cfg.Accessory == idx;
+                    Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.AccessoryNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.Accessory = idx;
+                        ApplyCfg(c);
+                    }, 12, bold: sel, align: TextAnchor.MiddleLeft);
+                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + (i % 2) * 294f, y), new Vector2(288f, 32f));
+                    if (i % 2 == 1) y -= 37f;
+                }
+                if (AttachmentCatalog.AccessoryNamesRu.Length % 2 == 1) y -= 37f;
             }
 
             y -= 8f;

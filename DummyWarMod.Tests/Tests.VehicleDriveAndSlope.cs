@@ -48,12 +48,9 @@ namespace DummyWarMod.Tests
             p.Sanitize();
             Assert(p.Muzzle == 7 && p.Grip == 7 && p.Laser == 4 && p.Flashlight == 3 && p.MagAmmo == 6
                 && p.Barrel == 4 && p.Stock == 5 && p.Handguard == 5, "New modules must survive saving");
-            Assert(OperatorLoadoutModel.MuzzlePricesRub.Length == 8 && OperatorLoadoutModel.GripPricesRub.Length == 8
-                && OperatorLoadoutModel.MagAmmoPricesRub.Length == 7 && OperatorLoadoutModel.HandguardPricesRub.Length == 6
-                && OperatorLoadoutModel.StockPricesRub.Length == 6, "Every new module needs a price");
             p.Muzzle = 99;
             p.Sanitize();
-            Assert(p.Muzzle == 7, "Out of range is clamped");
+            Assert(p.Muzzle == OperatorLoadoutModel.MuzzlePricesRub.Length - 1, "Out of range is clamped");
         }
     }
 }

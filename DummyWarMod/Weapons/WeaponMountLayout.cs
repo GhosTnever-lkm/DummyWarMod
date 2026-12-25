@@ -12,7 +12,7 @@ namespace DummyWarMod.Weapons
         private static readonly Dictionary<(RifleKit, string, bool), WeaponMountLayout> cache =
             new Dictionary<(RifleKit, string, bool), WeaponMountLayout>();
         internal string Id;
-        internal Vector3 Top, Muzzle, Right, Left, Bottom, Mag, Joint, Guard;
+        internal Vector3 Top, Muzzle, Right, Left, Bottom, Mag, Joint, Guard, Accessory;
         internal float StockLength, StockRadius, GuardLength, GuardRadius;
         internal bool Pistol;
         internal static void ClearCache() { cache.Clear(); WeaponMeshRegionStripper.ClearCache(); }
@@ -43,6 +43,7 @@ namespace DummyWarMod.Weapons
             float z = Guard.z + 0.044f * GuardLength;
             Right = new Vector3(Guard.x + halfWidth, Guard.y, z);
             Left = new Vector3(Guard.x - halfWidth, Guard.y, z);
+            Accessory = new Vector3(Mathf.Min(Accessory.x, Guard.x - halfWidth), Accessory.y, Accessory.z);
         }
 
         internal Vector3 MagazineScale(string part, Vector3 original)
@@ -124,6 +125,9 @@ namespace DummyWarMod.Weapons
             var underR = new MountSurface(x + 0.007f, pistol ? tacZ : gripZ, 0.017f, false);
             var right = new MountSurface(y, tacZ, 0.016f, true);
             var left = new MountSurface(y, tacZ, 0.016f, false);
+            // Behind the lamp on the left side, clear of its longest body.
+            float accZ = tacZ - 0.082f;
+            var accessory = new MountSurface(y, accZ, 0.022f, false);
             var fit = new WeaponMountLayout { Id = id, Pistol = pistol, Muzzle = new Vector3(x, y, hi - 0.003f) };
             if (pieces != null) foreach (var p in pieces)
             {
@@ -140,6 +144,7 @@ namespace DummyWarMod.Weapons
                     underR.Add(a.x,a.z,a.y, b.x,b.z,b.y, c.x,c.z,c.y);
                     right.Add(a.y,a.z,a.x, b.y,b.z,b.x, c.y,c.z,c.x);
                     left.Add(a.y,a.z,a.x, b.y,b.z,b.x, c.y,c.z,c.x);
+                    accessory.Add(a.y,a.z,a.x, b.y,b.z,b.x, c.y,c.z,c.x);
                 }
             }
             float top = rail.Read(y + (pistol ? 0.014f : 0.032f));
@@ -153,6 +158,7 @@ namespace DummyWarMod.Weapons
             float rx = right.Read(x + 0.016f), lx = left.Read(x - 0.016f);
             fit.Right = new Vector3(rx, y, tacZ);
             fit.Left = new Vector3(lx, y, tacZ);
+            fit.Accessory = new Vector3(accessory.Read(lx), y, accZ);
             if (pistol)
             {
                 // Both pods sit on the same under-frame shoe, not on two invisible side rails.

@@ -150,11 +150,42 @@ namespace DummyWarMod.UI
                 BuildBuildsDropdownPanel(viewportRt, p, store, sys);
             }
 
+            if (!studio.AdsPreview && !openPopoverSlot.HasValue && !showBuildsDropdown) BuildAutoBuildColumn(viewportRt, p, sys, wDef);
+
             // 6. BOTTOM-RIGHT ACTION CLUSTER (Reference Price + Shooting Range + Reset + Save + Burnt-Orange Complete Assembly!)
             BuildBottomRightActionCluster(viewportRt, p, sys, inBattle);
 
             // 7. FLOATING HOVER TOOLTIP OVERLAY (hidden until hovering a slot pin)
             BuildHoverTooltipWidget(viewportRt);
+        }
+
+        private static readonly System.Random autoBuildRng = new System.Random();
+
+        // One click assembles a compatible gun for a role from the same numbers the bars show.
+        private void BuildAutoBuildColumn(RectTransform parent, OperatorProfile p, OperatorLoadoutSystem sys, WeaponDef wDef)
+        {
+            if (wDef == null) return;
+            Text head = TacticalTheme.CreateText(parent, "АВТОСБОРКА", 11, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, true);
+            TacticalTheme.Place(head.rectTransform, new Vector2(0f, 1f), new Vector2(38f, -140f), new Vector2(150f, 18f));
+            string[] labels = { "ШТУРМ", "ТОЧНОСТЬ", "ТИШИНА", "ЛЁГКАЯ", "СЛУЧАЙНО" };
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int pick = i;
+                Button button = TacticalTheme.CreateButton(parent, labels[i], TacticalButtonStyle.Ghost, () =>
+                {
+                    Func<int, int> count = s => IsSlotSupportedOnWeapon(wDef, (GunsmithSlot)s) ? GetSlotOptionCount((GunsmithSlot)s) : 1;
+                    Func<int, int, bool> fits = (s, o) => IsOptionCompatible(wDef, (GunsmithSlot)s, o);
+                    Action<OperatorProfile, int, int> set = (profile, s, o) => SetSlotOptionIndex(profile, (GunsmithSlot)s, o);
+                    p.HasUnderbarrelGp25 = false;
+                    if (pick < 4) GunsmithAutoBuild.Build(p, (GunsmithGoal)pick, count, fits, set, profile => EvaluateProfileStats(profile, wDef));
+                    else GunsmithAutoBuild.Randomize(p, autoBuildRng, count, fits, set);
+                    sys.Save();
+                    studio.SyncProfile(p, forceRebuild: true);
+                    SetToast($"Автосборка «{labels[pick]}» готова");
+                    RebuildContent();
+                }, 11);
+                TacticalTheme.Place((RectTransform)button.transform, new Vector2(0f, 1f), new Vector2(38f, -162f - i * 31f), new Vector2(128f, 26f));
+            }
         }
 
         private void BuildTopRightBuildsCluster(RectTransform parent, OperatorProfile p, OperatorPresetStoreData store, OperatorLoadoutSystem sys)
@@ -261,6 +292,7 @@ namespace DummyWarMod.UI
                     p.Barrel = pr.Config.Barrel;
                     p.Stock = pr.Config.Stock;
                     p.Handguard = pr.Config.Handguard;
+                    p.Accessory = pr.Config.Accessory;
                     p.LaserOn = pr.Config.LaserOn;
                     p.FlashlightOn = pr.Config.FlashlightOn;
                     p.Sanitize();
@@ -516,6 +548,7 @@ namespace DummyWarMod.UI
                     GunsmithSlot.Laser,
                     GunsmithSlot.Flashlight,
                     GunsmithSlot.Handguard,
+                    GunsmithSlot.Accessory,
                     GunsmithSlot.Grip,
                     GunsmithSlot.MagAmmo,
                     GunsmithSlot.Stock,
@@ -1207,6 +1240,7 @@ namespace DummyWarMod.UI
             p.Barrel = 0;
             p.Stock = 0;
             p.Handguard = 0;
+            p.Accessory = 0;
             p.WeaponFinishIndex = 0;
             sys.Save();
             studio.SyncProfile(p, forceRebuild: true);
@@ -1218,7 +1252,7 @@ namespace DummyWarMod.UI
             if (wDef == null) return true;
             if (wDef.Pistol)
             {
-                return slot != GunsmithSlot.Grip && slot != GunsmithSlot.Stock && slot != GunsmithSlot.Handguard;
+                return slot != GunsmithSlot.Grip && slot != GunsmithSlot.Stock && slot != GunsmithSlot.Handguard && slot != GunsmithSlot.Accessory;
             }
             return true;
         }
@@ -1234,6 +1268,8 @@ namespace DummyWarMod.UI
                 case GunsmithSlot.Barrel: return AttachmentCatalog.IsBarrelCompatible(wDef, (BarrelType)idx);
                 case GunsmithSlot.Stock: return AttachmentCatalog.IsStockCompatible(wDef, (StockType)idx);
                 case GunsmithSlot.Handguard: return AttachmentCatalog.IsHandguardCompatible(wDef, (HandguardType)idx);
+                case GunsmithSlot.MagAmmo: return AttachmentCatalog.IsMagCompatible(wDef, (MagAmmoType)idx);
+                case GunsmithSlot.Accessory: return AttachmentCatalog.IsAccessoryCompatible(wDef, (AccessoryType)idx);
                 default: return true;
             }
         }
@@ -1252,6 +1288,7 @@ namespace DummyWarMod.UI
                 case GunsmithSlot.Barrel: return AttachmentCatalog.BarrelNamesRu.Length;
                 case GunsmithSlot.Stock: return AttachmentCatalog.StockNamesRu.Length;
                 case GunsmithSlot.Handguard: return AttachmentCatalog.HandguardNamesRu.Length;
+                case GunsmithSlot.Accessory: return AttachmentCatalog.AccessoryNamesRu.Length;
                 default: return 0;
             }
         }
@@ -1270,6 +1307,7 @@ namespace DummyWarMod.UI
                 case GunsmithSlot.Barrel: return p.Barrel;
                 case GunsmithSlot.Stock: return p.Stock;
                 case GunsmithSlot.Handguard: return p.Handguard;
+                case GunsmithSlot.Accessory: return p.Accessory;
                 default: return 0;
             }
         }
@@ -1288,6 +1326,7 @@ namespace DummyWarMod.UI
                 case GunsmithSlot.Barrel: p.Barrel = idx; break;
                 case GunsmithSlot.Stock: p.Stock = idx; break;
                 case GunsmithSlot.Handguard: p.Handguard = idx; break;
+                case GunsmithSlot.Accessory: p.Accessory = idx; break;
             }
             p.Sanitize();
         }
@@ -1306,6 +1345,7 @@ namespace DummyWarMod.UI
                 case GunsmithSlot.Barrel: return SafeAt(AttachmentCatalog.BarrelNamesRu, idx);
                 case GunsmithSlot.Stock: return SafeAt(AttachmentCatalog.StockNamesRu, idx);
                 case GunsmithSlot.Handguard: return SafeAt(AttachmentCatalog.HandguardNamesRu, idx);
+                case GunsmithSlot.Accessory: return SafeAt(AttachmentCatalog.AccessoryNamesRu, idx);
                 default: return "";
             }
         }
@@ -1336,11 +1376,7 @@ namespace DummyWarMod.UI
         private static int ComputeEffectiveMagCapacity(WeaponDef wDef, OperatorProfile p)
         {
             int baseMag = wDef != null ? wDef.Magazine : 30;
-            if (p != null && p.MagAmmo == (int)MagAmmoType.ExtendedMag)
-            {
-                return Mathf.Max(baseMag + 4, Mathf.RoundToInt(baseMag * 1.5f));
-            }
-            return baseMag;
+            return p != null ? GunsmithModuleModel.MagazineCapacity(p.MagAmmo, baseMag) : baseMag;
         }
 
         private static string ResolveFireModeRu(WeaponDef w)

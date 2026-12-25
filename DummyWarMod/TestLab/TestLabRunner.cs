@@ -100,7 +100,7 @@ namespace DummyWarMod.TestLab
     /// fixed seed, accelerated time, headless mode, RAM/CPU/FPS/path/stuck/order telemetry,
     /// and auto-screenshots of problem situations.
     /// </summary>
-    public sealed class TestLabRunner : MonoBehaviour
+    public sealed partial class TestLabRunner : MonoBehaviour
     {
         public static TestLabRunner Instance { get; private set; }
 
@@ -211,6 +211,11 @@ namespace DummyWarMod.TestLab
 
         private IEnumerator ExecuteScenario(string scenario, bool interactive)
         {
+            if (scenario == "gunsmith_audit")
+            {
+                yield return RunGunsmithAudit();
+                yield break;
+            }
             if (scenario == "ui_qa_audit")
             {
                 yield return RunVisualUiQaAudit();
@@ -2653,8 +2658,13 @@ namespace DummyWarMod.TestLab
                 OpticType.Nightforce_4_16x,
                 OpticType.FLIR_Thermal_2_8x,
                 OpticType.NVG_1PN93_1_6x,
-                OpticType.HaloCompact
+                OpticType.HaloCompact,
+                OpticType.Cobra,
+                OpticType.Panorama,
+                OpticType.Prism25,
+                OpticType.LongRange
             };
+            AuditModulesOnRifle(shooter.Primary);
 
             // Test WITH 3D RenderScale active (480p 3D + native crisp UI) to verify camera depth order too!
             ModConfig.RenderTargetHeight.Value = 480;
@@ -2663,6 +2673,7 @@ namespace DummyWarMod.TestLab
             {
                 OpticType ot = testOptics[i];
                 var cfg = new WeaponAttachmentConfig { WeaponId = shooter.Primary.Def.Id, Optic = (int)ot };
+                if (ot >= OpticType.Cobra) FullCatalogueKit(cfg, (int)ot - (int)OpticType.Cobra);
                 WeaponModSystem.Instance.ApplyAttachments(shooter.Primary, cfg, savePreset: false);
                 OpticSpec spec = AttachmentCatalog.GetOptic(ot);
 

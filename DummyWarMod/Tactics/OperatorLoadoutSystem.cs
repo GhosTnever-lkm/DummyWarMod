@@ -277,11 +277,13 @@ namespace DummyWarMod.Tactics
             {
                 Optic = profile.Optic, Muzzle = profile.Muzzle, Grip = profile.Grip,
                 Barrel = profile.Barrel, Stock = profile.Stock, Handguard = profile.Handguard,
+                MagAmmo = profile.MagAmmo, Accessory = profile.Accessory,
                 Underbarrel = profile.HasUnderbarrelGp25
             };
             cfg.FitTo(weapon);
             profile.Optic = cfg.Optic; profile.Muzzle = cfg.Muzzle; profile.Grip = cfg.Grip;
             profile.Barrel = cfg.Barrel; profile.Stock = cfg.Stock; profile.Handguard = cfg.Handguard;
+            profile.MagAmmo = cfg.MagAmmo; profile.Accessory = cfg.Accessory;
             profile.HasUnderbarrelGp25 = cfg.Underbarrel;
         }
 
@@ -575,6 +577,7 @@ namespace DummyWarMod.Tactics
                             Barrel = p.Barrel,
                             Stock = p.Stock,
                             Handguard = p.Handguard,
+                            Accessory = p.Accessory,
                             LaserOn = p.LaserOn,
                             FlashlightOn = p.FlashlightOn,
                             ThermalPalette = p.ThermalPalette

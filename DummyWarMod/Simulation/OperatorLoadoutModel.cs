@@ -31,6 +31,7 @@ namespace DummyWarMod.Simulation
         public int Barrel = 0;               // Stock
         public int Stock = 0;                // Stock
         public int Handguard = 0;            // Stock
+        public int Accessory = 0;            // None
         public bool LaserOn = true;
         public bool FlashlightOn = false;
         public int ThermalPalette = 0;       // WhiteHot
@@ -94,6 +95,7 @@ namespace DummyWarMod.Simulation
             Barrel = ClampInt(Barrel, 0, OperatorLoadoutModel.BarrelPricesRub.Length - 1);
             Stock = ClampInt(Stock, 0, OperatorLoadoutModel.StockPricesRub.Length - 1);
             Handguard = ClampInt(Handguard, 0, OperatorLoadoutModel.HandguardPricesRub.Length - 1);
+            Accessory = ClampInt(Accessory, 0, OperatorLoadoutModel.AccessoryPricesRub.Length - 1);
             ThermalPalette = ClampInt(ThermalPalette, 0, 2);
             GrenadeCount = ClampInt(GrenadeCount, 0, 6);
 
@@ -480,15 +482,16 @@ namespace DummyWarMod.Simulation
         };
 
         // Real tactical equipment prices (₽) per slot index
-        public static readonly int[] OpticPricesRub = { 0, 4200, 26500, 34000, 21000, 19500, 46000, 68000, 32000, 74000, 96000, 245000, 118000, 23500 };
-        public static readonly int[] MuzzlePricesRub = { 0, 38000, 62000, 16500, 7500, 41000, 29500, 21000 };
-        public static readonly int[] LaserPricesRub = { 0, 18500, 22000, 31000, 26000 };
-        public static readonly int[] FlashlightPricesRub = { 0, 11500, 18000, 21500 };
-        public static readonly int[] GripPricesRub = { 0, 14500, 16000, 24000, 12000, 7800, 15500, 13500 };
-        public static readonly int[] MagAmmoPricesRub = { 0, 14000, 8500, 8500, 16500, 24000, 9500 };
-        public static readonly int[] BarrelPricesRub = { 0, 24000, 36000, 42000, 31000 };
-        public static readonly int[] StockPricesRub = { 0, 17500, 28500, 34000, 15500, 37000 };
-        public static readonly int[] HandguardPricesRub = { 0, 19000, 23500, 38500, 27500, 14500 };
+        public static readonly int[] OpticPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Optic, 0, 4200, 26500, 34000, 21000, 19500, 46000, 68000, 32000, 74000, 96000, 245000, 118000, 23500);
+        public static readonly int[] MuzzlePricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Muzzle, 0, 38000, 62000, 16500, 7500, 41000, 29500, 21000);
+        public static readonly int[] LaserPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Laser, 0, 18500, 22000, 31000, 26000);
+        public static readonly int[] FlashlightPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Flashlight, 0, 11500, 18000, 21500);
+        public static readonly int[] GripPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Grip, 0, 14500, 16000, 24000, 12000, 7800, 15500, 13500);
+        public static readonly int[] MagAmmoPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.MagAmmo, 0, 14000, 8500, 8500, 16500, 24000, 9500);
+        public static readonly int[] BarrelPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Barrel, 0, 24000, 36000, 42000, 31000);
+        public static readonly int[] StockPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Stock, 0, 17500, 28500, 34000, 15500, 37000);
+        public static readonly int[] HandguardPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Handguard, 0, 19000, 23500, 38500, 27500, 14500);
+        public static readonly int[] AccessoryPricesRub = GunsmithModuleModel.Prices(GunsmithModuleModel.Accessory);
         public static readonly int[] FinishPricesRub = { 0, 6000, 8500, 8500, 11000, 9500 };
 
         public static int GetAttachmentPriceRub(int slotIndex, int optionIndex)
@@ -505,6 +508,7 @@ namespace DummyWarMod.Simulation
                 case 7: return SafePrice(BarrelPricesRub, optionIndex);
                 case 8: return SafePrice(StockPricesRub, optionIndex);
                 case 9: return SafePrice(HandguardPricesRub, optionIndex);
+                case 10: return SafePrice(AccessoryPricesRub, optionIndex);
                 default: return 0;
             }
         }
@@ -808,6 +812,26 @@ namespace DummyWarMod.Simulation
             };
         }
 
+        /// <summary>Selected option by gunsmith slot number. -1 for an unknown slot.</summary>
+        public static int SlotOption(OperatorProfile p, int slot)
+        {
+            switch (slot)
+            {
+                case GunsmithModuleModel.Optic: return p.Optic;
+                case GunsmithModuleModel.Muzzle: return p.Muzzle;
+                case GunsmithModuleModel.Grip: return p.Grip;
+                case GunsmithModuleModel.Laser: return p.Laser;
+                case GunsmithModuleModel.Flashlight: return p.Flashlight;
+                case GunsmithModuleModel.MagAmmo: return p.MagAmmo;
+                case GunsmithModuleModel.Finish: return p.WeaponFinishIndex;
+                case GunsmithModuleModel.Barrel: return p.Barrel;
+                case GunsmithModuleModel.Stock: return p.Stock;
+                case GunsmithModuleModel.Handguard: return p.Handguard;
+                case GunsmithModuleModel.Accessory: return p.Accessory;
+                default: return -1;
+            }
+        }
+
         public static OperatorStatSummary EvaluateStats(
             OperatorProfile p,
             float baseMuzzleVelocity = 780f,
@@ -844,7 +868,7 @@ namespace DummyWarMod.Simulation
             else if (p.Optic >= 2 && p.Optic <= 5) { accDelta += 8f; ergoDelta += 4f; adsDelta += 5f; rangeDeltaM += 20f; massDelta += 0.16f; }
             else if (p.Optic >= 6 && p.Optic <= 8) { accDelta += 14f; ergoDelta -= 4f; adsDelta -= 6f; stabDelta += 4f; rangeDeltaM += 95f; massDelta += 0.44f; }
             else if (p.Optic == 13) { accDelta += 7f; ergoDelta += 6f; adsDelta += 6f; rangeDeltaM += 15f; massDelta += 0.12f; }
-            else if (p.Optic >= 9) { accDelta += 20f; ergoDelta -= 9f; adsDelta -= 12f; stabDelta += 6f; rangeDeltaM += 185f; massDelta += 0.68f; }
+            else if (p.Optic >= 9 && p.Optic <= 12) { accDelta += 20f; ergoDelta -= 9f; adsDelta -= 12f; stabDelta += 6f; rangeDeltaM += 185f; massDelta += 0.68f; }
 
             // Muzzle effects (matches WeaponModSystem multipliers!)
             switch (p.Muzzle)
@@ -984,6 +1008,23 @@ namespace DummyWarMod.Simulation
                     break;
             }
 
+            // Catalogue modules: the bars are derived from the multipliers the rifle really gets.
+            for (int slot = 0; slot < GunsmithModuleModel.SlotCount; slot++)
+            {
+                GunsmithModule m = GunsmithModuleModel.Find(slot, SlotOption(p, slot));
+                if (m == null) continue;
+                float recoil = (1f - m.Recoil) * 85f, spread = 1f - m.Dispersion, handling = 1f - m.Handling;
+                vRecoilDelta += recoil; hRecoilDelta += recoil * 0.8f;
+                accDelta += spread * 60f + m.SightAccuracy;
+                stealthDelta += (1f - m.Loudness) * 68f;
+                ergoDelta += handling * 67f - m.MassKg * 14f + (1f - m.Reload) * 20f + m.SightErgo;
+                adsDelta += handling * 78f - m.MassKg * 14f + m.SightErgo;
+                stabDelta += (1f - m.Recoil) * 40f + spread * 50f;
+                rangeDeltaM += spread * 150f + m.SightRangeM;
+                velMult *= m.Velocity;
+                massDelta += m.MassKg;
+            }
+
             // Armor tier stats (affects operator HP, movement speed, and handling ergonomics)
             float maxHp = 130f;
             float speedMult = 1.0f;
@@ -1021,6 +1062,7 @@ namespace DummyWarMod.Simulation
                 + SafePrice(BarrelPricesRub, p.Barrel)
                 + SafePrice(StockPricesRub, p.Stock)
                 + SafePrice(HandguardPricesRub, p.Handguard)
+                + SafePrice(AccessoryPricesRub, p.Accessory)
                 + SafePrice(FinishPricesRub, p.WeaponFinishIndex);
 
             return new OperatorStatSummary(
@@ -1061,7 +1103,7 @@ namespace DummyWarMod.Simulation
             if (p == null) return "AK12-000000-0000";
             string wid = string.IsNullOrWhiteSpace(p.PrimaryWeaponId) ? "ak12" : p.PrimaryWeaponId.Trim().ToUpperInvariant();
             char opticCh = ToHexDigit(p.Optic);
-            return $"{wid}-{opticCh}{ToHexDigit(p.Muzzle)}{ToHexDigit(p.Grip)}{ToHexDigit(p.Laser)}{ToHexDigit(p.Flashlight)}{ToHexDigit(p.MagAmmo)}-{ToHexDigit(p.Barrel)}{ToHexDigit(p.Stock)}{ToHexDigit(p.Handguard)}{ToHexDigit(p.WeaponFinishIndex)}";
+            return $"{wid}-{opticCh}{ToHexDigit(p.Muzzle)}{ToHexDigit(p.Grip)}{ToHexDigit(p.Laser)}{ToHexDigit(p.Flashlight)}{ToHexDigit(p.MagAmmo)}-{ToHexDigit(p.Barrel)}{ToHexDigit(p.Stock)}{ToHexDigit(p.Handguard)}{ToHexDigit(p.WeaponFinishIndex)}{(p.Accessory > 0 ? ToHexDigit(p.Accessory).ToString() : "")}";
         }
 
         public static bool TryApplyBuildCode(string code, OperatorProfile target, Func<string, bool> weaponValidator = null)
@@ -1087,11 +1129,12 @@ namespace DummyWarMod.Simulation
                 return false;
             }
 
-            int barrel = 0, stock = 0, handguard = 0, finish = 0;
+            int barrel = 0, stock = 0, handguard = 0, finish = 0, accessory = 0;
             if (g2.Length >= 1) TryFromHexDigit(g2[0], out barrel);
             if (g2.Length >= 2) TryFromHexDigit(g2[1], out stock);
             if (g2.Length >= 3) TryFromHexDigit(g2[2], out handguard);
             if (g2.Length >= 4) TryFromHexDigit(g2[3], out finish);
+            if (g2.Length >= 5) TryFromHexDigit(g2[4], out accessory);
 
             target.PrimaryWeaponId = wid;
             target.Optic = optic;
@@ -1104,6 +1147,7 @@ namespace DummyWarMod.Simulation
             target.Barrel = barrel;
             target.Stock = stock;
             target.Handguard = handguard;
+            target.Accessory = accessory;
             target.WeaponFinishIndex = finish;
             target.LaserOn = laser > 0;
             target.FlashlightOn = flash > 0;
@@ -1113,15 +1157,15 @@ namespace DummyWarMod.Simulation
 
         private static char ToHexDigit(int v)
         {
-            int c = v < 0 ? 0 : (v > 15 ? 15 : v);
+            int c = v < 0 ? 0 : (v > 35 ? 35 : v); // 0..F as before, G..Z for the larger catalogue
             return c < 10 ? (char)('0' + c) : (char)('A' + (c - 10));
         }
 
         private static bool TryFromHexDigit(char c, out int val)
         {
             if (c >= '0' && c <= '9') { val = c - '0'; return true; }
-            if (c >= 'A' && c <= 'F') { val = 10 + (c - 'A'); return true; }
-            if (c >= 'a' && c <= 'f') { val = 10 + (c - 'a'); return true; }
+            if (c >= 'A' && c <= 'Z') { val = 10 + (c - 'A'); return true; }
+            if (c >= 'a' && c <= 'z') { val = 10 + (c - 'a'); return true; }
             val = 0;
             return false;
         }
@@ -1159,6 +1203,7 @@ namespace DummyWarMod.Simulation
                 sb.Append("barrel=").AppendLine(p.Barrel.ToString(CultureInfo.InvariantCulture));
                 sb.Append("stock=").AppendLine(p.Stock.ToString(CultureInfo.InvariantCulture));
                 sb.Append("handguard=").AppendLine(p.Handguard.ToString(CultureInfo.InvariantCulture));
+                sb.Append("accessory=").AppendLine(p.Accessory.ToString(CultureInfo.InvariantCulture));
                 sb.Append("laser_on=").AppendLine(p.LaserOn ? "1" : "0");
                 sb.Append("flashlight_on=").AppendLine(p.FlashlightOn ? "1" : "0");
                 sb.Append("thermal_palette=").AppendLine(p.ThermalPalette.ToString(CultureInfo.InvariantCulture));
@@ -1254,6 +1299,7 @@ namespace DummyWarMod.Simulation
                     case "barrel": p.Barrel = ParseInt(val, p.Barrel); break;
                     case "stock": p.Stock = ParseInt(val, p.Stock); break;
                     case "handguard": p.Handguard = ParseInt(val, p.Handguard); break;
+                    case "accessory": p.Accessory = ParseInt(val, p.Accessory); break;
                     case "laser_on": p.LaserOn = val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase); break;
                     case "flashlight_on": p.FlashlightOn = val == "1" || string.Equals(val, "true", StringComparison.OrdinalIgnoreCase); break;
                     case "thermal_palette": p.ThermalPalette = ParseInt(val, p.ThermalPalette); break;

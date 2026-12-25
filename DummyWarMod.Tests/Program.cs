@@ -42,6 +42,11 @@ namespace DummyWarMod.Tests
             Run("Native vehicles: steering never divides by zero, turrets reach the firing window", TestNativeVehicleDriveTuning);
             Run("Slope hold: a standing man does not creep downhill", TestSlopeHold);
             Run("New weapon modules survive saving and have prices", TestNewAttachmentsSurviveSanitize);
+            Run("Gunsmith: catalogue is contiguous, priced and saved", TestGunsmithCatalogue);
+            Run("Gunsmith: every module has a real trade-off or function", TestGunsmithTradeoffs);
+            Run("Gunsmith: auto-build improves its own goal and respects compatibility", TestGunsmithAutoBuild);
+            Run("Gunsmith: every module has its own valid model", TestGunsmithModels);
+            Run("Gunsmith: drum capacity and rangefinder maths", TestGunsmithCapacityAndDrop);
             Run("X-ray tissue path", TestXrayTissuePath);
             Run("X-ray grip and recovery", TestXrayGripAndRecovery);
             Run("Gunsmith: triangle contact, outliers and inverted axes", TestMountSurface);

@@ -60,7 +60,8 @@ namespace DummyWarMod.UI
             "Окраска",         // 6 Finish
             "Ствол",           // 7 Barrel
             "Приклад",         // 8 Stock
-            "Цевьё"            // 9 Handguard
+            "Цевьё",           // 9 Handguard
+            "Аксессуар"        // 10 Accessory
         };
 
         internal static readonly string[] SlotCategoryHeaderRu =
@@ -74,7 +75,8 @@ namespace DummyWarMod.UI
             "ПОКРЫТИЕ И ОКРАСКА",
             "СТВОЛЫ",
             "ПРИКЛАДЫ",
-            "ЦЕВЬЯ И НАПРАВЛЯЮЩИЕ"
+            "ЦЕВЬЯ И НАПРАВЛЯЮЩИЕ",
+            "АКСЕССУАРЫ"
         };
 
         internal sealed class FloatingCalloutWidget
@@ -230,7 +232,7 @@ namespace DummyWarMod.UI
                 Instance.studio.SetExplodedView(false);
                 Instance.studio.SetAdsPreview(false);
                 Instance.studio.SyncProfile(OperatorLoadoutSystem.Instance?.ActiveProfile, forceRebuild: true);
-                if (slotFocus >= 0 && slotFocus <= (int)GunsmithSlot.Handguard)
+                if (slotFocus >= 0 && slotFocus <= (int)GunsmithSlot.Accessory)
                 {
                     Instance.selectedSlot = (GunsmithSlot)slotFocus;
                     Instance.studio.FocusSlot(Instance.selectedSlot);
@@ -269,7 +271,7 @@ namespace DummyWarMod.UI
                     ? StudioPreviewMode.Weapon
                     : StudioPreviewMode.Operator;
                 Instance.studio.SetMode(targetMode, resetCamera: true);
-                if (slotFocus >= 0 && slotFocus <= (int)GunsmithSlot.Handguard)
+                if (slotFocus >= 0 && slotFocus <= (int)GunsmithSlot.Accessory)
                 {
                     Instance.selectedSlot = (GunsmithSlot)slotFocus;
                     Instance.openPopoverSlot = Instance.activeTab == 2 ? (GunsmithSlot?)Instance.selectedSlot : null;
@@ -670,6 +672,7 @@ namespace DummyWarMod.UI
             c.Barrel = 0;
             c.Stock = 0;
             c.Handguard = 0;
+            c.Accessory = 0;
             c.WeaponFinishIndex = 0;
             return c;
         }

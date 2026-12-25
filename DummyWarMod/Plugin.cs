@@ -93,6 +93,7 @@ namespace DummyWarMod
                 {
                     runtimeHost.AddComponent<RenderScaleSystem>();
                     runtimeHost.AddComponent<WeaponModSystem>();
+                    runtimeHost.AddComponent<RangefinderHud>();
                     runtimeHost.AddComponent<WeaponCameraController>();
                     runtimeHost.AddComponent<AutopilotManager>();
                     runtimeHost.AddComponent<ModUI>();

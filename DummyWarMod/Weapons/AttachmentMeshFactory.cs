@@ -30,6 +30,9 @@ namespace DummyWarMod.Weapons
         private static Material matGlowRed;
         private static Material matGlowGreen;
         private static Material matGlowLamp;
+        private static Material matGlowBlue;
+        private static Material matGlowAmber;
+        private static Material matGlowViolet;
         private static Shader spriteShader;
 
         private readonly struct ReticleMatKey : IEquatable<ReticleMatKey>
@@ -175,6 +178,9 @@ namespace DummyWarMod.Weapons
             DestroyObj(matGlowRed); matGlowRed = null;
             DestroyObj(matGlowGreen); matGlowGreen = null;
             DestroyObj(matGlowLamp); matGlowLamp = null;
+            DestroyObj(matGlowBlue); matGlowBlue = null;
+            DestroyObj(matGlowAmber); matGlowAmber = null;
+            DestroyObj(matGlowViolet); matGlowViolet = null;
             spriteShader = null;
 
             foreach (var kv in reticleMatCache) DestroyObj(kv.Value);
@@ -232,6 +238,9 @@ namespace DummyWarMod.Weapons
             matGlowRed = new Material(sprite) { color = new Color(1f, 0.15f, 0.08f, 0.95f), hideFlags = HideFlags.HideAndDontSave };
             matGlowGreen = new Material(sprite) { color = new Color(0.18f, 1f, 0.32f, 0.95f), hideFlags = HideFlags.HideAndDontSave };
             matGlowLamp = new Material(sprite) { color = new Color(1f, 0.96f, 0.85f, 0.95f), hideFlags = HideFlags.HideAndDontSave };
+            matGlowBlue = new Material(sprite) { color = new Color(0.22f, 0.50f, 1f, 0.95f), hideFlags = HideFlags.HideAndDontSave };
+            matGlowAmber = new Material(sprite) { color = new Color(1f, 0.64f, 0.12f, 0.95f), hideFlags = HideFlags.HideAndDontSave };
+            matGlowViolet = new Material(sprite) { color = new Color(0.62f, 0.26f, 1f, 0.95f), hideFlags = HideFlags.HideAndDontSave };
 
             texRedDot = CreateReticleTexture(128, 0);
             texEotech = CreateReticleTexture(128, 1);
@@ -283,7 +292,8 @@ namespace DummyWarMod.Weapons
 
         private static bool IsEmissiveMat(Material mat)
         {
-            return mat == matGlowRed || mat == matGlowGreen || mat == matGlowLamp;
+            return mat == matGlowRed || mat == matGlowGreen || mat == matGlowLamp
+                || mat == matGlowBlue || mat == matGlowAmber || mat == matGlowViolet;
         }
 
         private static float SmoothEdge(float edge0, float edge1, float x)
@@ -508,6 +518,14 @@ namespace DummyWarMod.Weapons
             return true;
         }
 
+        // Original art built by ModelArt/attachments.py: authored in millimetres around the mount point, so no fitting is needed.
+        // The primitive housings below stay as the fallback when an asset file is missing.
+        private static bool TryAttachArt(Transform root, string slot, object type, float scale = 1f)
+        {
+            return ExternalWeaponMeshLoader.TryAttachExternalAttachment(root, "att_dw_" + slot + "_" + type.ToString().ToLowerInvariant(),
+                Vector3.zero, scale, ExternalWeaponMeshLoader.AttachmentMountMode.Raw);
+        }
+
         internal static Vector3 ReflexCenter(Transform housing, OpticSpec spec)
         {
             // Imported windows, procedural housings and OBJ overrides have different pivots.
@@ -554,6 +572,18 @@ namespace DummyWarMod.Weapons
             float centerZ = spec.Type == OpticType.IronTritium ? -0.020f : 0f;
             adapter.Box("ReceiverSaddle", new Vector3(0f, -0.001f, centerZ), new Vector3(0.021f, 0.006f, span), matAnodizedBlack);
             adapter.TubeX("CrossPin", new Vector3(0f, 0f, centerZ - span * 0.27f), 0.0038f, 0.024f, matSteel);
+            if (spec.Type >= OpticType.Cobra && TryAttachArt(root.transform, "optic", spec.Type))
+            {
+                if (spec.IsReflex)
+                {
+                    var rb = new PartBuilder(root.transform);
+                    bool wide = spec.Type == OpticType.Panorama;
+                    float z = wide ? 0.014f : 0.024f;
+                    rb.GlassQuad("LensGlass", new Vector3(0f, spec.SightRiseY, z + 0.003f), wide ? 0.0415f : 0.028f, wide ? 0.034f : 0.028f, matGlassBlue);
+                    rb.ReticleQuad("Reticle", new Vector3(0f, spec.SightRiseY, z), wide ? 0.026f : 0.024f, GetReflexTex(spec.Type), spec.ReticleColor);
+                }
+                return root;
+            }
             if (TryAttachMwpOptic(root.transform, spec.Type)) return root;
             if (TryAttachObj(root.transform, spec.ModelKey, matAnodizedBlack))
             {
@@ -1003,7 +1033,9 @@ namespace DummyWarMod.Weapons
             switch (t)
             {
                 case OpticType.HaloCompact:
+                case OpticType.Panorama:
                 case OpticType.EOTech_Holo: return texEotech;
+                case OpticType.Cobra:
                 case OpticType.OKP7_Green: return texOkp7;
                 case OpticType.Trijicon_RMR: return texRmr;
                 default: return texRedDot;
@@ -1029,6 +1061,11 @@ namespace DummyWarMod.Weapons
             }
 
             float scale = isPistol ? 0.78f : 1.0f;
+            if (type >= MuzzleType.Slot_Compensator && TryAttachArt(root.transform, "muzzle", type, scale))
+            {
+                addedLength = GunsmithModuleModel.Find(GunsmithModuleModel.Muzzle, (int)type).LengthM * scale;
+                return root;
+            }
             string extMuzzleKey = null;
             float extAddedLen = 0.055f;
             float extMaxDiam = 0.032f;
@@ -1162,6 +1199,18 @@ namespace DummyWarMod.Weapons
             root.transform.localPosition = railPos;
             root.transform.localRotation = Quaternion.identity;
 
+            if (TryAttachArt(root.transform, "laser", type))
+            {
+                Vector3 at = LaserEmitterPos(type);
+                new PartBuilder(root.transform).TubeZ("EmitterLens", at - new Vector3(0f, 0f, 0.0030f), type == LaserType.Violet_Compact || type == LaserType.Blue_Slim ? 0.0078f : 0.0062f, 0.0012f,
+                    type == LaserType.Green_Perst4 ? matGlowGreen : type == LaserType.Blue_Slim ? matGlowBlue : type == LaserType.Amber_Combo ? matGlowAmber
+                    : type == LaserType.Violet_Compact ? matGlowViolet : type == LaserType.IR_Tactical ? matGlassThermal : matGlowRed);
+                emitterPoint = new GameObject("LaserEmitter").transform;
+                emitterPoint.SetParent(root.transform, false);
+                emitterPoint.localPosition = at;
+                return root;
+            }
+
             var b = new PartBuilder(root.transform);
             // Clamp hugs rail at X=0 with cross-bolt & hex nut
             b.Box("Clamp", new Vector3(0.002f, 0f, 0f), new Vector3(0.007f, 0.013f, 0.042f), matGunmetal);
@@ -1214,11 +1263,84 @@ namespace DummyWarMod.Weapons
 
             GameObject em = new GameObject("LaserEmitter");
             em.transform.SetParent(root.transform, false);
-            em.transform.localPosition = type == LaserType.Green_Perst4 ? new Vector3(0.0155f, 0.001f, 0.038f)
-                : type == LaserType.Violet_Compact ? new Vector3(0.0115f, 0.0015f, 0.032f)
-                : type == LaserType.IR_Tactical ? new Vector3(0.0185f, 0.002f, 0.041f) : new Vector3(0.018f, 0.0015f, 0.041f);
+            em.transform.localPosition = LaserEmitterPos(type);
             emitterPoint = em.transform;
             return root;
+        }
+
+        private static Vector3 LaserEmitterPos(LaserType type)
+        {
+            switch (type)
+            {
+                case LaserType.Green_Perst4: return new Vector3(0.0155f, 0.001f, 0.038f);
+                case LaserType.Violet_Compact: return new Vector3(0.0115f, 0.0015f, 0.032f);
+                case LaserType.IR_Tactical: return new Vector3(0.0185f, 0.002f, 0.041f);
+                case LaserType.Blue_Slim: return new Vector3(0.012f, 0.001f, 0.042f);
+                case LaserType.Amber_Combo: return new Vector3(0.016f, 0.006f, 0.041f);
+                default: return new Vector3(0.0185f, 0.0015f, 0.040f);
+            }
+        }
+
+        public static GameObject BuildAccessoryUnit(Transform parent, AccessoryType type, Vector3 sidePos)
+        {
+            EnsureAssets();
+            if (type == AccessoryType.None) return null;
+            GameObject root = new GameObject("ModAccessory_" + type);
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = sidePos;
+            if (!TryAttachArt(root.transform, "accessory", type))
+                new PartBuilder(root.transform).Box("Pod", new Vector3(-0.009f, 0f, 0f), new Vector3(0.018f, 0.022f, 0.050f), matAnodizedBlack);
+            return root;
+        }
+
+        /// <summary>Visible drum or second magazine. Parented to the magazine itself so it follows the reload.</summary>
+        internal static GameObject BuildMagazineExtra(Transform mag, MagAmmoType type)
+        {
+            if (mag == null || (type != MagAmmoType.Drum && type != MagAmmoType.Coupled)) return null;
+            MeshFilter mf = mag.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) return null;
+            EnsureAssets();
+            Bounds box = mf.sharedMesh.bounds;
+            GameObject root = new GameObject("MagExtra_" + type);
+            root.layer = mag.gameObject.layer;
+            root.transform.SetParent(mag, false);
+            if (type == MagAmmoType.Coupled)
+            {
+                float shift = box.size.x + 0.004f;
+                GameObject twin = new GameObject("CoupledMag");
+                twin.transform.SetParent(root.transform, false);
+                twin.transform.localPosition = new Vector3(-shift, -box.size.y * 0.10f, 0f);
+                twin.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+                MeshRenderer source = mag.GetComponent<MeshRenderer>();
+                twin.AddComponent<MeshRenderer>().sharedMaterials = source != null ? source.sharedMaterials : new[] { matAnodizedBlack };
+                var clamp = new PartBuilder(root.transform);
+                for (int i = 0; i < 2; i++)
+                {
+                    float y = box.min.y + box.size.y * (0.34f + i * 0.20f);
+                    MagazineSlice(mf.sharedMesh, y, box.size.y * 0.06f, out float z0, out float z1);
+                    clamp.Box("Coupler" + i, new Vector3(box.center.x - shift * 0.5f, y, (z0 + z1) * 0.5f), new Vector3(box.size.x + shift + 0.005f, 0.011f, z1 - z0 + 0.006f), matGunmetal);
+                }
+                return root;
+            }
+            float cut = box.min.y + box.size.y * 0.45f;
+            MagazineSlice(mf.sharedMesh, cut, box.size.y * 0.12f, out float rear, out float front);
+            mf.sharedMesh = WeaponMeshRegionStripper.ShortenMagazine(mf.sharedMesh, cut, rear, front);
+            root.transform.localPosition = new Vector3(box.center.x, cut, (rear + front) * 0.5f);
+            if (!TryAttachArt(root.transform, "mag", "drum"))
+                new PartBuilder(root.transform).TubeZ("Drum", new Vector3(0f, -0.02f, 0f), 0.09f, 0.055f, matAnodizedBlack);
+            return root;
+        }
+
+        private static void MagazineSlice(Mesh mesh, float y, float half, out float rear, out float front)
+        {
+            rear = float.MaxValue; front = float.MinValue;
+            foreach (Vector3 v in mesh.vertices)
+            {
+                if (Mathf.Abs(v.y - y) > half) continue;
+                rear = Mathf.Min(rear, v.z); front = Mathf.Max(front, v.z);
+            }
+            if (rear < front) return;
+            rear = mesh.bounds.min.z; front = mesh.bounds.max.z;
         }
 
         public static GameObject BuildFlashlightUnit(Transform parent, FlashlightType type, Vector3 railPos, out Transform lensPoint)
@@ -1233,6 +1355,30 @@ namespace DummyWarMod.Weapons
             root.transform.localRotation = Quaternion.identity;
 
             var b = new PartBuilder(root.transform);
+            if (TryAttachArt(root.transform, "flashlight", type))
+            {
+                Vector3 lens;
+                float size;
+                switch (type)
+                {
+                    case FlashlightType.HighPower_Flood: lens = new Vector3(-0.0128f, 0f, 0.0390f); size = 0.0175f; break;
+                    case FlashlightType.Twin_Lamp: lens = new Vector3(-0.0115f, 0f, 0.0350f); size = 0.0118f; break;
+                    case FlashlightType.Long_Throw: lens = new Vector3(-0.0135f, 0f, 0.0470f); size = 0.0205f; break;
+                    case FlashlightType.Red_Night: lens = new Vector3(-0.0110f, 0f, 0.0320f); size = 0.0138f; break;
+                    default: lens = new Vector3(-0.0111f, 0f, 0.0336f); size = 0.0136f; break;
+                }
+                Material glow = type == FlashlightType.Red_Night ? matGlowRed : matGlowLamp;
+                if (type == FlashlightType.Twin_Lamp)
+                {
+                    b.TubeZ("LensTop", lens + new Vector3(0f, 0.0082f, 0f), size, 0.0014f, glow);
+                    b.TubeZ("LensLow", lens - new Vector3(0f, 0.0082f, 0f), size, 0.0014f, glow);
+                }
+                else b.TubeZ("Lens", lens, size, 0.0014f, glow);
+                lensPoint = new GameObject("FlashlightOrigin").transform;
+                lensPoint.SetParent(root.transform, false);
+                lensPoint.localPosition = lens + new Vector3(0f, 0f, 0.005f);
+                return root;
+            }
             if (type == FlashlightType.Twin_Lamp)
             {
                 const float tx = -0.0115f;
@@ -1284,6 +1430,7 @@ namespace DummyWarMod.Weapons
             switch (t)
             {
                 case OpticType.ACOG_4x:
+                case OpticType.Prism25:
                     return texScopeAcog ?? texRedDot;
                 case OpticType.PSO1_4x:
                     return texScopePso1 ?? texRedDot;
@@ -1291,6 +1438,7 @@ namespace DummyWarMod.Weapons
                     return texScopeLpvo ?? texRedDot;
                 case OpticType.Leupold_3_12x:
                 case OpticType.Nightforce_4_16x:
+                case OpticType.LongRange:
                     return texScopeMilDot ?? texRedDot;
                 case OpticType.FLIR_Thermal_2_8x:
                 case OpticType.NVG_1PN93_1_6x:
@@ -1525,6 +1673,7 @@ namespace DummyWarMod.Weapons
             root.transform.localRotation = Quaternion.identity;
             if (type == GripType.Vertical_Grip && MwpRaw(root.transform, "att_mwp_vertical_grip", new Vector3(0f, -0.124f, 0f))) return root;
             if (type == GripType.Angled_AFG && MwpRaw(root.transform, "att_mwp_angled_grip", new Vector3(0f, -0.090f, 0.0137f))) return root;
+            if (TryAttachArt(root.transform, "grip", type)) return root;
 
             var b = new PartBuilder(root.transform);
             switch (type)
@@ -1616,6 +1765,12 @@ namespace DummyWarMod.Weapons
 
             var b = new PartBuilder(root.transform);
             float sc = isPistol ? 0.65f : 1.0f;
+            if (TryAttachArt(root.transform, "barrel", type, sc))
+            {
+                GunsmithModule module = GunsmithModuleModel.Find(GunsmithModuleModel.Barrel, (int)type);
+                addedLength = sc * (module != null ? module.LengthM : type == BarrelType.Heavy_Long ? 0.092f : type == BarrelType.Fluted_Match ? 0.048f : type == BarrelType.Shrouded ? 0.085f : 0f);
+                return root;
+            }
 
             switch (type)
             {
@@ -1684,6 +1839,7 @@ namespace DummyWarMod.Weapons
             string mwpStock = type == StockType.Tactical_Buffer ? "att_mwp_collapsing_stock" : type == StockType.Sniper_CheekRest ? "att_mwp_fixed_stock" : type == StockType.Skeleton_Folded ? "att_mwp_folding_stock" : null;
             Vector3 mwpPort = type == StockType.Tactical_Buffer ? new Vector3(0f, 0.052f, 0.111f) : type == StockType.Sniper_CheekRest ? new Vector3(0f, 0.0586f, 0.1212f) : new Vector3(0f, 0.052f, 0.125f);
             if (mwpStock != null && MwpRaw(root.transform, mwpStock, -mwpPort)) return root;
+            if (TryAttachArt(root.transform, "stock", type)) return root;
 
             var b = new PartBuilder(root.transform);
             switch (type)
@@ -1767,6 +1923,7 @@ namespace DummyWarMod.Weapons
                 Mathf.Clamp(radialScale, 0.80f, 1.45f),
                 Mathf.Clamp(radialScale, 0.80f, 1.45f),
                 Mathf.Clamp(lengthScale, 0.58f, 1.32f));
+            if (TryAttachArt(root.transform, "handguard", type)) return root;
 
             var b = new PartBuilder(root.transform);
             switch (type)
@@ -1863,6 +2020,20 @@ namespace DummyWarMod.Weapons
             b.Box("FloorPlate", new Vector3(0f, -h * 0.52f, -0.010f), new Vector3(0.030f, 0.013f, 0.068f), matGunmetal, new Vector3(10f, 0f, 0f));
             b.Box("BaseTab", new Vector3(0f, -h * 0.56f, -0.012f), new Vector3(0.016f, 0.006f, 0.022f), matSteel, new Vector3(10f, 0f, 0f));
             b.Box("FeedLips", new Vector3(0f, h * 0.50f, 0.008f), new Vector3(0.022f, 0.014f, 0.056f), matSteel);
+
+            if (type == MagAmmoType.Drum)
+            {
+                GameObject drum = new GameObject("PreviewDrum");
+                drum.transform.SetParent(root.transform, false);
+                drum.transform.localPosition = new Vector3(0f, -h * 0.5f, -0.010f);
+                TryAttachArt(drum.transform, "mag", "drum");
+            }
+            else if (type == MagAmmoType.Coupled)
+            {
+                b.Box("TwinBody", new Vector3(-0.031f, -0.012f, 0f), new Vector3(0.026f, h, 0.062f), bodyMat, new Vector3(10f, 0f, 0f));
+                b.Box("CouplerA", new Vector3(-0.0155f, 0.012f, 0f), new Vector3(0.064f, 0.011f, 0.070f), matGunmetal, new Vector3(10f, 0f, 0f));
+                b.Box("CouplerB", new Vector3(-0.0155f, -0.022f, -0.006f), new Vector3(0.064f, 0.011f, 0.070f), matGunmetal, new Vector3(10f, 0f, 0f));
+            }
 
             // Top visible cartridge peeking at feed lips
             Material bulletTipMat = type == MagAmmoType.Tracers_Red ? matGlowRed

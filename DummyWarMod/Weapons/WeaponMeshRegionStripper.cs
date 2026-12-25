@@ -16,6 +16,28 @@ namespace DummyWarMod.Weapons
             foreach (var pair in cache)
                 if (pair.Value != null && pair.Value != pair.Key.Item1) UnityEngine.Object.Destroy(pair.Value);
             cache.Clear();
+            foreach (var pair in shortMags) if (pair.Value != null) UnityEngine.Object.Destroy(pair.Value);
+            shortMags.Clear();
+        }
+
+        private static readonly Dictionary<Mesh, Mesh> shortMags = new Dictionary<Mesh, Mesh>();
+
+        /// <summary>Magazine whose lower part is folded flat at cutY, so a drum can take its place. The original is untouched.</summary>
+        internal static Mesh ShortenMagazine(Mesh source, float cutY, float rear, float front)
+        {
+            if (shortMags.TryGetValue(source, out Mesh done) && done != null) return done;
+            Mesh result = UnityEngine.Object.Instantiate(source);
+            Vector3[] vertices = source.vertices;
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                if (vertices[i].y >= cutY) continue;
+                vertices[i].y = cutY;
+                vertices[i].z = Mathf.Clamp(vertices[i].z, rear, front);
+            }
+            result.vertices = vertices;
+            result.hideFlags = HideFlags.HideAndDontSave;
+            result.RecalculateBounds();
+            return shortMags[source] = result;
         }
 
         private static int Root(int[] parent, int i)

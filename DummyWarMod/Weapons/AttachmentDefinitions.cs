@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CombatSandbox.Demo;
+using DummyWarMod.Simulation;
 using UnityEngine;
 
 namespace DummyWarMod.Weapons
@@ -20,7 +21,11 @@ namespace DummyWarMod.Weapons
         Nightforce_4_16x = 10,
         FLIR_Thermal_2_8x = 11,
         NVG_1PN93_1_6x = 12,
-        HaloCompact = 13
+        HaloCompact = 13,
+        Cobra = 14,
+        Panorama = 15,
+        Prism25 = 16,
+        LongRange = 17
     }
 
     public enum MuzzleType
@@ -32,7 +37,11 @@ namespace DummyWarMod.Weapons
         FlashHider = 4,
         Suppressor_Box = 5,
         Suppressor_Compact = 6,
-        Brake_ThreePort = 7
+        Brake_ThreePort = 7,
+        Slot_Compensator = 8,
+        Booster_Cone = 9,
+        Tank_Brake = 10,
+        Hybrid_Can = 11
     }
 
     public enum LaserType
@@ -41,7 +50,9 @@ namespace DummyWarMod.Weapons
         Red_PEQ15 = 1,
         Green_Perst4 = 2,
         IR_Tactical = 3,
-        Violet_Compact = 4
+        Violet_Compact = 4,
+        Blue_Slim = 5,
+        Amber_Combo = 6
     }
 
     public enum FlashlightType
@@ -49,7 +60,9 @@ namespace DummyWarMod.Weapons
         None = 0,
         Tactical_SureFire = 1,
         HighPower_Flood = 2,
-        Twin_Lamp = 3
+        Twin_Lamp = 3,
+        Long_Throw = 4,
+        Red_Night = 5
     }
 
     public enum GripType
@@ -61,7 +74,10 @@ namespace DummyWarMod.Weapons
         Stubby = 4,
         HandStop = 5,
         Skeleton_Vertical = 6,
-        Compact_Angled = 7
+        Compact_Angled = 7,
+        Ergo_Slanted = 8,
+        Grip_Pod = 9,
+        Barricade_Stop = 10
     }
 
     public enum MagAmmoType
@@ -72,7 +88,11 @@ namespace DummyWarMod.Weapons
         Tracers_Green = 3,
         Subsonic_Stealth = 4,
         ArmorPiercing = 5,
-        Speed_Mag = 6
+        Speed_Mag = 6,
+        Drum = 7,
+        Coupled = 8,
+        Match = 9,
+        Overpressure = 10
     }
 
     public enum BarrelType
@@ -81,7 +101,10 @@ namespace DummyWarMod.Weapons
         Short_CQB = 1,
         Heavy_Long = 2,
         Fluted_Match = 3,
-        Shrouded = 4
+        Shrouded = 4,
+        Carbon_Wrap = 5,
+        Finned_Heavy = 6,
+        Assault_Mid = 7
     }
 
     public enum StockType
@@ -91,7 +114,11 @@ namespace DummyWarMod.Weapons
         Tactical_Buffer = 2,
         Sniper_CheekRest = 3,
         Wire_PDW = 4,
-        Adjustable_DMR = 5
+        Adjustable_DMR = 5,
+        Triangle_Folder = 6,
+        Sport_Thumbhole = 7,
+        Carbon_Light = 8,
+        Chassis_Precision = 9
     }
 
     public enum HandguardType
@@ -101,7 +128,21 @@ namespace DummyWarMod.Weapons
         Tactical_QuadRail = 2,
         Carbon_FreeFloat = 3,
         Skeleton_Frame = 4,
-        Ribbed_Polymer = 5
+        Ribbed_Polymer = 5,
+        B30_Rail = 6,
+        Honeycomb = 7,
+        Walnut_Classic = 8,
+        Heat_Shield = 9
+    }
+
+    public enum AccessoryType
+    {
+        None = 0,
+        Rangefinder = 1,
+        Counterweight = 2,
+        Shell_Holder = 3,
+        Damper = 4,
+        Quick_Sling = 5
     }
 
     public enum ThermalPalette
@@ -124,19 +165,21 @@ namespace DummyWarMod.Weapons
         public int Barrel;
         public int Stock;
         public int Handguard;
+        public int Accessory;
         public bool LaserOn = true;
         public bool FlashlightOn = false;
         public int ThermalPalette = 0;
 
-        private const int MaxOpticIndex = (int)OpticType.HaloCompact;
-        private const int MaxMuzzleIndex = (int)MuzzleType.Brake_ThreePort;
-        private const int MaxLaserIndex = (int)LaserType.Violet_Compact;
-        private const int MaxFlashlightIndex = (int)FlashlightType.Twin_Lamp;
-        private const int MaxGripIndex = (int)GripType.Compact_Angled;
-        private const int MaxMagAmmoIndex = (int)MagAmmoType.Speed_Mag;
-        private const int MaxBarrelIndex = (int)BarrelType.Shrouded;
-        private const int MaxStockIndex = (int)StockType.Adjustable_DMR;
-        private const int MaxHandguardIndex = (int)HandguardType.Ribbed_Polymer;
+        private const int MaxOpticIndex = (int)OpticType.LongRange;
+        private const int MaxMuzzleIndex = (int)MuzzleType.Hybrid_Can;
+        private const int MaxLaserIndex = (int)LaserType.Amber_Combo;
+        private const int MaxFlashlightIndex = (int)FlashlightType.Red_Night;
+        private const int MaxGripIndex = (int)GripType.Barricade_Stop;
+        private const int MaxMagAmmoIndex = (int)MagAmmoType.Overpressure;
+        private const int MaxBarrelIndex = (int)BarrelType.Assault_Mid;
+        private const int MaxStockIndex = (int)StockType.Chassis_Precision;
+        private const int MaxHandguardIndex = (int)HandguardType.Heat_Shield;
+        private const int MaxAccessoryIndex = (int)AccessoryType.Quick_Sling;
         private const int MaxThermalPaletteIndex = (int)Weapons.ThermalPalette.IronAmber;
 
         private static int SafeEnumIndex(int raw, int max) => (raw >= 0 && raw <= max) ? raw : 0;
@@ -150,6 +193,7 @@ namespace DummyWarMod.Weapons
         public BarrelType BarrelEnum { get => (BarrelType)SafeEnumIndex(Barrel, MaxBarrelIndex); set => Barrel = SafeEnumIndex((int)value, MaxBarrelIndex); }
         public StockType StockEnum { get => (StockType)SafeEnumIndex(Stock, MaxStockIndex); set => Stock = SafeEnumIndex((int)value, MaxStockIndex); }
         public HandguardType HandguardEnum { get => (HandguardType)SafeEnumIndex(Handguard, MaxHandguardIndex); set => Handguard = SafeEnumIndex((int)value, MaxHandguardIndex); }
+        public AccessoryType AccessoryEnum { get => (AccessoryType)SafeEnumIndex(Accessory, MaxAccessoryIndex); set => Accessory = SafeEnumIndex((int)value, MaxAccessoryIndex); }
         public ThermalPalette ThermalPaletteEnum { get => (ThermalPalette)SafeEnumIndex(ThermalPalette, MaxThermalPaletteIndex); set => ThermalPalette = SafeEnumIndex((int)value, MaxThermalPaletteIndex); }
 
         public void Sanitize()
@@ -164,6 +208,7 @@ namespace DummyWarMod.Weapons
             Barrel = SafeEnumIndex(Barrel, MaxBarrelIndex);
             Stock = SafeEnumIndex(Stock, MaxStockIndex);
             Handguard = SafeEnumIndex(Handguard, MaxHandguardIndex);
+            Accessory = SafeEnumIndex(Accessory, MaxAccessoryIndex);
             ThermalPalette = SafeEnumIndex(ThermalPalette, MaxThermalPaletteIndex);
         }
 
@@ -177,6 +222,8 @@ namespace DummyWarMod.Weapons
             if (Underbarrel || !AttachmentCatalog.IsGripCompatible(weapon, GripEnum)) Grip = 0;
             if (!AttachmentCatalog.IsHandguardCompatible(weapon, HandguardEnum)) Handguard = 0;
             if (!AttachmentCatalog.IsStockCompatible(weapon, StockEnum)) Stock = 0;
+            if (!AttachmentCatalog.IsMagCompatible(weapon, MagAmmoEnum)) MagAmmo = 0;
+            if (!AttachmentCatalog.IsAccessoryCompatible(weapon, AccessoryEnum)) Accessory = 0;
         }
 
         // Operator equipment, not part of a transferable weapon preset.
@@ -192,7 +239,8 @@ namespace DummyWarMod.Weapons
                 && MagAmmoEnum == MagAmmoType.Stock
                 && BarrelEnum == BarrelType.Stock
                 && StockEnum == StockType.Stock
-                && HandguardEnum == HandguardType.Stock;
+                && HandguardEnum == HandguardType.Stock
+                && AccessoryEnum == AccessoryType.None;
         }
 
         public WeaponAttachmentConfig Clone()
@@ -240,7 +288,11 @@ namespace DummyWarMod.Weapons
             new OpticSpec { Type = OpticType.Nightforce_4_16x, NameRu = "Nightforce ATACR (4–16×)", NameEn = "Nightforce ATACR 4-16x", ModelKey = "optic_nightforce", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 4f, MaxZoom = 16f, EyeRelief = 0.092f, LensRadius = 0.0165f, SightRiseY = 0.038f, Length = 0.295f },
             new OpticSpec { Type = OpticType.FLIR_Thermal_2_8x, NameRu = "FLIR ТЕПЛОВИЗОР (2–8×)", NameEn = "FLIR Thermal Scope 2-8x", ModelKey = "optic_thermal", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2f, MaxZoom = 8f, EyeRelief = 0.082f, LensRadius = 0.0155f, SightRiseY = 0.037f, Length = 0.195f, IsThermal = true },
             new OpticSpec { Type = OpticType.NVG_1PN93_1_6x, NameRu = "1ПН93 НОЧНОЙ ПНВ (2–6×)", NameEn = "1PN93 NVG Scope 2-6x", ModelKey = "optic_nvg", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2f, MaxZoom = 6f, EyeRelief = 0.080f, LensRadius = 0.0150f, SightRiseY = 0.036f, Length = 0.190f, IsNvg = true },
-            new OpticSpec { Type = OpticType.HaloCompact, NameRu = "Кольцо К-1 (1×)", NameEn = "Halo K-1 (1x)", ModelKey = "optic_halo", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.18f, LensRadius = 0.012f, SightRiseY = 0.028f, Length = 0.049f, IsReflex = true, ReticleColor = new Color(0.26f, 1f, 0.40f) }
+            new OpticSpec { Type = OpticType.HaloCompact, NameRu = "Кольцо К-1 (1×)", NameEn = "Halo K-1 (1x)", ModelKey = "optic_halo", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.18f, LensRadius = 0.012f, SightRiseY = 0.028f, Length = 0.049f, IsReflex = true, ReticleColor = new Color(0.26f, 1f, 0.40f) },
+            new OpticSpec { Type = OpticType.Cobra, NameRu = "Кобра открытый (1×)", NameEn = "Cobra Open Reflex (1x)", ModelKey = "optic_cobra", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.21f, LensRadius = 0.013f, SightRiseY = 0.031f, Length = 0.075f, IsReflex = true, ReticleColor = new Color(1f, 0.16f, 0.08f) },
+            new OpticSpec { Type = OpticType.Panorama, NameRu = "Панорама широкий (1×)", NameEn = "Panorama Wide Reflex (1x)", ModelKey = "optic_panorama", SightKind = SightKind.Reflex, MinZoom = 1f, MaxZoom = 1f, EyeRelief = 0.22f, LensRadius = 0.016f, SightRiseY = 0.0365f, Length = 0.066f, IsReflex = true, ReticleColor = new Color(1f, 0.62f, 0.10f) },
+            new OpticSpec { Type = OpticType.Prism25, NameRu = "Призма П-25 (2.5×)", NameEn = "P-25 Prism (2.5x)", ModelKey = "optic_prism25", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 2.5f, MaxZoom = 2.5f, EyeRelief = 0.074f, LensRadius = 0.0144f, SightRiseY = 0.034f, Length = 0.119f },
+            new OpticSpec { Type = OpticType.LongRange, NameRu = "Дальний «Рубеж» (5–25×)", NameEn = "Rubezh Long Range (5-25x)", ModelKey = "optic_longrange", SightKind = SightKind.Scope, Reticle = Reticle.Mil, MinZoom = 5f, MaxZoom = 25f, EyeRelief = 0.094f, LensRadius = 0.0182f, SightRiseY = 0.046f, Length = 0.343f }
         };
 
         public static OpticSpec GetOptic(OpticType t)
@@ -254,75 +306,66 @@ namespace DummyWarMod.Weapons
             return Optics[0];
         }
 
-        public static readonly string[] MuzzleNamesRu = { "Штатный", "Глушитель SOCOM / ПБС", "Тяжёлый глушитель (Стелс)", "ДТК Компенсатор (-28% отд.)", "Пламегаситель", "Прямоугольный глушитель", "Компактный глушитель", "Трёхкамерный тормоз (-34% отд.)" };
-        public static readonly string[] MuzzleNamesEn = { "Stock", "SOCOM / PBS Suppressor", "Heavy Stealth Suppressor", "DTK Compensator (-28% recoil)", "Flash Hider", "Box Suppressor", "Compact Suppressor", "Three-Port Brake (-34% recoil)" };
+        public static readonly string[] MuzzleNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Muzzle, true, "Штатный", "Глушитель SOCOM / ПБС", "Тяжёлый глушитель (Стелс)", "ДТК Компенсатор (-28% отд.)", "Пламегаситель", "Прямоугольный глушитель", "Компактный глушитель", "Трёхкамерный тормоз (-34% отд.)");
+        public static readonly string[] MuzzleNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Muzzle, false, "Stock", "SOCOM / PBS Suppressor", "Heavy Stealth Suppressor", "DTK Compensator (-28% recoil)", "Flash Hider", "Box Suppressor", "Compact Suppressor", "Three-Port Brake (-34% recoil)");
 
-        public static readonly string[] LaserNamesRu = { "Нет", "PEQ-15 Красный ЛЦУ", "Перст-4 Зелёный ЛЦУ", "ИК-Лазер (для Тепло/ПНВ)", "Фиолетовый ЛЦУ (компакт)" };
-        public static readonly string[] LaserNamesEn = { "None", "PEQ-15 Red Laser", "Perst-4 Green Laser", "IR Laser (Thermal/NVG)", "Violet Laser (compact)" };
+        public static readonly string[] LaserNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Laser, true, "Нет", "PEQ-15 Красный ЛЦУ", "Перст-4 Зелёный ЛЦУ", "ИК-Лазер (для Тепло/ПНВ)", "Фиолетовый ЛЦУ (компакт)");
+        public static readonly string[] LaserNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Laser, false, "None", "PEQ-15 Red Laser", "Perst-4 Green Laser", "IR Laser (Thermal/NVG)", "Violet Laser (compact)");
 
-        public static readonly string[] FlashlightNamesRu = { "Нет", "SureFire Тактический фонарь", "Мощный прожектор (70м)", "Двойной фонарь" };
-        public static readonly string[] FlashlightNamesEn = { "None", "SureFire Tactical Light", "High-Power Floodlight (70m)", "Twin Lamp" };
+        public static readonly string[] FlashlightNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Flashlight, true, "Нет", "SureFire Тактический фонарь", "Мощный прожектор (70м)", "Двойной фонарь");
+        public static readonly string[] FlashlightNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Flashlight, false, "None", "SureFire Tactical Light", "High-Power Floodlight (70m)", "Twin Lamp");
 
-        public static readonly string[] GripNamesRu = { "Нет", "Вертикальная (-20% отд.)", "Угловая AFG (+скор. приц.)", "Тактические сошки (-40% лёжа)", "Короткая рукоятка", "Упор для ладони", "Скелетная вертикальная", "Компактная угловая" };
-        public static readonly string[] GripNamesEn = { "None", "Vertical Grip (-20% recoil)", "Angled AFG (+ADS speed)", "Tactical Bipod (-40% prone)", "Stubby grip", "Hand stop", "Skeleton vertical", "Compact angled" };
+        public static readonly string[] GripNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Grip, true, "Нет", "Вертикальная (-20% отд.)", "Угловая AFG (+скор. приц.)", "Тактические сошки (-40% лёжа)", "Короткая рукоятка", "Упор для ладони", "Скелетная вертикальная", "Компактная угловая");
+        public static readonly string[] GripNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Grip, false, "None", "Vertical Grip (-20% recoil)", "Angled AFG (+ADS speed)", "Tactical Bipod (-40% prone)", "Stubby grip", "Hand stop", "Skeleton vertical", "Compact angled");
 
-        public static readonly string[] MagAmmoNamesRu = { "Штатный", "Увеличенный магазин (+50%)", "Красные трассеры (все)", "Зелёные трассеры (все)", "Дозвуковые (Тихие)", "Бронебойные (+скорость)", "Быстрый магазин (-25% перезар.)" };
-        public static readonly string[] MagAmmoNamesEn = { "Stock", "Extended Mag (+50%)", "Full Red Tracers", "Full Green Tracers", "Subsonic Stealth", "Armor Piercing (+velocity)", "Speed Mag (-25% reload)" };
+        public static readonly string[] MagAmmoNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.MagAmmo, true, "Штатный", "Увеличенный магазин (+50%)", "Красные трассеры (все)", "Зелёные трассеры (все)", "Дозвуковые (Тихие)", "Бронебойные (+скорость)", "Быстрый магазин (-25% перезар.)");
+        public static readonly string[] MagAmmoNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.MagAmmo, false, "Stock", "Extended Mag (+50%)", "Full Red Tracers", "Full Green Tracers", "Subsonic Stealth", "Armor Piercing (+velocity)", "Speed Mag (-25% reload)");
 
-        public static readonly string[] BarrelNamesRu =
-        {
+        public static readonly string[] BarrelNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Barrel, true,
             "Штатный ствол",
             "Укороченный CQB (+Эрго / +ADS)",
             "Удлинённый тяжёлый (+Скор. / +Точн.)",
             "Каннелированный матчовый (Баланс)",
-            "В перфорированном кожухе (-Отдача)"
-        };
-        public static readonly string[] BarrelNamesEn =
-        {
+            "В перфорированном кожухе (-Отдача)");
+        public static readonly string[] BarrelNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Barrel, false,
             "Stock Barrel",
             "Short CQB Barrel (+Ergo / +ADS)",
             "Heavy Extended Barrel (+Vel / +Acc)",
             "Fluted Match Barrel (Balanced)",
-            "Shrouded Barrel (-Recoil)"
-        };
+            "Shrouded Barrel (-Recoil)");
 
-        public static readonly string[] StockNamesRu =
-        {
+        public static readonly string[] StockNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Stock, true,
             "Штатный приклад",
             "Складной скелетный (+Эрго / CQB)",
             "Тактический буфер (-Отдача / +Стаб.)",
             "Снайперский с щекой (+Точн. / +Стаб.)",
             "Проволочный PDW (+Эрго / +ADS)",
-            "Регулируемый DMR (-Отдача / +Точн.)"
-        };
-        public static readonly string[] StockNamesEn =
-        {
+            "Регулируемый DMR (-Отдача / +Точн.)");
+        public static readonly string[] StockNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Stock, false,
             "Stock Buttstock",
             "Skeleton Folding (+Ergo / CQB)",
             "Tactical Buffer (-Recoil / +Stab)",
             "Marksman Cheek-Rest (+Acc / +Stab)",
             "Wire PDW (+Ergo / +ADS)",
-            "Adjustable DMR (-Recoil / +Acc)"
-        };
+            "Adjustable DMR (-Recoil / +Acc)");
 
-        public static readonly string[] HandguardNamesRu =
-        {
+        public static readonly string[] HandguardNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Handguard, true,
             "Штатное цевьё",
             "Облегчённое M-LOK (+Эрго / +ADS)",
             "Тактический Quad-Rail (-Отд. / +Стаб.)",
             "Карбон Free-Float (+Точн. / +Эрго)",
             "Скелетное (+Эрго / легче)",
-            "Ребристый полимер (-Отд.)"
-        };
-        public static readonly string[] HandguardNamesEn =
-        {
+            "Ребристый полимер (-Отд.)");
+        public static readonly string[] HandguardNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Handguard, false,
             "Stock Handguard",
             "Lightweight M-LOK (+Ergo / +ADS)",
             "Tactical Quad-Rail (-Recoil / +Stab)",
             "Carbon Free-Float (+Acc / +Ergo)",
             "Skeleton (+Ergo / lighter)",
-            "Ribbed Polymer (-Recoil)"
-        };
+            "Ribbed Polymer (-Recoil)");
+
+        public static readonly string[] AccessoryNamesRu = GunsmithModuleModel.Names(GunsmithModuleModel.Accessory, true);
+        public static readonly string[] AccessoryNamesEn = GunsmithModuleModel.Names(GunsmithModuleModel.Accessory, false);
 
         private static bool HasIdToken(WeaponDef w, string token)
         {
@@ -367,11 +410,13 @@ namespace DummyWarMod.Weapons
                     || optic == OpticType.MicroT2_RedDot
                     || optic == OpticType.EOTech_Holo
                     || optic == OpticType.OKP7_Green
-                    || optic == OpticType.HaloCompact;
+                    || optic == OpticType.HaloCompact
+                    || optic == OpticType.Cobra
+                    || optic == OpticType.Panorama;
             }
             if (w.Class == WeaponClass.Shotgun)
             {
-                return optic != OpticType.Leupold_3_12x && optic != OpticType.Nightforce_4_16x;
+                return optic != OpticType.Leupold_3_12x && optic != OpticType.Nightforce_4_16x && optic != OpticType.LongRange;
             }
             return true;
         }
@@ -397,6 +442,8 @@ namespace DummyWarMod.Weapons
             if (IsLauncher(w)) return false;
             // 23mm KS-23 barrel is wider than standard 21-23mm rifle brakes/flash hiders/SOCOM cans.
             if (HasIdToken(w, "ks23") && muzzle != MuzzleType.Suppressor_Heavy) return false;
+            if (muzzle == MuzzleType.Tank_Brake && w.Class != WeaponClass.Marksman && w.Class != WeaponClass.MachineGun) return false;
+            if (w.Pistol && (muzzle == MuzzleType.Hybrid_Can || muzzle == MuzzleType.Booster_Cone)) return false;
             if (w.Pistol && muzzle == MuzzleType.Suppressor_Heavy) return false;
             return true;
         }
@@ -406,6 +453,22 @@ namespace DummyWarMod.Weapons
             if (w == null || grip == GripType.None) return true;
             if (w.Pistol || IsLauncher(w) || IsMonolithBullpup(w)) return false;
             return true;
+        }
+
+        public static bool IsAccessoryCompatible(WeaponDef w, AccessoryType accessory)
+        {
+            return w == null || accessory == AccessoryType.None || (!w.Pistol && !IsLauncher(w));
+        }
+
+        /// <summary>Drums and coupled boxes need a detachable box magazine; ammunition fits everything except launchers.</summary>
+        public static bool IsMagCompatible(WeaponDef w, MagAmmoType mag)
+        {
+            if (w == null || mag <= MagAmmoType.Speed_Mag) return true;
+            if (IsLauncher(w)) return false;
+            if (mag != MagAmmoType.Drum && mag != MagAmmoType.Coupled) return true;
+            if (w.Pistol || HasIdToken(w, "p90") || HasIdToken(w, "pkm") || HasIdToken(w, "pkp") || HasIdToken(w, "m249") || HasIdToken(w, "m60")
+                || HasIdToken(w, "ks23") || HasIdToken(w, "mp153") || HasIdToken(w, "m4super")) return false;
+            return mag == MagAmmoType.Coupled || w.Class != WeaponClass.Marksman;
         }
 
         public static bool IsBarrelCompatible(WeaponDef w, BarrelType barrel)
@@ -430,6 +493,7 @@ namespace DummyWarMod.Weapons
         {
             if (w == null || hg == HandguardType.Stock) return true;
             if (w.Pistol || IsLauncher(w) || IsMonolithBullpup(w)) return false;
+            if (hg == HandguardType.Honeycomb && HasIdToken(w, "aks74u")) return false; // its wide stock fore-end shows through the open cells
             return true;
         }
     }

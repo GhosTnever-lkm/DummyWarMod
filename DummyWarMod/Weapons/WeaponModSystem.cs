@@ -36,6 +36,7 @@ namespace DummyWarMod.Weapons
             public readonly Dictionary<MeshFilter, Mesh> RestorableMeshes = new Dictionary<MeshFilter, Mesh>();
             public Vector3 OriginalMagScale = Vector3.one;
             public bool MagScaled;
+            public GameObject MagExtra;
         }
 
         private static readonly string[] ThermalPaletteNames =
@@ -74,6 +75,11 @@ namespace DummyWarMod.Weapons
             return states.TryGetValue(rifle.GetInstanceID(), out var st) && st.Config != null && !st.Config.IsStock();
         }
 
+        internal bool HasAccessory(CarriedRifle rifle, AccessoryType accessory)
+        {
+            return rifle != null && states.TryGetValue(rifle.GetInstanceID(), out var st) && st.Config != null && st.Config.AccessoryEnum == accessory;
+        }
+
         public void OnWeaponSwapped(CarriedRifle rifle)
         {
             if (rifle == null) return;
@@ -108,6 +114,7 @@ namespace DummyWarMod.Weapons
         {
             if (st == null) return;
             RestoreGeometry(st);
+            if (st.MagExtra != null) { Destroy(st.MagExtra); st.MagExtra = null; }
             if (st.AttachmentRoot != null)
             {
                 Destroy(st.AttachmentRoot);
@@ -453,6 +460,13 @@ namespace DummyWarMod.Weapons
                 }
             }
             RestoreGeometry(st);
+
+            if (st.MagExtra != null)
+            {
+                st.MagExtra.SetActive(false);
+                Destroy(st.MagExtra);
+                st.MagExtra = null;
+            }
 
             // Restore magazine scale if previously scaled
             Transform magTf = FindMagazineTransform(rifle.transform);
@@ -871,13 +885,29 @@ namespace DummyWarMod.Weapons
                 }
             }
 
+            // === G. ACCESSORY & CATALOGUE MODULES ===
+            if (cfg.AccessoryEnum != AccessoryType.None) AttachmentMeshFactory.BuildAccessoryUnit(root.transform, cfg.AccessoryEnum, fit.Accessory);
+            MeshFilter magMesh = cfg.MagAmmoEnum == MagAmmoType.Drum && magTf != null ? magTf.GetComponent<MeshFilter>() : null;
+            if (magMesh != null) st.RestorableMeshes[magMesh] = magMesh.sharedMesh; // the drum shortens it
+            st.MagExtra = AttachmentMeshFactory.BuildMagazineExtra(magTf, cfg.MagAmmoEnum);
+            ApplyModule(modDef, GunsmithModuleModel.Muzzle, cfg.Muzzle);
+            ApplyModule(modDef, GunsmithModuleModel.Grip, cfg.Grip);
+            ApplyModule(modDef, GunsmithModuleModel.Laser, cfg.Laser);
+            ApplyModule(modDef, GunsmithModuleModel.Flashlight, cfg.Flashlight);
+            ApplyModule(modDef, GunsmithModuleModel.MagAmmo, cfg.MagAmmo);
+            ApplyModule(modDef, GunsmithModuleModel.Barrel, cfg.Barrel);
+            ApplyModule(modDef, GunsmithModuleModel.Stock, cfg.Stock);
+            ApplyModule(modDef, GunsmithModuleModel.Handguard, cfg.Handguard);
+            ApplyModule(modDef, GunsmithModuleModel.Accessory, cfg.Accessory);
+            ApplyModule(modDef, GunsmithModuleModel.Optic, cfg.Optic);
+
             // Commit cloned Def & Kit onto this CarriedRifle instance ONLY
             fiDef?.SetValue(rifle, modDef);
             fiKit?.SetValue(rifle, modKit);
             fiShapeKnown?.SetValue(rifle, false);
 
             // Top off ammo if extended mag was equipped, or clamp if switching back to standard mag
-            if (cfg.MagAmmoEnum == MagAmmoType.ExtendedMag && rifle.Rounds < modDef.Magazine)
+            if ((cfg.MagAmmoEnum == MagAmmoType.ExtendedMag || cfg.MagAmmoEnum == MagAmmoType.Drum) && rifle.Rounds < modDef.Magazine)
             {
                 rifle.Rounds = modDef.Magazine;
                 rifle.IssueMagazines();
@@ -892,6 +922,26 @@ namespace DummyWarMod.Weapons
                 RebuildScopeSight(rifle);
             }
             TacticalWeaponFeelSystem.Instance?.NotifyRifleAttachmentsRebuilt(rifle);
+        }
+
+        private static void ApplyModule(WeaponDef def, int slot, int option)
+        {
+            GunsmithModule m = GunsmithModuleModel.Find(slot, option);
+            if (m == null) return;
+            def.Recoil *= m.Recoil;
+            def.Dispersion *= m.Dispersion;
+            def.MuzzleVelocity *= m.Velocity;
+            def.Loudness *= m.Loudness;
+            def.Flash *= m.Flash;
+            def.Reload *= m.Reload;
+            def.Rpm *= m.FireRate;
+            if (m.Magazine != 1f) def.Magazine = GunsmithModuleModel.MagazineCapacity(option, def.Magazine);
+            def.Mass = Mathf.Max(0.7f, def.Mass * m.Handling + m.MassKg); // lighter = faster ADS in BattleDirector
+            if (m.Suppressor)
+            {
+                def.Suppressed = true;
+                def.Sound = GunSound.Suppressed;
+            }
         }
 
         private static Transform FindMagazineTransform(Transform rifleRoot)
@@ -967,6 +1017,14 @@ namespace DummyWarMod.Weapons
                 case MagAmmoType.Speed_Mag:
                     albedo = new Color(0.86f, 0.42f, 0.10f, 1f);
                     emission = new Color(0.10f, 0.04f, 0.01f, 1f);
+                    break;
+                case MagAmmoType.Match:
+                    albedo = new Color(0.72f, 0.70f, 0.62f, 1f);
+                    emission = new Color(0.05f, 0.05f, 0.04f, 1f);
+                    break;
+                case MagAmmoType.Overpressure:
+                    albedo = new Color(0.62f, 0.10f, 0.30f, 1f);
+                    emission = new Color(0.10f, 0.01f, 0.04f, 1f);
                     break;
                 case MagAmmoType.ExtendedMag:
                     albedo = new Color(0.78f, 0.56f, 0.18f, 1f);

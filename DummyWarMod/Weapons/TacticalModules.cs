@@ -156,6 +156,8 @@ namespace DummyWarMod.Weapons
 
         private void SyncActiveFlashlightRegistry(bool isLit)
         {
+            // The registry is how bots notice and get blinded by a lamp: dim red light does neither.
+            if (FlashlightKind == FlashlightType.Red_Night) isLit = false;
             if (isLit)
             {
                 int ownerId = (Rifle != null && Rifle.Owner != null) ? Rifle.Owner.GetInstanceID() : 0;
@@ -286,6 +288,8 @@ namespace DummyWarMod.Weapons
                 case LaserType.Green_Perst4: c = new Color(0.12f, 1f, 0.28f, 0.65f); break;
                 case LaserType.IR_Tactical: c = new Color(0.92f, 1f, 0.95f, 0.78f); break;
                 case LaserType.Violet_Compact: c = new Color(0.62f, 0.22f, 1f, 0.70f); break;
+                case LaserType.Blue_Slim: c = new Color(0.16f, 0.46f, 1f, 0.72f); break;
+                case LaserType.Amber_Combo: c = new Color(1f, 0.60f, 0.08f, 0.70f); break;
                 default: c = new Color(1f, 0.12f, 0.08f, 0.65f); break;
             }
 
@@ -343,6 +347,20 @@ namespace DummyWarMod.Weapons
             spotLight.spotAngle = flood ? 54f : 36f;
             spotLight.intensity = flood ? 4.2f : 3.1f;
             spotLight.color = flood ? new Color(1f, 0.98f, 0.93f) : new Color(1f, 0.95f, 0.86f);
+            if (FlashlightKind == FlashlightType.Long_Throw)
+            {
+                spotLight.range = 115f;
+                spotLight.spotAngle = 17f;
+                spotLight.intensity = 5.2f;
+                spotLight.color = new Color(0.92f, 0.96f, 1f);
+            }
+            else if (FlashlightKind == FlashlightType.Red_Night)
+            {
+                spotLight.range = 26f;
+                spotLight.spotAngle = 50f;
+                spotLight.intensity = 2.2f;
+                spotLight.color = new Color(1f, 0.10f, 0.06f);
+            }
             spotLight.shadows = LightShadows.None; // Fast, zero shadow pass spike!
             bool lit = isActiveAndEnabled && FlashlightEnabled && Rifle != null && Rifle.Held;
             spotLight.enabled = lit;

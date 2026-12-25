@@ -8,7 +8,7 @@ namespace DummyWarMod.Tests
         private static void TestOpticCalibrationModelInvariants()
         {
             ScopeOpticalCalibration[] all = OpticCalibrationModel.GetAllScopeCalibrations();
-            Assert(all.Length == 7, $"Expected 7 calibrated magnified scopes, got {all.Length}");
+            Assert(all.Length == 9, $"Expected 9 calibrated magnified scopes, got {all.Length}");
 
             for (int i = 0; i < all.Length; i++)
             {
