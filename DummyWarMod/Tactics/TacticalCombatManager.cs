@@ -165,6 +165,10 @@ namespace DummyWarMod.Tactics
         public bool BlindShieldEyes;
         public float NextAmmoScavengeAt;
 
+        // What this man has seen of the ground, and his own way of moving and fighting
+        public BotTerrainNavigator Nav;
+        public BotStyleRuntime StyleRuntime;
+
         // Anti-stuck tracker
         public Vector3 LastProgressPos;
         public float StuckTimer;
@@ -428,12 +432,33 @@ namespace DummyWarMod.Tactics
                     LastProgressPos = SafePos(brain),
                     WasAlive = brain.Alive,
                     GrenadeInitialHoldSec = GrenadeDisciplineModel.ComputeInitialHoldSeconds(id ^ (brain.Team * 131), traits.Archetype),
-                    VoiceProfileId = (Mathf.Abs(id) % 6)
+                    VoiceProfileId = (Mathf.Abs(id) % 6),
+                    Nav = new BotTerrainNavigator(id ^ (brain.Team * 7919), traits.Caution),
+                    StyleRuntime = new BotStyleRuntime(id ^ (brain.Team * 7919), in traits)
                 };
                 states[id] = st;
                 SoldierRoleVisuals.EnsureRoleMarkers(brain, st.Team, brain.Duty);
             }
             return st;
+        }
+
+        /// <summary>Where the bot believes his enemy is: the real place only while he sees him, otherwise the last one he knew.</summary>
+        public static Vector3 PerceivedEnemyPos(CombatBrain b)
+        {
+            if (b.EnemyVisible || TacticalReflectionCache.BrainEnemyLastSeenRef == null) return SafePos(b.Enemy);
+            if (TacticalReflectionCache.BrainEnemySeenAtRef != null
+                && Time.time - TacticalReflectionCache.BrainEnemySeenAtRef(b) < 0.8f) return SafePos(b.Enemy);
+            Vector3 last = TacticalReflectionCache.BrainEnemyLastSeenRef(b);
+            return last.sqrMagnitude > 0.01f ? last : SafePos(b.Enemy);
+        }
+
+        /// <summary>An enemy counts only when he gave himself away: he is the one being fought, he fired, or he is within earshot of steps.</summary>
+        private static bool IsAwareOf(CombatBrain b, CombatBrain other, float sqrDistance)
+        {
+            if (sqrDistance < 4.5f * 4.5f) return true;
+            if (Time.time - other.LastShotTime < 3.5f) return true;
+            return other == b.Enemy && (b.EnemyVisible || (TacticalReflectionCache.BrainEnemySeenAtRef != null
+                && Time.time - TacticalReflectionCache.BrainEnemySeenAtRef(b) < 6f));
         }
 
         private static float FlatDist(Vector3 a, Vector3 b)
@@ -977,8 +1002,11 @@ namespace DummyWarMod.Tactics
                     }
                     else
                     {
-                        if (sqr < 34f * 34f) nearbyEnemies++;
-                        if (sqr < 30f * 30f) enemies30++;
+                        if (IsAwareOf(b, o, sqr))
+                        {
+                            if (sqr < 34f * 34f) nearbyEnemies++;
+                            if (sqr < 30f * 30f) enemies30++;
+                        }
                         bool oArmedActive = o.Body != null && o.Body.Armed && o.Body.Phase == ActiveRagdollPhase.Walking;
                         if (oArmedActive)
                         {
@@ -1235,7 +1263,7 @@ namespace DummyWarMod.Tactics
                     if (b.Enemy != null && b.Body != null && b.Body.Body != null && b.Body.Body.Chest != null)
                     {
                         Vector3 fwd = b.Body.Body.Chest.transform.forward; fwd.y = 0f;
-                        Vector3 toEnemy = SafePos(b.Enemy) - pos; toEnemy.y = 0f;
+                        Vector3 toEnemy = PerceivedEnemyPos(b) - pos; toEnemy.y = 0f;
                         if (fwd.sqrMagnitude > 0.01f && toEnemy.sqrMagnitude > 1f)
                             isFlanked = Vector3.Angle(fwd, toEnemy) > 105f;
                     }
@@ -1265,8 +1293,8 @@ namespace DummyWarMod.Tactics
                     cntMorale[t]++;
 
                     // Advanced Personality & Situational Assessment
-                    float nearestEnemyDist = b.Enemy != null ? Vector3.Distance(pos, SafePos(b.Enemy)) : (enemies30 > 0 ? 18f : 999f);
-                    bool enemyWeak = b.Enemy != null && (b.Enemy.Suppression > 0.55f || b.Enemy.Reloading || b.Enemy.Severity > 0.4f);
+                    float nearestEnemyDist = b.Enemy != null ? Vector3.Distance(pos, PerceivedEnemyPos(b)) : (enemies30 > 0 ? 18f : 999f);
+                    bool enemyWeak = b.Enemy != null && b.EnemyVisible && (b.Enemy.Suppression > 0.55f || b.Enemy.Reloading || b.Enemy.Severity > 0.4f);
                     // Schmitt-trigger hysteresis on InCloseQuarters (17.5m enter / 23.0m exit) prevents 20m boundary jitter!
                     st.WasInCloseQuarters = st.WasInCloseQuarters ? (nearestEnemyDist < 23.0f) : (nearestEnemyDist < 17.5f);
                     var sit = new SituationInput
@@ -1330,7 +1358,7 @@ namespace DummyWarMod.Tactics
                         bool needWithdrawGoal = !st.HasWithdrawGoal || Time.time >= st.WithdrawGoalUntil || FlatDist(pos, st.WithdrawGoal) < 2.2f;
                         if (needWithdrawGoal)
                         {
-                            Vector3 threatPos = b.Enemy != null ? SafePos(b.Enemy)
+                            Vector3 threatPos = b.Enemy != null ? PerceivedEnemyPos(b)
                                 : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(b) : pos + b.transform.forward * 14f);
                             if (TryComputeWithdrawGoal(b, pos, threatPos, out Vector3 wGoal))
                             {
@@ -1359,7 +1387,7 @@ namespace DummyWarMod.Tactics
                         && b.Body != null && !b.Body.Throwing
                         && TacticalReflectionCache.BrainThrowGrenade != null)
                     {
-                        Vector3 enemyPos = SafePos(b.Enemy);
+                        Vector3 enemyPos = PerceivedEnemyPos(b);
                         bool targetInCover = GetVanillaCover(b.Enemy) != null;
                         if (CanThrowTacticalGrenade(b, enemyPos, clusterCount: 2, inCover: targetInCover, out _))
                         {
@@ -1501,6 +1529,7 @@ namespace DummyWarMod.Tactics
                 {
                     UpdateAntiStuck(b, st, pos, dt);
                 }
+                st.StyleRuntime?.Apply(b);
             }
 
             for (int t = 0; t < 2; t++)

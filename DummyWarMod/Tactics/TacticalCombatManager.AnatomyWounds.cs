@@ -839,7 +839,7 @@ namespace DummyWarMod.Tactics
                 InCover = inCover,
                 UnderFire = b.Suppression > 0.12f || Time.time - target.LastAttackTime < 4.0f,
                 EnemyVisible = b.EnemyVisible,
-                NearestEnemyDist = b.Enemy != null ? Vector3.Distance(pos, SafePos(b.Enemy)) : 45f,
+                NearestEnemyDist = b.Enemy != null ? Vector3.Distance(pos, PerceivedEnemyPos(b)) : 45f,
                 NearbyAllies = nearbyAllies,
                 Morale = st.Morale.Morale,
                 Suppression = Mathf.Max(b.Suppression, st.LastSuppression.Level),
@@ -869,7 +869,7 @@ namespace DummyWarMod.Tactics
             if (react.Kind == HitReactionKind.SprintToCover || react.Kind == HitReactionKind.DiveProneAndCrawl || react.Kind == HitReactionKind.PanicFlee)
             {
                 // Find nearest cover point or escape vector away from incoming bullet!
-                Vector3 threatPos = b.Enemy != null ? SafePos(b.Enemy) : (pos - shotDir.normalized * 25f);
+                Vector3 threatPos = b.Enemy != null ? PerceivedEnemyPos(b) : (pos - shotDir.normalized * 25f);
                 CoverPoint bestCover = FindNearestSafeCover(b, pos, threatPos, 28f);
                 if (bestCover != null)
                 {

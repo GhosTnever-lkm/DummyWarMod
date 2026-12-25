@@ -518,7 +518,7 @@ namespace DummyWarMod.Tactics
             bool inCover = cp != null && (cp.Position - pos).sqrMagnitude < 2.6f * 2.6f;
             bool underFire = brain.Suppression > 0.14f || (brain.Body != null && Time.time - brain.Body.LastAttackTime < underFireWindowSec);
             bool onGround = brain.Body != null && brain.Body.Phase == ActiveRagdollPhase.OnGround;
-            float enemyDist = (brain.Enemy != null && brain.Enemy.Body != null) ? Vector3.Distance(pos, TacticalCombatManager.SafePos(brain.Enemy)) : 999f;
+            float enemyDist = (brain.Enemy != null && brain.Enemy.Body != null) ? Vector3.Distance(pos, TacticalCombatManager.PerceivedEnemyPos(brain)) : 999f;
             if (float.IsNaN(enemyDist) || float.IsInfinity(enemyDist) || enemyDist < 0f) enemyDist = 999f;
             if (float.IsNaN(openBleed) || float.IsInfinity(openBleed) || openBleed < 0f) openBleed = 0f;
 

@@ -91,7 +91,7 @@ namespace DummyWarMod.Tactics
                     && brain.Suppression < 0.65f)
                 {
                     bool closeVisibleEnemy = brain.EnemyVisible && brain.Enemy != null
-                        && Flat(TacticalCombatManager.SafePos(brain.Enemy) - here).sqrMagnitude < (mode == CombatBrain.Mode.Fight ? 144f : 90.25f);
+                        && Flat(TacticalCombatManager.PerceivedEnemyPos(brain) - here).sqrMagnitude < (mode == CombatBrain.Mode.Fight ? 144f : 90.25f);
                     if (!closeVisibleEnemy)
                     {
                         float wpDist = Flat(st.FlankWaypoint - here).magnitude;
@@ -158,9 +158,15 @@ namespace DummyWarMod.Tactics
 
                 float goalDeltaSq = hasDest ? (goal - dest).sqrMagnitude : float.MaxValue;
                 float flatDist = Flat(goal - here).magnitude;
+                BotTerrainNavigator nav = st != null && !__instance.PlayerControlled ? st.Nav : null;
+                nav?.LookAround(__instance, here);
+                // End of the known leg: look again and choose the next one.
+                bool legDone = nav != null && nav.Partial && corners != null && cornerCount > 1
+                    && (corner >= cornerCount - 1 || (corner == cornerCount - 2 && Flat(corners[corner] - here).magnitude < 1.4f));
                 float refreshMax = flatDist < 15f ? 1.1f : (flatDist < 50f ? 2.2f : 4.0f);
                 float refreshMin = flatDist < 15f ? 0.35f : (flatDist < 50f ? 1.1f : 2.6f);
                 bool needReplan = !hasDest
+                    || (legDone && Time.time >= lastPathAt + 0.2f)
                     || (goalDeltaSq > 25f && Time.time >= lastPathAt + 0.28f)
                     || Time.time >= nextPath
                     || (goalDeltaSq > 0.25f && Time.time >= lastPathAt + refreshMin);
@@ -194,7 +200,13 @@ namespace DummyWarMod.Tactics
                     corner = 0;
 
                     // Expanded NavMesh sampling (5.0m / 5.5m vs vanilla 1.5m / 2.0m!) fixes trenches, slopes & rubble!
-                    bool gotStart = NavMesh.SamplePosition(here, out NavMeshHit hitStart, 5.0f, -1);
+                    if (nav != null)
+                    {
+                        pCount++;
+                        cornerCount = nav.NextLeg(here, goal, corners, st.StuckEscalation >= 2);
+                        corner = cornerCount > 1 ? 1 : 0;
+                    }
+                    bool gotStart = nav == null & NavMesh.SamplePosition(here, out NavMeshHit hitStart, 5.0f, -1);
                     bool gotGoal = NavMesh.SamplePosition(goal, out NavMeshHit hitGoal, 5.5f, -1);
                     if (gotStart && gotGoal)
                     {
@@ -229,7 +241,7 @@ namespace DummyWarMod.Tactics
 
                 if (cornerCount == 0 || corners == null)
                 {
-                    __result = goal;
+                    __result = nav != null && flatDist > 6f && !hasDest ? here : goal;
                     return false;
                 }
 
@@ -432,6 +444,13 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null || mgr.SoldierGrid.Count == 0) return true;
 
+                // Cover he has never seen does not exist for him.
+                if (!__instance.PlayerControlled)
+                {
+                    SoldierTacticalState own = mgr.GetState(__instance);
+                    if (own != null && own.Nav != null && !own.Nav.Knows(__instance, c.Position)) { __result = true; return false; }
+                }
+
                 Vector3 cp = c.Position;
                 __result = mgr.SoldierGrid.AnyWithin(cp.x, cp.z, 1.45f, __instance, crowdedFilter);
                 return false;
@@ -603,7 +622,7 @@ namespace DummyWarMod.Tactics
                 float speedMult = dec.SpeedMult > 0.05f ? Mathf.Clamp(dec.SpeedMult, 0.78f, 1.25f) : 1.0f;
                 Vector3 here = TacticalCombatManager.SafePos(__instance);
                 Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
-                    ? TacticalCombatManager.SafePos(__instance.Enemy)
+                    ? TacticalCombatManager.PerceivedEnemyPos(__instance)
                     : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
                 float enemyDist = Flat(threatPos - here).magnitude;
 
@@ -642,7 +661,7 @@ namespace DummyWarMod.Tactics
                     case TacticalIntent.AggressivePush:
                     case TacticalIntent.FightToTheDeath:
                     {
-                        bool enemyWeak = __instance.Enemy != null && (__instance.Enemy.Suppression > 0.50f || __instance.Enemy.Reloading || __instance.Enemy.Severity > 0.40f);
+                        bool enemyWeak = __instance.Enemy != null && __instance.EnemyVisible && (__instance.Enemy.Suppression > 0.50f || __instance.Enemy.Reloading || __instance.Enemy.Severity > 0.40f);
                         if (orders.Move)
                         {
                             orders.Speed = Mathf.Min(body.RunSpeed * 1.24f, orders.Speed * speedMult);
@@ -770,7 +789,7 @@ namespace DummyWarMod.Tactics
                     if (Flat(st.WithdrawGoal - here).magnitude > 2.0f)
                     {
                         Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
-                            ? TacticalCombatManager.SafePos(__instance.Enemy)
+                            ? TacticalCombatManager.PerceivedEnemyPos(__instance)
                             : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
                         if (body != null) orders.Speed = body.RunSpeed * Mathf.Clamp(speedMult, 0.95f, 1.15f);
                         bool alreadySteeredToGoal = orders.Move
@@ -839,7 +858,7 @@ namespace DummyWarMod.Tactics
                 if (dec.Intent == TacticalIntent.AmbushCorner && atCover && enemyKnown && !__instance.Storming)
                 {
                     Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
-                        ? TacticalCombatManager.SafePos(__instance.Enemy)
+                        ? TacticalCombatManager.PerceivedEnemyPos(__instance)
                         : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
                     float dThreat = Flat(threatPos - here).magnitude;
                     if (dThreat > 3.5f && dThreat < 22f)
@@ -861,7 +880,7 @@ namespace DummyWarMod.Tactics
                 if (holdingOverwatchBound)
                 {
                     Vector3 threatPos = (__instance.Enemy != null && __instance.Enemy.Alive)
-                        ? TacticalCombatManager.SafePos(__instance.Enemy)
+                        ? TacticalCombatManager.PerceivedEnemyPos(__instance)
                         : (TacticalReflectionCache.BrainEnemyLastSeenRef != null ? TacticalReflectionCache.BrainEnemyLastSeenRef(__instance) : orders.FaceTo);
                     orders.Move = false;
                     orders.Crouch = Mathf.Max(orders.Crouch, 0.56f);
@@ -882,7 +901,7 @@ namespace DummyWarMod.Tactics
                 // 4. Coordinated FlankLeft / FlankRight waypoints (works both outdoors & inside CQB rooms >= 9m!)
                 if (st.HasFlankWaypoint && (st.Role == FireteamRole.FlankLeft || st.Role == FireteamRole.FlankRight)
                     && __instance.Suppression < 0.65f
-                    && !(__instance.EnemyVisible && __instance.Enemy != null && Flat(TacticalCombatManager.SafePos(__instance.Enemy) - here).magnitude < 9.5f)
+                    && !(__instance.EnemyVisible && __instance.Enemy != null && Flat(TacticalCombatManager.PerceivedEnemyPos(__instance) - here).magnitude < 9.5f)
                     && TacticalReflectionCache.BrainSteer != null)
                 {
                     float wpDist = Flat(st.FlankWaypoint - here).magnitude;

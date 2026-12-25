@@ -453,7 +453,6 @@ namespace DummyWarMod.Tactics
 
             // Stuck detected! Escalate recovery cleanly
             st.StuckTimer = 0.6f;
-            st.StuckEscalation++;
 
             if (!st.CurrentlyStuck && Time.time - st.LastStuckCountedAt > 6f)
             {
@@ -467,6 +466,12 @@ namespace DummyWarMod.Tactics
             if (dir.sqrMagnitude < 0.01f) dir = body.Body.Chest.transform.forward;
             dir.y = 0f;
             dir = dir.sqrMagnitude > 0.001f ? dir.normalized : Vector3.forward;
+
+            // A slow crawl under fire covers little ground without being stuck: no jumps or detours for that.
+            if (moved > orders.Speed * 0.5f) return;
+            st.StuckEscalation++;
+            // Remember what is in the way unless it is a comrade, so the next route leads around it.
+            if (st.Nav != null && !BlockedByComrade(b, pos, dir)) st.Nav.Bumped(pos, dir);
 
             if (st.StuckEscalation == 1)
             {
@@ -586,6 +591,24 @@ namespace DummyWarMod.Tactics
                 st.StuckEscalation = 0;
                 ClearDestination(b);
             }
+        }
+
+        private readonly System.Collections.Generic.List<CombatBrain> stuckScratch = new System.Collections.Generic.List<CombatBrain>(8);
+
+        private bool BlockedByComrade(CombatBrain b, Vector3 pos, Vector3 dir)
+        {
+            SoldierGrid.QueryRadius(pos.x, pos.z, 1.5f, stuckScratch);
+            bool blocked = false;
+            for (int i = 0; i < stuckScratch.Count && !blocked; i++)
+            {
+                CombatBrain o = stuckScratch[i];
+                if (o == null || o == b) continue;
+                Vector3 d = SafePos(o) - pos;
+                d.y = 0f;
+                blocked = Vector3.Dot(d, dir) > 0.2f;
+            }
+            stuckScratch.Clear();
+            return blocked;
         }
 
         private void StepSquadCoordination()
@@ -997,7 +1020,7 @@ namespace DummyWarMod.Tactics
                 CombatBrain b = squad[i];
                 if (b.Enemy != null && b.Enemy.Alive && b.Enemy.Captive == CombatBrain.Captivity.None)
                 {
-                    enemySum += SafePos(b.Enemy);
+                    enemySum += PerceivedEnemyPos(b);
                     enemyRefs++;
                     if (primarySpottedEnemy == null) primarySpottedEnemy = b.Enemy;
                 }
@@ -1126,7 +1149,7 @@ namespace DummyWarMod.Tactics
                     && Time.time >= st.BlindedUntil)
                 {
                     Vector3 spotterPos = SafePos(b);
-                    Vector3 enemyPos = SafePos(b.Enemy);
+                    Vector3 enemyPos = PerceivedEnemyPos(b);
                     bool conscious = IsSoldierConscious(b, 0.35f);
 
                     GetObserverEyeAndForward(b, out Vector3 spotEye, out Vector3 spotFwd);

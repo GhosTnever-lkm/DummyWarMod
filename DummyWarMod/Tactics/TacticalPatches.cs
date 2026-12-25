@@ -313,7 +313,7 @@ namespace DummyWarMod.Tactics
                     o.Prone = false;
                     Vector3 threatPos = (st.HesitationConfronter != null && st.HesitationConfronter.Alive)
                         ? TacticalCombatManager.SafePos(st.HesitationConfronter)
-                        : (__instance.Enemy != null ? TacticalCombatManager.SafePos(__instance.Enemy) : TacticalCombatManager.SafePos(__instance) + __instance.transform.forward * 4f);
+                        : (__instance.Enemy != null ? TacticalCombatManager.PerceivedEnemyPos(__instance) : TacticalCombatManager.SafePos(__instance) + __instance.transform.forward * 4f);
                     o.Face = true;
                     o.FaceTo = threatPos;
                     Vector3 away = Flat(TacticalCombatManager.SafePos(__instance) - threatPos);
@@ -342,7 +342,7 @@ namespace DummyWarMod.Tactics
                         o.Active = true;
                         o.Move = false;
                         o.Face = true;
-                        o.FaceTo = TacticalCombatManager.SafePos(__instance.Enemy);
+                        o.FaceTo = TacticalCombatManager.PerceivedEnemyPos(__instance);
                         o.Carry = RifleCarry.Aim;
                         body.Orders = o;
                         return;

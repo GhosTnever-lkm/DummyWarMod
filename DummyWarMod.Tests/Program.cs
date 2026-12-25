@@ -37,6 +37,8 @@ namespace DummyWarMod.Tests
             Run("Real bullets: flight", TestRealFlight);
             Run("Real bullets: barriers and ricochets", TestRealBarriers);
             Run("Real bullets: armour, tissue, sound", TestRealArmorAndTissue);
+            Run("Bots: terrain memory", TestTerrainMemory);
+            Run("Bots: individual styles", TestBotStyles);
             Run("Barrier budget", TestPhysicsBarrierBudget);
             Run("Blast exposure", TestPhysicsBlastExposure);
             Run("Mission routes and outcomes", MissionPass);
