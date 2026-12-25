@@ -137,6 +137,9 @@ namespace DummyWarMod.Tactics
         public bool HasWithdrawGoal;
         public float WithdrawGoalUntil = -100f;
 
+        // Panic: one place to run to, kept until he gets there or the time is up
+        public Vector3 PanicGoal;
+        public float PanicGoalUntil = -100f;
         // Last step in panic and where he was running
         public float LastPanicAt = -100f;
         public Vector3 LastPanicDest;
@@ -1313,13 +1316,20 @@ namespace DummyWarMod.Tactics
                     bool enemyWeak = b.Enemy != null && b.EnemyVisible && (b.Enemy.Suppression > 0.55f || b.Enemy.Reloading || b.Enemy.Severity > 0.4f);
                     // Schmitt-trigger hysteresis on InCloseQuarters (17.5m enter / 23.0m exit) prevents 20m boundary jitter!
                     st.WasInCloseQuarters = st.WasInCloseQuarters ? (nearestEnemyDist < 23.0f) : (nearestEnemyDist < 17.5f);
+                    // The one he is fighting counts even beyond the 34 m circle; otherwise every option except holding is ruled out.
+                    int knownEnemies = nearbyEnemies;
+                    if (knownEnemies == 0 && b.Enemy != null && b.Enemy.Alive
+                        && (b.EnemyVisible || (TacticalReflectionCache.BrainEnemySeenAtRef != null && Time.time - TacticalReflectionCache.BrainEnemySeenAtRef(b) < 8f)))
+                    {
+                        knownEnemies = 1;
+                    }
                     var sit = new SituationInput
                     {
                         Morale = st.LastMorale.Morale,
                         Suppression = supOn ? st.LastSuppression.Level : b.Suppression,
                         InjurySeverity = sev,
                         NearbyAllies = nearbyAllies,
-                        NearbyEnemies = nearbyEnemies,
+                        NearbyEnemies = knownEnemies,
                         NearestEnemyDist = nearestEnemyDist,
                         HasCover = inCover,
                         HasGrenades = b.Grenades > 0,

@@ -36,6 +36,8 @@ namespace DummyWarMod.Tactics
 
                 if (brain.PlayerControlled || !brain.Alive || brain.Captive != CombatBrain.Captivity.None)
                     return false;
+                if (brain.Current == CombatBrain.Mode.Panic)
+                    return TryGetPanicGoal(brain, st, here, out overrideGoal);
                 if (st.LastMorale.State == MoraleState.Panicked)
                     return false;
 
@@ -137,6 +139,7 @@ namespace DummyWarMod.Tactics
                 {
                     if (st.HasFlankWaypoint && Flat(st.FlankWaypoint - goal).sqrMagnitude < 4f) st.HasFlankWaypoint = false;
                     if (st.HasWithdrawGoal && Flat(st.WithdrawGoal - goal).sqrMagnitude < 4f) st.HasWithdrawGoal = false;
+                    if (Flat(st.PanicGoal - goal).sqrMagnitude < 4f) st.PanicGoalUntil = -100f;
                     __result = here;
                     return false;
                 }

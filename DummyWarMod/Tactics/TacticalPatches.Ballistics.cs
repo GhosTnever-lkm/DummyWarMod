@@ -599,6 +599,42 @@ namespace DummyWarMod.Tactics
             }
         }
 
+        private const float HomeRadius = 5f;
+        private const float PanicGoalKeepSec = 4f;
+
+        private static Vector3 HomeFor(CombatBrain brain, Vector3 here)
+        {
+            Vector3 home = brain.HasHome ? brain.HomeBase : here;
+            if (Flat(home - here).sqrMagnitude < 36f && BattleDirector.Instance != null)
+                home = BattleDirector.Instance.BasePoint(Mathf.Clamp(brain.Team, 0, 1));
+            return home;
+        }
+
+        /// <summary>
+        /// Where a panicking man runs. Vanilla cover, the way home and the hit reaction each steer him in the same step;
+        /// all of them go through here, so he keeps a single destination.
+        /// </summary>
+        private static bool TryGetPanicGoal(CombatBrain brain, SoldierTacticalState st, Vector3 here, out Vector3 goal)
+        {
+            if (Time.time < st.PanicGoalUntil && Time.time - st.LastPanicAt < 1f && Flat(st.PanicGoal - here).sqrMagnitude > 1f)
+            {
+                goal = st.PanicGoal;
+                return true;
+            }
+
+            CoverPoint cover = TacticalCombatManager.GetVanillaCover(brain);
+            if (cover != null) goal = cover.Position;
+            else if (Time.time < st.HitReactionUntil && st.HasHitReactionGoal) goal = st.HitReactionGoal;
+            else
+            {
+                goal = HomeFor(brain, here);
+                if (!st.LastMorale.ShouldRetreat || Flat(goal - here).sqrMagnitude <= HomeRadius * HomeRadius) return false;
+            }
+            st.PanicGoal = goal;
+            st.PanicGoalUntil = Time.time + PanicGoalKeepSec;
+            return true;
+        }
+
         [HarmonyPatch(typeof(CombatBrain), "Panic")]
         private static class Patch_CombatBrain_Panic
         {
@@ -628,20 +664,24 @@ namespace DummyWarMod.Tactics
 
             private static void RetreatHome(CombatBrain __instance, SoldierTacticalState st, ref CombatOrders orders)
             {
-                if (!st.LastMorale.ShouldRetreat) return;
+                // Cover comes first: sending him home from there made him run back and forth between the two.
+                if (!st.LastMorale.ShouldRetreat || TacticalCombatManager.GetVanillaCover(__instance) != null) return;
 
                 // Direct panicked soldiers toward friendly rear base instead of running randomly into open!
                 Vector3 here = TacticalCombatManager.SafePos(__instance);
-                Vector3 fallbackGoal = __instance.HasHome ? __instance.HomeBase : here;
-                if ((fallbackGoal - here).sqrMagnitude < 36f && BattleDirector.Instance != null)
+                Vector3 home = HomeFor(__instance, here);
+                if (Flat(home - here).sqrMagnitude > HomeRadius * HomeRadius)
                 {
-                    fallbackGoal = BattleDirector.Instance.BasePoint(Mathf.Clamp(__instance.Team, 0, 1));
-                }
-
-                if ((fallbackGoal - here).sqrMagnitude > 25f && TacticalReflectionCache.BrainSteer != null)
-                {
-                    TacticalReflectionCache.BrainSteer(__instance, fallbackGoal, ref orders);
+                    if (TacticalReflectionCache.BrainSteer == null) return;
+                    TacticalReflectionCache.BrainSteer(__instance, home, ref orders);
                     orders.Crouch = Mathf.Max(orders.Crouch, 0.35f);
+                    orders.Hunch = 1f;
+                }
+                else
+                {
+                    // Nowhere further to run: get down instead of circling the base.
+                    orders.Move = false;
+                    orders.Crouch = 1f;
                     orders.Hunch = 1f;
                 }
             }
