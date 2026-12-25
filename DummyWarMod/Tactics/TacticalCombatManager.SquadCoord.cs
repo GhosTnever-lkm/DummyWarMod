@@ -448,7 +448,9 @@ namespace DummyWarMod.Tactics
                 return;
             }
 
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) TraceSpot(b, st, pos, orders);
             st.StuckTimer += dt;
+            if (st.StuckTimer > 0.6f && Time.time >= st.NextPassAt && Time.time >= st.DetourUntil) PassComrade(b, st, pos, orders);
             if (st.StuckTimer < 2.0f) return;
 
             // Stuck detected! Escalate recovery cleanly
@@ -458,6 +460,7 @@ namespace DummyWarMod.Tactics
             {
                 st.CurrentlyStuck = true;
                 st.LastStuckCountedAt = Time.time;
+                if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) LogStuckCause(b, st, pos, orders);
                 TacticalTelemetry.RecordStuck(st.InstanceId, $"{b.name} stuck in {b.Current} at ({pos.x:0.0},{pos.y:0.0},{pos.z:0.0})");
             }
 
@@ -594,6 +597,99 @@ namespace DummyWarMod.Tactics
         }
 
         private readonly System.Collections.Generic.List<CombatBrain> stuckScratch = new System.Collections.Generic.List<CombatBrain>(8);
+
+        private void TraceSpot(CombatBrain b, SoldierTacticalState st, Vector3 pos, CombatOrders orders)
+        {
+            Vector3 dir = orders.MoveTo - pos;
+            dir.y = 0f;
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector3.zero;
+            Vector3 goal = TacticalReflectionCache.BrainDestRef != null ? TacticalReflectionCache.BrainDestRef(b) : pos;
+            if (st.StuckTimer <= 0f)
+            {
+                st.DbgTurns = st.DbgGoals = st.DbgTicks = 0;
+                st.DbgPath = 0f;
+                st.DbgStart = Time.time;
+            }
+            else
+            {
+                if (Vector3.Dot(dir, st.DbgDir) < 0.2f) st.DbgTurns++;
+                if (FlatDist(goal, st.DbgGoal) > 0.7f) st.DbgGoals++;
+                st.DbgPath += FlatDist(pos, st.DbgPos);
+                st.DbgTicks++;
+            }
+            st.DbgDir = dir; st.DbgGoal = goal; st.DbgPos = pos;
+        }
+
+        // Test lab only: what exactly keeps this man on the spot.
+        private void LogStuckCause(CombatBrain b, SoldierTacticalState st, Vector3 pos, CombatOrders orders)
+        {
+            Vector3 to = orders.MoveTo - pos;
+            to.y = 0f;
+            float gap = to.magnitude;
+            Vector3 dir = gap > 0.01f ? to / gap : Vector3.forward;
+            string wall = "none";
+            float feet = b.Body.Body.Feet[0].Body.position.y;
+            for (int i = 0; i < 3 && wall == "none"; i++)
+            {
+                Vector3 from = new Vector3(pos.x, feet + 0.25f + 0.45f * i, pos.z);
+                if (Physics.SphereCast(from, 0.18f, dir, out RaycastHit hit, 1.1f, -261, QueryTriggerInteraction.Ignore))
+                    wall = $"{hit.collider.name}@{0.25f + 0.45f * i:0.0}m/ny{hit.normal.y:0.0}";
+            }
+            bool on = UnityEngine.AI.NavMesh.SamplePosition(new Vector3(pos.x, feet, pos.z), out UnityEngine.AI.NavMeshHit nav, 4f, -1);
+            Vector3 off = nav.position - new Vector3(pos.x, nav.position.y, pos.z);
+            float goal = TacticalReflectionCache.BrainDestRef != null ? FlatDist(TacticalReflectionCache.BrainDestRef(b), pos) : -1f;
+            Vector3 v = b.Body.Body.Pelvis.Body.velocity;
+            Debug.Log($"[StuckCause] mode={b.Current} speed={orders.Speed:0.00} real={new Vector2(v.x, v.z).magnitude:0.00} crouch={orders.Crouch:0.00} prone={orders.Prone} strafe={orders.Strafe}"
+                + $" step={gap:0.0} goal={goal:0.0} wall={wall} mate={BlockedByComrade(b, pos, dir)} mesh={(on ? off.magnitude : -1f):0.00} sup={b.Suppression:0.00} sev={b.Severity:0.00}"
+                + $" sees={b.EnemyVisible} intent={st.LastDecision.Intent} partial={(st.Nav != null && st.Nav.Partial)} role={st.Role} hit={Time.time < st.HitReactionUntil} turns={st.DbgTurns} goals={st.DbgGoals} ticks={st.DbgTicks} walked={st.DbgPath:0.0} secs={Time.time - st.DbgStart:0.0} detour={Time.time < st.DetourUntil} face={Vector3.Angle(new Vector3(b.Body.Body.Chest.transform.forward.x, 0f, b.Body.Body.Chest.transform.forward.z), dir):0} pos=({pos.x:0},{pos.y:0},{pos.z:0})");
+        }
+
+        /// <summary>A comrade stands in the way: step round him on the free side instead of pushing his back.</summary>
+        private void PassComrade(CombatBrain b, SoldierTacticalState st, Vector3 pos, CombatOrders orders)
+        {
+            st.NextPassAt = Time.time + 0.5f;
+            Vector3 dir = orders.MoveTo - pos;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.25f) return;
+            dir.Normalize();
+            Vector3 right = new Vector3(dir.z, 0f, -dir.x);
+            SoldierGrid.QueryRadius(pos.x, pos.z, 1.7f, stuckScratch);
+            float nearest = 9f, lateral = 0f;
+            for (int i = 0; i < stuckScratch.Count; i++)
+            {
+                CombatBrain o = stuckScratch[i];
+                if (o == null || o == b) continue;
+                Vector3 d = SafePos(o) - pos;
+                d.y = 0f;
+                float ahead = Vector3.Dot(d, dir), side = Vector3.Dot(d, right);
+                if (ahead < 0.15f || Mathf.Abs(side) > 0.8f || d.sqrMagnitude >= nearest) continue;
+                nearest = d.sqrMagnitude;
+                lateral = side;
+            }
+            if (nearest < 9f && NavMesh.SamplePosition(pos, out NavMeshHit foot, 2.2f, -1))
+            {
+                float first = Mathf.Abs(lateral) > 0.12f ? -Mathf.Sign(lateral) : ((st.InstanceId & 1) == 0 ? 1f : -1f);
+                for (int s = 0; s < 4; s++)
+                {
+                    float side = (s & 1) == 0 ? first : -first;
+                    Vector3 to = foot.position + right * side * (s < 2 ? 1.0f : 1.5f) + dir * (s < 2 ? 1.1f : 0.2f);
+                    if (NavMesh.Raycast(foot.position, to, out NavMeshHit _, -1)) continue;
+                    bool taken = false;
+                    for (int i = 0; i < stuckScratch.Count && !taken; i++)
+                    {
+                        CombatBrain o = stuckScratch[i];
+                        if (o != null && o != b) taken = FlatDist(SafePos(o), to) < 0.6f;
+                    }
+                    if (taken) continue;
+                    st.ActiveDetourTarget = to;
+                    st.DetourUntil = Time.time + 1.3f;
+                    st.NextPassAt = Time.time + 2f;
+                    ClearDestination(b);
+                    break;
+                }
+            }
+            stuckScratch.Clear();
+        }
 
         private bool BlockedByComrade(CombatBrain b, Vector3 pos, Vector3 dir)
         {

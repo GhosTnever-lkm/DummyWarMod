@@ -132,6 +132,15 @@ namespace DummyWarMod.Tactics
                     return true;
                 }
 
+                // He already found out there is no way there: hold instead of running on the spot, and drop such orders.
+                if (st != null && st.Nav != null && !__instance.PlayerControlled && st.Nav.IsUnreachable(goal))
+                {
+                    if (st.HasFlankWaypoint && Flat(st.FlankWaypoint - goal).sqrMagnitude < 4f) st.HasFlankWaypoint = false;
+                    if (st.HasWithdrawGoal && Flat(st.WithdrawGoal - goal).sqrMagnitude < 4f) st.HasWithdrawGoal = false;
+                    __result = here;
+                    return false;
+                }
+
                 bool hasDest = TacticalReflectionCache.BrainHasDestRef(__instance);
                 Vector3 dest = TacticalReflectionCache.BrainDestRef(__instance);
                 float nextPath = TacticalReflectionCache.BrainNextPathRef(__instance);
@@ -188,6 +197,8 @@ namespace DummyWarMod.Tactics
                 {
                     needReplan = false;
                 }
+
+                if (needReplan && hasDest && cornerCount > 1 && nav != null && BotTerrainNavigator.FrameBusy) needReplan = false;
 
                 if (needReplan)
                 {
@@ -253,6 +264,17 @@ namespace DummyWarMod.Tactics
                 TacticalReflectionCache.BrainCornerRef(__instance) = corner;
                 __result = corners[corner];
                 return false;
+            }
+        }
+
+        // Standing on the goal is arrival, not running on the spot.
+        [HarmonyPatch(typeof(CombatBrain), "Steer")]
+        private static class Patch_CombatBrain_Steer
+        {
+            private static void Postfix(CombatBrain __instance, ref CombatOrders orders)
+            {
+                if (!ModConfig.EnableAntiStuckAndNavFixes.Value || __instance == null || __instance.PlayerControlled || !orders.Move) return;
+                if (Flat(orders.MoveTo - TacticalCombatManager.SafePos(__instance)).sqrMagnitude < 0.3f * 0.3f) orders.Move = false;
             }
         }
 
@@ -448,7 +470,7 @@ namespace DummyWarMod.Tactics
                 if (!__instance.PlayerControlled)
                 {
                     SoldierTacticalState own = mgr.GetState(__instance);
-                    if (own != null && own.Nav != null && !own.Nav.Knows(__instance, c.Position)) { __result = true; return false; }
+                    if (own != null && own.Nav != null && (own.Nav.IsUnreachable(c.Position) || !own.Nav.Knows(__instance, c.Position))) { __result = true; return false; }
                 }
 
                 Vector3 cp = c.Position;

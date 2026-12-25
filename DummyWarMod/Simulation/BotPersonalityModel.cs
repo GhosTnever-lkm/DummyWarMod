@@ -897,11 +897,12 @@ namespace DummyWarMod.Simulation
             float maxPushSup = (effArch == BotArchetype.Stoic || effArch == BotArchetype.Fanatic || effArch == BotArchetype.Vengeful) ? 0.60f : 0.45f;
 
             // 1. HoldAndEngage (disciplined baseline anchor, tuned to avoid passive Hold bias in CQB)
-            float sHold = 0.72f
+            float sHold = 0.64f
                 + (sit.HasCover ? 0.16f : -0.06f)
                 + (sitEnemies == 0 ? 0.30f : 0f)
                 - (sit.Unarmed ? 0.45f : 0f)
                 + (tDisc - 0.5f) * 0.18f
+                - (tAggro - 0.5f) * 0.26f
                 + sitSup * 0.20f;
 
             // 2. FightToTheDeath (hard-vetoed unless Fanatic/Vengeful cornered with active enemies!)

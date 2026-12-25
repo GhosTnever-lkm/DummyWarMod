@@ -11,6 +11,22 @@ namespace DummyWarMod.Tactics
     /// </summary>
     public sealed class BotTerrainNavigator
     {
+        private const double FrameBudgetMs = 2.5;
+        private static readonly double msPerTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        private static int budgetFrame = -1;
+        private static double budgetSpent;
+        public static int DeadEnds;
+
+        /// <summary>Route planning of the whole army is spread over frames; those who still have a route wait their turn.</summary>
+        public static bool FrameBusy => Time.frameCount == budgetFrame && budgetSpent > FrameBudgetMs;
+
+        // Places he tried to reach and could not: he does not run into the same wall again for a while.
+        private readonly Vector3[] deadGoal = new Vector3[5];
+        private readonly float[] deadUntil = new float[5];
+        private int nextDead;
+        private Vector3 climbGoal;
+        private float climbUntil = -100f;
+
         private const float SightM = 24f;
         private const float BriefedRadiusM = 25f;
         private const float LegM = 13f;
@@ -49,6 +65,7 @@ namespace DummyWarMod.Tactics
         public void LookAround(CombatBrain brain, Vector3 here)
         {
             float now = Time.time;
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless) LogStats();
             if (!started) { started = true; briefedAt = here; }
             if (now < nextLook) return;
             nextLook = now + 0.4f + (seed & 7) * 0.012f;
@@ -90,6 +107,62 @@ namespace DummyWarMod.Tactics
             return true;
         }
 
+        public bool IsUnreachable(Vector3 goal)
+        {
+            for (int i = 0; i < deadGoal.Length; i++)
+                if (deadUntil[i] > Time.time && Flat(deadGoal[i], goal) < 1.6f && Mathf.Abs(deadGoal[i].y - goal.y) < 2.5f) return true;
+            return false;
+        }
+
+        // The walkable ground ends here. First he tries to get over the obstacle, then gives the place up.
+        private int DeadEnd(Vector3 start, Vector3 goal, Vector3[] corners)
+        {
+            float now = Time.time;
+            if (Flat(climbGoal, goal) > 2f || now > climbUntil + 25f)
+            {
+                climbGoal = goal;
+                climbUntil = now + 3f;
+            }
+            if (now < climbUntil)
+            {
+                corners[0] = start;
+                corners[1] = goal;
+                return 2;
+            }
+            DeadEnds++;
+            deadGoal[nextDead] = goal;
+            deadUntil[nextDead] = now + 25f + (seed & 15);
+            nextDead = (nextDead + 1) % deadGoal.Length;
+            return 0;
+        }
+
+        // Keep half a shoulder away from the corners a path hugs.
+        private static void EaseCorners(Vector3[] corners, int count)
+        {
+            for (int i = 1; i < count - 1; i++)
+            {
+                Vector3 c = corners[i], push = Vector3.zero;
+                for (int d = 0; d < 4; d++)
+                {
+                    Vector3 dir = d == 0 ? Vector3.forward : d == 1 ? Vector3.back : d == 2 ? Vector3.right : Vector3.left;
+                    if (NavMesh.Raycast(c, c + dir * 0.45f, out NavMeshHit hit, -1)) push -= dir * (0.45f - Mathf.Min(0.45f, Flat(c, hit.position)));
+                }
+                if (push.sqrMagnitude < 0.0004f) continue;
+                NavMesh.Raycast(c, c + push, out NavMeshHit end, -1);
+                if (!float.IsNaN(end.position.x) && !float.IsInfinity(end.position.x)) corners[i] = end.position;
+            }
+        }
+
+        public int NextLeg(Vector3 here, Vector3 goal, Vector3[] corners, bool lost)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            int count = ChooseLeg(here, goal, corners, lost);
+            EaseCorners(corners, count);
+            if (Time.frameCount != budgetFrame) { budgetFrame = Time.frameCount; budgetSpent = 0.0; }
+            budgetSpent += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * msPerTick;
+            return count;
+        }
+
         /// <summary>He pushed against something and did not move: remember it as closed.</summary>
         public void Bumped(Vector3 here, Vector3 dir)
         {
@@ -105,7 +178,7 @@ namespace DummyWarMod.Tactics
         }
 
         /// <summary>Fills corners with the next leg. Returns the corner count, 0 when the goal cannot be approached.</summary>
-        public int NextLeg(Vector3 here, Vector3 goal, Vector3[] corners, bool lost)
+        private int ChooseLeg(Vector3 here, Vector3 goal, Vector3[] corners, bool lost)
         {
             Partial = false;
             bool gotStart = NavMesh.SamplePosition(here, out NavMeshHit start, 5f, -1);
@@ -127,11 +200,11 @@ namespace DummyWarMod.Tactics
                 if (near > 0) { failures = 0; return near; }
             }
 
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 2; attempt++)
             {
                 Plans++;
                 int n = memory.Plan(start.position.x, start.position.z, start.position.y, end.position.x, end.position.z,
-                    seed, caution, Time.time, 1500, routeX, routeZ, out bool reached);
+                    seed, caution, Time.time, 1100, routeX, routeZ, out bool reached);
                 if (n == 0) break;
                 float walked = 0f, px = start.position.x, pz = start.position.z;
                 int stop = 0;
@@ -185,8 +258,11 @@ namespace DummyWarMod.Tactics
             failures++;
             if (!lost && failures < 3) { memory.Stand(start.position.x, start.position.z, start.position.y); }
             Guided++;
-            if (!NavMesh.CalculatePath(start.position, end.position, -1, local) || local.status == NavMeshPathStatus.PathInvalid) return 0;
+            if (!NavMesh.CalculatePath(start.position, end.position, -1, local) || local.status == NavMeshPathStatus.PathInvalid)
+                return DeadEnd(start.position, end.position, corners);
             int all = local.GetCornersNonAlloc(corners);
+            if (local.status != NavMeshPathStatus.PathComplete && (all < 2 || Flat(corners[all - 1], start.position) < 1.5f))
+                return DeadEnd(start.position, end.position, corners);
             float run = 0f;
             for (int i = 1; i < all; i++)
             {
@@ -225,7 +301,7 @@ namespace DummyWarMod.Tactics
         {
             if (Time.realtimeSinceStartup < nextLogAt) return;
             nextLogAt = Time.realtimeSinceStartup + 10f;
-            Debug.Log($"[BotNav] plans={Plans} legs={Legs} walls learned={Learned} guided={Guided}");
+            Debug.Log($"[BotNav] plans={Plans} legs={Legs} walls learned={Learned} guided={Guided} dead ends={DeadEnds}");
         }
     }
 }

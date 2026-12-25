@@ -177,6 +177,11 @@ namespace DummyWarMod.Tactics
         public float LastStuckCountedAt = -100f;
         public Vector3 ActiveDetourTarget;
         public float DetourUntil = -100f;
+        public float NextPassAt = -100f;
+        // Test lab trace of the time spent on one spot
+        public int DbgTurns, DbgGoals, DbgTicks;
+        public float DbgPath, DbgStart;
+        public Vector3 DbgDir, DbgGoal, DbgPos;
 
         // Order tracking for telemetry
         public Vector3 TrackedOrderGoal;
@@ -456,9 +461,9 @@ namespace DummyWarMod.Tactics
         private static bool IsAwareOf(CombatBrain b, CombatBrain other, float sqrDistance)
         {
             if (sqrDistance < 4.5f * 4.5f) return true;
-            if (Time.time - other.LastShotTime < 3.5f) return true;
+            if (Time.time - other.LastShotTime < 12f) return true; // a shot close by is not forgotten in a moment
             return other == b.Enemy && (b.EnemyVisible || (TacticalReflectionCache.BrainEnemySeenAtRef != null
-                && Time.time - TacticalReflectionCache.BrainEnemySeenAtRef(b) < 6f));
+                && Time.time - TacticalReflectionCache.BrainEnemySeenAtRef(b) < 20f));
         }
 
         private static float FlatDist(Vector3 a, Vector3 b)
@@ -1257,6 +1262,13 @@ namespace DummyWarMod.Tactics
                 // 3. Morale step
                 if (morOn && !b.PlayerControlled && b.Captive == CombatBrain.Captivity.None)
                 {
+                    // Told by the squad: he knows there is somebody, not how many.
+                    if (nearbyEnemies == 0 && st.SquadIntel.CurrentReport.Active)
+                    {
+                        SimVec3 told = st.SquadIntel.CurrentReport.EstimatedPos;
+                        float tx = told.X - pos.x, tz = told.Z - pos.z;
+                        if (tx * tx + tz * tz < 40f * 40f) nearbyEnemies = 1;
+                    }
                     bool surroundedNow = nearbyEnemies >= 3 && nearbyAllies <= 1;
                     st.Memory.StepSurrounded(dt, surroundedNow);
                     bool isFlanked = false;

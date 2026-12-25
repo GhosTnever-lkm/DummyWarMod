@@ -223,6 +223,8 @@ namespace DummyWarMod.Simulation
             Push(start, f[start]);
             int best = start; float bestH = f[start];
             int goal = -1;
+            bool wary = false;
+            for (int k = 0; k < dangerX.Length; k++) wary |= dangerUntil[k] > now;
             budget = Math.Min(budget, MaxNodes - 16);
             for (int step = 0; step < budget && heapCount > 0; step++)
             {
@@ -244,7 +246,7 @@ namespace DummyWarMod.Simulation
                     if (d >= 4 && (Look(x + ax, z, y) < 0 || Look(x, z + az, y) < 0)) continue;
                     float cost = 1f + (look == 0 ? 0.10f + 0.45f * caution : 0f) + 0.30f * Taste(tx, tz, seed);
                     if (Look(tx + 1, tz, y) < 0 || Look(tx - 1, tz, y) < 0 || Look(tx, tz + 1, y) < 0 || Look(tx, tz - 1, y) < 0) cost += 0.22f;
-                    for (int k = 0; k < dangerX.Length; k++)
+                    for (int k = 0; wary && k < dangerX.Length; k++)
                     {
                         if (dangerUntil[k] <= now) continue;
                         float ddx = tx * Cell - dangerX[k], ddz = tz * Cell - dangerZ[k], dd = ddx * ddx + ddz * ddz;
