@@ -3,9 +3,10 @@ using System.Collections.Generic;
 
 namespace DummyWarMod.Simulation
 {
-    [Serializable]
     public sealed class SquadMemberRecord
     {
+        /// <summary>Stable number: his character is generated from it, so he stays the same man in every battle.</summary>
+        public int Id;
         public string Callsign = "Боец";
         public string Role = "Штурмовик";
         public string PreferredWeaponId = "ak74m";
@@ -16,8 +17,12 @@ namespace DummyWarMod.Simulation
         public int VeteranLevel = 1;
         public float Morale01 = 0.78f;
         public float Fatigue01;
-        public string Specialization = "Универсал";
-        public bool Alive = true;
+        /// <summary>Days until he can fight again; 0 = fit.</summary>
+        public int WoundedDays;
+        /// <summary>Chosen for the next battle.</summary>
+        public bool Deployed;
+
+        public bool CanFight => WoundedDays <= 0;
 
         public string GetRankRu()
         {
@@ -31,186 +36,122 @@ namespace DummyWarMod.Simulation
         }
     }
 
-    [Serializable]
-    public sealed class SquadCampaignRoster
+    public sealed class FallenSoldierRecord
     {
-        public int CompletedMissions;
-        public int TotalLosses;
-        public List<SquadMemberRecord> Members = new List<SquadMemberRecord>();
+        public string Callsign = "";
+        public string Rank = "";
+        public string Role = "";
+        public int Kills;
+        public int Missions;
+        public int Day;
+        public string PlaceRu = "";
+        public bool Captured;
     }
 
-    /// <summary>
-    /// Pure simulation model for Persistent Squad Campaign mode:
-    /// veterans carry callsigns, ranks, battle scars, and preferred weapons between missions.
-    /// </summary>
+    public enum CampaignOutcome
+    {
+        NotStarted = 0,
+        Running = 1,
+        Won = 2,
+        Lost = 3
+    }
+
+    public sealed class SquadCampaignRoster
+    {
+        public CampaignOutcome Outcome;
+        public int Day = 1;
+        /// <summary>Index of the current stage in <see cref="CampaignModel.Stages"/>.</summary>
+        public int Stage;
+        public int CompletedMissions;
+        public int TotalLosses;
+        /// <summary>Recruits who can still replace the fallen.</summary>
+        public int Reserves;
+        /// <summary>Emergency reinforcements headquarters can still send to a shattered squad.</summary>
+        public int ReliefsLeft;
+        /// <summary>Extra enemies in the next battle: grows with cheap defeats and rest days, falls (even below zero) when a defeat cost the enemy dearly, cleared by a victory.</summary>
+        public int Alarm;
+        /// <summary>The last battle brought documents: one enemy fewer in the next one.</summary>
+        public bool Intel;
+        public int EnemyCut;
+        public int EnemyCutMissions;
+        public int NextSoldierId = 1;
+        public List<SquadMemberRecord> Members = new List<SquadMemberRecord>();
+        public List<FallenSoldierRecord> Fallen = new List<FallenSoldierRecord>();
+        public List<string> Journal = new List<string>();
+    }
+
+    /// <summary>One soldier of the campaign squad: experience, wear, rest, and how all of it is saved.</summary>
     public static class SquadCampaignModel
     {
+        public const string RoleCommander = "Командир";
+        public const string RoleAssault = "Штурмовик";
+        public const string RoleGunner = "Пулемётчик";
+        public const string RoleSniper = "Снайпер";
+        public const string RoleMedic = "Медик";
+        public const string RoleScout = "Разведчик";
+
         private static readonly string[] Callsigns =
         {
-            "Гром", "Сокол", "Барс", "Кедр", "Ветер", "Гранит",
-            "Волк", "Шторм", "Тайга", "Алмаз", "Скат", "Буран"
+            "Гром", "Сокол", "Барс", "Кедр", "Ветер", "Гранит", "Волк", "Шторм", "Тайга", "Алмаз", "Скат", "Буран",
+            "Клён", "Ястреб", "Рысь", "Дуб", "Иней", "Базальт", "Лис", "Вихрь", "Байкал", "Топаз", "Угорь", "Метель",
+            "Ясень", "Беркут", "Соболь", "Вяз", "Туман", "Кремень", "Енот", "Заря", "Урал", "Янтарь", "Окунь", "Полюс"
         };
 
-        private static readonly string[] Roles =
+        private static readonly string[] StartingRoles =
         {
-            "Командир", "Штурмовик", "Пулемётчик", "Снайпер", "Медик", "Разведчик"
+            RoleCommander, RoleAssault, RoleGunner, RoleSniper, RoleMedic, RoleScout, RoleAssault, RoleMedic
         };
 
-        private static readonly string[] DefaultWeapons =
+        /// <summary>Weapons a role may take; the first one is issued to recruits.</summary>
+        public static string[] WeaponsFor(string role)
         {
-            "ak74m", "asval", "rpk74", "vss", "aks74u", "scarh"
-        };
-
-        public static SquadCampaignRoster CreateDefaultRoster()
-        {
-            var r = new SquadCampaignRoster();
-            for (int i = 0; i < 6; i++)
+            switch (role)
             {
-                r.Members.Add(new SquadMemberRecord
-                {
-                    Callsign = Callsigns[i],
-                    Role = Roles[i],
-                    PreferredWeaponId = DefaultWeapons[i],
-                    Alive = true
-                });
+                case RoleGunner: return new[] { "rpk74", "pkm", "pkp", "m249" };
+                case RoleSniper: return new[] { "svd", "vss", "m110" };
+                case RoleMedic: return new[] { "aks74u", "vityaz", "mp5sd", "p90" };
+                case RoleScout: return new[] { "asval", "x95", "mp7", "vector" };
+                default: return new[] { "ak74m", "ak12", "hk416", "m4a1", "scarh", "asval" };
             }
-            return r;
         }
 
-        public static string Serialize(SquadCampaignRoster roster)
+        public static string NextWeapon(SquadMemberRecord member)
         {
-            var members = new List<object>();
-            foreach (SquadMemberRecord m in roster.Members)
-            {
-                if (m == null) continue;
-                members.Add(new Dictionary<string, object>
-                {
-                    ["Callsign"] = m.Callsign,
-                    ["Role"] = m.Role,
-                    ["PreferredWeaponId"] = m.PreferredWeaponId,
-                    ["MissionsSurvived"] = m.MissionsSurvived,
-                    ["Kills"] = m.Kills,
-                    ["WoundsSurvived"] = m.WoundsSurvived,
-                    ["ExperienceXp"] = m.ExperienceXp,
-                    ["VeteranLevel"] = m.VeteranLevel,
-                    ["Morale01"] = m.Morale01,
-                    ["Fatigue01"] = m.Fatigue01,
-                    ["Specialization"] = m.Specialization,
-                    ["Alive"] = m.Alive
-                });
-            }
-            return SaveJson.Write(new Dictionary<string, object>
-            {
-                ["CompletedMissions"] = roster.CompletedMissions,
-                ["TotalLosses"] = roster.TotalLosses,
-                ["Members"] = members
-            });
+            string[] list = WeaponsFor(member.Role);
+            return list[(Array.IndexOf(list, member.PreferredWeaponId) + 1) % list.Length];
         }
 
-        public static SquadCampaignRoster Deserialize(string json)
+        /// <summary>Brings the squad to full strength with fresh soldiers.</summary>
+        public static void FillWithStartingRoles(SquadCampaignRoster roster)
         {
-            var root = SaveJson.Read(json) as Dictionary<string, object>;
-            var roster = new SquadCampaignRoster
+            for (int i = roster.Members.Count; i < StartingRoles.Length; i++) AddRecruit(roster, StartingRoles[i]);
+        }
+
+        public static SquadMemberRecord AddRecruit(SquadCampaignRoster roster, string role)
+        {
+            var recruit = new SquadMemberRecord
             {
-                CompletedMissions = SaveJson.GetInt(root, "CompletedMissions", 0),
-                TotalLosses = SaveJson.GetInt(root, "TotalLosses", 0)
+                Id = roster.NextSoldierId++,
+                Callsign = FreeCallsign(roster),
+                Role = role,
+                PreferredWeaponId = WeaponsFor(role)[0]
             };
-            List<object> members = SaveJson.GetList(root, "Members");
-            if (members == null) return roster;
-            foreach (object item in members)
-            {
-                if (!(item is Dictionary<string, object> m)) continue;
-                var d = new SquadMemberRecord();
-                roster.Members.Add(new SquadMemberRecord
-                {
-                    Callsign = SaveJson.GetString(m, "Callsign", d.Callsign),
-                    Role = SaveJson.GetString(m, "Role", d.Role),
-                    PreferredWeaponId = SaveJson.GetString(m, "PreferredWeaponId", d.PreferredWeaponId),
-                    MissionsSurvived = SaveJson.GetInt(m, "MissionsSurvived", 0),
-                    Kills = SaveJson.GetInt(m, "Kills", 0),
-                    WoundsSurvived = SaveJson.GetInt(m, "WoundsSurvived", 0),
-                    ExperienceXp = SaveJson.GetInt(m, "ExperienceXp", 0),
-                    VeteranLevel = SaveJson.GetInt(m, "VeteranLevel", d.VeteranLevel),
-                    Morale01 = SaveJson.GetFloat(m, "Morale01", d.Morale01),
-                    Fatigue01 = SaveJson.GetFloat(m, "Fatigue01", 0f),
-                    Specialization = SaveJson.GetString(m, "Specialization", d.Specialization),
-                    Alive = SaveJson.GetBool(m, "Alive", true)
-                });
-            }
-            return roster;
+            roster.Members.Add(recruit);
+            return recruit;
         }
 
-        public static void RecordMissionOutcome(SquadCampaignRoster roster, bool victory, int survivedCount, int totalKills)
+        private static string FreeCallsign(SquadCampaignRoster roster)
         {
-            if (roster == null || roster.Members == null || roster.Members.Count == 0) return;
-            if (victory) roster.CompletedMissions++;
-
-            int aliveIndices = 0;
-            for (int i = 0; i < roster.Members.Count; i++)
+            // Callsigns of the fallen are not given to anyone else.
+            var used = new HashSet<string>();
+            foreach (SquadMemberRecord m in roster.Members) used.Add(m.Callsign);
+            foreach (FallenSoldierRecord f in roster.Fallen) used.Add(f.Callsign);
+            for (int round = 1; ; round++)
             {
-                if (roster.Members[i].Alive) aliveIndices++;
-            }
-
-            int losses = Math.Max(0, aliveIndices - Math.Max(0, survivedCount));
-            int killsPerSurvivor = survivedCount > 0 ? Math.Max(0, totalKills / survivedCount) : 0;
-
-            for (int i = roster.Members.Count - 1; i >= 0 && losses > 0; i--)
-            {
-                if (roster.Members[i].Alive)
+                foreach (string name in Callsigns)
                 {
-                    roster.Members[i].Alive = false;
-                    roster.TotalLosses++;
-                    losses--;
-                }
-            }
-
-            for (int i = 0; i < roster.Members.Count; i++)
-            {
-                if (roster.Members[i].Alive)
-                {
-                    UpdateMemberStateAfterMission(roster.Members[i], victory, killsPerSurvivor, false, false);
-                }
-            }
-        }
-
-        public static void RecordMissionOutcomeDetailed(
-            SquadCampaignRoster roster,
-            bool victory,
-            int survivedCount,
-            int totalKills,
-            int woundedCount,
-            bool secondaryCompleted)
-        {
-            if (roster == null || roster.Members == null || roster.Members.Count == 0) return;
-            if (victory) roster.CompletedMissions++;
-
-            int aliveIndices = 0;
-            for (int i = 0; i < roster.Members.Count; i++)
-            {
-                if (roster.Members[i].Alive) aliveIndices++;
-            }
-
-            int losses = Math.Max(0, aliveIndices - Math.Max(0, survivedCount));
-            int killsPerSurvivor = survivedCount > 0 ? Math.Max(0, totalKills / survivedCount) : 0;
-            int woundsLeft = Math.Max(0, woundedCount);
-
-            for (int i = roster.Members.Count - 1; i >= 0 && losses > 0; i--)
-            {
-                if (roster.Members[i].Alive)
-                {
-                    roster.Members[i].Alive = false;
-                    roster.TotalLosses++;
-                    losses--;
-                }
-            }
-
-            for (int i = 0; i < roster.Members.Count; i++)
-            {
-                if (roster.Members[i].Alive)
-                {
-                    bool wounded = woundsLeft > 0;
-                    if (wounded) woundsLeft--;
-                    UpdateMemberStateAfterMission(roster.Members[i], victory, killsPerSurvivor, wounded, secondaryCompleted);
+                    string candidate = round == 1 ? name : name + "-" + round;
+                    if (!used.Contains(candidate)) return candidate;
                 }
             }
         }
@@ -224,115 +165,193 @@ namespace DummyWarMod.Simulation
             return Math.Max(0, xp);
         }
 
+        private static readonly int[] LevelXp = { 0, 65, 150, 270, 420, 600 };
+
+        public static int MaxLevel => LevelXp.Length;
+
         public static int ComputeVeteranLevel(int xp)
         {
-            int safeXp = Math.Max(0, xp);
-            if (safeXp >= 600) return 6;
-            if (safeXp >= 420) return 5;
-            if (safeXp >= 270) return 4;
-            if (safeXp >= 150) return 3;
-            if (safeXp >= 65) return 2;
-            return 1;
+            int level = 1;
+            while (level < LevelXp.Length && xp >= LevelXp[level]) level++;
+            return level;
         }
 
-        public static string ResolveSpecialization(string role)
-        {
-            if (string.IsNullOrEmpty(role)) return "Универсал";
-            if (role.IndexOf("Снайпер", StringComparison.OrdinalIgnoreCase) >= 0) return "Меткий стрелок";
-            if (role.IndexOf("Медик", StringComparison.OrdinalIgnoreCase) >= 0) return "Полевая медицина";
-            if (role.IndexOf("Пулемёт", StringComparison.OrdinalIgnoreCase) >= 0) return "Подавление";
-            if (role.IndexOf("Развед", StringComparison.OrdinalIgnoreCase) >= 0) return "Разведка";
-            if (role.IndexOf("Командир", StringComparison.OrdinalIgnoreCase) >= 0) return "Тактика";
-            return "Штурм CQB";
-        }
+        /// <summary>Total XP at which the next level starts; 0 at the top level.</summary>
+        public static int XpForNextLevel(int level) => level >= 1 && level < LevelXp.Length ? LevelXp[level] : 0;
 
-        public static void UpdateMemberStateAfterMission(
-            SquadMemberRecord member,
-            bool victory,
-            int killsEarned,
-            bool woundedSurvived,
-            bool secondaryCompleted)
+        public static void ApplyBattle(SquadMemberRecord member, bool victory, int kills, bool wounded, bool secondaryCompleted, int comradesLost)
         {
-            if (member == null || !member.Alive) return;
-
             member.MissionsSurvived++;
-            member.Kills += Math.Max(0, killsEarned);
-            if (woundedSurvived) member.WoundsSurvived++;
-
-            member.ExperienceXp += ComputeVeteranXpGain(victory, killsEarned, woundedSurvived, secondaryCompleted);
+            member.Kills += Math.Max(0, kills);
+            if (wounded) member.WoundsSurvived++;
+            member.ExperienceXp += ComputeVeteranXpGain(victory, kills, wounded, secondaryCompleted);
             member.VeteranLevel = ComputeVeteranLevel(member.ExperienceXp);
-            if (string.IsNullOrEmpty(member.Specialization) || member.Specialization == "Универсал")
-            {
-                member.Specialization = ResolveSpecialization(member.Role);
-            }
 
-            float m = (float.IsNaN(member.Morale01) || float.IsInfinity(member.Morale01)) ? 0.72f : member.Morale01;
-            float f = (float.IsNaN(member.Fatigue01) || float.IsInfinity(member.Fatigue01)) ? 0f : member.Fatigue01;
+            float morale = Finite(member.Morale01, 0.72f) + (victory ? 0.08f : -0.10f);
+            if (secondaryCompleted) morale += 0.05f;
+            if (wounded) morale -= 0.06f;
+            morale -= Math.Min(0.15f, 0.05f * comradesLost);
+            member.Morale01 = SimMath.Clamp(morale, 0.20f, 1f);
 
-            m += victory ? 0.08f : -0.10f;
-            if (secondaryCompleted) m += 0.05f;
-            if (woundedSurvived) m -= 0.06f;
-
-            f += woundedSurvived ? 0.24f : 0.14f;
-            if (!victory) f += 0.05f;
-
-            member.Morale01 = SimMath.Clamp(m, 0.20f, 1.0f);
-            member.Fatigue01 = SimMath.Clamp01(f);
+            float fatigue = Finite(member.Fatigue01, 0f) + (wounded ? 0.24f : 0.14f) + (victory ? 0f : 0.05f);
+            member.Fatigue01 = SimMath.Clamp01(fatigue);
         }
 
-        public static void ApplyRestRecovery(SquadCampaignRoster roster, float restHours)
+        public static void Rest(SquadMemberRecord member, float hours)
         {
-            if (roster == null || roster.Members == null) return;
-            float safeHours = (float.IsNaN(restHours) || float.IsInfinity(restHours) || restHours <= 0f)
-                ? 0f : SimMath.Clamp(restHours, 0f, 72f);
-            if (safeHours <= 0f) return;
-
-            float fatigueDrop = safeHours * 0.045f;
-            float moralePull = SimMath.Clamp01(safeHours * 0.025f);
-            for (int i = 0; i < roster.Members.Count; i++)
-            {
-                var mem = roster.Members[i];
-                if (mem == null || !mem.Alive) continue;
-                float f = (float.IsNaN(mem.Fatigue01) || float.IsInfinity(mem.Fatigue01)) ? 0f : mem.Fatigue01;
-                float m = (float.IsNaN(mem.Morale01) || float.IsInfinity(mem.Morale01)) ? 0.72f : mem.Morale01;
-                mem.Fatigue01 = SimMath.Clamp01(f - fatigueDrop);
-                mem.Morale01 = SimMath.Clamp(SimMath.Lerp(m, 0.78f, moralePull), 0.20f, 1.0f);
-            }
+            float h = SimMath.Clamp(Finite(hours, 0f), 0f, 72f);
+            member.Fatigue01 = SimMath.Clamp01(Finite(member.Fatigue01, 0f) - h * 0.045f);
+            member.Morale01 = SimMath.Clamp(SimMath.Lerp(Finite(member.Morale01, 0.72f), 0.78f, SimMath.Clamp01(h * 0.025f)), 0.20f, 1f);
         }
 
+        /// <summary>1.0 = an ordinary fresh soldier. Grows with level and morale, falls with fatigue.</summary>
         public static float GetEffectiveCombatReadiness01(SquadMemberRecord member)
         {
-            if (member == null || !member.Alive) return 0f;
-            float m = (float.IsNaN(member.Morale01) || float.IsInfinity(member.Morale01)) ? 0.75f : SimMath.Clamp01(member.Morale01);
-            float f = (float.IsNaN(member.Fatigue01) || float.IsInfinity(member.Fatigue01)) ? 0f : SimMath.Clamp01(member.Fatigue01);
-            int lvl = Math.Max(1, member.VeteranLevel);
-
-            float vetBonus = (lvl - 1) * 0.04f;
-            float moraleFactor = SimMath.Lerp(0.82f, 1.08f, m);
-            float fatiguePenalty = f * 0.22f;
-            return SimMath.Clamp(moraleFactor + vetBonus - fatiguePenalty, 0.55f, 1.25f);
+            float moraleFactor = SimMath.Lerp(0.82f, 1.08f, SimMath.Clamp01(Finite(member.Morale01, 0.75f)));
+            float fatiguePenalty = SimMath.Clamp01(Finite(member.Fatigue01, 0f)) * 0.22f;
+            return SimMath.Clamp(moraleFactor + (Math.Max(1, member.VeteranLevel) - 1) * 0.04f - fatiguePenalty, 0.55f, 1.25f);
         }
 
-        public static int RecruitReplacements(SquadCampaignRoster roster, int seed)
+        private static float Finite(float v, float fallback) => float.IsNaN(v) || float.IsInfinity(v) ? fallback : v;
+
+        public static string Serialize(SquadCampaignRoster r)
         {
-            if (roster == null || roster.Members == null) return 0;
-            int recruited = 0;
-            for (int i = 0; i < roster.Members.Count; i++)
+            var members = new List<object>();
+            foreach (SquadMemberRecord m in r.Members)
             {
-                if (!roster.Members[i].Alive)
+                members.Add(new Dictionary<string, object>
                 {
-                    int nameIdx = Math.Abs((seed + i * 7 + roster.TotalLosses * 3)) % Callsigns.Length;
-                    roster.Members[i] = new SquadMemberRecord
-                    {
-                        Callsign = Callsigns[nameIdx] + "-" + (roster.TotalLosses + i + 1),
-                        Role = Roles[i % Roles.Length],
-                        PreferredWeaponId = DefaultWeapons[i % DefaultWeapons.Length],
-                        Alive = true
-                    };
-                    recruited++;
+                    ["Id"] = m.Id,
+                    ["Callsign"] = m.Callsign,
+                    ["Role"] = m.Role,
+                    ["PreferredWeaponId"] = m.PreferredWeaponId,
+                    ["MissionsSurvived"] = m.MissionsSurvived,
+                    ["Kills"] = m.Kills,
+                    ["WoundsSurvived"] = m.WoundsSurvived,
+                    ["ExperienceXp"] = m.ExperienceXp,
+                    ["VeteranLevel"] = m.VeteranLevel,
+                    ["Morale01"] = m.Morale01,
+                    ["Fatigue01"] = m.Fatigue01,
+                    ["WoundedDays"] = m.WoundedDays,
+                    ["Deployed"] = m.Deployed
+                });
+            }
+            var fallen = new List<object>();
+            foreach (FallenSoldierRecord f in r.Fallen)
+            {
+                fallen.Add(new Dictionary<string, object>
+                {
+                    ["Callsign"] = f.Callsign,
+                    ["Rank"] = f.Rank,
+                    ["Role"] = f.Role,
+                    ["Kills"] = f.Kills,
+                    ["Missions"] = f.Missions,
+                    ["Day"] = f.Day,
+                    ["PlaceRu"] = f.PlaceRu,
+                    ["Captured"] = f.Captured
+                });
+            }
+            var journal = new List<object>();
+            foreach (string line in r.Journal) journal.Add(line);
+            return SaveJson.Write(new Dictionary<string, object>
+            {
+                ["Outcome"] = (int)r.Outcome,
+                ["Day"] = r.Day,
+                ["Stage"] = r.Stage,
+                ["CompletedMissions"] = r.CompletedMissions,
+                ["TotalLosses"] = r.TotalLosses,
+                ["Reserves"] = r.Reserves,
+                ["ReliefsLeft"] = r.ReliefsLeft,
+                ["Alarm"] = r.Alarm,
+                ["Intel"] = r.Intel,
+                ["EnemyCut"] = r.EnemyCut,
+                ["EnemyCutMissions"] = r.EnemyCutMissions,
+                ["NextSoldierId"] = r.NextSoldierId,
+                ["Members"] = members,
+                ["Fallen"] = fallen,
+                ["Journal"] = journal
+            });
+        }
+
+        /// <summary>Also reads files from before the campaign existed: those give a squad with Outcome = NotStarted.</summary>
+        public static SquadCampaignRoster Deserialize(string json)
+        {
+            var root = SaveJson.Read(json) as Dictionary<string, object>;
+            int outcome = SaveJson.GetInt(root, "Outcome", 0);
+            var r = new SquadCampaignRoster
+            {
+                Outcome = outcome >= 0 && outcome <= (int)CampaignOutcome.Lost ? (CampaignOutcome)outcome : CampaignOutcome.NotStarted,
+                Day = Math.Max(1, SaveJson.GetInt(root, "Day", 1)),
+                Stage = SaveJson.GetInt(root, "Stage", 0),
+                CompletedMissions = SaveJson.GetInt(root, "CompletedMissions", 0),
+                TotalLosses = SaveJson.GetInt(root, "TotalLosses", 0),
+                Reserves = Math.Max(0, SaveJson.GetInt(root, "Reserves", 0)),
+                ReliefsLeft = Math.Max(0, SaveJson.GetInt(root, "ReliefsLeft", CampaignModel.StartingReliefs)),
+                Alarm = Math.Max(CampaignModel.MinAlarm, Math.Min(CampaignModel.MaxAlarm, SaveJson.GetInt(root, "Alarm", 0))),
+                Intel = SaveJson.GetBool(root, "Intel", false),
+                EnemyCut = Math.Max(0, SaveJson.GetInt(root, "EnemyCut", 0)),
+                EnemyCutMissions = Math.Max(0, SaveJson.GetInt(root, "EnemyCutMissions", 0)),
+                NextSoldierId = Math.Max(1, SaveJson.GetInt(root, "NextSoldierId", 1))
+            };
+            foreach (Dictionary<string, object> m in Maps(root, "Members"))
+            {
+                if (!SaveJson.GetBool(m, "Alive", true)) continue; // old files kept the dead in the list
+                var d = new SquadMemberRecord();
+                r.Members.Add(new SquadMemberRecord
+                {
+                    Id = SaveJson.GetInt(m, "Id", 0),
+                    Callsign = SaveJson.GetString(m, "Callsign", d.Callsign),
+                    Role = SaveJson.GetString(m, "Role", d.Role),
+                    PreferredWeaponId = SaveJson.GetString(m, "PreferredWeaponId", d.PreferredWeaponId),
+                    MissionsSurvived = SaveJson.GetInt(m, "MissionsSurvived", 0),
+                    Kills = SaveJson.GetInt(m, "Kills", 0),
+                    WoundsSurvived = SaveJson.GetInt(m, "WoundsSurvived", 0),
+                    ExperienceXp = SaveJson.GetInt(m, "ExperienceXp", 0),
+                    VeteranLevel = SaveJson.GetInt(m, "VeteranLevel", d.VeteranLevel),
+                    Morale01 = SaveJson.GetFloat(m, "Morale01", d.Morale01),
+                    Fatigue01 = SaveJson.GetFloat(m, "Fatigue01", 0f),
+                    WoundedDays = Math.Max(0, SaveJson.GetInt(m, "WoundedDays", 0)),
+                    Deployed = SaveJson.GetBool(m, "Deployed", false)
+                });
+            }
+            foreach (SquadMemberRecord m in r.Members) r.NextSoldierId = Math.Max(r.NextSoldierId, m.Id + 1);
+            foreach (SquadMemberRecord m in r.Members)
+            {
+                if (m.Id <= 0) m.Id = r.NextSoldierId++;
+            }
+            foreach (Dictionary<string, object> f in Maps(root, "Fallen"))
+            {
+                r.Fallen.Add(new FallenSoldierRecord
+                {
+                    Callsign = SaveJson.GetString(f, "Callsign", ""),
+                    Rank = SaveJson.GetString(f, "Rank", ""),
+                    Role = SaveJson.GetString(f, "Role", ""),
+                    Kills = SaveJson.GetInt(f, "Kills", 0),
+                    Missions = SaveJson.GetInt(f, "Missions", 0),
+                    Day = SaveJson.GetInt(f, "Day", 1),
+                    PlaceRu = SaveJson.GetString(f, "PlaceRu", ""),
+                    Captured = SaveJson.GetBool(f, "Captured", false)
+                });
+            }
+            List<object> journal = SaveJson.GetList(root, "Journal");
+            if (journal != null)
+            {
+                foreach (object line in journal)
+                {
+                    if (line is string s) r.Journal.Add(s);
                 }
             }
-            return recruited;
+            return r;
+        }
+
+        private static IEnumerable<Dictionary<string, object>> Maps(Dictionary<string, object> root, string key)
+        {
+            List<object> list = SaveJson.GetList(root, key);
+            if (list == null) yield break;
+            foreach (object item in list)
+            {
+                if (item is Dictionary<string, object> map) yield return map;
+            }
         }
     }
 }

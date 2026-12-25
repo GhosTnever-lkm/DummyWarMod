@@ -78,6 +78,20 @@ namespace DummyWarMod.Simulation
         public int DominationScoreTarget;
         public bool GiveNightGearToAllies;
         public bool GiveDefenseBonus;
+        /// <summary>A battle of the campaign: named soldiers take part and the result is final.</summary>
+        public bool IsCampaign;
+
+        /// <summary>Title without its catalog number.</summary>
+        public string ShortTitleRu
+        {
+            get
+            {
+                int dot = TitleRu.IndexOf(". ", StringComparison.Ordinal);
+                return dot >= 0 ? TitleRu.Substring(dot + 2) : TitleRu;
+            }
+        }
+
+        public MissionDefinition Clone() => (MissionDefinition)MemberwiseClone();
     }
 
     public struct MissionTickInput
@@ -143,7 +157,7 @@ namespace DummyWarMod.Simulation
                 Number = 1,
                 TitleRu = "01. Штурм особняка",
                 MapNameRu = "2-эт. особняк (58×44 м, 16 комнат)",
-                BriefRu = "Штурмовая группа (8 бойцов) прорывается во двор и 2-этажный особняк, занятый гарнизоном из 12 боевиков с пулемётчиком на втором этаже.",
+                BriefRu = "Штурмовая группа прорывается во двор и 2-этажный особняк, занятый гарнизоном с пулемётчиком на втором этаже.",
                 ObjectiveShortRu = "Захватить и удержать штаб на 2-м этаже (20 с)",
                 MapKind = MissionMapKind.AssaultHouse,
                 ObjectiveKind = MissionObjectiveKind.AssaultAndHold,
@@ -179,7 +193,7 @@ namespace DummyWarMod.Simulation
                 Number = 3,
                 TitleRu = "03. Спасение заложников",
                 MapNameRu = "Комплекс CQB (44×32 м)",
-                BriefRu = "В 13-комнатном здании удерживают 4 мирных заложников. Зачистите 10 боевиков в тесном бою и сохраните мирных жителей.",
+                BriefRu = "В 13-комнатном здании удерживают 4 мирных заложников. Зачистите комнаты в тесном бою и сохраните мирных жителей.",
                 ObjectiveShortRu = "Ликвидировать боевиков и спасти заложников (потерь < 2)",
                 MapKind = MissionMapKind.CqbRoom,
                 ObjectiveKind = MissionObjectiveKind.HostageRescue,
@@ -216,7 +230,7 @@ namespace DummyWarMod.Simulation
                 Number = 5,
                 TitleRu = "05. Охота на командира (HVT)",
                 MapNameRu = "Городской перекрёсток (66×46 м, 18 комнат)",
-                BriefRu = "Вражеский офицер укрывается в квартале под охраной 12 бойцов и снайперов на 2-м этаже. Устраните его (или возьмите живым на Y!) и уйдите к эвакуации.",
+                BriefRu = "Вражеский офицер укрывается в квартале под охраной бойцов и снайперов на 2-м этаже. Устраните его (или возьмите живым на Y!) и уйдите к эвакуации.",
                 ObjectiveShortRu = "Убить или взять в плен HVT + выход к эвакуации",
                 MapKind = MissionMapKind.UrbanCrossroads,
                 ObjectiveKind = MissionObjectiveKind.HvtElimination,
@@ -286,7 +300,7 @@ namespace DummyWarMod.Simulation
                 Number = 9,
                 TitleRu = "09. Промзона: 3 сектора",
                 MapNameRu = "Склад / Промзона (62×44 м, 12 помещений)",
-                BriefRu = "Встречный тактический бой 12 на 12 с подкреплениями за 3 сектора промзоны: Западный док, Центральный ангар и Восточный офис.",
+                BriefRu = "Встречный тактический бой с подкреплениями за 3 сектора промзоны: Западный док, Центральный ангар и Восточный офис.",
                 ObjectiveShortRu = "Набрать 100 очков контроля 3 секторов",
                 MapKind = MissionMapKind.WarehouseDepot,
                 ObjectiveKind = MissionObjectiveKind.ThreeZoneDomination,

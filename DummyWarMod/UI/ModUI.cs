@@ -23,13 +23,14 @@ namespace DummyWarMod.UI
     ///   - F8: Quick Optimization, 3D Render Scale & Autopilot Control Panel
     ///   - U : Live Weapon Customization Workbench (modifies the gun right in your hands!)
     /// </summary>
-    public sealed class ModUI : MonoBehaviour
+    public sealed partial class ModUI : MonoBehaviour
     {
         public static ModUI Instance { get; private set; }
         public static bool IsAnyWindowOpen => (Instance != null && (Instance.showMenu || Instance.showWorkbench || Instance.IsMissionResultVisible)) || QuickBattleConstructorUI.IsOpen;
         public static int LastEscConsumedFrame { get; private set; } = -1;
         public static void ConsumeEscapeThisFrame() { LastEscConsumedFrame = Time.frameCount; }
         public void OpenModMenuDirect() { SetWindows(true, false); }
+        public void CloseMenu() { SetWindows(false, false); }
         public void OpenWorkbenchFromRadial() { SetWindows(false, true); }
         private bool IsMissionResultVisible => MissionDirector.Instance != null && MissionDirector.Instance.IsResultCardVisible;
 
@@ -78,7 +79,7 @@ namespace DummyWarMod.UI
         private GameObject workbenchPanelObj;
         private bool showMenu;
         private bool showWorkbench;
-        private int menuTab;      // 0 = Optimization, 1 = Combat/TestLab, 2 = Missions (10), 3 = Autopilot, 4 = Keys
+        private int menuTab;      // 0 = Optimization, 1 = Combat/TestLab, 2 = Missions, 3 = Campaign, 4 = Autopilot, 5 = Keys
         private int arsenalTab;   // 0 = Weapons/Grenades, 1 = Attachments/Mods, 2 = Player/Cheats/Spawn
         private int vehicleSpawnMode; // 0 = Free (Player), 1 = Alpha AI, 2 = Bravo AI
 
@@ -604,7 +605,7 @@ namespace DummyWarMod.UI
                     missionHudTitle.color = st.Status == MissionStatus.Victory ? TacticalTheme.AccentPositive
                         : (st.Status == MissionStatus.Defeat ? TacticalTheme.AccentNegative : TacticalTheme.AccentOrange);
                     string banner = string.IsNullOrEmpty(st.StatusBannerRu) ? $"{def.TitleRu}{badge}" : st.StatusBannerRu;
-                    missionHudTitle.text = $"{banner}  •  {mins:00}:{secs:00}  (F2 — сброс)";
+                    missionHudTitle.text = $"{banner}  •  {mins:00}:{secs:00}" + (def.IsCampaign ? "" : "  (F2 — сброс)");
                     missionHudBody.text = string.IsNullOrEmpty(st.ProgressLineRu) ? def.ObjectiveShortRu : st.ProgressLineRu;
                 }
             }
@@ -632,7 +633,9 @@ namespace DummyWarMod.UI
                 MissionStatus curSt = md.State.Status;
                 if (missionResultObj == null || lastResultMissionId != curId || lastResultStatus != curSt)
                 {
-                    RebuildMissionResultCard(md.ActiveDef, md.State);
+                    CampaignReport campaignReport = md.ActiveDef.IsCampaign ? SquadCampaignSystem.Instance?.LastReport : null;
+                    if (campaignReport != null) RebuildCampaignResultCard(md.ActiveDef, md.State, campaignReport);
+                    else RebuildMissionResultCard(md.ActiveDef, md.State);
                     lastResultMissionId = curId;
                     lastResultStatus = curSt;
                     SyncCursor();
@@ -661,7 +664,7 @@ namespace DummyWarMod.UI
             topLine.rectTransform.pivot = new Vector2(0.5f, 1f);
             topLine.rectTransform.sizeDelta = new Vector2(-28f, 2f);
 
-            Place(TacticalTheme.CreateText(bar.transform, $"{def.TitleRu}   ·   ПОДГОТОВКА (МОЖНО ДОБАВИТЬ БОЙЦОВ И НАЖАТЬ СТАРТ)", 14, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, true).rectTransform,
+            Place(TacticalTheme.CreateText(bar.transform, $"{def.TitleRu}   ·   {(def.IsCampaign ? "РАССТАВЬТЕ ОТРЯД И НАЖМИТЕ СТАРТ" : "ПОДГОТОВКА (МОЖНО ДОБАВИТЬ БОЙЦОВ И НАЖАТЬ СТАРТ)")}", 14, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, true).rectTransform,
                 new Vector2(0f, 1f), new Vector2(16f, -10f), new Vector2(748f, 22f));
 
             Text goal = TacticalTheme.CreateText(bar.transform, $"Цель: {def.ObjectiveShortRu}   |   Карта: {def.MapNameRu}", 12, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft);
@@ -830,11 +833,12 @@ namespace DummyWarMod.UI
                 new TacticalTheme.NavItem { Title = "Графика", Hint = "Разрешение, свет, детали" },
                 new TacticalTheme.NavItem { Title = "Бой и ИИ", Hint = "Поведение, ранения, тесты" },
                 new TacticalTheme.NavItem { Title = "Карты и миссии", Hint = $"Миссий: {MissionCatalog.All.Length}, лабиринт" },
+                new TacticalTheme.NavItem { Title = "Кампания", Hint = "Свой отряд, связанные бои" },
                 new TacticalTheme.NavItem { Title = "Автопилот", Hint = $"Бот вместо игрока [{ModConfig.AutopilotKey.Value}]" },
                 new TacticalTheme.NavItem { Title = "Управление", Hint = "Все клавиши" }
             };
             Image panel = TacticalTheme.CreateNavWindow(scrim.transform, "ModMenuWindow", "НАСТРОЙКИ МОДА", nav, menuTab,
-                t => { menuTab = t; RebuildMenu(); }, () => SetWindows(false, false), ModConfig.MenuKey.Value.ToString(),
+                t => { menuTab = t; confirmNewCampaign = false; RebuildMenu(); }, () => SetWindows(false, false), ModConfig.MenuKey.Value.ToString(),
                 new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(TacticalTheme.NavWidth + 768f, 860f));
 
             RectTransform content = CreateScrollArea(panel.transform, new Vector2(TacticalTheme.NavWidth + 20f, -84f), new Vector2(728f, 758f));
@@ -852,7 +856,11 @@ namespace DummyWarMod.UI
             {
                 y = BuildMissionsMenuContent(content, y);
             }
-            else if (menuTab == 3)
+            else if (menuTab == CampaignTab)
+            {
+                y = BuildCampaignMenuContent(content, y);
+            }
+            else if (menuTab == 4)
             {
                 y = BuildAutopilotMenuContent(content, y);
             }
@@ -1144,7 +1152,7 @@ namespace DummyWarMod.UI
         private float BuildMissionsMenuContent(RectTransform content, float y)
         {
             MissionDirector md = MissionDirector.Instance;
-            if (md != null && md.IsMissionActive && md.ActiveDef != null)
+            if (md != null && md.IsMissionActive && md.ActiveDef != null && !md.ActiveDef.IsCampaign)
             {
                 y = AddSection(content, y, $"АКТИВНАЯ МИССИЯ: {md.ActiveDef.TitleRu}");
                 Text activeLbl = TacticalTheme.CreateText(content,
@@ -1212,7 +1220,7 @@ namespace DummyWarMod.UI
             {
                 MissionDefinition m = MissionCatalog.All[i];
                 string mId = m.Id;
-                bool isCur = md != null && md.IsMissionActive && md.ActiveDef != null && md.ActiveDef.Id == m.Id;
+                bool isCur = md != null && md.IsMissionActive && md.ActiveDef != null && !md.ActiveDef.IsCampaign && md.ActiveDef.Id == m.Id;
 
                 Image card = TacticalTheme.CreatePanel(content, "MissionRow_" + i,
                     isCur ? TacticalTheme.BgSelected : TacticalTheme.BgCard,

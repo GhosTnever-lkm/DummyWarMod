@@ -36,25 +36,26 @@ namespace DummyWarMod.Tests
 
         private static void TestSquadRosterSurvivesRestart()
         {
-            var roster = SquadCampaignModel.CreateDefaultRoster();
-            SquadCampaignModel.RecordMissionOutcomeDetailed(roster, true, 5, 12, 1, true);
-            SquadCampaignModel.RecruitReplacements(roster, 3);
+            var r = CampaignModel.StartNew(null);
+            var results = new System.Collections.Generic.List<SoldierBattleResult>();
+            foreach (SquadMemberRecord m in CampaignModel.TeamInOrder(r))
+                results.Add(new SoldierBattleResult { SoldierId = m.Id, Alive = results.Count != 2, Kills = results.Count, Severity = results.Count == 3 ? 0.9f : 0f });
+            CampaignModel.FinishBattle(r, CampaignModel.Stages[0].Options[0], results, true, true);
 
-            var back = SquadCampaignModel.Deserialize(SquadCampaignModel.Serialize(roster));
-            Assert(back.CompletedMissions == 1 && back.TotalLosses == 1 && back.Members.Count == 6, "Campaign totals and all six soldiers survive");
-            for (int i = 0; i < 6; i++)
+            string saved = SquadCampaignModel.Serialize(r);
+            SquadCampaignRoster back = SquadCampaignModel.Deserialize(saved);
+            Assert(SquadCampaignModel.Serialize(back) == saved, "Loading and saving again must give the same file");
+            Assert(back.Outcome == CampaignOutcome.Running && back.Stage == 1 && back.Day == r.Day && back.Intel && back.Reserves == r.Reserves
+                && back.Members.Count == 8 && back.Fallen.Count == 1 && back.Journal.Count == 2, "Campaign progress survives");
+            for (int i = 0; i < 8; i++)
             {
-                SquadMemberRecord a = roster.Members[i], b = back.Members[i];
-                Assert(a.Callsign == b.Callsign && a.Role == b.Role && a.PreferredWeaponId == b.PreferredWeaponId
+                SquadMemberRecord a = r.Members[i], b = back.Members[i];
+                Assert(a.Id == b.Id && a.Callsign == b.Callsign && a.Role == b.Role && a.PreferredWeaponId == b.PreferredWeaponId
                     && a.MissionsSurvived == b.MissionsSurvived && a.Kills == b.Kills && a.WoundsSurvived == b.WoundsSurvived
                     && a.ExperienceXp == b.ExperienceXp && a.VeteranLevel == b.VeteranLevel && a.Morale01 == b.Morale01
-                    && a.Fatigue01 == b.Fatigue01 && a.Specialization == b.Specialization && a.Alive == b.Alive,
+                    && a.Fatigue01 == b.Fatigue01 && a.WoundedDays == b.WoundedDays && a.Deployed == b.Deployed,
                     $"Soldier {i} ({a.Callsign}) must be saved whole");
             }
-
-            // What the broken version left on disk: totals without soldiers.
-            var old = SquadCampaignModel.Deserialize("{\n    \"CompletedMissions\": 4,\n    \"TotalLosses\": 2\n}");
-            Assert(old.CompletedMissions == 4 && old.TotalLosses == 2 && old.Members.Count == 0, "Old files are read");
         }
     }
 }

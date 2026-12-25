@@ -67,7 +67,7 @@ namespace DummyWarMod.UI
                     if (md != null && md.ActiveDef != null)
                     {
                         string activeId = md.ActiveDef.Id;
-                        LastActiveModMissionId = activeId;
+                        LastActiveModMissionId = md.ActiveDef.IsCampaign ? null : activeId;
                         GameMenuLeaveMethod?.Invoke(__instance, null);
                         md.ResetCurrentMissionToSetup();
                         Plugin.Log?.LogInfo($"[Restart] Restarted active tactical mission '{activeId}' cleanly.");
@@ -510,6 +510,23 @@ namespace DummyWarMod.UI
 
             float y = -10f;
 
+            // 0. Campaign
+            y = AddMissionCard(
+                content,
+                y,
+                "ModCampaign",
+                TacticalTheme.AccentPositive,
+                "Кампания «Рубеж»",
+                $"Этапов: {CampaignModel.Stages.Length}   ·   свой отряд из {CampaignModel.SquadSize} бойцов",
+                "Связанные бои: бойцы набирают опыт, раненые лечатся, погибшие не возвращаются.",
+                isPrimary: true,
+                () =>
+                {
+                    ClosePanel();
+                    ModUI.Instance?.OpenCampaign();
+                });
+            y -= 8f;
+
             // 1. All 10 DummyWarMod Tactical Missions
             y = TacticalTheme.CreateSectionHeader(content, y, 772f, $"ТАКТИЧЕСКИЕ МИССИИ С ЦЕЛЯМИ ({MissionCatalog.All.Length})", 12f);
 
@@ -530,7 +547,7 @@ namespace DummyWarMod.UI
                     m.TitleRu,
                     $"{m.MapNameRu}   ·   {lightRu}   ·   {forcesRu}",
                     $"{m.ObjectiveShortRu}. {m.BriefRu}",
-                    isPrimary: i == 0,
+                    isPrimary: false,
                     () =>
                     {
                         ClosePanel();

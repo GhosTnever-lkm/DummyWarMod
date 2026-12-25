@@ -449,6 +449,7 @@ namespace DummyWarMod.Tactics
                     StyleRuntime = new BotStyleRuntime(id ^ (brain.Team * 7919), in traits)
                 };
                 states[id] = st;
+                Missions.SquadCampaignSystem.Instance?.ApplyTo(brain, st);
                 SoldierRoleVisuals.EnsureRoleMarkers(brain, st.Team, brain.Duty);
             }
             return st;

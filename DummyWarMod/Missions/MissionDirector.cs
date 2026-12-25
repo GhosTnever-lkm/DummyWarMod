@@ -106,6 +106,18 @@ namespace DummyWarMod.Missions
                 return;
             }
 
+            LaunchDefinition(def);
+        }
+
+        /// <summary>Loads the map of a campaign battle; its soldiers come from <see cref="SquadCampaignSystem"/>.</summary>
+        public static void LaunchCampaignMission(MissionDefinition def)
+        {
+            customPendingDef = def;
+            LaunchDefinition(def);
+        }
+
+        private static void LaunchDefinition(MissionDefinition def)
+        {
             PendingMissionId = def.Id;
             BattleSetup.Mode = GameMode.Sandbox;
 
@@ -160,6 +172,31 @@ namespace DummyWarMod.Missions
             yield return SetupMissionRoutine(def, startImmediately: true);
         }
 
+        public IEnumerator StartCampaignMissionForTestLab(MissionDefinition def, bool startImmediately = true)
+        {
+            PendingMissionId = null;
+            yield return SetupMissionRoutine(def, startImmediately);
+        }
+
+        public void WinCampaignBattleForTestLab() => EndCampaignBattle(MissionStatus.Victory, "ЗАДАНИЕ ВЫПОЛНЕНО", "Проверка: победа.");
+
+        private bool CampaignBattleRunning => ActiveDef != null && ActiveDef.IsCampaign && !IsAwaitingStart && State.Status == MissionStatus.Active;
+
+        /// <summary>The player gives up a campaign battle: it is lost, the living come home.</summary>
+        public void RetreatFromCampaign() => EndCampaignBattle(MissionStatus.Defeat, "ОТРЯД ОТСТУПИЛ", "Отряд отступил.");
+
+        private void EndCampaignBattle(MissionStatus status, string bannerRu, string reasonRu)
+        {
+            if (!CampaignBattleRunning) return;
+            MissionRuntimeState s = State;
+            s.Status = status;
+            s.StatusBannerRu = bannerRu;
+            s.ResultReasonRu = reasonRu;
+            State = s;
+            resultDismissed = false;
+            SquadCampaignSystem.Instance?.FinishBattle(status == MissionStatus.Victory, SecondaryState.Completed);
+        }
+
         public void BeginMissionCombat(bool possessLead)
         {
             if (!IsMissionActive || ActiveDef == null) return;
@@ -207,7 +244,7 @@ namespace DummyWarMod.Missions
 
                 if (!TestLab.TestLabConfig.IsHeadless)
                 {
-                    dir.Notice?.Invoke($"БОЙ НАЧАЛСЯ — {ActiveDef.ObjectiveShortRu}  (F2 — сброс в исходку, {ModConfig.SquadCommandKey.Value} — отряд)");
+                    dir.Notice?.Invoke($"БОЙ НАЧАЛСЯ — {ActiveDef.ObjectiveShortRu}  ({(ActiveDef.IsCampaign ? "" : "F2 — сброс в исходку, ")}{ModConfig.SquadCommandKey.Value} — отряд)");
                 }
             }
 
@@ -217,6 +254,11 @@ namespace DummyWarMod.Missions
         public void ResetCurrentMissionToSetup()
         {
             if (ActiveDef == null) return;
+            if (ActiveDef.IsCampaign && !IsAwaitingStart)
+            {
+                BattleDirector.Instance?.Notice?.Invoke($"Бой кампании нельзя переиграть. Отступить можно в меню [{ModConfig.MenuKey.Value}], раздел «Кампания».");
+                return;
+            }
             MissionDefinition def = ActiveDef;
             int gen = ++setupGeneration;
             StartCoroutine(QuickResetRoutine(def, gen));
@@ -231,7 +273,15 @@ namespace DummyWarMod.Missions
                 catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.ReleaseOnReset", ex); }
             }
 
-            // Clear all live & dead soldiers, civilians, loose weapons, grenades, smoke, blood!
+            yield return ClearField(dir);
+            if (gen != setupGeneration) yield break;
+
+            yield return SetupMissionRoutine(def, startImmediately: false);
+        }
+
+        /// <summary>Removes all soldiers living and dead, civilians, loose weapons, grenades, smoke and blood.</summary>
+        internal static IEnumerator ClearField(BattleDirector dir)
+        {
             var all = new List<CombatBrain>(CombatBrain.All);
             for (int i = 0; i < all.Count; i++)
             {
@@ -245,14 +295,10 @@ namespace DummyWarMod.Missions
             }
             CivilianManager.Instance?.ClearAllCivilians();
             yield return null;
-            if (gen != setupGeneration) yield break;
 
             BattlefieldCleanupSystem.CleanupBattlefield(includeDeadBodies: true, includeBlood: true, removeAllDrones: true, showNotice: false);
             TacticalCombatManager.Instance?.ResetAll();
             yield return null;
-            if (gen != setupGeneration) yield break;
-
-            yield return SetupMissionRoutine(def, startImmediately: false);
         }
 
         private static void SetSandboxHold(bool hold)
@@ -296,6 +342,8 @@ namespace DummyWarMod.Missions
 
         private void ResetMissionState()
         {
+            // Leaving the map in the middle of a campaign battle is a retreat.
+            if (CampaignBattleRunning) RetreatFromCampaign();
             ActiveDef = null;
             State = default;
             SecondaryState = default;
@@ -385,7 +433,6 @@ namespace DummyWarMod.Missions
                 dir.LookFrom(camEye, primaryZoneWorld);
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
-                dir.Notice?.Invoke($"{def.TitleRu}: расстановка готова — нажмите ▶ СТАРТ (F2), чтобы начать бой!");
             }
 
             Plugin.Log?.LogInfo($"[Mission] Ready '{def.Id}' ({def.TitleRu}) on {def.MapKind} | Allies={def.AllyCount}, Enemies={def.EnemyCount}, AwaitingStart={IsAwaitingStart}, Lighting={def.RecommendedLighting}");
@@ -437,7 +484,8 @@ namespace DummyWarMod.Missions
         private IEnumerator SpawnMissionForcesStaggered(BattleDirector dir, MissionDefinition def)
         {
             Vector3 O = TestRoomBuilder.RoomOrigin;
-            Vector3 allyHome = extractZoneWorld;
+            // A defending bot guards its home point, so in a defence that must be the zone itself, not the yard.
+            Vector3 allyHome = def.ObjectiveKind == MissionObjectiveKind.WaveDefense ? primaryZoneWorld : extractZoneWorld;
             Vector3 enemyHome = primaryZoneWorld;
             int batch = FrameWarmupModel.ComputeSpawnBatchSize(
                 def.AllyCount + def.EnemyCount,
@@ -445,11 +493,15 @@ namespace DummyWarMod.Missions
                 TestLab.TestLabConfig.IsHeadless);
             int inFrame = 0;
 
+            SquadCampaignSystem campaign = def.IsCampaign ? SquadCampaignSystem.Instance : null;
+            campaign?.BeginPlacement();
+
             // --- TEAM 0 (PLAYER ALLIES) ---
             for (int i = 0; i < def.AllyCount; i++)
             {
                 Vector3 pos = ResolveAllySpawnPos(def, i, O);
-                CombatBrain.Role role = PickAllyRole(def, i);
+                SquadMemberRecord member = campaign?.SoldierForSlot(i);
+                CombatBrain.Role role = member != null ? SquadCampaignSystem.DutyFor(member, i) : PickAllyRole(def, i);
                 Vector3 obj = def.ObjectiveKind == MissionObjectiveKind.WaveDefense || def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac
                     ? primaryZoneWorld
                     : (def.ObjectiveKind == MissionObjectiveKind.ThreeZoneDomination ? domZonePos[i % 3] : primaryZoneWorld);
@@ -461,6 +513,7 @@ namespace DummyWarMod.Missions
                 if (b != null)
                 {
                     if (def.GiveDefenseBonus) b.Bravery = Mathf.Clamp01(b.Bravery + 0.15f);
+                    if (member != null) campaign.Enlist(b, member);
                     if (def.ObjectiveKind == MissionObjectiveKind.AmbushCasevac && i >= def.AllyCount - def.WoundedVipCount)
                     {
                         missionWoundedVips.Add(b);
@@ -1121,6 +1174,7 @@ namespace DummyWarMod.Missions
         private void StepMissionLogic(float dt)
         {
             if (ActiveDef == null || !IsFinite(dt) || dt < 0f) return;
+            if (CampaignBattleRunning) SquadCampaignSystem.Instance?.TrackBattle();
             var all = CombatBrain.All;
             BattleDirector dir = BattleDirector.Instance;
             CombatBrain player = (dir != null && dir.Mode == BattleDirector.ViewMode.Possessed) ? dir.Possessed : null;
@@ -1335,8 +1389,7 @@ namespace DummyWarMod.Missions
             if (prevStatus == MissionStatus.Active && (State.Status == MissionStatus.Victory || State.Status == MissionStatus.Defeat))
             {
                 resultDismissed = false;
-                if (SquadCampaignSystem.Instance != null && ActiveDef.ObjectiveKind != MissionObjectiveKind.EmptySandbox)
-                    SquadCampaignSystem.Instance.CompleteMissionAndSaveDetailed(State.Status == MissionStatus.Victory, aliveAllies, Math.Max(0, ActiveDef.EnemyCount - aliveEnemies), aliveVips, SecondaryState.Completed, 2.0f);
+                if (ActiveDef.IsCampaign) SquadCampaignSystem.Instance?.FinishBattle(State.Status == MissionStatus.Victory, SecondaryState.Completed);
                 dir?.Notice?.Invoke(State.StatusBannerRu);
             }
         }

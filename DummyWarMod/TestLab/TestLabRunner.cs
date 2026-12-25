@@ -306,6 +306,14 @@ namespace DummyWarMod.TestLab
                     if (!TestRoomBuilder.NavMeshReady) TestLabErrorListener.Record("Labyrinth mission NavMesh failed to bake!", false);
                     yield return MissionDirector.Instance.StartMissionForTestLab("m15_labyrinth_hunt");
                 }
+                else if (scenario == "campaign" && TestRoomBuilder.Instance != null)
+                {
+                    yield return SetupCampaignAudit();
+                }
+                else if (scenario == "campaign_run" && TestRoomBuilder.Instance != null)
+                {
+                    yield return PlayWholeCampaign();
+                }
                 else if (scenario == "labyrinth" && TestRoomBuilder.Instance != null)
                 {
                     yield return TestRoomBuilder.Instance.BuildArenaForTestLab(PendingArenaKind.Labyrinth);
@@ -743,6 +751,8 @@ namespace DummyWarMod.TestLab
             TacticalTelemetry.OnNpcStuckProblem -= HandleStuckProblem;
             TestLabErrorListener.OnErrorRecorded -= HandleErrorProblem;
 
+            if (scenario == "campaign") yield return FinishCampaignAudit(report);
+
             // Finalize report metrics
             report.WallClockSec = (float)wallSw.Elapsed.TotalSeconds;
             report.AliveEndAlpha = dir.Alive(0);
@@ -970,7 +980,7 @@ namespace DummyWarMod.TestLab
                 Time.timeScale = 1f;
                 PlayerSandboxController.GodModeEnabled = prevGodMode;
                 activeReport = null;
-                if (scenario == "missions_audit")
+                if (scenario == "missions_audit" || scenario == "campaign")
                 {
                     MissionDirector.StopActiveMission();
                 }
@@ -1283,6 +1293,8 @@ namespace DummyWarMod.TestLab
                     }
                     break;
 
+                case "campaign":
+                case "campaign_run":
                 case "labyrinth_mission":
                 case "missions_audit":
                     {

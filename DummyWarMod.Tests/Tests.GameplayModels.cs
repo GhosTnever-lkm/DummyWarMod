@@ -797,13 +797,6 @@ namespace DummyWarMod.Tests
                 "Indoor CQB acoustics must boost resonance vs outdoor");
             var rain = AtmosphereWeatherModel.GetWeatherProfile(WeatherMode.Rain);
             Assert(rain.BloodWashRateMultiplier > 2.0f && rain.RainIntensity01 > 0.5f, "Rain must wash blood faster");
-
-            var roster = SquadCampaignModel.CreateDefaultRoster();
-            Assert(roster.Members.Count == 6, "Default campaign squad has 6 members");
-            SquadCampaignModel.RecordMissionOutcome(roster, true, 5, 15);
-            Assert(roster.CompletedMissions == 1 && roster.TotalLosses == 1, "Mission outcome must record win & 1 KIA");
-            int rec = SquadCampaignModel.RecruitReplacements(roster, 42);
-            Assert(rec == 1 && roster.Members[5].Alive, "Replacement recruitment must refill KIA slot");
         }
 
         private static void TestDeepPhysiologyClinicalAndRustBatch()
