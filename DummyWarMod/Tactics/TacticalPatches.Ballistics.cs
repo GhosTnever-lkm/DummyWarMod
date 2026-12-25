@@ -162,6 +162,17 @@ namespace DummyWarMod.Tactics
                 bool useFast = TacticalReflectionCache.RoundRefsReady;
                 if (!useFast && (TacticalReflectionCache.fiRoundDone == null || TacticalReflectionCache.fiRoundEnd == null)) return;
 
+                if (useFast && ModConfig.EnableEnhancedTracers.Value && !TacticalReflectionCache.RoundFragRef(r))
+                {
+                    RoundSpecs.RoundInfo seen = RoundSpecs.Of(r);
+                    bool hot = seen.HotSteps > 0;
+                    if (hot) seen.HotSteps--;
+                    float v0 = __state.PreVelocity.magnitude;
+                    BulletWakeFx.Trace(a, __result ? TacticalReflectionCache.RoundPosRef(r) : b, v0,
+                        TacticalReflectionCache.RoundTracerRef != null && TacticalReflectionCache.RoundTracerRef(r), hot,
+                        0.5f * TacticalReflectionCache.RoundMassRef(r) * v0 * v0);
+                }
+
                 // Supersonic N-wave bullet crack / subsonic whiz audio near player's camera
                 if (DummyWarMod.Audio.SupersonicCrackSystem.Instance != null)
                 {
@@ -307,6 +318,7 @@ namespace DummyWarMod.Tactics
                 {
                     ex.Ricochets++;
                     ex.Tumbling = true;
+                    if (mat != ObstacleMaterial.EarthSandbag && mat != ObstacleMaterial.Wood) ex.HotSteps = 2;
                     Vector3 outDir = new Vector3(pen.ExitDirection.X, pen.ExitDirection.Y, pen.ExitDirection.Z);
                     if (useFast)
                     {

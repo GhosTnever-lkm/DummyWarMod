@@ -19,6 +19,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             public bool Tumbling;
             public int Barriers;
             public int Ricochets;
+            public int HotSteps; // flight steps left in which the glancing bullet still glows
 
             public void Reset()
             {
@@ -27,6 +28,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                 Tumbling = false;
                 Barriers = 0;
                 Ricochets = 0;
+                HotSteps = 0;
             }
         }
 
