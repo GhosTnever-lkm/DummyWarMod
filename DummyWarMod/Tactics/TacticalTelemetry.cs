@@ -72,6 +72,10 @@ namespace DummyWarMod.Tactics
         public static readonly int[] UtilityIntentCounts = new int[8];
         public static int UtilityIntentEvaluations;
         public static int UtilityIntentSwitches;
+        /// <summary>Decisions taken with no known enemy: "Hold" there means "follow the normal advance", not "stand still".</summary>
+        public static int UtilityNoContactEvaluations;
+        public static float PanicSeconds;
+        public static int PanicGoalFlips;
         public static int PowInterrogationsCompleted;
         public static int PowHandsBoundCount;
         public static int FrameVoiceDecodes;
@@ -153,6 +157,9 @@ namespace DummyWarMod.Tactics
             Array.Clear(UtilityIntentCounts, 0, UtilityIntentCounts.Length);
             UtilityIntentEvaluations = 0;
             UtilityIntentSwitches = 0;
+            UtilityNoContactEvaluations = 0;
+            PanicSeconds = 0f;
+            PanicGoalFlips = 0;
             PowInterrogationsCompleted = 0;
             PowHandsBoundCount = 0;
             FrameVoiceDecodes = 0;

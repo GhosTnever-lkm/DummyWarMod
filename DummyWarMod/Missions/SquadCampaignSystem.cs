@@ -5,6 +5,7 @@ using BepInEx;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
+using DummyWarMod.Weapons;
 using UnityEngine;
 
 namespace DummyWarMod.Missions
@@ -44,12 +45,13 @@ namespace DummyWarMod.Missions
                 if (!string.IsNullOrEmpty(savePath) && File.Exists(savePath))
                 {
                     string json = File.ReadAllText(savePath, Encoding.UTF8);
-                    Roster = JsonUtility.FromJson<SquadCampaignRoster>(json);
+                    Roster = SquadCampaignModel.Deserialize(json);
                 }
             }
             catch (Exception ex)
             {
                 ModDiagnostics.LogCaught("SquadCampaign.Load", ex);
+                WeaponLoadoutStore.KeepDamagedFile(savePath);
             }
 
             if (Roster == null || Roster.Members == null || Roster.Members.Count == 0)
@@ -64,8 +66,10 @@ namespace DummyWarMod.Missions
             if (Roster == null || string.IsNullOrEmpty(savePath)) return;
             try
             {
-                string json = JsonUtility.ToJson(Roster, prettyPrint: true);
-                File.WriteAllText(savePath, json, new UTF8Encoding(false));
+                string tmp = savePath + ".tmp";
+                File.WriteAllText(tmp, SquadCampaignModel.Serialize(Roster), new UTF8Encoding(false));
+                File.Copy(tmp, savePath, overwrite: true);
+                File.Delete(tmp);
             }
             catch (Exception ex)
             {

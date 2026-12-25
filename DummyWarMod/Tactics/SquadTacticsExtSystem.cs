@@ -21,7 +21,6 @@ namespace DummyWarMod.Tactics
         public static SquadTacticsExtSystem Instance { get; private set; }
 
         public SquadFormationKind ActiveFormation { get; private set; } = SquadFormationKind.Wedge;
-        public bool ShowCompass { get; set; } = true;
 
         private readonly Dictionary<int, int> killCountsByBodyId = new Dictionary<int, int>(64);
         private float nextAiAssistTime;
@@ -202,27 +201,29 @@ namespace DummyWarMod.Tactics
         private void OnGUI()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
-            if (TestLabConfig.IsHeadless || !ShowCompass || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
+            if (TestLabConfig.IsHeadless || GameMenu.Blocking || SandboxEditor.Editing || UI.ModUI.IsAnyWindowOpen || UI.OperatorLoadoutUI.IsOpen) return;
             if (FpvDroneSystem.Instance != null && FpvDroneSystem.Instance.IsPilotingFpv) return;
             Camera cam = ModCameraUtil.GetActiveCamera();
             if (cam == null) return;
 
             float now = Time.unscaledTime;
-            if (now >= nextCompassRefreshAt || string.IsNullOrEmpty(cachedCompassLine))
+            bool showStrip = ModConfig.ShowFormationWindHud.Value;
+            if (showStrip && (now >= nextCompassRefreshAt || string.IsNullOrEmpty(cachedCompassLine)))
             {
                 nextCompassRefreshAt = now + 0.12f;
-                float yaw = cam.transform.eulerAngles.y;
-                string heading = SquadTacticsExtModel.FormatCompassHeading(yaw);
+                // The game draws its own compass right below; repeat the heading only when that one is off.
+                string heading = GameSettings.Compass ? string.Empty
+                    : $"▲ {SquadTacticsExtModel.FormatCompassHeading(cam.transform.eulerAngles.y)}  ·  ";
                 string windTxt = string.Empty;
                 if (Weapons.AdvancedWeaponRealismSystem.Instance != null)
                 {
                     var w = Weapons.AdvancedWeaponRealismSystem.Instance.CurrentWind;
                     windTxt = $" | Ветер {w.SpeedMps:0.0} м/с {SquadTacticsExtModel.FormatCompassHeading(w.AzimuthDeg)}";
                 }
-                cachedCompassLine = $"▲ {heading}  ·  Строй: {GetFormationLabelRu(ActiveFormation)}{windTxt}";
+                cachedCompassLine = $"{heading}Строй: {GetFormationLabelRu(ActiveFormation)}{windTxt}";
             }
 
-            UI.TacticalTheme.DrawHudChip(
+            if (showStrip) UI.TacticalTheme.DrawHudChip(
                 new Rect(Screen.width * 0.5f - 220f, 6f, 440f, 22f),
                 cachedCompassLine,
                 UI.TacticalTheme.TextPrimary,

@@ -608,7 +608,27 @@ namespace DummyWarMod.Tactics
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
                 SoldierTacticalState st = mgr.GetState(__instance);
-                if (st == null || !st.LastMorale.ShouldRetreat) return;
+                if (st == null) return;
+                RetreatHome(__instance, st, ref orders);
+                RecordGoalFlip(__instance, st);
+            }
+
+            /// <summary>Counts how often a panicking man turns round to a different place within a second.</summary>
+            private static void RecordGoalFlip(CombatBrain brain, SoldierTacticalState st)
+            {
+                float since = Time.time - st.LastPanicAt;
+                if (since > 0f && since < 1f) TacticalTelemetry.PanicSeconds += since;
+                st.LastPanicAt = Time.time;
+                if (TacticalReflectionCache.BrainHasDestRef == null || TacticalReflectionCache.BrainDestRef == null
+                    || !TacticalReflectionCache.BrainHasDestRef(brain)) return;
+                Vector3 dest = TacticalReflectionCache.BrainDestRef(brain);
+                if (since < 1f && (dest - st.LastPanicDest).sqrMagnitude > 9f) TacticalTelemetry.PanicGoalFlips++;
+                st.LastPanicDest = dest;
+            }
+
+            private static void RetreatHome(CombatBrain __instance, SoldierTacticalState st, ref CombatOrders orders)
+            {
+                if (!st.LastMorale.ShouldRetreat) return;
 
                 // Direct panicked soldiers toward friendly rear base instead of running randomly into open!
                 Vector3 here = TacticalCombatManager.SafePos(__instance);

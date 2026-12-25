@@ -1000,6 +1000,7 @@ namespace DummyWarMod.UI
         private float BuildTacticsAndTestLabMenuContent(RectTransform content, float y)
         {
             y = AddSection(content, y, "РЕАЛИСТИЧНЫЕ БОЕВЫЕ СИСТЕМЫ И ИСПРАВЛЕНИЯ ИИ");
+            y = AddSwitchRow(content, y, "Верхняя строка: строй отряда и ветер", ModConfig.ShowFormationWindHud.Value, b => ModConfig.ShowFormationWindHud.Value = b);
             y = AddSwitchRow(content, y, "Показывать, откуда в вас попали", ModConfig.ShowHitDirection.Value, b => ModConfig.ShowHitDirection.Value = b);
             y = AddSwitchRow(content, y, "Система подавления (страх огня, прижимание к земле / лёжа)", ModConfig.EnableSuppressionOverhaul.Value, b => ModConfig.EnableSuppressionOverhaul.Value = b);
             y = AddSwitchRow(content, y, "Мораль подразделений (паника, отступление, потеря боеспособности)", ModConfig.EnableMoraleSystem.Value, b => ModConfig.EnableMoraleSystem.Value = b);

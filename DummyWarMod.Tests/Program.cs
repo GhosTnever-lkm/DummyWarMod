@@ -236,6 +236,8 @@ namespace DummyWarMod.Tests
             Run("Hit direction: angle and fade", TestHitDirectionAngles);
             Run("Loose props: bullet and blast pushes stay bounded", TestLoosePropPushesBounded);
             Run("Labyrinth: spawns, objectives and covers stay clear of walls", TestLabyrinthSpawnsAndCoversStayClearOfWalls);
+            Run("Saves: JSON round trip, damaged files are reported", TestSaveJsonRoundTripAndDamage);
+            Run("Saves: campaign squad survives a restart", TestSquadRosterSurvivesRestart);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

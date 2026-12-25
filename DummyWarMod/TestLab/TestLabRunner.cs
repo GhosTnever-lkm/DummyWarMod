@@ -933,6 +933,11 @@ namespace DummyWarMod.TestLab
                 out report.UtilitySwitchesPerMin,
                 out report.UtilityTopIntents);
             report.UtilityDiversityPct = div01 * 100f;
+            report.UtilityTopIntents += string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                " NoContact:{0:0}% PanicFlips/min:{1:0.0} (panic {2:0}s)",
+                100.0 * TacticalTelemetry.UtilityNoContactEvaluations / Math.Max(1, TacticalTelemetry.UtilityIntentEvaluations),
+                60f * TacticalTelemetry.PanicGoalFlips / Math.Max(1f, TacticalTelemetry.PanicSeconds),
+                TacticalTelemetry.PanicSeconds);
 
             // Pass/Fail criteria
             report.Passed = true;

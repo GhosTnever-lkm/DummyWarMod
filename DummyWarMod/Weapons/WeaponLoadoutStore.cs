@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
 using UnityEngine;
 
 namespace DummyWarMod.Weapons
@@ -25,13 +26,6 @@ namespace DummyWarMod.Weapons
                 Config = Config != null ? Config.Clone() : new WeaponAttachmentConfig()
             };
         }
-    }
-
-    [Serializable]
-    internal sealed class WeaponStoreBlob
-    {
-        public List<WeaponAttachmentConfig> Items = new List<WeaponAttachmentConfig>();
-        public SquadLoadoutPreset CustomPreset;
     }
 
     public static class WeaponLoadoutStore
@@ -219,31 +213,82 @@ namespace DummyWarMod.Weapons
             try
             {
                 string json = File.ReadAllText(filePath, Encoding.UTF8);
-                var blob = JsonUtility.FromJson<WeaponStoreBlob>(json);
-                if (blob?.Items != null)
+                var root = SaveJson.Read(json) as Dictionary<string, object>;
+                List<object> items = SaveJson.GetList(root, "Items");
+                if (items != null)
                 {
-                    foreach (var item in blob.Items)
+                    foreach (object item in items)
                     {
-                        if (item != null && !string.IsNullOrEmpty(item.WeaponId))
-                        {
-                            SanitizeConfig(item);
-                            saved[item.WeaponId] = item;
-                        }
+                        WeaponAttachmentConfig cfg = FromMap(item as Dictionary<string, object>);
+                        if (cfg.WeaponId.Length > 0) saved[cfg.WeaponId] = cfg;
                     }
                 }
-                if (blob?.CustomPreset != null && !string.IsNullOrEmpty(blob.CustomPreset.WeaponId))
+                Dictionary<string, object> preset = SaveJson.GetMap(root, "CustomPreset");
+                string presetWeapon = SaveJson.GetString(preset, "WeaponId", "");
+                if (presetWeapon.Length > 0)
                 {
-                    var cp = blob.CustomPreset.Clone();
-                    cp.Id = "custom";
-                    cp.NameRu = "Свой";
-                    SanitizeConfig(cp.Config);
-                    customPreset = cp;
+                    customPreset = new SquadLoadoutPreset
+                    {
+                        Id = "custom",
+                        NameRu = "Свой",
+                        WeaponId = presetWeapon,
+                        Config = FromMap(SaveJson.GetMap(preset, "Config"))
+                    };
                 }
             }
             catch (Exception ex)
             {
                 Plugin.Log.LogWarning($"Failed to load weapon presets: {ex.Message}");
+                KeepDamagedFile(filePath);
             }
+        }
+
+        /// <summary>The next save would overwrite a file that could not be read, so set it aside.</summary>
+        internal static void KeepDamagedFile(string path)
+        {
+            try { File.Copy(path, path + ".bad", overwrite: true); }
+            catch (Exception ex) { ModDiagnostics.LogCaught("WeaponLoadoutStore.KeepDamagedFile", ex); }
+        }
+
+        private static Dictionary<string, object> ToMap(WeaponAttachmentConfig c) => new Dictionary<string, object>
+        {
+            ["WeaponId"] = c.WeaponId,
+            ["Optic"] = c.Optic,
+            ["Muzzle"] = c.Muzzle,
+            ["Laser"] = c.Laser,
+            ["Flashlight"] = c.Flashlight,
+            ["Grip"] = c.Grip,
+            ["MagAmmo"] = c.MagAmmo,
+            ["Barrel"] = c.Barrel,
+            ["Stock"] = c.Stock,
+            ["Handguard"] = c.Handguard,
+            ["Accessory"] = c.Accessory,
+            ["LaserOn"] = c.LaserOn,
+            ["FlashlightOn"] = c.FlashlightOn,
+            ["ThermalPalette"] = c.ThermalPalette
+        };
+
+        private static WeaponAttachmentConfig FromMap(Dictionary<string, object> m)
+        {
+            var c = new WeaponAttachmentConfig
+            {
+                WeaponId = SaveJson.GetString(m, "WeaponId", ""),
+                Optic = SaveJson.GetInt(m, "Optic", 0),
+                Muzzle = SaveJson.GetInt(m, "Muzzle", 0),
+                Laser = SaveJson.GetInt(m, "Laser", 0),
+                Flashlight = SaveJson.GetInt(m, "Flashlight", 0),
+                Grip = SaveJson.GetInt(m, "Grip", 0),
+                MagAmmo = SaveJson.GetInt(m, "MagAmmo", 0),
+                Barrel = SaveJson.GetInt(m, "Barrel", 0),
+                Stock = SaveJson.GetInt(m, "Stock", 0),
+                Handguard = SaveJson.GetInt(m, "Handguard", 0),
+                Accessory = SaveJson.GetInt(m, "Accessory", 0),
+                LaserOn = SaveJson.GetBool(m, "LaserOn", true),
+                FlashlightOn = SaveJson.GetBool(m, "FlashlightOn", false),
+                ThermalPalette = SaveJson.GetInt(m, "ThermalPalette", 0)
+            };
+            SanitizeConfig(c);
+            return c;
         }
 
         public static void Save()
@@ -254,9 +299,18 @@ namespace DummyWarMod.Weapons
                 string dir = Path.GetDirectoryName(filePath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-                var blob = new WeaponStoreBlob { CustomPreset = customPreset };
-                foreach (var kv in saved) blob.Items.Add(kv.Value);
-                string json = JsonUtility.ToJson(blob, true);
+                var items = new List<object>();
+                foreach (var kv in saved) items.Add(ToMap(kv.Value));
+                var root = new Dictionary<string, object> { ["Items"] = items };
+                if (customPreset != null)
+                {
+                    root["CustomPreset"] = new Dictionary<string, object>
+                    {
+                        ["WeaponId"] = customPreset.WeaponId,
+                        ["Config"] = ToMap(customPreset.Config)
+                    };
+                }
+                string json = SaveJson.Write(root);
                 string tmp = filePath + ".tmp";
                 File.WriteAllText(tmp, json, new UTF8Encoding(false));
                 File.Copy(tmp, filePath, overwrite: true);

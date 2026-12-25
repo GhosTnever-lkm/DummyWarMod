@@ -77,6 +77,69 @@ namespace DummyWarMod.Simulation
             return r;
         }
 
+        public static string Serialize(SquadCampaignRoster roster)
+        {
+            var members = new List<object>();
+            foreach (SquadMemberRecord m in roster.Members)
+            {
+                if (m == null) continue;
+                members.Add(new Dictionary<string, object>
+                {
+                    ["Callsign"] = m.Callsign,
+                    ["Role"] = m.Role,
+                    ["PreferredWeaponId"] = m.PreferredWeaponId,
+                    ["MissionsSurvived"] = m.MissionsSurvived,
+                    ["Kills"] = m.Kills,
+                    ["WoundsSurvived"] = m.WoundsSurvived,
+                    ["ExperienceXp"] = m.ExperienceXp,
+                    ["VeteranLevel"] = m.VeteranLevel,
+                    ["Morale01"] = m.Morale01,
+                    ["Fatigue01"] = m.Fatigue01,
+                    ["Specialization"] = m.Specialization,
+                    ["Alive"] = m.Alive
+                });
+            }
+            return SaveJson.Write(new Dictionary<string, object>
+            {
+                ["CompletedMissions"] = roster.CompletedMissions,
+                ["TotalLosses"] = roster.TotalLosses,
+                ["Members"] = members
+            });
+        }
+
+        public static SquadCampaignRoster Deserialize(string json)
+        {
+            var root = SaveJson.Read(json) as Dictionary<string, object>;
+            var roster = new SquadCampaignRoster
+            {
+                CompletedMissions = SaveJson.GetInt(root, "CompletedMissions", 0),
+                TotalLosses = SaveJson.GetInt(root, "TotalLosses", 0)
+            };
+            List<object> members = SaveJson.GetList(root, "Members");
+            if (members == null) return roster;
+            foreach (object item in members)
+            {
+                if (!(item is Dictionary<string, object> m)) continue;
+                var d = new SquadMemberRecord();
+                roster.Members.Add(new SquadMemberRecord
+                {
+                    Callsign = SaveJson.GetString(m, "Callsign", d.Callsign),
+                    Role = SaveJson.GetString(m, "Role", d.Role),
+                    PreferredWeaponId = SaveJson.GetString(m, "PreferredWeaponId", d.PreferredWeaponId),
+                    MissionsSurvived = SaveJson.GetInt(m, "MissionsSurvived", 0),
+                    Kills = SaveJson.GetInt(m, "Kills", 0),
+                    WoundsSurvived = SaveJson.GetInt(m, "WoundsSurvived", 0),
+                    ExperienceXp = SaveJson.GetInt(m, "ExperienceXp", 0),
+                    VeteranLevel = SaveJson.GetInt(m, "VeteranLevel", d.VeteranLevel),
+                    Morale01 = SaveJson.GetFloat(m, "Morale01", d.Morale01),
+                    Fatigue01 = SaveJson.GetFloat(m, "Fatigue01", 0f),
+                    Specialization = SaveJson.GetString(m, "Specialization", d.Specialization),
+                    Alive = SaveJson.GetBool(m, "Alive", true)
+                });
+            }
+            return roster;
+        }
+
         public static void RecordMissionOutcome(SquadCampaignRoster roster, bool victory, int survivedCount, int totalKills)
         {
             if (roster == null || roster.Members == null || roster.Members.Count == 0) return;

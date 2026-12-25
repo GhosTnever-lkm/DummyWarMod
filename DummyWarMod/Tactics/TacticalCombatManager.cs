@@ -136,6 +136,10 @@ namespace DummyWarMod.Tactics
         public Vector3 WithdrawGoal;
         public bool HasWithdrawGoal;
         public float WithdrawGoalUntil = -100f;
+
+        // Last step in panic and where he was running
+        public float LastPanicAt = -100f;
+        public Vector3 LastPanicDest;
         public float NextVengeanceSpreadAt;
         public float LastSituationalGrenadeAt = -100f;
         public float GrenadeInitialHoldSec = 20f;
@@ -1330,6 +1334,7 @@ namespace DummyWarMod.Tactics
                         in st.Traits, st.Memory, in st.Skills, ref st.IntentCommitment, in sit, Time.time, st.InstanceId, useSoftmax: true);
                     bool switchedIntent = hadPrevCommit && st.IntentCommitment.CommittedIntent != prevCommitted;
                     TacticalTelemetry.RecordUtilityIntent((int)st.LastDecision.Intent, switchedIntent);
+                    if (sit.NearbyEnemies == 0) TacticalTelemetry.UtilityNoContactEvaluations++;
                     if (Time.time >= st.HitReactionUntil)
                     {
                         st.CurrentEmotion = st.LastDecision.Emotion;
