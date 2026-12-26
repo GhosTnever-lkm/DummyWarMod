@@ -99,10 +99,13 @@ namespace DummyWarMod.Tactics
             Transform modelRoot = new GameObject("Model").transform;
             modelRoot.SetParent(transform, false);
 
+            Transform[] wheelTransforms = null;
             ExternalVehicleMeshLoader.VehicleModelBundle bundle = ExternalVehicleMeshLoader.TryLoadBundle(TypeId);
             if (bundle != null && bundle.Hull != null && bundle.Hull.Length > 0)
             {
-                ExternalVehicleMeshLoader.InstantiateParts(bundle.Hull, modelRoot, "HullMesh");
+                // Wheels stay ours (spin/spring/steer in VehicleModelRig); wheelModels stays empty so the
+                // game never moves the mesh wheels to physics positions that do not match the model.
+                ExternalVehicleMeshLoader.InstantiateHull(bundle, modelRoot, out wheelTransforms);
             }
             else
             {
@@ -138,47 +141,47 @@ namespace DummyWarMod.Tactics
                         }
                         else if (TypeId == VehicleTypeId.ArmoredCar_TigrM)
                         {
-                            BuildTigrKordBarrel(gun.Gun);
+                            BuildTigrKordBarrel(gun.Gun, bundle.HasMeta ? bundle.MuzzleOffset.z : 1.45f);
                         }
                     }
                 }
             }
+
+            if (bundle != null && bundle.Hull != null && bundle.Hull.Length > 0)
+                VehicleModelRig.Attach(gameObject, wheelTransforms, bundle, spec.Tracked, this, true);
         }
+
+        // Shared across every Tigr: one detailed mesh per material instead of new primitives and
+        // new materials per spawn (the old Paint() calls leaked two materials per vehicle).
+        private static Material tigrArmor, kordMetal;
 
         private static void BuildTigrRoofMount(Transform turretTr)
         {
-            Material armor = Paint("TigrRoofArmor", new Color(0.24f, 0.25f, 0.21f), 0.18f, 0.10f);
-            GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            ring.name = "RoofRing";
-            ring.transform.SetParent(turretTr, false);
-            ring.transform.localPosition = new Vector3(0f, 0.04f, 0f);
-            ring.transform.localScale = new Vector3(0.72f, 0.06f, 0.72f);
-            ring.GetComponent<Renderer>().sharedMaterial = armor;
-            Collider rc = ring.GetComponent<Collider>();
-            if (rc != null) Destroy(rc);
-
-            GameObject shield = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            shield.name = "GunShield";
-            shield.transform.SetParent(turretTr, false);
-            shield.transform.localPosition = new Vector3(0f, 0.26f, 0.28f);
-            shield.transform.localScale = new Vector3(0.56f, 0.34f, 0.045f);
-            shield.GetComponent<Renderer>().sharedMaterial = armor;
-            Collider sc = shield.GetComponent<Collider>();
-            if (sc != null) Destroy(sc);
+            if (tigrArmor == null)
+            {
+                tigrArmor = Paint("TigrRoofArmor", new Color(0.24f, 0.25f, 0.21f), 0.18f, 0.10f);
+                tigrArmor.hideFlags = HideFlags.HideAndDontSave;
+            }
+            AddSharedPart(turretTr, "RoofMount", ExternalVehicleMeshLoader.TigrRoofMountMesh(), tigrArmor);
         }
 
-        private static void BuildTigrKordBarrel(Transform gunTr)
+        private static void BuildTigrKordBarrel(Transform gunTr, float muzzleZ)
         {
-            Material metal = Paint("TigrGunMetal", new Color(0.16f, 0.16f, 0.17f), 0.25f, 0.15f);
-            GameObject barrel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            barrel.name = "KordBarrel";
-            barrel.transform.SetParent(gunTr, false);
-            barrel.transform.localPosition = new Vector3(0f, 0f, 0.69f);
-            barrel.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            barrel.transform.localScale = new Vector3(0.065f, 0.72f, 0.065f);
-            barrel.GetComponent<Renderer>().sharedMaterial = metal;
-            Collider bc = barrel.GetComponent<Collider>();
-            if (bc != null) Destroy(bc);
+            if (kordMetal == null)
+            {
+                kordMetal = Paint("TigrGunMetal", new Color(0.16f, 0.16f, 0.17f), 0.25f, 0.15f);
+                kordMetal.hideFlags = HideFlags.HideAndDontSave;
+            }
+            AddSharedPart(gunTr, "Kord", ExternalVehicleMeshLoader.KordMesh(muzzleZ), kordMetal);
+        }
+
+        private static void AddSharedPart(Transform parent, string name, Mesh mesh, Material material)
+        {
+            if (mesh == null) return;
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
         }
 
         // Door is a point inside the hull by the exit; Stand is how far from it a man gets on and off.
@@ -587,6 +590,7 @@ namespace DummyWarMod.Tactics
 
         public static void EnsureRegisteredInEditor()
         {
+            ExternalVehicleMeshLoader.BeginWarmup();
             if (itemsInjected) return;
             try
             {

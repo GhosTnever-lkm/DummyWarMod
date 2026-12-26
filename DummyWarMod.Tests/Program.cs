@@ -44,6 +44,13 @@ namespace DummyWarMod.Tests
             Run("Mission routes and outcomes", MissionPass);
             Run("Vehicle crew roles", TestVehicleCrewRoles);
             Run("Vehicle mobility", TestVehicleMobility);
+            Run("Vehicle models: weld keeps every triangle", TestVehicleMeshWeld);
+            Run("Vehicle models: LODs keep the outline", TestVehicleMeshLod);
+            Run("Vehicle models: wheels found and pivoted on the axle", TestVehicleWheelDetection);
+            Run("Vehicle models: wheel spin, suspension, track scroll", TestVehicleRunningGear);
+            Run("Vehicle models: damage look and LOD bands", TestVehicleDamageLook);
+            Run("Vehicle models: procedural Kord and Tigr mount", TestVehicleProceduralParts);
+            Run("Vehicle models: steer extraction, hull kick and seamed wheels", TestVehicleSteerAndSeams);
             Run("Native vehicles: steering never divides by zero, turrets reach the firing window", TestNativeVehicleDriveTuning);
             Run("Slope hold: a standing man does not creep downhill", TestSlopeHold);
             Run("New weapon modules survive saving and have prices", TestNewAttachmentsSurviveSanitize);
