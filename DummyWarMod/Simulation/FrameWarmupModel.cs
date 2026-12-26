@@ -8,6 +8,8 @@ namespace DummyWarMod.Simulation
         public int PrewarmDrips;
         public int PrewarmDeathPools;
         public int PrewarmFootprints;
+        public int PrewarmScorchDecals;
+        public int PbrTexturesPerFrame;
         public int DecalsPerFrame;
         public int DripsPerFrame;
         public int DeathPoolsPerFrame;
@@ -36,6 +38,8 @@ namespace DummyWarMod.Simulation
                     PrewarmDrips = 0,
                     PrewarmDeathPools = 0,
                     PrewarmFootprints = 0,
+                    PrewarmScorchDecals = 0,
+                    PbrTexturesPerFrame = 0,
                     DecalsPerFrame = 0,
                     DripsPerFrame = 0,
                     DeathPoolsPerFrame = 0,
@@ -51,6 +55,8 @@ namespace DummyWarMod.Simulation
             int preDrips = lowEndOrMassive ? 16 : 28;
             int prePools = lowEndOrMassive ? 8 : 14;
             int prePrints = lowEndOrMassive ? 12 : 20;
+            int preScorch = lowEndOrMassive ? 32 : 64;
+            int pbrPerF = lowEndOrMassive ? 2 : 3;
 
             int decalsPerF = lowEndOrMassive ? 9 : 16;
             int dripsPerF = lowEndOrMassive ? 4 : 7;
@@ -71,6 +77,8 @@ namespace DummyWarMod.Simulation
                 PrewarmDrips = preDrips,
                 PrewarmDeathPools = prePools,
                 PrewarmFootprints = prePrints,
+                PrewarmScorchDecals = preScorch,
+                PbrTexturesPerFrame = pbrPerF,
                 DecalsPerFrame = decalsPerF,
                 DripsPerFrame = dripsPerF,
                 DeathPoolsPerFrame = poolsPerF,

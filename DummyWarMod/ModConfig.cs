@@ -94,7 +94,8 @@ namespace DummyWarMod
         // --- Scope & Post-Processing ---
         public static ConfigEntry<int> ScopeResolution;        // 192..1024 (presets: 256, 384, 512, 768, 1024)
         public static ConfigEntry<bool> ScopeMsaa;             // false = faster PiP scope
-        public static ConfigEntry<int> UltraLookMode;          // 0 = Vanilla, 1 = Fast (No Bloom), 2 = Off
+        public static ConfigEntry<int> UltraLookMode;          // 0 = Vanilla, 1 = Fast (Color Only), 2 = Off, 3 = Smart (Micro-Bloom + Crisp)
+        public static ConfigEntry<int> ColorGradingProfile;    // 0 = TacticalRealism, 1 = CinematicContrast, 2 = ColdBodycam, 3 = Vanilla
 
         // --- Shadows & Lighting ---
         public static ConfigEntry<int> ShadowMode;             // 0 = Off, 1 = Hard, 2 = Soft, 3 = Vanilla
@@ -109,6 +110,7 @@ namespace DummyWarMod
         public static ConfigEntry<float> FarClipPlane;         // 200 .. 1500 (0 = Vanilla)
         public static ConfigEntry<float> DetailDistanceScale;  // 0.25 .. 1.25 (scales Detail.Near)
         public static ConfigEntry<bool> HideGrassAndWeeds;     // Hides small ground grass/weeds/leaves
+        public static ConfigEntry<bool> EnablePbrArenaMaterials; // 128x128 normal maps + rain wetness + Contact AO on mod arenas
 
         // --- Blood, Gore & Particles ---
         public static ConfigEntry<int> BloodFieldAtlas;        // 0 = Off, 1024, 2048, 4096
@@ -119,6 +121,8 @@ namespace DummyWarMod
         public static ConfigEntry<float> ShellCasingRate;      // 0 .. 1.0
         public static ConfigEntry<float> ImpactEffectsRate;    // 0.2 .. 1.0
         public static ConfigEntry<bool> DisableDecorVfx;       // Birds, distant smoke, room dust, distant war
+        public static ConfigEntry<int> VfxQualityMode;         // 0 = AutoZeroLoss, 1 = UltraRealism, 2 = LightFast, 3 = VanillaOff
+        public static ConfigEntry<bool> EnablePersistentBattleScars; // GPU-instanced blast scorch marks & expanded shot decals
 
         // --- CPU: Physics, Ragdolls & AI ---
         public static ConfigEntry<int> RagdollSolverPreset;    // 0 = Vanilla (48/12), 1 = Balanced (24/6->10/3), 2 = Performance (16/4->6/2), 3 = UltraFPS (10/2->4/1)
@@ -270,7 +274,8 @@ namespace DummyWarMod
 
             ScopeResolution = cfg.Bind("ScopeAndPost", "ScopeResolution", 512, new ConfigDescription("PiP scope RenderTexture size (192..1024; presets: 256, 384, 512, 768, 1024)", new AcceptableValueRange<int>(192, 1024)));
             ScopeMsaa = cfg.Bind("ScopeAndPost", "ScopeMsaa", false, "Enable 2x MSAA on PiP scopes (off = faster)");
-            UltraLookMode = cfg.Bind("ScopeAndPost", "UltraLookMode", 0, new ConfigDescription("0 = Vanilla, 1 = Fast (no 5-pass HDR Bloom), 2 = Off", new AcceptableValueRange<int>(0, 2)));
+            UltraLookMode = cfg.Bind("ScopeAndPost", "UltraLookMode", 3, new ConfigDescription("0 = Vanilla (SSAO+Bloom), 1 = Fast (Color Only), 2 = Off, 3 = Smart (Quarter-Res Micro-Bloom + Crisp, no Depth prepass)", new AcceptableValueRange<int>(0, 3)));
+            ColorGradingProfile = cfg.Bind("ScopeAndPost", "ColorGradingProfile", 0, new ConfigDescription("Color grading preset: 0 = Tactical Realism, 1 = Cinematic Contrast, 2 = Cold Bodycam, 3 = Vanilla", new AcceptableValueRange<int>(0, 3)));
 
             ShadowMode = cfg.Bind("Shadows", "ShadowMode", 3, new ConfigDescription("0 = Off, 1 = Hard, 2 = Soft, 3 = Vanilla", new AcceptableValueRange<int>(0, 3)));
             ShadowDistance = cfg.Bind("Shadows", "ShadowDistance", -1f, new ConfigDescription("Shadow draw distance in meters (-1 = Vanilla, 0 = Off, 20..180)", new AcceptableValueRange<float>(-1f, 180f)));
@@ -283,6 +288,7 @@ namespace DummyWarMod
             FarClipPlane = cfg.Bind("Rendering", "FarClipPlane", 0f, new ConfigDescription("Camera far clip plane in meters (0 = Vanilla, 200..1500)", new AcceptableValueRange<float>(0f, 1500f)));
             DetailDistanceScale = cfg.Bind("Rendering", "DetailDistanceScale", 0.85f, new ConfigDescription("Scales visual detail & face/kit culling distance", new AcceptableValueRange<float>(0.25f, 1.25f)));
             HideGrassAndWeeds = cfg.Bind("Rendering", "HideGrassAndWeeds", false, "Hide small ground grass, weeds and leaves for extra FPS");
+            EnablePbrArenaMaterials = cfg.Bind("Rendering", "EnablePbrArenaMaterials", true, "128x128 procedural PBR normal maps, rain wetness and GPU-instanced Contact AO on custom arenas");
 
             BloodFieldAtlas = cfg.Bind("BloodAndVFX", "BloodFieldAtlas", 2048, new ConfigDescription("Ground blood fluid atlas size on map load (0=Off, 1024, 2048, 4096)", new AcceptableValueList<int>(0, 1024, 2048, 4096)));
             BloodSimDivisor = cfg.Bind("BloodAndVFX", "BloodSimDivisor", 2, new ConfigDescription("Blood fluid GPU sim tick divisor (0=Off, 1=Every tick, 2=Half, 4=Quarter)", new AcceptableValueList<int>(0, 1, 2, 4)));
@@ -292,6 +298,8 @@ namespace DummyWarMod
             ShellCasingRate = cfg.Bind("BloodAndVFX", "ShellCasingRate", 0.8f, new ConfigDescription("Spent shell casing spawn rate", new AcceptableValueRange<float>(0f, 1f)));
             ImpactEffectsRate = cfg.Bind("BloodAndVFX", "ImpactEffectsRate", 1.0f, new ConfigDescription("Bullet impact VFX density", new AcceptableValueRange<float>(0.2f, 1f)));
             DisableDecorVfx = cfg.Bind("BloodAndVFX", "DisableDecorVfx", false, "Disable ambient birds, distant smoke columns, room dust, distant war VFX");
+            VfxQualityMode = cfg.Bind("BloodAndVFX", "VfxQualityMode", 0, new ConfigDescription("Zero-Loss VFX Governor: 0 = Auto (Zero FPS Loss), 1 = Ultra Realism, 2 = Light, 3 = Vanilla Off", new AcceptableValueRange<int>(0, 3)));
+            EnablePersistentBattleScars = cfg.Bind("BloodAndVFX", "EnablePersistentBattleScars", true, "GPU-instanced blast scorch craters, ash marks and expanded bullet impact decal capacity");
 
             RagdollSolverPreset = cfg.Bind("CPU", "RagdollSolverPreset", 1, new ConfigDescription("0 = Vanilla (48/12), 1 = Balanced (24/6->10/3), 2 = Performance (16/4->6/2), 3 = UltraFPS (10/2->4/1)", new AcceptableValueRange<int>(0, 3)));
             PhysicsTickHz = cfg.Bind("CPU", "PhysicsTickHz", 50, new ConfigDescription("Physics tick rate Hz (50 = Vanilla, 40 = Lighter, 33 = Potato CPU)", new AcceptableValueRange<int>(30, 60)));
@@ -379,7 +387,8 @@ namespace DummyWarMod
                     UpscaleFilter.Value = 0;
                     ScopeResolution.Value = 512;
                     ScopeMsaa.Value = false;
-                    UltraLookMode.Value = 1;
+                    UltraLookMode.Value = 3;
+                    VfxQualityMode.Value = 0;
                     ShadowMode.Value = 1; // Hard shadows (much faster, crisp)
                     ShadowDistance.Value = 65f;
                     ShadowCascades.Value = 2;
@@ -412,6 +421,7 @@ namespace DummyWarMod
                     ScopeResolution.Value = 384;
                     ScopeMsaa.Value = false;
                     UltraLookMode.Value = 2;
+                    VfxQualityMode.Value = 2;
                     ShadowMode.Value = 1;
                     ShadowDistance.Value = 45f;
                     ShadowCascades.Value = 0;
@@ -444,6 +454,7 @@ namespace DummyWarMod
                     ScopeResolution.Value = 256;
                     ScopeMsaa.Value = false;
                     UltraLookMode.Value = 2;
+                    VfxQualityMode.Value = 2;
                     ShadowMode.Value = 0; // Shadows off
                     ShadowDistance.Value = 0f;
                     ShadowCascades.Value = 0;

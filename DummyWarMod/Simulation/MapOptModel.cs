@@ -44,6 +44,7 @@ namespace DummyWarMod.Simulation
         public float SkyDustG;
         public float SkyDustB;
         public float SkyExposureMult;
+        public float CloudCover;
         public int MinPixelLightCount;
         public float AiSightRangeMult;
     }
@@ -211,6 +212,7 @@ namespace DummyWarMod.Simulation
                     SkyDustG = 0.24f,
                     SkyDustB = 0.28f,
                     SkyExposureMult = 0.58f,
+                    CloudCover = 0.38f,
                     MinPixelLightCount = 2,
                     AiSightRangeMult = 0.68f
                 };
@@ -243,6 +245,7 @@ namespace DummyWarMod.Simulation
                     SkyDustG = 0.045f,
                     SkyDustB = 0.080f,
                     SkyExposureMult = 0.22f,
+                    CloudCover = 0.28f,
                     MinPixelLightCount = 2,
                     AiSightRangeMult = 0.36f
                 };
@@ -274,9 +277,76 @@ namespace DummyWarMod.Simulation
                 SkyDustG = 1.0f,
                 SkyDustB = 1.0f,
                 SkyExposureMult = 1.0f,
+                CloudCover = 0.18f,
                 MinPixelLightCount = 0,
                 AiSightRangeMult = 1.0f
             };
+        }
+
+        /// <summary>
+        /// Harmonizes Day/Dusk/Night skylight parameters with active weather for AmbientMode.Skybox SH shading.
+        /// </summary>
+        public static LightingProfile CombineLightingWithWeather(LightingProfile baseProfile, WeatherMode weather)
+        {
+            LightingProfile p = baseProfile;
+            if (p.Mode == BattlefieldLightingMode.Day)
+            {
+                // Ensure Day sky RGB multipliers stay valid if fed directly into weather tinting
+                p.SkyZenithR = SimMath.Sanitize(p.SkyZenithR, 1f);
+                p.SkyZenithG = SimMath.Sanitize(p.SkyZenithG, 1f);
+                p.SkyZenithB = SimMath.Sanitize(p.SkyZenithB, 1f);
+                p.SkyHorizonR = SimMath.Sanitize(p.SkyHorizonR, 1f);
+                p.SkyHorizonG = SimMath.Sanitize(p.SkyHorizonG, 1f);
+                p.SkyHorizonB = SimMath.Sanitize(p.SkyHorizonB, 1f);
+                p.SkyDustR = SimMath.Sanitize(p.SkyDustR, 1f);
+                p.SkyDustG = SimMath.Sanitize(p.SkyDustG, 1f);
+                p.SkyDustB = SimMath.Sanitize(p.SkyDustB, 1f);
+            }
+
+            switch (weather)
+            {
+                case WeatherMode.Overcast:
+                    p.CloudCover = SimMath.Max(p.CloudCover, 0.68f);
+                    p.SunIntensityMult *= 0.72f;
+                    p.SunIntensityMax = SimMath.Max(p.SunIntensityMin, p.SunIntensityMax * 0.78f);
+                    p.AmbientIntensity *= 0.92f;
+                    p.SkyExposureMult *= 0.88f;
+                    p.SkyZenithR = SimMath.Lerp(p.SkyZenithR, 0.42f, 0.35f);
+                    p.SkyZenithG = SimMath.Lerp(p.SkyZenithG, 0.45f, 0.35f);
+                    p.SkyZenithB = SimMath.Lerp(p.SkyZenithB, 0.49f, 0.35f);
+                    break;
+                case WeatherMode.Rain:
+                    p.CloudCover = SimMath.Max(p.CloudCover, 0.88f);
+                    p.SunIntensityMult *= 0.52f;
+                    p.SunIntensityMax = SimMath.Max(p.SunIntensityMin, p.SunIntensityMax * 0.60f);
+                    p.AmbientIntensity *= 0.78f;
+                    p.SkyExposureMult *= 0.72f;
+                    p.SkyZenithR = SimMath.Lerp(p.SkyZenithR, 0.24f, 0.48f);
+                    p.SkyZenithG = SimMath.Lerp(p.SkyZenithG, 0.28f, 0.48f);
+                    p.SkyZenithB = SimMath.Lerp(p.SkyZenithB, 0.34f, 0.48f);
+                    p.SkyHorizonR = SimMath.Lerp(p.SkyHorizonR, 0.34f, 0.40f);
+                    p.SkyHorizonG = SimMath.Lerp(p.SkyHorizonG, 0.38f, 0.40f);
+                    p.SkyHorizonB = SimMath.Lerp(p.SkyHorizonB, 0.44f, 0.40f);
+                    break;
+                case WeatherMode.HeavyFog:
+                    p.CloudCover = SimMath.Max(p.CloudCover, 0.95f);
+                    p.SunIntensityMult *= 0.45f;
+                    p.SunIntensityMax = SimMath.Max(p.SunIntensityMin, p.SunIntensityMax * 0.55f);
+                    p.AmbientIntensity *= 0.88f;
+                    p.SkyExposureMult *= 0.82f;
+                    p.SkyHorizonR = SimMath.Lerp(p.SkyHorizonR, 0.60f, 0.50f);
+                    p.SkyHorizonG = SimMath.Lerp(p.SkyHorizonG, 0.63f, 0.50f);
+                    p.SkyHorizonB = SimMath.Lerp(p.SkyHorizonB, 0.66f, 0.50f);
+                    break;
+                default:
+                    p.CloudCover = SimMath.Clamp01(SimMath.Sanitize(p.CloudCover, 0.18f));
+                    break;
+            }
+            p.CloudCover = SimMath.Clamp01(p.CloudCover);
+            p.SunIntensityMult = SimMath.Clamp(SimMath.Sanitize(p.SunIntensityMult, 1f), 0.05f, 2f);
+            p.AmbientIntensity = SimMath.Clamp(SimMath.Sanitize(p.AmbientIntensity, 1f), 0.10f, 2f);
+            p.SkyExposureMult = SimMath.Clamp(SimMath.Sanitize(p.SkyExposureMult, 1f), 0.08f, 2f);
+            return p;
         }
 
         /// <summary>

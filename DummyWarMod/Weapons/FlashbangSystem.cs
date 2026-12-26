@@ -270,33 +270,37 @@ namespace DummyWarMod.Weapons
             if (TestLabConfig.IsHeadless) return;
             try
             {
-                if (cachedFlashMat == null)
+                Vector3 burstPt = center + Vector3.up * 0.16f;
+                ShotEffects fx = ShotEffects.Instance;
+                if (fx != null)
                 {
-                    Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
-                    if (sh != null)
+                    fx.Flare(burstPt, 1.45f);
+                    fx.Sparks(burstPt, Vector3.up, 14, 7.2f);
+                    ParticleSystem smokePs = TacticalReflectionCache.ShotFxGunSmokeRef != null
+                        ? TacticalReflectionCache.ShotFxGunSmokeRef(fx)
+                        : null;
+                    if (smokePs != null)
                     {
-                        cachedFlashMat = new Material(sh)
+                        Color32 whiteMist = new Color32(236, 236, 232, 165);
+                        for (int i = 0; i < 6; i++)
                         {
-                            color = new Color(1f, 0.98f, 0.90f, 0.92f),
-                            hideFlags = HideFlags.HideAndDontSave
-                        };
+                            float a = (i / 6f) * 6.2831853f;
+                            Vector3 d = new Vector3(Mathf.Cos(a), 0.18f, Mathf.Sin(a));
+                            var ep = new ParticleSystem.EmitParams
+                            {
+                                position = burstPt,
+                                velocity = d * 3.4f,
+                                startLifetime = 0.55f,
+                                startSize = 0.42f,
+                                rotation = UnityEngine.Random.Range(0f, 360f),
+                                startColor = whiteMist
+                            };
+                            smokePs.Emit(ep, 1);
+                        }
                     }
                 }
-                GameObject pop = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                pop.name = "ModFlashbangPop";
-                pop.transform.position = center + Vector3.up * 0.12f;
-                pop.transform.localScale = Vector3.one * 0.35f;
-                Collider col = pop.GetComponent<Collider>();
-                if (col != null) Destroy(col);
-                MeshRenderer mr = pop.GetComponent<MeshRenderer>();
-                if (mr != null && cachedFlashMat != null)
-                {
-                    mr.sharedMaterial = cachedFlashMat;
-                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    mr.receiveShadows = false;
-                }
-                FlashbangPopVisual popVis = pop.AddComponent<FlashbangPopVisual>();
-                popVis.InitMaterial(cachedFlashMat);
+                BattlefieldVfxSystem.Instance?.TriggerFlashLight(burstPt, new Color(1.0f, 0.97f, 0.90f), 6.0f, 15f, 0.055f);
+                BattlefieldVfxSystem.Instance?.StampScorchDecal(center, Vector3.up, 0.95f, 0.55f);
             }
             catch (Exception ex)
             {

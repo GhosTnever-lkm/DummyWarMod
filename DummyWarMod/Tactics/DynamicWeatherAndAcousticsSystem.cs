@@ -101,6 +101,9 @@ namespace DummyWarMod.Tactics
             {
                 rainObj.SetActive(false);
             }
+
+            Optimization.MapOptimizer.Instance?.ApplyLightingMode();
+            Maps.TestRoomBuilder.Instance?.RefreshWeatherAndLighting();
         }
 
         private void EnsureRainEmitter()
@@ -112,30 +115,35 @@ namespace DummyWarMod.Tactics
             rainPs = rainObj.AddComponent<ParticleSystem>();
             var main = rainPs.main;
             main.loop = true;
-            main.startLifetime = 0.75f;
-            main.startSpeed = 18f;
-            main.startSize = 0.045f;
-            main.startColor = new Color(0.75f, 0.82f, 0.90f, 0.42f);
-            main.maxParticles = 160; // Intel UHD friendly
+            main.startLifetime = 0.68f;
+            main.startSpeed = 22f;
+            main.startSize = 0.032f;
+            main.startColor = new Color(0.76f, 0.83f, 0.91f, 0.36f);
+            main.maxParticles = 220; // Intel UHD friendly
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
             var emission = rainPs.emission;
-            emission.rateOverTime = 140f;
+            emission.rateOverTime = 210f;
 
             var shape = rainPs.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(22f, 0.5f, 22f);
+            shape.scale = new Vector3(24f, 0.5f, 24f);
 
             var psr = rainObj.GetComponent<ParticleSystemRenderer>();
             if (psr != null)
             {
-                Shader sh = Shader.Find("Particles/Standard Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                psr.renderMode = ParticleSystemRenderMode.Stretch;
+                psr.lengthScale = 3.2f;
+                psr.velocityScale = 0.08f;
+                psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                psr.receiveShadows = false;
+                Shader sh = Shader.Find("Particles/Standard Unlit") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
                 if (sh != null)
                 {
                     rainMat = new Material(sh)
                     {
                         name = "DW_RainParticleMat",
-                        color = new Color(0.75f, 0.82f, 0.90f, 0.42f),
+                        color = new Color(0.76f, 0.83f, 0.91f, 0.36f),
                         hideFlags = HideFlags.HideAndDontSave
                     };
                     psr.sharedMaterial = rainMat;
@@ -157,7 +165,17 @@ namespace DummyWarMod.Tactics
 
             if (rainObj != null && rainObj.activeSelf)
             {
+                // Slight wind-angled fall for realistic diagonal rain sheets
+                float windTiltX = 6f;
+                float windTiltZ = 4f;
+                if (Weapons.AdvancedWeaponRealismSystem.Instance != null)
+                {
+                    WindState w = Weapons.AdvancedWeaponRealismSystem.Instance.CurrentWind;
+                    windTiltX = Mathf.Clamp(w.WindZ * 1.4f, -18f, 18f);
+                    windTiltZ = Mathf.Clamp(-w.WindX * 1.4f, -18f, 18f);
+                }
                 rainObj.transform.position = cam.transform.position + new Vector3(0f, 12f, 0f);
+                rainObj.transform.rotation = Quaternion.Euler(90f + windTiltX, 0f, windTiltZ);
             }
 
             float now = Time.unscaledTime;

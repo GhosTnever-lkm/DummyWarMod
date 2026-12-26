@@ -37,6 +37,7 @@ namespace DummyWarMod.Tactics
             public float ExpireAt;
             public float SecondsWithoutLos;
             public int Seed;
+            public float TrailGap;
         }
 
         private const int MaxActiveMissiles = 4;
@@ -358,6 +359,12 @@ namespace DummyWarMod.Tactics
             });
 
             ApplyBackblastBehindLauncher(cam.transform.position, cam.transform.forward);
+            if (!TestLabConfig.IsHeadless)
+            {
+                RocketEffects.Instance?.Ignite(spawnPos, -launchDir);
+                ShotEffects.Instance?.MuzzleDust(spawnPos, -launchDir, 1.15f);
+                BattlefieldVfxSystem.Instance?.TriggerFlashLight(spawnPos, new Color(1f, 0.72f, 0.25f), 4.2f, 12f, 0.08f);
+            }
             CombatImmersionSystem.Instance?.PushRadioSitrep($"Пуск ПТРК ({(AttackMode == AtgmAttackMode.TopAttack ? "TOP-ATTACK" : "DIRECT")})! Осталось ракет: {MissilesRemaining}");
             UnequipAtgm(false);
         }
@@ -451,6 +458,13 @@ namespace DummyWarMod.Tactics
                     continue;
                 }
 
+                if (!TestLabConfig.IsHeadless && RocketEffects.Instance != null)
+                {
+                    Vector3 mDir = m.Vel.sqrMagnitude > 0.1f ? m.Vel.normalized : Vector3.forward;
+                    RocketEffects.Instance.Trail(m.Pos, nextPos, 1, ref m.TrailGap);
+                    RocketEffects.Instance.Flame(nextPos - mDir * 0.45f, -mDir);
+                }
+
                 m.Pos = nextPos;
                 m.Go.transform.position = m.Pos;
                 if (m.Vel.sqrMagnitude > 0.1f)
@@ -462,6 +476,12 @@ namespace DummyWarMod.Tactics
         {
             bool topStrike = m.Mode == AtgmAttackMode.TopAttack && m.ClimbedApex;
             float dmgPower = AtgmModel.ComputeArmorDamagePower(AtgmModel.BaseWarheadPower, m.Mode, topStrike);
+            if (!TestLabConfig.IsHeadless && RocketEffects.Instance != null)
+            {
+                Vector3 dir = m.Vel.sqrMagnitude > 0.1f ? m.Vel.normalized : Vector3.down;
+                RocketEffects.Instance.Burst(impactPos, -dir, dir, false);
+                RocketEffects.Instance.Spall(impactPos, dir);
+            }
             ReconstructionDemo.Instance?.Detonate(impactPos, null, dmgPower * 0.72f, 34f);
             TacticalVehicleSystem.Instance?.ApplyExplosionDamage(impactPos, AtgmModel.WarheadSplashRadiusM, dmgPower);
             FireSpreadSystem.Instance?.SpawnFireZone(impactPos, 16f, 3.0f);

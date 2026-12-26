@@ -113,6 +113,34 @@ namespace DummyWarMod.Optimization
             yield return null;
             if (gen != warmupGeneration) yield break;
 
+            // Step 1c: Prewarm BattlefieldVfxSystem (GPU-instanced scorch craters, rain rings, 2 pooled flash lights) & FireSpreadSystem!
+            try
+            {
+                BattlefieldVfxSystem.Instance?.WarmupAssets();
+                FireSpreadSystem.Instance?.WarmupAssets();
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("FrameWarmup.BattlefieldVfxAssets", ex);
+            }
+            yield return null;
+            if (gen != warmupGeneration) yield break;
+
+            // Step 1d: Prewarm PBR arena textures & normal maps if a custom arena is active
+            try
+            {
+                if (DummyWarMod.Maps.TestRoomBuilder.IsTestRoomActive)
+                {
+                    DummyWarMod.Maps.TestRoomBuilder.Instance?.WarmupMaterialsStep();
+                }
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("FrameWarmup.PbrArenaAssets", ex);
+            }
+            yield return null;
+            if (gen != warmupGeneration) yield break;
+
             // Step 2..N: Prewarm WallBloodDecalPool textures/materials/meshes and inactive pooled GameObjects in small chunks
             int safetyFrames = 0;
             while (safetyFrames < 16)

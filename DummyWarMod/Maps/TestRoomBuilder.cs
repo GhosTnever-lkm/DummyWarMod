@@ -412,7 +412,35 @@ namespace DummyWarMod.Maps
             }
             arenaLights.Clear();
             navIgnoredColliders.Clear();
+            contactAoMatrices.Clear();
+            contactAoBucket?.Clear();
             DestroyWorldUvMeshes();
+        }
+
+        public void RefreshWeatherAndLighting()
+        {
+            if (matFloor != null) ApplyArenaLighting();
+        }
+
+        public void WarmupMaterialsStep()
+        {
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode) return;
+            EnsureMaterials();
+        }
+
+        private void LateUpdate()
+        {
+            if (!IsTestRoomActive || DummyWarMod.TestLab.TestLabConfig.IsHeadless || contactAoBucket == null || contactAoMatrices.Count == 0)
+                return;
+            if (ModConfig.EnablePbrArenaMaterials != null && !ModConfig.EnablePbrArenaMaterials.Value)
+                return;
+            contactAoBucket.BeginFrame();
+            Color col = Color.white;
+            for (int i = 0; i < contactAoMatrices.Count; i++)
+            {
+                contactAoBucket.Submit(contactAoMatrices[i], col);
+            }
+            contactAoBucket.Render();
         }
 
         private void DestroyMaterials()
@@ -1448,6 +1476,10 @@ namespace DummyWarMod.Maps
             {
                 Collider c = go.GetComponent<Collider>();
                 if (c != null) Destroy(c);
+            }
+            if (mat != matGlassTint && mat != matFoliage && mat != matAccentAlpha && mat != matAccentBravo)
+            {
+                RecordContactAoForBox(localPos, size, yawDeg);
             }
             return go;
         }

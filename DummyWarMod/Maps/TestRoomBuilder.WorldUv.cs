@@ -47,6 +47,7 @@ namespace DummyWarMod.Maps
         {
             var verts = new Vector3[24];
             var normals = new Vector3[24];
+            var tangents = new Vector4[24];
             var uvs = new Vector2[24];
             var tris = new int[36];
             for (int f = 0; f < 6; f++)
@@ -59,16 +60,18 @@ namespace DummyWarMod.Maps
                 Vector3 right = Vector3.Cross(up, n);
                 float w = Mathf.Abs(right.x) * size.x + Mathf.Abs(right.y) * size.y + Mathf.Abs(right.z) * size.z;
                 float h = up.y > 0.5f ? size.y : size.z;
+                bool flip = Vector3.Dot(Vector3.Cross(up, right), n) < 0f;
+                Vector4 tang = new Vector4(right.x, right.y, right.z, flip ? 1f : -1f);
                 for (int k = 0; k < 4; k++)
                 {
                     float r = k == 1 || k == 2 ? 0.5f : -0.5f;
                     float u = k >= 2 ? 0.5f : -0.5f;
                     verts[f * 4 + k] = n * 0.5f + right * r + up * u;
                     normals[f * 4 + k] = n;
+                    tangents[f * 4 + k] = tang;
                     uvs[f * 4 + k] = new Vector2((r + 0.5f) * w * ku, (u + 0.5f) * h * kv);
                 }
                 int t = f * 6, b = f * 4;
-                bool flip = Vector3.Dot(Vector3.Cross(up, right), n) < 0f;
                 tris[t] = b;
                 tris[t + 1] = flip ? b + 1 : b + 2;
                 tris[t + 2] = flip ? b + 2 : b + 1;
@@ -79,6 +82,7 @@ namespace DummyWarMod.Maps
             var mesh = new Mesh { name = "DW_WorldUvBox", hideFlags = HideFlags.HideAndDontSave };
             mesh.vertices = verts;
             mesh.normals = normals;
+            mesh.SetTangents(new List<Vector4>(tangents));
             mesh.uv = uvs;
             mesh.triangles = tris;
             mesh.RecalculateBounds();

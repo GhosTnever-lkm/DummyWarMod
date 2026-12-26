@@ -41,6 +41,7 @@ namespace DummyWarMod.Tactics
             public GameObject Go;
             public Vector3 Vel;
             public float ExpireAt;
+            public float NextWispAt;
         }
 
         private sealed class ManpadsMissile
@@ -51,6 +52,7 @@ namespace DummyWarMod.Tactics
             public GunshipInstance Target;
             public bool Decoyed;
             public float ExpireAt;
+            public float TrailGap;
         }
 
         private readonly List<GunshipInstance> gunships = new List<GunshipInstance>(4);
@@ -343,6 +345,12 @@ namespace DummyWarMod.Tactics
                 ExpireAt = Time.time + 7.0f
             });
 
+            if (!TestLabConfig.IsHeadless)
+            {
+                RocketEffects.Instance?.Ignite(startPos, -cam.transform.forward);
+                ShotEffects.Instance?.MuzzleDust(startPos, -cam.transform.forward, 0.85f);
+            }
+
             LockState = default;
             CombatImmersionSystem.Instance?.PushRadioSitrep("ПУСК ПЗРК «Игла-С»! Ракета пошла на цель!");
 
@@ -506,6 +514,12 @@ namespace DummyWarMod.Tactics
                 }
                 f.Vel += Vector3.down * 4.5f * dt;
                 f.Go.transform.position += f.Vel * dt;
+                if (!TestLabConfig.IsHeadless && now >= f.NextWispAt && ShotEffects.Instance != null)
+                {
+                    f.NextWispAt = now + 0.08f;
+                    ShotEffects.Instance.Wisp(f.Go.transform.position, 0.92f);
+                    ShotEffects.Instance.Flare(f.Go.transform.position, 0.34f);
+                }
             }
         }
 
@@ -564,7 +578,14 @@ namespace DummyWarMod.Tactics
                     }
                 }
 
+                Vector3 prevPos = m.Pos;
                 m.Pos += m.Vel * dt;
+                if (!TestLabConfig.IsHeadless && RocketEffects.Instance != null)
+                {
+                    Vector3 mDir = m.Vel.sqrMagnitude > 0.1f ? m.Vel.normalized : Vector3.forward;
+                    RocketEffects.Instance.Trail(prevPos, m.Pos, 1, ref m.TrailGap);
+                    RocketEffects.Instance.Flame(m.Pos - mDir * 0.45f, -mDir);
+                }
                 m.Go.transform.position = m.Pos;
                 if (m.Vel.sqrMagnitude > 1f) m.Go.transform.rotation = ModCameraUtil.SafeLookRotation(m.Vel);
             }

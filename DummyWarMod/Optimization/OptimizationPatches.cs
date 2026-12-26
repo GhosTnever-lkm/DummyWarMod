@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Simulation;
 using DummyWarMod.Tactics;
 using HarmonyLib;
 using UnityEngine;
@@ -270,7 +271,31 @@ namespace DummyWarMod.Optimization
             }
         }
 
-        // 12. UltraLook optimization: allow turning off completely OR skipping the heavy 5-pass HDR bloom pyramid
+        // 1b. Raise ShotEffects.MarkCapacity before Awake allocates instanced bullet-hole decal pools
+        [HarmonyPatch(typeof(ShotEffects), "Awake")]
+        private static class Patch_ShotEffects_Awake_MarkCap
+        {
+            private static void Prefix(ShotEffects __instance)
+            {
+                if (__instance == null) return;
+                if (ModConfig.EnablePersistentBattleScars != null && !ModConfig.EnablePersistentBattleScars.Value)
+                    return;
+                var preset = ModConfig.VfxQualityMode != null ? (VfxQualityPreset)ModConfig.VfxQualityMode.Value : VfxQualityPreset.AutoZeroLoss;
+                if (preset == VfxQualityPreset.VanillaOff) return;
+                int targetCap = preset == VfxQualityPreset.UltraRealism ? 1024
+                    : (preset == VfxQualityPreset.LightFast ? 384 : 768);
+                if (__instance.MarkCapacity < targetCap)
+                {
+                    __instance.MarkCapacity = targetCap;
+                }
+            }
+        }
+
+        // 12. UltraLook optimization:
+        //     0 = Vanilla (full SSAO + 5-pass HDR Bloom + Depth prepass)
+        //     1 = Fast (color grading only, NO depth prepass, NO bloom)
+        //     2 = Off (blit only, NO depth prepass)
+        //     3 = Smart (Quarter-Res Micro-Bloom w/4->w/8 + Color Profile + Upscale Crispness, NO SSAO, NO depth prepass!)
         [HarmonyPatch(typeof(UltraLook), nameof(UltraLook.Keep))]
         private static class Patch_UltraLook_Keep
         {
@@ -282,11 +307,32 @@ namespace DummyWarMod.Optimization
                     {
                         UltraLook ul = c.GetComponent<UltraLook>();
                         if (ul != null && ul.enabled) ul.enabled = false;
+                        c.depthTextureMode = DepthTextureMode.None;
                     }
                     return false;
                 }
                 return true;
             }
+        }
+
+        private static Material EnsureUltraMat(UltraLook instance)
+        {
+            Material m = refUltraMat != null ? refUltraMat(instance) : (fiUltraMat?.GetValue(instance) as Material);
+            if (m != null) return m;
+            Shader s = Shader.Find("Hidden/CombatSandbox/Ultra look");
+            if (s == null) return null;
+            m = new Material(s) { hideFlags = HideFlags.HideAndDontSave };
+            if (createdUltraMats.Count >= 8)
+            {
+                for (int i = createdUltraMats.Count - 1; i >= 0; i--)
+                {
+                    if (createdUltraMats[i] == null) createdUltraMats.RemoveAt(i);
+                }
+            }
+            createdUltraMats.Add(m);
+            if (refUltraMat != null) refUltraMat(instance) = m;
+            else fiUltraMat?.SetValue(instance, m);
+            return m;
         }
 
         [HarmonyPatch(typeof(UltraLook), "OnRenderImage")]
@@ -295,46 +341,98 @@ namespace DummyWarMod.Optimization
             private static bool Prefix(UltraLook __instance, RenderTexture src, RenderTexture dst)
             {
                 int mode = ModConfig.UltraLookMode.Value;
+                Camera ulCam = __instance.GetComponent<Camera>();
                 if (mode == 2)
+                {
+                    if (ulCam != null && ulCam.depthTextureMode != DepthTextureMode.None)
+                        ulCam.depthTextureMode = DepthTextureMode.None;
+                    Graphics.Blit(src, dst);
+                    return false;
+                }
+
+                if (mode == 0)
+                {
+                    if (ulCam != null && (ulCam.depthTextureMode & DepthTextureMode.Depth) == 0)
+                        ulCam.depthTextureMode |= DepthTextureMode.Depth;
+                    return true;
+                }
+
+                // Modes 1 (Fast Color Only) & 3 (Smart Quarter-Res Micro-Bloom) do NOT use SSAO ->
+                // disable DepthTextureMode.Depth to eliminate Unity's full-scene duplicate geometry prepass!
+                if (ulCam != null && ulCam.depthTextureMode != DepthTextureMode.None)
+                {
+                    ulCam.depthTextureMode = DepthTextureMode.None;
+                }
+
+                Material m = EnsureUltraMat(__instance);
+                if (m == null)
                 {
                     Graphics.Blit(src, dst);
                     return false;
                 }
-                if (mode == 1)
+
+                float effScale = (src != null && Screen.height > 0) ? Mathf.Clamp((float)src.height / Screen.height, 0.25f, 1.0f) : 1.0f;
+                int colorProf = ModConfig.ColorGradingProfile != null ? ModConfig.ColorGradingProfile.Value : 0;
+                int lightMode = ModConfig.LightingMode != null ? ModConfig.LightingMode.Value : 0;
+                WeatherMode weather = DynamicWeatherAndAcousticsSystem.Instance != null
+                    ? DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather
+                    : WeatherMode.Clear;
+
+                PostGradeSpec grade = GraphicsVfxModel.EvaluatePostGrade(
+                    (ColorGradingProfileId)colorProf, effScale, lightMode, weather);
+
+                m.SetVector("_AOParams", Vector4.zero);
+                m.SetTexture(PropAO, Texture2D.whiteTexture);
+                m.SetVector("_Grade", new Vector4(grade.GradeX_Contrast, grade.GradeY_Saturation, grade.GradeZ_GammaLift, grade.GradeW_Vignette));
+                m.SetVector("_WhiteBalance", new Vector4(grade.WbR, grade.WbG, grade.WbB, 1f));
+
+                if (mode == 3 && src != null && src.width >= 64 && src.height >= 64)
                 {
-                    // Fast mode: apply color grading only, skip SSAO + 5-pass HDR Bloom pyramid!
-                    Material m = refUltraMat != null ? refUltraMat(__instance) : (fiUltraMat?.GetValue(__instance) as Material);
-                    if (m == null)
+                    var vfxPreset = ModConfig.VfxQualityMode != null ? (VfxQualityPreset)ModConfig.VfxQualityMode.Value : VfxQualityPreset.AutoZeroLoss;
+                    var gov = PerformanceGovernorSystem.Instance;
+                    GovernorTier tier = gov != null ? gov.CurrentDecision.Tier : GovernorTier.Balanced;
+                    float emaMs = gov != null ? gov.EmaFrameMs : 16.6f;
+                    int aliveCount = CombatBrain.All != null ? CombatBrain.All.Count : 0;
+                    VfxFrameBudget budget = GraphicsVfxModel.EvaluateVfxFrameBudget(vfxPreset, tier, emaMs, aliveCount, effScale);
+
+                    if (budget.AllowQuarterResMicroBloom)
                     {
-                        Shader s = Shader.Find("Hidden/CombatSandbox/Ultra look");
-                        if (s != null)
+                        m.SetVector("_BloomParams", new Vector4(grade.BloomThreshold, grade.BloomSoftKnee, grade.BloomIntensity, 0f));
+                        int qw = Mathf.Max(16, src.width / 4);
+                        int qh = Mathf.Max(16, src.height / 4);
+                        int ew = Mathf.Max(8, qw / 2);
+                        int eh = Mathf.Max(8, qh / 2);
+                        RenderTexture rtQ0 = null;
+                        RenderTexture rtE = null;
+                        RenderTexture rtQ1 = null;
+                        try
                         {
-                            m = new Material(s) { hideFlags = HideFlags.HideAndDontSave };
-                            if (createdUltraMats.Count >= 8)
-                            {
-                                for (int i = createdUltraMats.Count - 1; i >= 0; i--)
-                                {
-                                    if (createdUltraMats[i] == null) createdUltraMats.RemoveAt(i);
-                                }
-                            }
-                            createdUltraMats.Add(m);
-                            if (refUltraMat != null) refUltraMat(__instance) = m;
-                            else fiUltraMat?.SetValue(__instance, m);
+                            rtQ0 = RenderTexture.GetTemporary(qw, qh, 0, RenderTextureFormat.DefaultHDR);
+                            rtE = RenderTexture.GetTemporary(ew, eh, 0, RenderTextureFormat.DefaultHDR);
+                            rtQ1 = RenderTexture.GetTemporary(qw, qh, 0, RenderTextureFormat.DefaultHDR);
+                            Graphics.Blit(src, rtQ0, m, 2); // Pass 2: HDR threshold prefilter (1/4 res)
+                            Graphics.Blit(rtQ0, rtE, m, 3);  // Pass 3: Downsample blur (1/8 res)
+                            m.SetTexture("_BloomLow", rtE);
+                            Graphics.Blit(rtQ0, rtQ1, m, 4); // Pass 4: Upsample combine (1/4 res)
+                            m.SetTexture("_Bloom", rtQ1);
+                            m.SetFloat(PropBodyCam, 0f);
+                            Graphics.Blit(src, dst, m, 5);   // Pass 5: Composite
+                            return false;
+                        }
+                        finally
+                        {
+                            if (rtQ0 != null) RenderTexture.ReleaseTemporary(rtQ0);
+                            if (rtE != null) RenderTexture.ReleaseTemporary(rtE);
+                            if (rtQ1 != null) RenderTexture.ReleaseTemporary(rtQ1);
                         }
                     }
-                    if (m != null)
-                    {
-                        m.SetVector("_AOParams", Vector4.zero);
-                        m.SetVector("_BloomParams", Vector4.zero);
-                        m.SetVector("_Grade", new Vector4(1.35f, 0.97f, 0.95f, 0.1f));
-                        m.SetVector("_WhiteBalance", new Vector4(1.01f, 1f, 0.975f, 1f));
-                        m.SetFloat(PropBodyCam, 1f); // skips bloom read in composite pass
-                        m.SetTexture(PropAO, Texture2D.whiteTexture);
-                        Graphics.Blit(src, dst, m, 5);
-                        return false;
-                    }
                 }
-                return true;
+
+                // Fallback / Mode 1 (Fast) / EmergencyLow: single Pass 5 color grading + upscale crispness
+                m.SetVector("_BloomParams", Vector4.zero);
+                m.SetFloat(PropBodyCam, 1f);
+                Graphics.Blit(src, dst, m, 5);
+                return false;
             }
         }
 

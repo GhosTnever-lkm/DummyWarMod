@@ -33,6 +33,7 @@ namespace DummyWarMod.Weapons
 
         private float jamCooldownSec;
         private float lastShotTime = -10f;
+        private float nextBarrelWispAt;
         private AudioSource clickSource;
         private AudioClip dryClickClip;
 
@@ -172,6 +173,18 @@ namespace DummyWarMod.Weapons
                 jamCooldownSec = 0f;
             else if (jamCooldownSec > 0f)
                 jamCooldownSec = Mathf.Max(0f, jamCooldownSec - dt);
+
+            if (!TestLabConfig.IsHeadless && BarrelHeat01 > 0.36f && Time.time - lastShotTime > 0.22f
+                && Time.time >= nextBarrelWispAt && ShotEffects.Instance != null)
+            {
+                float wispHz = Mathf.Lerp(1.8f, 6.0f, Mathf.Clamp01((BarrelHeat01 - 0.36f) / 0.64f));
+                nextBarrelWispAt = Time.time + (1f / wispHz);
+                CombatBrain player = BattleDirector.Instance != null ? BattleDirector.Instance.Possessed : null;
+                if (player != null && player.Alive && player.Body != null && player.Body.Rifle != null && player.Body.Rifle.Held)
+                {
+                    ShotEffects.Instance.Wisp(player.Body.Rifle.Muzzle, BarrelHeat01);
+                }
+            }
 
             if (TestLabConfig.IsHeadless || GameMenu.Blocking || UI.ModUI.IsAnyWindowOpen || SandboxEditor.Typing) return;
 

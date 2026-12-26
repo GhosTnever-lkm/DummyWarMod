@@ -2,8 +2,10 @@
 from pathlib import Path
 import struct, sys, importlib
 import numpy as np
-from art import Mesh, PALETTE, FAMILIES
+from art import Mesh, PALETTE, FAMILIES, SURFACE
 from forms import Furniture
+from markings import stamp
+from details import dress
 
 class Prop(Furniture,Mesh):
     def export(self,key,dest):
@@ -30,11 +32,12 @@ class Prop(Furniture,Mesh):
             # Weld shading at low-angle circular bands only. Keep separation lines and rims sharp.
             _,inv=np.unique(np.round(v,4),axis=0,return_inverse=True);inv=inv.ravel()
             w=np.zeros((inv.max()+1,3));np.add.at(w,inv,normals)
-            avg=w[inv];avg/=np.maximum(1e-8,np.linalg.norm(avg,axis=1)[:,None]);smooth=np.sum(avg*normals,axis=1)>.942
+            avg=w[inv];avg/=np.maximum(1e-8,np.linalg.norm(avg,axis=1)[:,None]);smooth=np.sum(avg*normals,axis=1)>.90
             normals[smooth]=avg[smooth]
             out.extend(normals.astype('<f4').tobytes())
-            axis=np.argmax(abs(normals),axis=1)
-            uv=np.c_[np.where(axis==2,v[:,0],v[:,2]),np.where(axis==1,v[:,0],v[:,1])]*.005
+            # Project per face, so a triangle never mixes two planes. One texture tile is 120 mm.
+            axis=np.repeat(np.argmax(abs(n),axis=1),3)
+            uv=np.c_[np.where(axis==2,v[:,0],v[:,2]),np.where(axis==1,v[:,0],v[:,1])]/120
             out.extend(uv.astype('<f4').tobytes())
         allv=np.vstack(verts);lo=allv.min(axis=0);hi=allv.max(axis=0)
         if hi[2]<60 or np.max(np.abs(allv))>1700:raise ValueError((key,lo,hi))
@@ -46,6 +49,7 @@ class Prop(Furniture,Mesh):
         # Optional semantic footer. Older DWM1 loaders ignore it and still display the whole prop.
         assert self.muzzle[0] >= hi[2]-12, key
         out.extend(struct.pack('<4sBB4f',b'ART1',tag,bolt,*(.001*c for c in pivot),self.muzzle[1]*.001))
+        out.extend(struct.pack('<4sB%dB'%len(materials),b'ART2',len(materials),*(SURFACE[k] for k in materials)))
         (dest/('weapon_'+key+'.dwmesh')).write_bytes(out)
         print('%-10s %5d tris  %2d finishes  z=[%4d,%4d] y=[%4d,%4d] mag=%s'%(key,len(allv)//3,len(materials),lo[2],hi[2],lo[1],hi[1],','.join(mags)))
 
@@ -55,4 +59,4 @@ if __name__=='__main__':
         if len(sys.argv)>1 and family not in sys.argv:continue
         module=importlib.import_module(family)
         for key in keys.split():
-            m=Prop();module.build(m,key);m.export(key,dest)
+            m=Prop();m.wear=key not in ('g19','aps','deagle');module.build(m,key);print('parts',dress(m,key),'marks',stamp(m,key),end=' ');m.export(key,dest)

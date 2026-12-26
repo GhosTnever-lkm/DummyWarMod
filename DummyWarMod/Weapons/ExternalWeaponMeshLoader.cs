@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using UnityEngine;
@@ -49,6 +50,15 @@ namespace DummyWarMod.Weapons
         private static Texture2D microGrainTex, walnutTex;
         private static Texture2D microBumpTex;
         private static Shader cachedStandardShader;
+        private static WeaponSurface[] surfaces;
+        private static bool surfacesTried;
+
+        /// <summary>One tileable surface of `weapon_surfaces.dwtex`: albedo with smoothness in alpha, and a normal map.</summary>
+        private sealed class WeaponSurface
+        {
+            public Texture2D Albedo, Normal;
+            public float Gain;
+        }
 
         public static string WeaponsDir => string.IsNullOrEmpty(AssetsRootDir) ? "" : Path.Combine(AssetsRootDir, "Weapons");
         public static string AttachmentsDir => string.IsNullOrEmpty(AssetsRootDir) ? "" : Path.Combine(AssetsRootDir, "Attachments");
@@ -94,7 +104,131 @@ namespace DummyWarMod.Weapons
             if (walnutTex != null) { UnityEngine.Object.Destroy(walnutTex); walnutTex = null; }
             if (microGrainTex != null) { UnityEngine.Object.Destroy(microGrainTex); microGrainTex = null; }
             if (microBumpTex != null) { UnityEngine.Object.Destroy(microBumpTex); microBumpTex = null; }
+            DestroySurfaces(surfaces);
+            surfaces = null;
+            surfacesTried = false;
             cachedStandardShader = null;
+        }
+
+        private static void DestroySurfaces(WeaponSurface[] list)
+        {
+            if (list == null) return;
+            foreach (WeaponSurface s in list)
+            {
+                if (s == null) continue;
+                if (s.Albedo != null) UnityEngine.Object.Destroy(s.Albedo);
+                if (s.Normal != null) UnityEngine.Object.Destroy(s.Normal);
+            }
+        }
+
+        /// <summary>Loads the shared weapon textures once (built by ModelArt/textures.py). Null when the file is absent or damaged.</summary>
+        private static WeaponSurface[] EnsureSurfaces()
+        {
+            if (surfacesTried) return surfaces;
+            surfacesTried = true;
+            string path = Path.Combine(WeaponsDir, "weapon_surfaces.dwtex");
+            if (!File.Exists(path)) return null;
+            WeaponSurface[] list = null;
+            try
+            {
+                using (var ms = new MemoryStream(File.ReadAllBytes(path), writable: false))
+                using (var br = new BinaryReader(ms))
+                {
+                    if (br.ReadUInt32() != 0x31545744) throw new InvalidDataException("not a DWT1 file");
+                    uint count = br.ReadUInt32();
+                    if (count == 0 || count > 16) throw new InvalidDataException("bad surface count");
+                    list = new WeaponSurface[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        int size = br.ReadUInt16();
+                        float mean = br.ReadSingle();
+                        if (size < 4 || size > 2048 || !(mean > 0.2f)) throw new InvalidDataException("bad surface header");
+                        var s = list[i] = new WeaponSurface { Gain = 1f / mean };
+                        s.Albedo = ReadSurfaceTexture(br, size, "DW_WpnSurface_" + i, false);
+                        s.Normal = ReadSurfaceTexture(br, size, "DW_WpnSurfaceNormal_" + i, true);
+                    }
+                }
+                surfaces = list;
+                Plugin.Log?.LogInfo($"[ExternalMesh] Loaded {list.Length} weapon surface textures.");
+            }
+            catch (Exception ex)
+            {
+                DestroySurfaces(list);
+                ModDiagnostics.LogCaught("ExternalWeaponMeshLoader.EnsureSurfaces", ex);
+            }
+            return surfaces;
+        }
+
+        private static Texture2D ReadSurfaceTexture(BinaryReader br, int size, string name, bool linear)
+        {
+            byte[] packed = br.ReadBytes((int)br.ReadUInt32());
+            var raw = new byte[size * size * 4];
+            using (var ds = new DeflateStream(new MemoryStream(packed, writable: false), CompressionMode.Decompress))
+            {
+                int at = 0, got;
+                while (at < raw.Length && (got = ds.Read(raw, at, raw.Length - at)) > 0) at += got;
+                if (at != raw.Length) throw new InvalidDataException("truncated texture " + name);
+            }
+            var px = new Color32[size * size];
+            for (int i = 0, b = 0; i < px.Length; i++, b += 4) px[i] = new Color32(raw[b], raw[b + 1], raw[b + 2], raw[b + 3]);
+            var t = new Texture2D(size, size, TextureFormat.RGBA32, true, linear)
+            {
+                name = name, wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear, hideFlags = HideFlags.HideAndDontSave
+            };
+            t.SetPixels32(px);
+            t.Apply(true, true); // the CPU copy is not needed after upload
+            return t;
+        }
+
+        /// <summary>Surface index per submesh from the optional ART2 footer, or null.</summary>
+        private static byte[] ReadSurfaceKinds(byte[] file, int subCount)
+        {
+            int at = file.Length - subCount - 5;
+            if (at < 8 || BitConverter.ToUInt32(file, at) != 0x32545241 || file[at + 4] != subCount) return null;
+            var kinds = new byte[subCount];
+            Array.Copy(file, at + 5, kinds, 0, subCount);
+            return kinds;
+        }
+
+        private static void ApplySurface(Material mat, WeaponSurface s)
+        {
+            mat.mainTexture = s.Albedo;
+            mat.mainTextureScale = new Vector2(1f, 1f);
+            if (mat.HasProperty("_BumpMap"))
+            {
+                mat.SetTexture("_BumpMap", s.Normal);
+                mat.SetTextureScale("_BumpMap", new Vector2(1f, 1f));
+                if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 1f);
+                mat.EnableKeyword("_NORMALMAP");
+            }
+            // Smoothness from albedo alpha. If the build stripped this variant, _Glossiness still applies.
+            if (mat.HasProperty("_SmoothnessTextureChannel")) mat.SetFloat("_SmoothnessTextureChannel", 1f);
+            if (mat.HasProperty("_GlossMapScale")) mat.SetFloat("_GlossMapScale", 1f);
+            mat.EnableKeyword("_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A");
+        }
+
+        /// <summary>Per-face tangents, needed for a normal map to be lit from the right side.</summary>
+        private static Vector4[] BuildTangents(Vector3[] v, Vector3[] n, Vector2[] uv)
+        {
+            var result = new Vector4[v.Length];
+            for (int i = 0; i + 2 < v.Length; i += 3)
+            {
+                Vector3 e1 = v[i + 1] - v[i], e2 = v[i + 2] - v[i];
+                Vector2 d1 = uv[i + 1] - uv[i], d2 = uv[i + 2] - uv[i];
+                float det = d1.x * d2.y - d2.x * d1.y;
+                float sign = det < 0f ? -1f : 1f;
+                Vector3 tu = (e1 * d2.y - e2 * d1.y) * sign, tv = (e2 * d1.x - e1 * d2.x) * sign;
+                for (int k = i; k < i + 3; k++)
+                {
+                    Vector3 t = tu - n[k] * Vector3.Dot(n[k], tu);
+                    float len = Mathf.Sqrt(Vector3.Dot(t, t));
+                    if (len < 1e-12f) { result[k] = new Vector4(1f, 0f, 0f, 1f); continue; }
+                    t = t * (1f / len);
+                    result[k] = new Vector4(t.x, t.y, t.z, Vector3.Dot(Vector3.Cross(n[k], t), tv) < 0f ? -1f : 1f);
+                }
+            }
+            return result;
         }
 
         private static Texture2D WalnutTexture()
@@ -265,6 +399,8 @@ namespace DummyWarMod.Weapons
                     // The bundled MP7 was exported butt-first. Rotate both normals and
                     // positions about the grip pivot before calibrating its rig points.
                     bool reverse = assetTag == "DW_Wpn_mp7" && subCount == 2 && bytes.Length == 466144;
+                    byte[] kinds = assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal) ? ReadSurfaceKinds(bytes, (int)subCount) : null;
+                    WeaponSurface[] skins = kinds != null ? EnsureSurfaces() : null;
                     result = new List<SubmeshAsset>((int)subCount);
                     for (int s = 0; s < subCount; s++)
                     {
@@ -329,7 +465,8 @@ namespace DummyWarMod.Weapons
                         }
 
                         bool weapon = assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal);
-                        bool wood = weapon && metallic < 0.10f && r > 0.30f && r > 1.65f * g && assetTag != "DW_Wpn_aps";
+                        WeaponSurface skin = skins != null && kinds[s] < skins.Length ? skins[kinds[s]] : null;
+                        bool wood = skin == null && weapon && metallic < 0.10f && r > 0.30f && r > 1.65f * g && assetTag != "DW_Wpn_aps";
                         if (wood)
                         {
                             // Use object space so grain runs along the furniture across UV seams.
@@ -343,6 +480,8 @@ namespace DummyWarMod.Weapons
                             gloss = Mathf.Clamp(gloss, 0.39f, 0.55f);
                             r *= 1.22f; g *= 1.23f; b *= 1.24f;
                         }
+                        // Textures average below white, so lift the tint to keep each finish at its authored brightness.
+                        if (skin != null) { r *= skin.Gain; g *= skin.Gain; b *= skin.Gain; }
                         var tris = new int[vCount];
                         for (int i = 0; i < vCount; i++) tris[i] = i;
 
@@ -354,6 +493,7 @@ namespace DummyWarMod.Weapons
                         mesh.vertices = verts;
                         mesh.normals = norms;
                         mesh.uv = uvs;
+                        if (skin != null) mesh.SetTangents(BuildTangents(verts, norms, uvs));
                         mesh.triangles = tris;
                         mesh.RecalculateBounds();
 
@@ -363,12 +503,13 @@ namespace DummyWarMod.Weapons
                             mat.mainTexture = WalnutTexture();
                             mat.mainTextureScale = new Vector2(1f, 1f);
                         }
+                        if (skin != null) ApplySurface(mat, skin);
                         result.Add(new SubmeshAsset { Mesh = mesh, Material = mat });
                     }
 
                     // Optional ART1 metadata on the new weapon pack. Plain DWM1 and unrelated packs
                     // keep their existing part names and origins. Shift vertices only once, before caching.
-                    if (ms.Length - ms.Position == 22 && assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal)
+                    if (ms.Length - ms.Position == (kinds != null ? 27 + kinds.Length : 22) && assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal)
                         && br.ReadUInt32() == 0x31545241)
                     {
                         int magazine = br.ReadByte(), slide = br.ReadByte();

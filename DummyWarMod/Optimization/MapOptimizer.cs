@@ -46,6 +46,7 @@ namespace DummyWarMod.Optimization
             public Color Horizon;
             public Color Dust;
             public float Exposure;
+            public float CloudCover;
         }
 
         private struct OrigLightState
@@ -201,7 +202,8 @@ namespace DummyWarMod.Optimization
                     Zenith = a.Zenith,
                     Horizon = a.Horizon,
                     Dust = a.Dust,
-                    Exposure = a.Exposure
+                    Exposure = a.Exposure,
+                    CloudCover = a.CloudCover
                 };
             }
             if (seenAtmosIds.Add(id))
@@ -578,9 +580,14 @@ namespace DummyWarMod.Optimization
                     }
                 }
 
-                LightingProfile profile = MapOptModel.GetLightingProfile(mode);
+                WeatherMode activeWeather = DynamicWeatherAndAcousticsSystem.Instance != null
+                    ? DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather
+                    : WeatherMode.Clear;
+                LightingProfile baseProfile = MapOptModel.GetLightingProfile(mode);
+                LightingProfile profile = MapOptModel.CombineLightingWithWeather(baseProfile, activeWeather);
+                bool hasAtmosphere = cachedAtmospheres.Count > 0;
 
-                if (mode == 0)
+                if (mode == 0 && activeWeather == WeatherMode.Clear)
                 {
                     RenderSettings.ambientMode = origAmbientMode;
                     RenderSettings.ambientIntensity = origAmbientIntensity;
@@ -609,18 +616,26 @@ namespace DummyWarMod.Optimization
                             a.Horizon = orig.Horizon;
                             a.Dust = orig.Dust;
                             a.Exposure = orig.Exposure;
+                            a.CloudCover = orig.CloudCover;
                             InvokeApplySky(a);
                         }
                     }
                 }
                 else
                 {
-                    RenderSettings.ambientMode = AmbientMode.Flat;
-                    RenderSettings.ambientIntensity = profile.AmbientIntensity;
-                    RenderSettings.ambientLight = new Color(profile.AmbientR, profile.AmbientG, profile.AmbientB, 1f);
-                    RenderSettings.fogColor = new Color(profile.FogR, profile.FogG, profile.FogB, 1f);
+                    // AmbientMode.Skybox lets Atmosphere Spherical Harmonics light tops from sky and undersides from ground bounce!
+                    RenderSettings.ambientMode = hasAtmosphere ? AmbientMode.Skybox : AmbientMode.Flat;
+                    RenderSettings.ambientIntensity = mode == 0 ? origAmbientIntensity * profile.AmbientIntensity : profile.AmbientIntensity;
+                    if (!hasAtmosphere)
+                    {
+                        RenderSettings.ambientLight = new Color(profile.AmbientR, profile.AmbientG, profile.AmbientB, 1f);
+                    }
+                    if (mode > 0)
+                    {
+                        RenderSettings.fogColor = new Color(profile.FogR, profile.FogG, profile.FogB, 1f);
+                    }
 
-                    Color sunTint = new Color(profile.SunR, profile.SunG, profile.SunB, 1f);
+                    Color sunTint = mode == 0 ? Color.white : new Color(profile.SunR, profile.SunG, profile.SunB, 1f);
                     for (int i = cachedSunLights.Count - 1; i >= 0; i--)
                     {
                         Light l = cachedSunLights[i];
@@ -628,8 +643,9 @@ namespace DummyWarMod.Optimization
                         float baseInt = origLights.TryGetValue(l.GetInstanceID(), out OrigLightState orig)
                             ? orig.Intensity
                             : l.intensity;
+                        Color baseCol = origLights.TryGetValue(l.GetInstanceID(), out orig) ? orig.Color : l.color;
                         l.intensity = Mathf.Clamp(baseInt * profile.SunIntensityMult, profile.SunIntensityMin, profile.SunIntensityMax);
-                        l.color = sunTint;
+                        l.color = mode == 0 ? baseCol : sunTint;
                     }
 
                     Color zenith = new Color(profile.SkyZenithR, profile.SkyZenithG, profile.SkyZenithB, 1f);
@@ -640,18 +656,39 @@ namespace DummyWarMod.Optimization
                     {
                         Atmosphere a = cachedAtmospheres[i];
                         if (a == null) { cachedAtmospheres.RemoveAt(i); continue; }
-                        float baseExp = origAtmospheres.TryGetValue(a.GetInstanceID(), out OrigAtmosphereState orig)
-                            ? orig.Exposure
-                            : a.Exposure;
-                        a.Zenith = zenith;
-                        a.Horizon = horizon;
-                        a.Dust = dust;
-                        a.Exposure = Mathf.Max(0.05f, baseExp * profile.SkyExposureMult);
+                        if (origAtmospheres.TryGetValue(a.GetInstanceID(), out OrigAtmosphereState orig))
+                        {
+                            if (mode == 0)
+                            {
+                                a.Zenith = Color.Lerp(orig.Zenith, zenith, activeWeather == WeatherMode.Clear ? 0f : 0.42f);
+                                a.Horizon = Color.Lerp(orig.Horizon, horizon, activeWeather == WeatherMode.Clear ? 0f : 0.38f);
+                                a.Dust = orig.Dust;
+                            }
+                            else
+                            {
+                                a.Zenith = zenith;
+                                a.Horizon = horizon;
+                                a.Dust = dust;
+                            }
+                            a.Exposure = Mathf.Max(0.05f, orig.Exposure * profile.SkyExposureMult);
+                        }
+                        else
+                        {
+                            if (mode > 0)
+                            {
+                                a.Zenith = zenith;
+                                a.Horizon = horizon;
+                                a.Dust = dust;
+                            }
+                            a.Exposure = Mathf.Max(0.05f, a.Exposure * profile.SkyExposureMult);
+                        }
+                        a.CloudCover = profile.CloudCover;
                         InvokeApplySky(a);
                     }
                 }
 
                 CurrentLightingMode = mode;
+                DummyWarMod.Maps.TestRoomBuilder.Instance?.RefreshWeatherAndLighting();
             }
             catch (Exception ex)
             {

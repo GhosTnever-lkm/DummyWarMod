@@ -34,7 +34,14 @@ namespace DummyWarMod.Maps
         private Material matDangerStripe;
         private Material matFoliage;
 
-        private readonly List<Texture2D> extraTextures = new List<Texture2D>(16);
+        private readonly List<Texture2D> extraTextures = new List<Texture2D>(32);
+        private Texture2D normBrick, normAsphalt, normGrass, normConcrete, normTile, normPlank, normRibbed, normPlaster, normRoof;
+        private Texture2D contactAoTex;
+        private Material contactAoMat;
+        private Mesh contactAoQuadMesh;
+        private DummyWarMod.Optimization.InstancedBatchBucket contactAoBucket;
+        private readonly List<Matrix4x4> contactAoMatrices = new List<Matrix4x4>(512);
+        private const int MaxContactAoStrips = 512;
 
         private static readonly Color DayAsphaltColor = new Color(0.30f, 0.31f, 0.33f);
         private static readonly Color DayGrassColor = new Color(0.39f, 0.46f, 0.30f);
@@ -61,18 +68,28 @@ namespace DummyWarMod.Maps
         {
             if (std == null || matAsphalt != null) return;
 
-            Texture2D texBrick = BuildBrickTex();
-            Texture2D texAsphalt = BuildNoiseTex(0.84f, 1.0f, 17);
-            Texture2D texGrass = BuildGrassTex();
-            Texture2D texConcrete = BuildTileGridTex(0.96f, 0.78f, 32, 31);
-            Texture2D texTile = BuildTileGridTex(0.98f, 0.82f, 16, 47);
-            Texture2D texPlank = BuildWoodPlankTex();
-            Texture2D texRibbed = BuildRibbedMetalTex();
-            Texture2D texPlaster = BuildNoiseTex(0.92f, 1.0f, 73);
+            Texture2D texBrick = BuildBrickTex(out normBrick);
+            Texture2D texAsphalt = BuildNoiseTex(0.84f, 1.0f, 17, out normAsphalt, 1.85f);
+            Texture2D texGrass = BuildGrassTex(out normGrass);
+            Texture2D texConcrete = BuildTileGridTex(0.96f, 0.78f, 64, 31, out normConcrete);
+            Texture2D texTile = BuildTileGridTex(0.98f, 0.82f, 32, 47, out normTile);
+            Texture2D texPlank = BuildWoodPlankTex(out normPlank);
+            Texture2D texRibbed = BuildRibbedMetalTex(out normRibbed);
+            Texture2D texPlaster = BuildNoiseTex(0.92f, 1.0f, 73, out normPlaster, 1.15f);
             Texture2D texDanger = BuildDangerStripeTex();
-            Texture2D texRoof = BuildRoofShingleTex();
+            Texture2D texRoof = BuildRoofShingleTex(out normRoof);
 
-            Material Make(string name, Color c, Texture2D tex, float tileX = 1f, float tileY = 1f, float gloss = 0.08f, float metal = 0f)
+            static void BindNormal(Material m, Texture2D norm, float bumpScale)
+            {
+                if (m == null || norm == null || !m.HasProperty("_BumpMap")) return;
+                if (ModConfig.EnablePbrArenaMaterials != null && !ModConfig.EnablePbrArenaMaterials.Value) return;
+                m.SetTexture("_BumpMap", norm);
+                m.SetTextureScale("_BumpMap", m.mainTextureScale);
+                if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", bumpScale);
+                m.EnableKeyword("_NORMALMAP");
+            }
+
+            Material Make(string name, Color c, Texture2D tex, Texture2D norm, float bumpScale = 0.8f, float tileX = 1f, float tileY = 1f, float gloss = 0.08f, float metal = 0f)
             {
                 Material m = new Material(std) { name = name, color = c, hideFlags = HideFlags.HideAndDontSave };
                 if (tex != null)
@@ -82,51 +99,88 @@ namespace DummyWarMod.Maps
                 }
                 if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
                 if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metal);
+                BindNormal(m, norm, bumpScale);
                 return m;
             }
 
-            matAsphalt = Make("Map_Asphalt", DayAsphaltColor, texAsphalt, 6f, 6f, 0.10f);
-            matGrass = Make("Map_Grass", DayGrassColor, texGrass, 10f, 10f, 0.04f);
-            matConcreteTile = Make("Map_ConcreteTile", DayConcreteTileColor, texConcrete, 6f, 6f, 0.10f);
-            matBrick = Make("Map_Brick", DayBrickColor, texBrick, 2.5f, 1.5f, 0.06f);
-            matPlaster = Make("Map_Plaster", DayPlasterColor, texPlaster, 2f, 2f, 0.05f);
-            matPlasterBlue = Make("Map_PlasterBlue", DayPlasterBlueColor, texPlaster, 2f, 2f, 0.06f);
-            matPlasterSand = Make("Map_PlasterSand", DayPlasterSandColor, texPlaster, 2f, 2f, 0.05f);
-            matWoodPlank = Make("Map_WoodPlank", DayWoodPlankColor, texPlank, 3f, 3f, 0.14f);
-            matTileFloor = Make("Map_TileFloor", DayTileFloorColor, texTile, 5f, 5f, 0.16f);
-            matContainer = Make("Map_ContainerGreen", DayContainerColor, texRibbed, 2f, 1f, 0.18f, 0.15f);
-            matContainerRed = Make("Map_ContainerRed", DayContainerRedColor, texRibbed, 2f, 1f, 0.18f, 0.15f);
-            matContainerBlue = Make("Map_ContainerBlue", DayContainerBlueColor, texRibbed, 2f, 1f, 0.18f, 0.15f);
-            matRoof = Make("Map_Roof", DayRoofColor, texRoof, 4f, 4f, 0.08f);
-            matDarkMetal = Make("Map_DarkMetal", DayDarkMetalColor, texPlaster, 1f, 1f, 0.25f, 0.30f);
-            matGlassTint = Make("Map_GlassTint", DayGlassTintColor, null, 1f, 1f, 0.65f, 0.15f);
-            matRoadMark = Make("Map_RoadMark", DayRoadMarkColor, texPlaster, 1f, 1f, 0.05f);
-            matCurb = Make("Map_Curb", DayCurbColor, texPlaster, 2f, 1f, 0.08f);
-            matFabric = Make("Map_Fabric", DayFabricColor, texPlaster, 2f, 2f, 0.04f);
-            matDangerStripe = Make("Map_DangerStripe", DayDangerStripeColor, texDanger, 2f, 1f, 0.12f);
-            matFoliage = Make("Map_Foliage", DayFoliageColor, texGrass, 2f, 2f, 0.04f);
+            matAsphalt = Make("Map_Asphalt", DayAsphaltColor, texAsphalt, normAsphalt, 0.85f, 6f, 6f, 0.12f);
+            matGrass = Make("Map_Grass", DayGrassColor, texGrass, normGrass, 0.72f, 10f, 10f, 0.04f);
+            matConcreteTile = Make("Map_ConcreteTile", DayConcreteTileColor, texConcrete, normConcrete, 0.90f, 6f, 6f, 0.12f);
+            matBrick = Make("Map_Brick", DayBrickColor, texBrick, normBrick, 1.15f, 2.5f, 1.5f, 0.07f);
+            matPlaster = Make("Map_Plaster", DayPlasterColor, texPlaster, normPlaster, 0.65f, 2f, 2f, 0.06f);
+            matPlasterBlue = Make("Map_PlasterBlue", DayPlasterBlueColor, texPlaster, normPlaster, 0.65f, 2f, 2f, 0.07f);
+            matPlasterSand = Make("Map_PlasterSand", DayPlasterSandColor, texPlaster, normPlaster, 0.65f, 2f, 2f, 0.06f);
+            matWoodPlank = Make("Map_WoodPlank", DayWoodPlankColor, texPlank, normPlank, 0.95f, 3f, 3f, 0.15f);
+            matTileFloor = Make("Map_TileFloor", DayTileFloorColor, texTile, normTile, 0.78f, 5f, 5f, 0.18f);
+            matContainer = Make("Map_ContainerGreen", DayContainerColor, texRibbed, normRibbed, 1.10f, 2f, 1f, 0.20f, 0.16f);
+            matContainerRed = Make("Map_ContainerRed", DayContainerRedColor, texRibbed, normRibbed, 1.10f, 2f, 1f, 0.20f, 0.16f);
+            matContainerBlue = Make("Map_ContainerBlue", DayContainerBlueColor, texRibbed, normRibbed, 1.10f, 2f, 1f, 0.20f, 0.16f);
+            matRoof = Make("Map_Roof", DayRoofColor, texRoof, normRoof, 0.95f, 4f, 4f, 0.10f);
+            matDarkMetal = Make("Map_DarkMetal", DayDarkMetalColor, texPlaster, normPlaster, 0.45f, 1f, 1f, 0.28f, 0.30f);
+            matGlassTint = Make("Map_GlassTint", DayGlassTintColor, null, null, 0f, 1f, 1f, 0.68f, 0.15f);
+            matRoadMark = Make("Map_RoadMark", DayRoadMarkColor, texPlaster, normPlaster, 0.45f, 1f, 1f, 0.05f);
+            matCurb = Make("Map_Curb", DayCurbColor, texPlaster, normConcrete, 0.70f, 2f, 1f, 0.09f);
+            matFabric = Make("Map_Fabric", DayFabricColor, texPlaster, normPlaster, 0.55f, 2f, 2f, 0.04f);
+            matDangerStripe = Make("Map_DangerStripe", DayDangerStripeColor, texDanger, normPlaster, 0.40f, 2f, 1f, 0.12f);
+            matFoliage = Make("Map_Foliage", DayFoliageColor, texGrass, normGrass, 0.65f, 2f, 2f, 0.04f);
 
-            // Also enrich base materials slightly with matching procedural textures
+            // Also enrich base materials with matching PBR textures + normal relief
             if (matSandbag != null && matSandbag.mainTexture == null)
             {
                 matSandbag.mainTexture = texBrick;
                 matSandbag.mainTextureScale = new Vector2(2f, 1.5f);
+                BindNormal(matSandbag, normBrick, 1.05f);
             }
             if (matCrate != null && matCrate.mainTexture == null)
             {
                 matCrate.mainTexture = texPlank;
                 matCrate.mainTextureScale = new Vector2(1.5f, 1.5f);
+                BindNormal(matCrate, normPlank, 0.90f);
             }
             if (matOuterWall != null && matOuterWall.mainTexture == null)
             {
                 matOuterWall.mainTexture = texConcrete;
                 matOuterWall.mainTextureScale = new Vector2(4f, 1.5f);
+                BindNormal(matOuterWall, normConcrete, 0.85f);
+            }
+            if (matInnerWall != null && matInnerWall.mainTexture == null)
+            {
+                matInnerWall.mainTexture = texPlaster;
+                matInnerWall.mainTextureScale = new Vector2(3f, 1.5f);
+                BindNormal(matInnerWall, normPlaster, 0.65f);
+            }
+            if (matBarricade != null && matBarricade.mainTexture == null)
+            {
+                matBarricade.mainTexture = texConcrete;
+                matBarricade.mainTextureScale = new Vector2(2f, 1f);
+                BindNormal(matBarricade, normConcrete, 0.85f);
+            }
+            if (matWood != null && matWood.mainTexture == null)
+            {
+                matWood.mainTexture = texPlank;
+                matWood.mainTextureScale = new Vector2(2f, 1f);
+                BindNormal(matWood, normPlank, 0.85f);
+            }
+            if (matTrenchEarth != null && matTrenchEarth.mainTexture == null)
+            {
+                matTrenchEarth.mainTexture = texAsphalt;
+                matTrenchEarth.mainTextureScale = new Vector2(6f, 6f);
+                BindNormal(matTrenchEarth, normAsphalt, 1.15f);
+            }
+            if (matTrenchBerm != null && matTrenchBerm.mainTexture == null)
+            {
+                matTrenchBerm.mainTexture = texGrass;
+                matTrenchBerm.mainTextureScale = new Vector2(4f, 4f);
+                BindNormal(matTrenchBerm, normGrass, 0.95f);
             }
             if (matFloor != null && matFloor.mainTexture == null)
             {
                 matFloor.mainTexture = texConcrete;
                 matFloor.mainTextureScale = new Vector2(5f, 5f);
+                BindNormal(matFloor, normConcrete, 0.80f);
             }
+
+            EnsureContactAoAssets();
         }
 
         private void DestroyExtraMissionMaterials()
@@ -157,48 +211,161 @@ namespace DummyWarMod.Maps
                 if (extraTextures[i] != null) Destroy(extraTextures[i]);
             }
             extraTextures.Clear();
+            normBrick = normAsphalt = normGrass = normConcrete = normTile = normPlank = normRibbed = normPlaster = normRoof = null;
+            if (contactAoMat != null) { Destroy(contactAoMat); contactAoMat = null; }
+            if (contactAoTex != null) { Destroy(contactAoTex); contactAoTex = null; }
+            if (contactAoQuadMesh != null) { Destroy(contactAoQuadMesh); contactAoQuadMesh = null; }
+            contactAoBucket = null;
+            contactAoMatrices.Clear();
+        }
+
+        private void EnsureContactAoAssets()
+        {
+            if (contactAoBucket != null) return;
+            const int S = 32;
+            contactAoTex = new Texture2D(S, S, TextureFormat.RGBA32, true)
+            {
+                name = "Map_ContactAoStrip",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            var px = new Color32[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                float v = y / (float)(S - 1);
+                float a = (1f - v) * (1f - v) * 0.42f;
+                byte ab = (byte)Mathf.Clamp(Mathf.RoundToInt(a * 255f), 0, 255);
+                for (int x = 0; x < S; x++)
+                    px[y * S + x] = new Color32(0, 0, 0, ab);
+            }
+            contactAoTex.SetPixels32(px);
+            contactAoTex.Apply(true, true);
+
+            contactAoQuadMesh = new Mesh { name = "Map_ContactAoQuad", hideFlags = HideFlags.HideAndDontSave };
+            contactAoQuadMesh.vertices = new[]
+            {
+                new Vector3(-0.5f, 0f, 0f),
+                new Vector3( 0.5f, 0f, 0f),
+                new Vector3( 0.5f, 0f, 1f),
+                new Vector3(-0.5f, 0f, 1f)
+            };
+            contactAoQuadMesh.uv = new[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(1f, 1f),
+                new Vector2(0f, 1f)
+            };
+            contactAoQuadMesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            contactAoQuadMesh.RecalculateNormals();
+
+            Shader sh = Shader.Find("Legacy Shaders/Particles/Alpha Blended") ?? Shader.Find("Sprites/Default");
+            if (sh != null)
+            {
+                contactAoMat = new Material(sh)
+                {
+                    name = "Map_ContactAoMat",
+                    mainTexture = contactAoTex,
+                    color = Color.white,
+                    enableInstancing = true,
+                    renderQueue = 2460,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                contactAoBucket = new DummyWarMod.Optimization.InstancedBatchBucket(
+                    contactAoQuadMesh, contactAoMat, MaxContactAoStrips, UnityEngine.Rendering.ShadowCastingMode.Off, false);
+            }
+        }
+
+        private void RecordContactAoForBox(Vector3 localPos, Vector3 size, float yawDeg)
+        {
+            if (contactAoMatrices.Count >= MaxContactAoStrips - 4) return;
+            if (ModConfig.EnablePbrArenaMaterials != null && !ModConfig.EnablePbrArenaMaterials.Value) return;
+            float bottomY = localPos.y - size.y * 0.5f;
+            if (size.y < 0.65f || Mathf.Abs(bottomY) > 0.14f) return;
+            if (size.x < 0.45f && size.z < 0.45f) return;
+            if (size.x > 30f && size.z > 20f) return;
+
+            Vector3 worldBase = RoomOrigin + new Vector3(localPos.x, 0.008f, localPos.z);
+            Quaternion qYaw = Quaternion.Euler(0f, yawDeg, 0f);
+            float skirtW = 0.36f;
+
+            void PushEdge(Vector3 localOffset, float edgeLen, float edgeYaw)
+            {
+                if (edgeLen < 0.40f || contactAoMatrices.Count >= MaxContactAoStrips) return;
+                Vector3 wp = worldBase + qYaw * localOffset;
+                Quaternion rot = qYaw * Quaternion.Euler(0f, edgeYaw, 0f);
+                contactAoMatrices.Add(Matrix4x4.TRS(wp, rot, new Vector3(edgeLen, 1f, skirtW)));
+            }
+
+            PushEdge(new Vector3(0f, 0f, size.z * 0.5f), size.x, 0f);
+            PushEdge(new Vector3(0f, 0f, -size.z * 0.5f), size.x, 180f);
+            PushEdge(new Vector3(size.x * 0.5f, 0f, 0f), size.z, 90f);
+            PushEdge(new Vector3(-size.x * 0.5f, 0f, 0f), size.z, -90f);
         }
 
         private void ApplyExtraMissionLighting(float s)
         {
-            static void S(Material m, Color c, float k)
+            var weather = DummyWarMod.Tactics.DynamicWeatherAndAcousticsSystem.Instance != null
+                ? DummyWarMod.Tactics.DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather
+                : DummyWarMod.Simulation.WeatherMode.Clear;
+            bool pbrWet = ModConfig.EnablePbrArenaMaterials == null || ModConfig.EnablePbrArenaMaterials.Value;
+
+            void S(Material m, Color c, float k, DummyWarMod.Simulation.PbrSurfaceClass surf, float baseGloss)
             {
                 if (m == null) return;
-                // Keep a tiny linear-safe floor on dusk/night scale so dark metals & glass never collapse to pure black.
+                float dark = k;
+                float gloss = baseGloss;
+                if (pbrWet)
+                {
+                    var w = DummyWarMod.Simulation.GraphicsVfxModel.EvaluateSurfaceWetness(surf, weather, baseGloss);
+                    dark *= w.AlbedoDarkenMult;
+                    gloss = w.WetGlossiness;
+                }
                 float floor = k < 0.55f ? 0.045f : 0f;
                 m.color = new Color(
-                    Mathf.Clamp(c.r * k, floor, 1f),
-                    Mathf.Clamp(c.g * k, floor, 1f),
-                    Mathf.Clamp(c.b * k, floor, 1f),
+                    Mathf.Clamp(c.r * dark, floor, 1f),
+                    Mathf.Clamp(c.g * dark, floor, 1f),
+                    Mathf.Clamp(c.b * dark, floor, 1f),
                     1f);
+                if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
             }
-            S(matAsphalt, DayAsphaltColor, s);
-            S(matGrass, DayGrassColor, s);
-            S(matConcreteTile, DayConcreteTileColor, s);
-            S(matBrick, DayBrickColor, s);
-            S(matPlaster, DayPlasterColor, s);
-            S(matPlasterBlue, DayPlasterBlueColor, s);
-            S(matPlasterSand, DayPlasterSandColor, s);
-            S(matWoodPlank, DayWoodPlankColor, s);
-            S(matTileFloor, DayTileFloorColor, s);
-            S(matContainer, DayContainerColor, s);
-            S(matContainerRed, DayContainerRedColor, s);
-            S(matContainerBlue, DayContainerBlueColor, s);
-            S(matRoof, DayRoofColor, s);
-            S(matDarkMetal, DayDarkMetalColor, s);
-            S(matGlassTint, DayGlassTintColor, s);
-            S(matRoadMark, DayRoadMarkColor, s);
-            S(matCurb, DayCurbColor, s);
-            S(matFabric, DayFabricColor, s);
-            S(matDangerStripe, DayDangerStripeColor, s);
-            S(matFoliage, DayFoliageColor, s);
+            S(matAsphalt, DayAsphaltColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Asphalt, 0.12f);
+            S(matGrass, DayGrassColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Earth, 0.04f);
+            S(matConcreteTile, DayConcreteTileColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Concrete, 0.12f);
+            S(matBrick, DayBrickColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Brick, 0.07f);
+            S(matPlaster, DayPlasterColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Plaster, 0.06f);
+            S(matPlasterBlue, DayPlasterBlueColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Plaster, 0.07f);
+            S(matPlasterSand, DayPlasterSandColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Plaster, 0.06f);
+            S(matWoodPlank, DayWoodPlankColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Wood, 0.15f);
+            S(matTileFloor, DayTileFloorColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Concrete, 0.18f);
+            S(matContainer, DayContainerColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Metal, 0.20f);
+            S(matContainerRed, DayContainerRedColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Metal, 0.20f);
+            S(matContainerBlue, DayContainerBlueColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Metal, 0.20f);
+            S(matRoof, DayRoofColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Roof, 0.10f);
+            S(matDarkMetal, DayDarkMetalColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Metal, 0.28f);
+            S(matGlassTint, DayGlassTintColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Metal, 0.68f);
+            S(matRoadMark, DayRoadMarkColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Asphalt, 0.05f);
+            S(matCurb, DayCurbColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Concrete, 0.09f);
+            S(matFabric, DayFabricColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Fabric, 0.04f);
+            S(matDangerStripe, DayDangerStripeColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Concrete, 0.12f);
+            S(matFoliage, DayFoliageColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Earth, 0.04f);
+            S(matFloor, DayFloorColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Concrete, 0.12f);
+            S(matOuterWall, DayOuterWallColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Concrete, 0.06f);
+            S(matInnerWall, DayInnerWallColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Plaster, 0.06f);
+            S(matBarricade, DayBarricadeColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Concrete, 0.08f);
+            S(matWood, DayWoodColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Wood, 0.10f);
+            S(matCrate, DayCrateColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Wood, 0.12f);
+            S(matTrenchEarth, DayTrenchEarthColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Earth, 0.05f);
+            S(matTrenchBerm, DayTrenchBermColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Earth, 0.04f);
+            S(matSandbag, DaySandbagColor, s, DummyWarMod.Simulation.PbrSurfaceClass.Fabric, 0.05f);
         }
 
-        // ---------------- PROCEDURAL 64x64 TEXTURE GENERATORS ----------------
+        // ---------------- PROCEDURAL 128x128 PBR TEXTURE + NORMAL MAP GENERATORS ----------------
 
-        private Texture2D FinalizeTex(string name, Color32[] px, int size)
+        private Texture2D FinalizeTex(string name, Color32[] px, int size, bool linear = false)
         {
-            Texture2D t = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            Texture2D t = new Texture2D(size, size, TextureFormat.RGBA32, true, linear)
             {
                 name = name,
                 wrapMode = TextureWrapMode.Repeat,
@@ -206,9 +373,34 @@ namespace DummyWarMod.Maps
                 hideFlags = HideFlags.HideAndDontSave
             };
             t.SetPixels32(px);
-            t.Apply(true, false);
+            t.Apply(true, true);
             extraTextures.Add(t);
             return t;
+        }
+
+        private Texture2D BuildNormalFromHeight(string name, float[] h, int size, float strength)
+        {
+            var px = new Color32[size * size];
+            int mask = size - 1;
+            for (int y = 0; y < size; y++)
+            {
+                int ym = (y - 1) & mask;
+                int yp = (y + 1) & mask;
+                for (int x = 0; x < size; x++)
+                {
+                    int xm = (x - 1) & mask;
+                    int xp = (x + 1) & mask;
+                    float dx = (h[y * size + xm] - h[y * size + xp]) * strength;
+                    float dy = (h[ym * size + x] - h[yp * size + x]) * strength;
+                    Vector3 n = new Vector3(dx, dy, 1f).normalized;
+                    px[y * size + x] = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.z * 0.5f + 0.5f) * 255f), 0, 255),
+                        255);
+                }
+            }
+            return FinalizeTex(name, px, size, linear: true);
         }
 
         private static float Hash01(int x, int y, int seed)
@@ -222,35 +414,43 @@ namespace DummyWarMod.Maps
             }
         }
 
-        private Texture2D BuildNoiseTex(float minV, float maxV, int seed)
+        private Texture2D BuildNoiseTex(float minV, float maxV, int seed, out Texture2D normalMap, float bumpStrength)
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
+            var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
                 for (int x = 0; x < S; x++)
                 {
-                    float n = Hash01(x, y, seed) * 0.65f + Hash01(x >> 1, y >> 1, seed + 5) * 0.35f;
+                    float n = Hash01(x, y, seed) * 0.50f
+                        + Hash01(x >> 1, y >> 1, seed + 5) * 0.30f
+                        + Hash01(x >> 2, y >> 2, seed + 13) * 0.20f;
+                    h[y * S + x] = n;
                     byte v = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(minV, maxV, n) * 255f), 0, 255);
                     px[y * S + x] = new Color32(v, v, v, 255);
                 }
             }
+            normalMap = BuildNormalFromHeight("MapNorm_Noise_" + seed, h, S, bumpStrength);
             return FinalizeTex("MapTex_Noise_" + seed, px, S);
         }
 
-        private Texture2D BuildGrassTex()
+        private Texture2D BuildGrassTex(out Texture2D normalMap)
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
+            var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
                 for (int x = 0; x < S; x++)
                 {
-                    float macro = Hash01(x >> 2, y >> 2, 11);
+                    float macro = Hash01(x >> 3, y >> 3, 11);
+                    float mid = Hash01(x >> 1, y >> 1, 19);
                     float micro = Hash01(x, y, 29);
-                    float r = Mathf.Lerp(0.76f, 1.00f, macro * 0.55f + micro * 0.45f);
-                    float g = Mathf.Lerp(0.80f, 1.04f, macro * 0.45f + micro * 0.55f);
-                    float b = Mathf.Lerp(0.68f, 0.90f, macro * 0.6f + micro * 0.4f);
+                    h[y * S + x] = macro * 0.25f + mid * 0.35f + micro * 0.40f;
+                    float r = Mathf.Lerp(0.75f, 1.00f, macro * 0.50f + micro * 0.50f);
+                    float g = Mathf.Lerp(0.80f, 1.04f, macro * 0.40f + mid * 0.30f + micro * 0.30f);
+                    float b = Mathf.Lerp(0.68f, 0.90f, macro * 0.60f + micro * 0.40f);
                     px[y * S + x] = new Color32(
                         (byte)Mathf.Clamp(Mathf.RoundToInt(r * 255f), 0, 255),
                         (byte)Mathf.Clamp(Mathf.RoundToInt(g * 255f), 0, 255),
@@ -258,127 +458,150 @@ namespace DummyWarMod.Maps
                         255);
                 }
             }
+            normalMap = BuildNormalFromHeight("MapNorm_Grass", h, S, 1.65f);
             return FinalizeTex("MapTex_Grass", px, S);
         }
 
-        private Texture2D BuildBrickTex()
+        private Texture2D BuildBrickTex(out Texture2D normalMap)
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
+            var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
-                int row = y / 8;
-                int ry = y % 8;
-                int offset = (row & 1) == 0 ? 0 : 8;
+                int row = y / 16;
+                int ry = y % 16;
+                int offset = (row & 1) == 0 ? 0 : 16;
                 for (int x = 0; x < S; x++)
                 {
-                    int bx = (x + offset) % 16;
-                    bool mortar = (ry == 0) || (bx == 0);
+                    int bx = (x + offset) % 32;
+                    bool mortar = (ry < 2) || (bx < 2);
                     float v;
                     if (mortar)
                     {
-                        v = 0.66f + Hash01(x, y, 3) * 0.06f;
+                        float grit = Hash01(x, y, 3) * 0.08f;
+                        v = 0.64f + grit;
+                        h[y * S + x] = 0.12f + grit;
                     }
                     else
                     {
-                        int colId = ((x + offset) / 16) & 3;
+                        int colId = ((x + offset) / 32) & 3;
                         float brickShade = 0.84f + Hash01(colId, row, 9) * 0.18f;
-                        float grit = (Hash01(x, y, 13) - 0.5f) * 0.07f;
+                        float grit = (Hash01(x, y, 13) - 0.5f) * 0.08f;
+                        float bevel = (ry == 2 || ry == 15 || bx == 2 || bx == 31) ? 0.62f : 0.88f;
                         v = Mathf.Clamp(brickShade + grit, 0.70f, 1.0f);
+                        h[y * S + x] = bevel + grit * 0.8f;
                     }
                     byte c = (byte)Mathf.RoundToInt(v * 255f);
                     px[y * S + x] = new Color32(c, c, c, 255);
                 }
             }
+            normalMap = BuildNormalFromHeight("MapNorm_Brick", h, S, 2.8f);
             return FinalizeTex("MapTex_Brick", px, S);
         }
 
-        private Texture2D BuildTileGridTex(float faceV, float seamV, int step, int seed)
+        private Texture2D BuildTileGridTex(float faceV, float seamV, int step, int seed, out Texture2D normalMap)
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
+            var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
                 for (int x = 0; x < S; x++)
                 {
-                    bool seam = (x % step == 0) || (y % step == 0);
-                    float tileVar = (Hash01(x / step, y / step, seed) - 0.5f) * 0.07f;
-                    float grain = (Hash01(x, y, seed + 2) - 0.5f) * 0.05f;
+                    int mx = x % step;
+                    int my = y % step;
+                    bool seam = (mx < 2) || (my < 2);
+                    float tileVar = (Hash01(x / step, y / step, seed) - 0.5f) * 0.08f;
+                    float grain = (Hash01(x, y, seed + 2) - 0.5f) * 0.06f;
                     float v = seam ? seamV : Mathf.Clamp(faceV + tileVar + grain, 0.65f, 1.0f);
+                    h[y * S + x] = seam ? 0.18f : (0.82f + grain * 1.4f);
                     byte c = (byte)Mathf.RoundToInt(v * 255f);
                     px[y * S + x] = new Color32(c, c, c, 255);
                 }
             }
+            normalMap = BuildNormalFromHeight("MapNorm_Grid_" + seed, h, S, 2.2f);
             return FinalizeTex("MapTex_Grid_" + seed, px, S);
         }
 
-        private Texture2D BuildWoodPlankTex()
+        private Texture2D BuildWoodPlankTex(out Texture2D normalMap)
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
+            var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
-                int plank = y / 8;
-                bool seamH = (y % 8) == 0;
-                int jointX = (plank * 23) % S;
+                int plank = y / 16;
+                bool seamH = (y % 16) < 2;
+                int jointX = (plank * 47) % S;
                 float plankTone = 0.84f + Hash01(plank, 1, 55) * 0.16f;
                 for (int x = 0; x < S; x++)
                 {
-                    bool seamV = (x == jointX);
-                    float streak = Mathf.Sin((x * 0.18f + plank * 1.7f)) * 0.025f + (Hash01(x >> 1, y, 61) - 0.5f) * 0.06f;
-                    float v = (seamH || seamV) ? 0.58f : Mathf.Clamp(plankTone + streak, 0.70f, 1.0f);
+                    bool seamV = (x == jointX || x == (jointX + 1) % S);
+                    float streak = Mathf.Sin((x * 0.11f + plank * 1.7f)) * 0.03f + (Hash01(x >> 2, y, 61) - 0.5f) * 0.07f;
+                    float v = (seamH || seamV) ? 0.56f : Mathf.Clamp(plankTone + streak, 0.70f, 1.0f);
+                    h[y * S + x] = (seamH || seamV) ? 0.10f : (0.80f + streak * 1.8f);
                     byte c = (byte)Mathf.RoundToInt(v * 255f);
                     px[y * S + x] = new Color32(c, c, c, 255);
                 }
             }
+            normalMap = BuildNormalFromHeight("MapNorm_WoodPlank", h, S, 2.4f);
             return FinalizeTex("MapTex_WoodPlank", px, S);
         }
 
-        private Texture2D BuildRibbedMetalTex()
+        private Texture2D BuildRibbedMetalTex(out Texture2D normalMap)
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
+            var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
-                bool border = y < 3 || y >= S - 3;
+                bool border = y < 6 || y >= S - 6;
                 for (int x = 0; x < S; x++)
                 {
-                    float rib = 0.86f + 0.14f * Mathf.Sin((x % 8) / 8f * 6.283185f);
+                    float rib = 0.85f + 0.15f * Mathf.Sin((x % 16) / 16f * 6.283185f);
                     float v = border ? 0.72f : rib;
+                    h[y * S + x] = border ? 0.88f : rib;
                     byte c = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
                     px[y * S + x] = new Color32(c, c, c, 255);
                 }
             }
+            normalMap = BuildNormalFromHeight("MapNorm_RibbedMetal", h, S, 3.2f);
             return FinalizeTex("MapTex_RibbedMetal", px, S);
         }
 
-        private Texture2D BuildRoofShingleTex()
+        private Texture2D BuildRoofShingleTex(out Texture2D normalMap)
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
+            var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
-                int row = y / 8;
-                bool ridge = (y % 8) == 0;
+                int row = y / 16;
+                int ry = y % 16;
+                bool ridge = ry < 2;
                 for (int x = 0; x < S; x++)
                 {
-                    float v = ridge ? 0.68f : (0.85f + (Hash01(x >> 1, row, 91) - 0.5f) * 0.12f);
+                    float n = (Hash01(x >> 1, row, 91) - 0.5f) * 0.12f;
+                    float v = ridge ? 0.66f : (0.85f + n);
+                    h[y * S + x] = ridge ? 0.14f : (0.55f + (ry / 16f) * 0.35f + n * 0.4f);
                     byte c = (byte)Mathf.Clamp(Mathf.RoundToInt(v * 255f), 0, 255);
                     px[y * S + x] = new Color32(c, c, c, 255);
                 }
             }
+            normalMap = BuildNormalFromHeight("MapNorm_RoofShingle", h, S, 2.6f);
             return FinalizeTex("MapTex_RoofShingle", px, S);
         }
 
         private Texture2D BuildDangerStripeTex()
         {
-            const int S = 64;
+            const int S = 128;
             var px = new Color32[S * S];
             for (int y = 0; y < S; y++)
             {
                 for (int x = 0; x < S; x++)
                 {
-                    bool red = (((x + y) / 10) & 1) == 0;
+                    bool red = (((x + y) / 20) & 1) == 0;
                     px[y * S + x] = red ? new Color32(215, 58, 46, 255) : new Color32(236, 234, 226, 255);
                 }
             }

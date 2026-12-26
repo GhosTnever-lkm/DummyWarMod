@@ -947,8 +947,22 @@ namespace DummyWarMod.UI
             y = AddSelectRow(content, y, "Разрешение оптики PiP", new[] { "256×256", "384×384", "512×512", "768×768", "1024×1024" }, Mathf.Max(0, Array.IndexOf(scopeRes, ModConfig.ScopeResolution.Value)),
                 i => { ModConfig.ScopeResolution.Value = scopeRes[i]; ModConfig.NotifyOptimizationChanged(); });
 
-            y = AddSelectRow(content, y, "UltraLook (Bloom/SSAO)", new[] { "Ваниль", "Быстро (Без Bloom/AO)", "Выкл" }, ModConfig.UltraLookMode.Value,
+            y = AddSelectRow(content, y, "UltraLook (Bloom/SSAO)", new[] { "Ваниль", "Fast (Цвет)", "Выкл", "Smart (Micro-Bloom)" }, Mathf.Clamp(ModConfig.UltraLookMode.Value, 0, 3),
                 i => { ModConfig.UltraLookMode.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSelectRow(content, y, "Цветовой профиль", new[] { "Реализм", "Кино", "Bodycam", "Ваниль" },
+                ModConfig.ColorGradingProfile != null ? Mathf.Clamp(ModConfig.ColorGradingProfile.Value, 0, 3) : 0,
+                i => { if (ModConfig.ColorGradingProfile != null) ModConfig.ColorGradingProfile.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSelectRow(content, y, "Качество VFX (Zero-Loss)", new[] { "Авто (0 потерь)", "Ультра", "Лёгкий", "Выкл" },
+                ModConfig.VfxQualityMode != null ? Mathf.Clamp(ModConfig.VfxQualityMode.Value, 0, 3) : 0,
+                i => { if (ModConfig.VfxQualityMode != null) ModConfig.VfxQualityMode.Value = i; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "PBR-рельеф и намокание карт", ModConfig.EnablePbrArenaMaterials == null || ModConfig.EnablePbrArenaMaterials.Value,
+                b => { if (ModConfig.EnablePbrArenaMaterials != null) ModConfig.EnablePbrArenaMaterials.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSwitchRow(content, y, "Долговечные следы боя (GPU)", ModConfig.EnablePersistentBattleScars == null || ModConfig.EnablePersistentBattleScars.Value,
+                b => { if (ModConfig.EnablePersistentBattleScars != null) ModConfig.EnablePersistentBattleScars.Value = b; ModConfig.NotifyOptimizationChanged(); });
 
             y = AddSwitchRow(content, y, "Откл. вспышки/точечный свет", ModConfig.DisableDynamicLights.Value,
                 b => { ModConfig.DisableDynamicLights.Value = b; ModConfig.NotifyOptimizationChanged(); });

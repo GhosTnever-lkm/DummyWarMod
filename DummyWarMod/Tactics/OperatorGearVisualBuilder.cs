@@ -20,6 +20,52 @@ namespace DummyWarMod.Tactics
         private static Mesh cachedCylinder;
         private static Mesh cachedSphere;
         private static Shader cachedStandard;
+        private static Texture2D cachedCorduraBump;
+
+        private static Texture2D EnsureCorduraBump()
+        {
+            if (cachedCorduraBump != null) return cachedCorduraBump;
+            const int S = 64;
+            var h = new float[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    // Ripstop woven Cordura fabric grid
+                    float warp = Mathf.Sin(x * 1.570796f) * 0.25f;
+                    float weft = Mathf.Sin(y * 1.570796f) * 0.25f;
+                    float rip = (x % 8 == 0 || y % 8 == 0) ? 0.35f : 0f;
+                    h[y * S + x] = warp + weft + rip;
+                }
+            }
+            var px = new Color32[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                int ym = (y - 1 + S) & (S - 1);
+                int yp = (y + 1) & (S - 1);
+                for (int x = 0; x < S; x++)
+                {
+                    int xm = (x - 1 + S) & (S - 1);
+                    int xp = (x + 1) & (S - 1);
+                    Vector3 n = new Vector3((h[y * S + xm] - h[y * S + xp]) * 1.8f, (h[ym * S + x] - h[yp * S + x]) * 1.8f, 1f).normalized;
+                    px[y * S + x] = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.z * 0.5f + 0.5f) * 255f), 0, 255),
+                        255);
+                }
+            }
+            cachedCorduraBump = new Texture2D(S, S, TextureFormat.RGBA32, true, true)
+            {
+                name = "DW_CorduraMicroBump64",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            cachedCorduraBump.SetPixels32(px);
+            cachedCorduraBump.Apply(true, true);
+            return cachedCorduraBump;
+        }
 
         private static Mesh GetMesh(PrimitiveType kind)
         {
@@ -66,6 +112,13 @@ namespace DummyWarMod.Tactics
                     Mathf.Lerp(0.84f, col.r, 0.35f),
                     Mathf.Lerp(0.84f, col.g, 0.35f),
                     Mathf.Lerp(0.84f, col.b, 0.35f), 1f);
+                if (m.HasProperty("_BumpMap") && metallic < 0.30f)
+                {
+                    m.SetTexture("_BumpMap", EnsureCorduraBump());
+                    m.SetTextureScale("_BumpMap", new Vector2(texScale * 2f, texScale * 2f));
+                    if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 0.55f);
+                    m.EnableKeyword("_NORMALMAP");
+                }
             }
             if (emission.HasValue && m.HasProperty("_EmissionColor"))
             {

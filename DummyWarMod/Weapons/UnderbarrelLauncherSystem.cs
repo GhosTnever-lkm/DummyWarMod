@@ -32,6 +32,7 @@ namespace DummyWarMod.Weapons
             public float TraveledM;
             public UglAmmoKind Kind;
             public float ExpireAt;
+            public float NextTrailAt;
         }
 
         private const int MaxRoundsInFlight = 6;
@@ -213,6 +214,12 @@ namespace DummyWarMod.Weapons
                 ExpireAt = now + 8f
             });
 
+            if (!TestLabConfig.IsHeadless && ShotEffects.Instance != null)
+            {
+                ShotEffects.Instance.PortPuff(spawnPos, cam.transform.right, 0.72f);
+                ShotEffects.Instance.MuzzleDust(spawnPos, dir, 0.35f);
+            }
+
             if (thumpAudio != null && thumpClip != null)
                 thumpAudio.PlayOneShot(thumpClip, 0.72f);
         }
@@ -263,6 +270,11 @@ namespace DummyWarMod.Weapons
                 r.Vel = new Vector3(step.Velocity.X, step.Velocity.Y, step.Velocity.Z);
                 r.TraveledM = step.TraveledMeters;
                 r.Go.transform.position = r.Pos;
+                if (!TestLabConfig.IsHeadless && now >= r.NextTrailAt && ShotEffects.Instance != null)
+                {
+                    r.NextTrailAt = now + 0.045f;
+                    ShotEffects.Instance.Wisp(r.Pos, r.Kind == UglAmmoKind.Gdm40Smoke ? 0.85f : 0.48f);
+                }
                 if (r.Vel.sqrMagnitude > 0.01f)
                 {
                     r.Go.transform.rotation = ModCameraUtil.SafeLookRotation(r.Vel);
@@ -283,6 +295,10 @@ namespace DummyWarMod.Weapons
             }
             else
             {
+                if (!TestLabConfig.IsHeadless && RocketEffects.Instance != null)
+                {
+                    RocketEffects.Instance.Burst(pos, Vector3.up, Vector3.up, false);
+                }
                 ReconstructionDemo.Instance?.Detonate(pos, null, UnderbarrelLauncherModel.Vog25BlastPower, 22f);
                 TacticalVehicleSystem.Instance?.ApplyExplosionDamage(pos, UnderbarrelLauncherModel.Vog25SplashRadius, UnderbarrelLauncherModel.Vog25BlastPower);
             }

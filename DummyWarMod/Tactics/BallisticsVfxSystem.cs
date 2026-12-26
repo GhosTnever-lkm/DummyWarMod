@@ -200,12 +200,16 @@ namespace DummyWarMod.Tactics
                 Collider col = hit.collider;
                 if (col == null) return;
 
-                // Strict camera distance & per-second budget for rock-solid FPS in 100v100
+                // Strict camera distance & per-second budget driven by Zero-Loss VFX Governor
+                VfxFrameBudget vfxBudget = BattlefieldVfxSystem.GetCurrentBudget();
+                if (vfxBudget.MaxImpactsPerSec <= 0) return;
+
                 Camera cam = (BattleDirector.Instance != null && BattleDirector.Instance.View != null)
                     ? BattleDirector.Instance.View
                     : ModCameraUtil.GetActiveCamera();
                 float distSq = cam != null ? (hit.point - cam.transform.position).sqrMagnitude : 100f;
-                if (distSq > MaxImpactVfxDistSq) return;
+                float maxDist = Mathf.Max(45f, vfxBudget.MaxVfxDistanceM);
+                if (distSq > maxDist * maxDist) return;
 
                 int sec = (int)Time.unscaledTime;
                 if (sec != vfxWindowSec)
@@ -213,7 +217,7 @@ namespace DummyWarMod.Tactics
                     vfxWindowSec = sec;
                     vfxCountThisSec = 0;
                 }
-                int maxBudget = ModConfig.RagdollSolverPreset.Value >= 3 ? 14 : MaxEnhancedImpactsPerSec;
+                int maxBudget = Mathf.Min(vfxBudget.MaxImpactsPerSec, ModConfig.RagdollSolverPreset.Value >= 3 ? 16 : 44);
                 // Always allow very close shots (< 24m) up to a hard safety ceiling
                 if (vfxCountThisSec >= maxBudget && (distSq > 24f * 24f || vfxCountThisSec >= maxBudget + 12))
                     return;
@@ -247,9 +251,10 @@ namespace DummyWarMod.Tactics
 
                     case ObstacleMaterial.SheetMetal:
                     case ObstacleMaterial.SteelArmor:
-                        // Crisp bright spark burst + tiny metallic smoke wisp
-                        __instance.Sparks(pt + nrm * 0.015f, (refl * 0.65f + nrm * 0.35f), 6, 5.8f);
-                        EmitPuff(smokePs ?? dustPs, pt, nrm, 1, 0.08f, 0.16f, 0.25f, 0.50f,
+                        // Crisp bright spark burst + hot ricochet core flare + tiny metallic smoke wisp
+                        __instance.Sparks(pt + nrm * 0.015f, (refl * 0.65f + nrm * 0.35f), 7, 6.4f);
+                        if (distSq <= 30f * 30f) __instance.Flare(pt + nrm * 0.01f, 0.16f);
+                        EmitPuff(smokePs ?? dustPs, pt, nrm, 1, 0.09f, 0.18f, 0.28f, 0.55f,
                             new Color(0.75f, 0.75f, 0.72f, 0.42f), 0.7f, 1.5f);
                         break;
 
@@ -362,6 +367,76 @@ namespace DummyWarMod.Tactics
                         startColor = c32
                     };
                     ps.Emit(ep, 1);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(ShotEffects), nameof(ShotEffects.Flash), new[] { typeof(Vector3), typeof(Vector3), typeof(WeaponDef), typeof(float) })]
+        private static class Patch_ShotEffects_Flash_MuzzleGas
+        {
+            private const int EnvMask = ~((1 << 2) | (1 << 8));
+
+            private static void Postfix(ShotEffects __instance, Vector3 muzzle, Vector3 f, WeaponDef def, float heat)
+            {
+                if (__instance == null || DummyWarMod.TestLab.TestLabConfig.IsHeadless) return;
+                if (!ModConfig.EnableMaterialImpactVfx.Value) return;
+
+                VfxFrameBudget budget = BattlefieldVfxSystem.GetCurrentBudget();
+                if (budget.NearFullFidelityRadiusM <= 1f) return;
+
+                Camera cam = ModCameraUtil.GetActiveCamera();
+                if (cam == null) return;
+                float distSq = (muzzle - cam.transform.position).sqrMagnitude;
+                if (distSq > budget.NearFullFidelityRadiusM * budget.NearFullFidelityRadiusM) return;
+
+                Vector3 fwd = f.sqrMagnitude > 1e-4f ? f.normalized : Vector3.forward;
+                Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+                if (right.sqrMagnitude < 0.01f) right = Vector3.right;
+
+                bool suppressed = def != null && (def.Suppressed || DummyWarMod.Weapons.AttachmentCatalog.IsIntegralSuppressed(def));
+                bool isShotgun = def != null && def.Pellets > 1;
+                MuzzleDeviceClass dev = suppressed ? MuzzleDeviceClass.Suppressor
+                    : (def != null && def.BulletMass >= 0.0085f ? MuzzleDeviceClass.MuzzleBrakeDtk : MuzzleDeviceClass.BareOrFlashHider);
+
+                float groundH = 1.4f;
+                if (!suppressed && Physics.Raycast(muzzle, Vector3.down, out RaycastHit gh, 1.0f, EnvMask, QueryTriggerInteraction.Ignore))
+                {
+                    groundH = gh.distance;
+                }
+
+                float energyJ = def != null ? 0.5f * def.BulletMass * def.MuzzleVelocity * def.MuzzleVelocity : 1800f;
+                MuzzleGasSpec gas = GraphicsVfxModel.EvaluateMuzzleGas(dev, energyJ, heat, groundH, isShotgun);
+
+                if (gas.PortPuffStrength > 0.30f)
+                {
+                    __instance.PortPuff(muzzle - fwd * 0.32f, right, Mathf.Clamp01(gas.PortPuffStrength * (suppressed ? 0.85f : 0.45f)));
+                }
+                if (gas.GroundDustStrength > 0.12f)
+                {
+                    __instance.MuzzleDust(muzzle, fwd, gas.GroundDustStrength);
+                }
+                if (gas.SideJetCount > 0)
+                {
+                    ParticleSystem gunSmoke = TacticalReflectionCache.ShotFxGunSmokeRef != null
+                        ? TacticalReflectionCache.ShotFxGunSmokeRef(__instance)
+                        : null;
+                    if (gunSmoke != null)
+                    {
+                        Color32 jetCol = new Color32(190, 186, 178, 105);
+                        for (int s = -1; s <= 1; s += 2)
+                        {
+                            var ep = new ParticleSystem.EmitParams
+                            {
+                                position = muzzle + right * (s * 0.04f),
+                                velocity = (right * s * 0.88f + fwd * 0.22f) * 3.8f,
+                                startLifetime = 0.24f,
+                                startSize = 0.18f,
+                                rotation = UnityEngine.Random.Range(0f, 360f),
+                                startColor = jetCol
+                            };
+                            gunSmoke.Emit(ep, 1);
+                        }
+                    }
                 }
             }
         }

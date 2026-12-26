@@ -226,6 +226,12 @@ namespace DummyWarMod.Optimization
             if (ModConfig.UltraLookMode.Value == 2 && cachedUltraLook != null && cachedUltraLook.enabled)
             {
                 cachedUltraLook.enabled = false;
+                main.depthTextureMode = DepthTextureMode.None;
+            }
+            else if (ModConfig.UltraLookMode.Value != 0 && ModConfig.UltraLookMode.Value != 2)
+            {
+                if (cachedUltraLook != null && !cachedUltraLook.enabled) cachedUltraLook.enabled = true;
+                if (main.depthTextureMode != DepthTextureMode.None) main.depthTextureMode = DepthTextureMode.None;
             }
         }
 

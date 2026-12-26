@@ -49,6 +49,8 @@ namespace DummyWarMod.Tactics
         public float RecoilOffset;
         public Vector3 GunBaseLocalPos;
         public float NextRamProbeAt;
+        public float NextWheelDustAt;
+        public float LastSootApplied = -1f;
 
         public bool HasDriver;
         public VehicleFaction Faction;
@@ -111,6 +113,9 @@ namespace DummyWarMod.Tactics
         private static Material matFireGlow;
         private static Material matFireParticle;
         private static Material matSmokeParticle;
+        private static Texture2D texArmorBump;
+        private static MaterialPropertyBlock sootMpb;
+        private static readonly int PropVehColor = Shader.PropertyToID("_Color");
         private static Mesh meshCube;
         private static Mesh meshCyl;
 
@@ -135,6 +140,7 @@ namespace DummyWarMod.Tactics
             ClearAll();
             if (dieselLoop != null) Destroy(dieselLoop);
             if (cannonReport != null) Destroy(cannonReport);
+            if (texArmorBump != null) { Destroy(texArmorBump); texArmorBump = null; }
             if (Instance == this) Instance = null;
         }
 
@@ -188,12 +194,20 @@ namespace DummyWarMod.Tactics
 
             Shader sh = Shader.Find("Standard");
             if (sh == null) sh = Shader.Find("Legacy Shaders/Diffuse");
-            // Calibrated for Linear ColorSpace: matte painted armor (lower metallic avoids plastic/wax sheen),
-            // readable parkerized gunmetal barrels, and soot-charred wreck silhouette without black crush.
+            if (texArmorBump == null && sh != null)
+            {
+                texArmorBump = BuildArmorMicroNormal128();
+            }
+            if (sootMpb == null) sootMpb = new MaterialPropertyBlock();
+            // Calibrated for Linear ColorSpace: matte painted armor + rolled steel micro-normal relief
             matOliveArmor = MakeMat(sh, new Color(0.25f, 0.29f, 0.20f), 0.18f, 0.22f);
             matDarkCamo = MakeMat(sh, new Color(0.20f, 0.23f, 0.18f), 0.20f, 0.24f);
             matGunmetal = MakeMat(sh, new Color(0.22f, 0.24f, 0.26f), 0.72f, 0.44f);
             matCharredWreck = MakeMat(sh, new Color(0.11f, 0.10f, 0.095f), 0.12f, 0.08f);
+            ApplyArmorBump(matOliveArmor, 0.45f);
+            ApplyArmorBump(matDarkCamo, 0.45f);
+            ApplyArmorBump(matGunmetal, 0.30f);
+            ApplyArmorBump(matCharredWreck, 0.85f);
             matTracerGold = MakeMat(sh, new Color(1.0f, 0.72f, 0.18f), 0.0f, 0.9f);
             matFireGlow = MakeMat(sh, new Color(1.0f, 0.36f, 0.06f), 0.0f, 0.9f);
             if (matTracerGold != null)
@@ -212,6 +226,60 @@ namespace DummyWarMod.Tactics
             if (psSh == null) psSh = sh;
             matFireParticle = MakeParticleMat(psSh, new Color(1.0f, 0.42f, 0.08f, 0.82f), "DW_VehFireParticle");
             matSmokeParticle = MakeParticleMat(psSh, new Color(0.14f, 0.13f, 0.12f, 0.68f), "DW_VehSmokeParticle");
+        }
+
+        private static void ApplyArmorBump(Material m, float scale)
+        {
+            if (m == null || texArmorBump == null || !m.HasProperty("_BumpMap")) return;
+            m.SetTexture("_BumpMap", texArmorBump);
+            m.SetTextureScale("_BumpMap", new Vector2(3f, 3f));
+            if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", scale);
+            m.EnableKeyword("_NORMALMAP");
+        }
+
+        private static Texture2D BuildArmorMicroNormal128()
+        {
+            const int S = 128;
+            var heights = new float[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    float n1 = Mathf.PerlinNoise(x * 0.16f + 1.3f, y * 0.16f + 4.7f);
+                    float n2 = Mathf.PerlinNoise(x * 0.42f + 9.1f, y * 0.42f + 2.2f);
+                    float weld = (x % 32 == 0 || y % 32 == 0) ? -0.14f : 0f;
+                    heights[y * S + x] = n1 * 0.45f + n2 * 0.25f + weld;
+                }
+            }
+            var px = new Color32[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                int ym = (y - 1 + S) & (S - 1);
+                int yp = (y + 1) & (S - 1);
+                for (int x = 0; x < S; x++)
+                {
+                    int xm = (x - 1 + S) & (S - 1);
+                    int xp = (x + 1) & (S - 1);
+                    float dx = (heights[y * S + xm] - heights[y * S + xp]) * 2.1f;
+                    float dy = (heights[ym * S + x] - heights[yp * S + x]) * 2.1f;
+                    Vector3 n = new Vector3(dx, dy, 1f).normalized;
+                    px[y * S + x] = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.z * 0.5f + 0.5f) * 255f), 0, 255),
+                        255);
+                }
+            }
+            var t = new Texture2D(S, S, TextureFormat.RGBA32, true, true)
+            {
+                name = "DW_ArmorMicroNormal128",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            t.SetPixels32(px);
+            t.Apply(true, true);
+            return t;
         }
 
         private static Material MakeParticleMat(Shader sh, Color col, string matName)
@@ -1362,6 +1430,18 @@ namespace DummyWarMod.Tactics
             {
                 EnsureAssets();
                 float caliber = v.Spec.CannonCaliberMm;
+                // Massive ground shockwave dust cloud & flash on main cannon firing
+                if (ShotEffects.Instance != null)
+                {
+                    ShotEffects.Instance.MuzzleDust(muzzlePos, dir, caliber >= 100f ? 1.85f : (caliber >= 25f ? 0.90f : 0.42f));
+                    ShotEffects.Instance.Flare(muzzlePos, caliber >= 100f ? 1.35f : 0.45f);
+                }
+                BattlefieldVfxSystem.Instance?.TriggerFlashLight(
+                    muzzlePos + dir * 0.35f,
+                    new Color(1.0f, 0.72f, 0.30f),
+                    caliber >= 100f ? 6.5f : 2.8f,
+                    caliber >= 100f ? 18f : 9f,
+                    0.065f);
                 Audio.TacticalAcousticsEngine.Instance?.ScheduleVoiceClip(0f, cannonReport, muzzlePos,
                     caliber > 100f ? 0.94f : 0.69f, caliber > 100f ? 0.68f : (caliber < 20f ? 1.32f : 1.05f),
                     15000f, 1f, v.HasDriver ? AudioBusPriority.NearShotOrPlayer : AudioBusPriority.MidShot);
@@ -1489,6 +1569,37 @@ namespace DummyWarMod.Tactics
                 {
                     Light fl = v.FireLight;
                     if (fl != null) fl.intensity = 2.0f + Mathf.Sin(now * 16f + i) * 0.55f;
+                }
+
+                // Dynamic wheel/track dust kicked up while driving + soot darkening when damaged
+                if (!IsHeadless && !v.IsDestroyed && Math.Abs(v.CurrentSpeedMps) > 1.35f && now >= v.NextWheelDustAt && ShotEffects.Instance != null)
+                {
+                    v.NextWheelDustAt = now + 0.085f;
+                    bool wet = DynamicWeatherAndAcousticsSystem.Instance != null && DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather == WeatherMode.Rain;
+                    Color dustTone = wet ? new Color(0.28f, 0.25f, 0.21f, 0.55f) : new Color(0.56f, 0.51f, 0.43f, 0.52f);
+                    Vector3 right = v.transform.right * (v.HullCollider != null ? v.HullCollider.size.x * 0.44f : 1.3f);
+                    Vector3 rear = -v.transform.forward * (v.HullCollider != null ? v.HullCollider.size.z * 0.36f : 1.8f);
+                    Vector3 vel = (-v.transform.forward * (v.CurrentSpeedMps * 0.25f) + Vector3.up * 0.85f);
+                    float sz = Mathf.Clamp(Mathf.Abs(v.CurrentSpeedMps) * 0.08f, 0.40f, 1.05f);
+                    ShotEffects.Instance.WheelDust(v.transform.position + rear - right + Vector3.up * 0.25f, vel, sz, dustTone);
+                    ShotEffects.Instance.WheelDust(v.transform.position + rear + right + Vector3.up * 0.25f, vel, sz, dustTone);
+                }
+                if (!IsHeadless && !v.IsDestroyed && v.HullRenderers != null && v.Spec.MaxHp > 1f && sootMpb != null)
+                {
+                    float hpFrac = Mathf.Clamp01(v.CurrentHp / v.Spec.MaxHp);
+                    float soot = hpFrac < 0.60f ? Mathf.Clamp01((0.60f - hpFrac) / 0.60f) * 0.45f : 0f;
+                    if (Mathf.Abs(soot - v.LastSootApplied) > 0.04f)
+                    {
+                        v.LastSootApplied = soot;
+                        float mul = 1f - soot;
+                        Color tint = new Color(mul, mul * 0.96f, mul * 0.92f, 1f);
+                        sootMpb.Clear();
+                        sootMpb.SetColor(PropVehColor, tint);
+                        for (int r = 0; r < v.HullRenderers.Length; r++)
+                        {
+                            if (v.HullRenderers[r] != null) v.HullRenderers[r].SetPropertyBlock(sootMpb);
+                        }
+                    }
                 }
             }
         }

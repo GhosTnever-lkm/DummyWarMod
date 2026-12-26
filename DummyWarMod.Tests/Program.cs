@@ -243,6 +243,9 @@ namespace DummyWarMod.Tests
             Run("Campaign: each battle changes the next one", TestCampaignLinksBattles);
             Run("Campaign: wounds, deaths, prisoners, recruits, end", TestCampaignSoldierFates);
             Run("Campaign: experience, fatigue and morale change a soldier in battle", TestCampaignRecordChangesBattle);
+            Run("Graphics/VFX: Zero-Loss VFX governor, Micro-Bloom & crowd budgets", TestGraphicsVfxGovernorAndBudgets);
+            Run("Graphics/VFX: color grading, upscale crispness, rain wetness, muzzle gas & blasts", TestGraphicsPostGradeWetnessGasAndBlasts);
+            Run("Graphics/VFX: static stripped-API & BattlefieldVfxSystem invariants", TestGraphicsStaticEngineGuards);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

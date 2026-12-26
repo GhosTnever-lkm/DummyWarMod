@@ -177,6 +177,11 @@ namespace DummyWarMod.Tactics
         {
             AbortFpvFlight(false);
             if (!IsFinite(impactPos)) return;
+            if (!TestLabConfig.IsHeadless && RocketEffects.Instance != null)
+            {
+                RocketEffects.Instance.Burst(impactPos, Vector3.up, Vector3.down, false);
+                RocketEffects.Instance.Spall(impactPos, Vector3.down);
+            }
             ReconstructionDemo.Instance?.Detonate(impactPos, null, FpvDroneModel.WarheadBlastPower, 28f);
             TacticalVehicleSystem.Instance?.ApplyExplosionDamage(impactPos, FpvDroneModel.WarheadBlastRadius, FpvDroneModel.WarheadBlastPower * 1.4f);
             FireSpreadSystem.Instance?.SpawnFireZone(impactPos, 14f, 2.8f);

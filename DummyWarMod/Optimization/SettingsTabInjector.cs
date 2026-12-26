@@ -265,10 +265,39 @@ namespace DummyWarMod.Optimization
 
                 AddSelect(
                     ru ? "Постобработка UltraLook (SSAO + Bloom)" : "UltraLook Post-Processing",
-                    ru ? "Fast отключает тяжёлый 5-проходный Bloom и SSAO, оставляя приятный цвет." : "Fast skips heavy 5-pass HDR Bloom & SSAO while keeping color grading.",
-                    new[] { "Vanilla", "Fast (No Bloom/AO)", "Off" },
-                    ModConfig.UltraLookMode.Value,
+                    ru ? "Smart включает сверхлёгкий Quarter-Res Micro-Bloom и компенсацию резкости БЕЗ лишнего Depth-прохода!" : "Smart adds Quarter-Res Micro-Bloom & upscale crispness with NO duplicate depth prepass!",
+                    ru ? new[] { "Ваниль (SSAO+Bloom)", "Fast (Только цвет)", "Выкл", "Smart (Micro-Bloom + Резкость)" }
+                       : new[] { "Vanilla (SSAO+Bloom)", "Fast (Color Only)", "Off", "Smart (Micro-Bloom + Crisp)" },
+                    Mathf.Clamp(ModConfig.UltraLookMode.Value, 0, 3),
                     i => ModConfig.UltraLookMode.Value = i);
+
+                AddSelect(
+                    ru ? "Цветовой профиль картинки" : "Color Grading Profile",
+                    ru ? "Характер цветокоррекции для режимов Smart/Fast: натуральный реализм, кино или холодный Bodycam." : "Color palette for Smart/Fast post-processing.",
+                    ru ? new[] { "Тактический реализм", "Кинематографичный", "Холодный Bodycam", "Ваниль" }
+                       : new[] { "Tactical Realism", "Cinematic Contrast", "Cold Bodycam", "Vanilla" },
+                    ModConfig.ColorGradingProfile != null ? Mathf.Clamp(ModConfig.ColorGradingProfile.Value, 0, 3) : 0,
+                    i => { if (ModConfig.ColorGradingProfile != null) ModConfig.ColorGradingProfile.Value = i; });
+
+                AddSelect(
+                    ru ? "Качество боевых VFX (Zero-Loss)" : "Combat VFX Quality (Zero-Loss)",
+                    ru ? "Авто держит 100% красоты вблизи игрока и умно сжимает дальний overdraw в 50v50/100v100." : "Auto keeps 100% fidelity near player and scales distant overdraw in big battles.",
+                    ru ? new[] { "Авто (Без потери FPS)", "Ультра Реализм", "Лёгкий", "Ваниль (Выкл)" }
+                       : new[] { "Auto (Zero FPS Loss)", "Ultra Realism", "Light Fast", "Vanilla Off" },
+                    ModConfig.VfxQualityMode != null ? Mathf.Clamp(ModConfig.VfxQualityMode.Value, 0, 3) : 0,
+                    i => { if (ModConfig.VfxQualityMode != null) ModConfig.VfxQualityMode.Value = i; });
+
+                AddSwitch(
+                    ru ? "PBR-рельеф, намокание и Contact AO карт" : "PBR Relief, Rain Wetness & Contact AO",
+                    ru ? "128×128 карты нормалей, блеск в дождь и контактные тени стыков стен на аренах мода." : "128x128 normal maps, rain wetness and GPU-instanced wall contact shadows on custom arenas.",
+                    ModConfig.EnablePbrArenaMaterials == null || ModConfig.EnablePbrArenaMaterials.Value,
+                    b => { if (ModConfig.EnablePbrArenaMaterials != null) ModConfig.EnablePbrArenaMaterials.Value = b; });
+
+                AddSwitch(
+                    ru ? "Долговечные следы боя (GPU Instancing)" : "Persistent Battle Scars (GPU Instanced)",
+                    ru ? "Воронки копоти от взрывов, пепел и до 1024 пулевых пробоин за 1–2 draw call." : "GPU-instanced blast craters, ash beds and up to 1024 bullet holes in 1-2 draw calls.",
+                    ModConfig.EnablePersistentBattleScars == null || ModConfig.EnablePersistentBattleScars.Value,
+                    b => { if (ModConfig.EnablePersistentBattleScars != null) ModConfig.EnablePersistentBattleScars.Value = b; });
 
                 // === SHADOWS & LIGHTING ===
                 AddSelect(

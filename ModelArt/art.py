@@ -7,12 +7,16 @@ import sys, struct, numpy as np
 
 # Base tint, metal and gloss. Unity adds grain and normal detail at load time.
 PALETTE = {
- 'steel': ('30353b', .62, .47), 'edge': ('50555a', .67, .52), 'black': ('242627', .06, .29),
+ 'steel': ('26282b', .62, .50), 'edge': ('50555a', .67, .52), 'black': ('242627', .06, .29),
  'rubber': ('18191a', .01, .20), 'shadow': ('0e1012', .20, .29), 'accent': ('7f7d77', .65, .44),
  'wood': ('753b20', .03, .33), 'amber': ('9b542a', .04, .36), 'bakelite': ('833e25', .14, .36),
  'fde': ('917e62', .09, .32), 'olive': ('4a5142', .07, .29), 'brass': ('af803f', .51, .50),
- 'mag': ('33383b', .57, .42), 'magpoly': ('28292a', .06, .24), 'magred': ('964524', .16, .35), 'magolive': ('464b3b', .07, .26)
+ 'worn': ('4a4c4e', .66, .55),
+ 'mag': ('292b2d', .57, .45), 'magpoly': ('28292a', .06, .24), 'magred': ('964524', .16, .35), 'magolive': ('464b3b', .07, .26)
 }
+# Texture set per material, an index into textures.NAMES. Written to the ART2 footer.
+SURFACE = {'steel': 0, 'mag': 0, 'black': 1, 'magpoly': 1, 'wood': 2, 'amber': 2, 'rubber': 3, 'shadow': 3,
+           'fde': 4, 'olive': 4, 'magolive': 4, 'bakelite': 4, 'magred': 4, 'edge': 5, 'accent': 5, 'brass': 5, 'worn': 5}
 FAMILIES = {'kalash':'akm aks74u vityaz rpk74 ak12 saiga12', 'carbines':'hk416 m4a1 scarh m110 x95',
             'suppressed':'asval vss mp5sd dvl10', 'heavy':'m82 pkp m249 awm', 'compact':'mp7 p90 vector ks23 aps g19 deagle'}
 
@@ -47,6 +51,7 @@ class Mesh:
     def __init__(self):
         self.groups=defaultdict(list)
         self.magPivot=None
+        self.wear=True  # rub the finish off steel rims; off for pistols, whose slide moves as one submesh
         self.muzzle=(0,0)
 
     def quad(self,mat,a,b,c,d):
@@ -71,8 +76,11 @@ class Mesh:
         left,right=rim(-w,q),rim(w,q)
         for a,c,d in tri:self.groups[mat].extend(((left[a],left[c],left[d]),(right[d],right[c],right[a])))
         rings=[left,rim(b-w,p),rim(w-b,p),right] if b else [left,right]
-        for l,r in zip(rings,rings[1:]):
-            for j in range(n):self.quad(mat,l[j-1],r[j-1],r[j],l[j])
+        if b>=.8:  # round the edge in two steps instead of one flat chamfer
+            e=.29*b;mid=inset(p,e);rings[1:1]=[rim(e-w,mid)];rings[-1:-1]=[rim(w-e,mid)]
+        for k,(l,r) in enumerate(zip(rings,rings[1:])):
+            skin='worn' if self.wear and mat=='steel' and b>=.8 and k in (0,len(rings)-2) else mat
+            for j in range(n):self.quad(skin,l[j-1],r[j-1],r[j],l[j])
 
     def box(self,mat,z,y,length,height,width,bevel=1,x=0):
         a,b=z-length*.5,z+length*.5;c,d=y-height*.5,y+height*.5
@@ -106,7 +114,7 @@ class Mesh:
     def rod(self,mat,z1,y1,z2,y2,diameter,x=0,n=12):
         self.cylinder(mat,(x,y1,z1),(x,y2,z2),diameter,n)
 
-    def barrel(self,mat,z1,z2,y,diameter,bore=0,x=0,n=20):
+    def barrel(self,mat,z1,z2,y,diameter,bore=0,x=0,n=28):
         if bore and not x and z2>self.muzzle[0]:self.muzzle=(z2,y)
         self.cylinder(mat,(x,y,z1),(x,y,z2),diameter,n,bore)
 
@@ -114,11 +122,16 @@ class Mesh:
         self.cylinder(mat,(x-width*.5,y,z),(x+width*.5,y,z),diameter,n)
 
     def rivet(self,z,y,width,diameter=5):
-        self.pin('shadow',z,y,diameter+1,width+.85,n=10)
-        self.pin('edge',z,y,diameter,width+1.7,n=10)
+        self.pin('shadow',z,y,diameter+1,width+.85,n=16)
+        self.pin('edge',z,y,diameter,width+1.7,n=16)
         self.box('shadow',z,y,diameter*.59,.85,width+1.9,0)
 
     def rail(self,z1,z2,base_y,width=21):
         self.box('steel',(z1+z2)/2,base_y+1.3,abs(z2-z1),4.4,width-3,.8)
         count=max(1,int(abs(z2-z1)/10));step=(z2-z1)/count
-        for i in range(count):self.box('steel',z1+(i+.5)*step,base_y+5,abs(step)*.53,4,width,0)
+        # Dovetail teeth: sloped flanks and a flat crown, same 7 mm height as before.
+        w=width*.5;b=base_y;s=[(-w+2.4,b+2.6),(w-2.4,b+2.6),(w,b+4.6),(w-1.6,b+7),(-w+1.6,b+7),(-w,b+4.6)]
+        for i in range(count):
+            c=z1+(i+.5)*step;h=abs(step)*.265;lo=[(x,y,c-h) for x,y in s];hi=[(x,y,c+h) for x,y in s]
+            for j in range(6):self.quad('steel',lo[j-1],lo[j],hi[j],hi[j-1])
+            for j in range(1,5):self.groups['steel'].extend(((lo[0],lo[j+1],lo[j]),(hi[0],hi[j],hi[j+1])))
