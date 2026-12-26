@@ -171,6 +171,39 @@ namespace DummyWarMod.Tactics
             return go.transform;
         }
 
+        private static readonly Dictionary<string, Material> sharedBattleMats = new Dictionary<string, Material>(32, System.StringComparer.Ordinal);
+
+        private static Material MakeSharedBattleMat(string key, Color col, float metallic, float gloss, Texture2D tex = null, float texScale = 2.4f, Color? emission = null)
+        {
+            if (sharedBattleMats.TryGetValue(key, out Material cached) && cached != null) return cached;
+            Material m = MakeMat(key, col, metallic, gloss, null, tex, texScale, emission);
+            m.enableInstancing = true;
+            sharedBattleMats[key] = m;
+            return m;
+        }
+
+        private static Material ResolveMat(bool isStudio, string key, Color col, float metallic, float gloss, List<Material> owned, Texture2D tex = null, float texScale = 2.4f, Color? emission = null)
+        {
+            if (!isStudio) return MakeSharedBattleMat(key, col, metallic, gloss, tex, texScale, emission);
+            Material m = MakeMat(key, col, metallic, gloss, owned, tex, texScale, emission);
+            m.enableInstancing = true;
+            return m;
+        }
+
+        public static void ClearSharedMaterials()
+        {
+            foreach (var kv in sharedBattleMats)
+            {
+                if (kv.Value != null) Object.Destroy(kv.Value);
+            }
+            sharedBattleMats.Clear();
+        }
+
+        private static GameObject AddSculpted(Transform parent, string name, Mesh mesh, Vector3 pos, Material mat)
+        {
+            return ProceduralMeshCache.AddMeshObject(parent, name, mesh, mat, pos, Vector3.zero, null, ShadowCastingMode.Off, false);
+        }
+
         public static void AttachGearToRig(
             Transform headBone,
             Transform chestBone,
@@ -189,18 +222,19 @@ namespace DummyWarMod.Tactics
             Color coyote = new Color(0.56f, 0.46f, 0.33f, 1f);
             Color iffCol = p.Team == 0 ? new Color(0.16f, 0.56f, 0.96f, 1f) : new Color(0.92f, 0.24f, 0.20f, 1f);
             Color screenCol = new Color(0.08f, 0.26f, 0.22f, 1f);
+            string tag = isStudio ? "OpGear" : "DW_SharedOp";
 
-            Material matHelmet = MakeMat("OpGear_Helmet", hColor, 0.16f, 0.28f, ownedMaterials, hTex, 2.0f);
-            Material matVest = MakeMat("OpGear_Vest", vColor, 0.10f, 0.24f, ownedMaterials, vTex, 2.2f);
-            Material matDark = MakeMat("OpGear_Dark", darkTrim, 0.20f, 0.34f, ownedMaterials);
-            Material matPouch = MakeMat("OpGear_Pouch", Color.Lerp(vColor, coyote, 0.28f) * 0.72f, 0.08f, 0.22f, ownedMaterials);
-            Material matVisor = MakeMat("OpGear_Visor", new Color(0.08f, 0.12f, 0.16f, 1f), 0.35f, 0.85f, ownedMaterials);
-            Material matIff = MakeMat("OpGear_IFF", iffCol, 0.06f, 0.25f, ownedMaterials, emission: iffCol * 0.08f);
-            Material matScreen = MakeMat("OpGear_Atak", screenCol, 0.12f, 0.72f, ownedMaterials, emission: screenCol * 0.22f);
-            Material matMedWhite = MakeMat("OpGear_MedW", new Color(0.78f, 0.80f, 0.78f, 1f), 0.05f, 0.22f, ownedMaterials);
-            Material matMedRed = MakeMat("OpGear_MedR", new Color(0.84f, 0.14f, 0.14f, 1f), 0.06f, 0.30f, ownedMaterials);
-            Material matBrass = MakeMat("OpGear_Brass", new Color(0.74f, 0.58f, 0.24f, 1f), 0.45f, 0.62f, ownedMaterials);
-            Material matOlive = MakeMat("OpGear_Olive", new Color(0.24f, 0.29f, 0.19f, 1f), 0.08f, 0.24f, ownedMaterials);
+            Material matHelmet = ResolveMat(isStudio, $"{tag}_H_{p.HelmetColor}", hColor, 0.14f, 0.28f, ownedMaterials, hTex, 2.0f);
+            Material matVest = ResolveMat(isStudio, $"{tag}_V_{p.VestColor}", vColor, 0.10f, 0.24f, ownedMaterials, vTex, 2.2f);
+            Material matDark = ResolveMat(isStudio, $"{tag}_Dark", darkTrim, 0.14f, 0.34f, ownedMaterials);
+            Material matPouch = ResolveMat(isStudio, $"{tag}_P_{p.VestColor}", Color.Lerp(vColor, coyote, 0.28f) * 0.72f, 0.08f, 0.22f, ownedMaterials);
+            Material matVisor = ResolveMat(isStudio, $"{tag}_Visor", new Color(0.08f, 0.12f, 0.16f, 1f), 0.14f, 0.85f, ownedMaterials);
+            Material matIff = ResolveMat(isStudio, $"{tag}_IFF_{p.Team}", iffCol, 0.06f, 0.25f, ownedMaterials, emission: iffCol * 0.08f);
+            Material matScreen = ResolveMat(isStudio, $"{tag}_Atak", screenCol, 0.12f, 0.72f, ownedMaterials, emission: screenCol * 0.22f);
+            Material matMedWhite = ResolveMat(isStudio, $"{tag}_MedW", new Color(0.78f, 0.80f, 0.78f, 1f), 0.05f, 0.22f, ownedMaterials);
+            Material matMedRed = ResolveMat(isStudio, $"{tag}_MedR", new Color(0.84f, 0.14f, 0.14f, 1f), 0.06f, 0.30f, ownedMaterials);
+            Material matBrass = ResolveMat(isStudio, $"{tag}_Brass", new Color(0.74f, 0.58f, 0.24f, 1f), 0.14f, 0.62f, ownedMaterials);
+            Material matOlive = ResolveMat(isStudio, $"{tag}_Olive", new Color(0.24f, 0.29f, 0.19f, 1f), 0.08f, 0.24f, ownedMaterials);
 
             // Studio RealSoldierRig headBone sits at y=1.675; keep helmet low so eyes/face/earpro remain cleanly visible.
             float hy = isStudio ? 0.015f : 0.030f;
@@ -240,75 +274,49 @@ namespace DummyWarMod.Tactics
             bool showEarpro = !isolatedSlot.HasValue || isolatedSlot.Value == OperatorSlotId.Earpro;
             bool showFace = !isolatedSlot.HasValue || isolatedSlot.Value == OperatorSlotId.Face;
 
-            // 01 Helmet
+            // 01 Helmet (sculpted combined meshes — 2 draw calls instead of 5-6)
             if (showHelmet && (p.HelmetStyle == 0 || p.HelmetStyle == 1))
             {
-                // FAST XP / OPS-CORE High-Cut with ARC rails, rear counterweight & NVG shroud
-                AddPart(parent, "HelmetShell", PrimitiveType.Sphere, c + new Vector3(0f, 0.036f, -0.006f), Vector3.zero, new Vector3(0.218f, 0.178f, 0.236f), matHelmet);
-                AddPart(parent, "ArcRailL", PrimitiveType.Cube, c + new Vector3(-0.106f, 0.028f, 0.006f), new Vector3(0f, 8f, -10f), new Vector3(0.012f, 0.022f, 0.104f), matDark);
-                AddPart(parent, "ArcRailR", PrimitiveType.Cube, c + new Vector3(0.106f, 0.028f, 0.006f), new Vector3(0f, -8f, 10f), new Vector3(0.012f, 0.022f, 0.104f), matDark);
-                AddPart(parent, "NvgShroud", PrimitiveType.Cube, c + new Vector3(0f, 0.056f, 0.106f), new Vector3(-16f, 0f, 0f), new Vector3(0.048f, 0.042f, 0.016f), matDark);
-                AddPart(parent, "Counterweight", PrimitiveType.Cube, c + new Vector3(0f, 0.026f, -0.114f), new Vector3(12f, 0f, 0f), new Vector3(0.068f, 0.032f, 0.018f), matDark);
+                AddSculpted(parent, "FastHelmetShell", ProceduralMeshCache.GetOrBuild("FastHelmetShell", WorldModelBuilder.FastHelmetShell), c, matHelmet);
+                AddSculpted(parent, "FastHelmetHardware", ProceduralMeshCache.GetOrBuild("FastHelmetHardware", WorldModelBuilder.FastHelmetHardware), c, matDark);
                 if (p.HelmetStyle == 1)
                 {
-                    // OPS-CORE Ballistic Visor
-                    AddPart(parent, "OpsVisor", PrimitiveType.Cube, c + new Vector3(0f, 0.004f, 0.112f), new Vector3(8f, 0f, 0f), new Vector3(0.172f, 0.060f, 0.014f), matVisor);
+                    AddSculpted(parent, "OpsVisor", ProceduralMeshCache.GetOrBuild("OpsVisor", WorldModelBuilder.OpsVisor), c, matVisor);
                 }
             }
             else if (showHelmet && p.HelmetStyle == 2)
             {
-                // 6B47 / Altyn heavy dome + armored face shield
-                AddPart(parent, "AltynDome", PrimitiveType.Sphere, c + new Vector3(0f, 0.038f, -0.008f), Vector3.zero, new Vector3(0.232f, 0.184f, 0.244f), matHelmet);
-                AddPart(parent, "AltynShield", PrimitiveType.Cube, c + new Vector3(0f, -0.008f, 0.114f), new Vector3(5f, 0f, 0f), new Vector3(0.186f, 0.112f, 0.020f), matHelmet);
-                AddPart(parent, "AltynSlit", PrimitiveType.Cube, c + new Vector3(0f, 0.010f, 0.126f), new Vector3(5f, 0f, 0f), new Vector3(0.132f, 0.026f, 0.008f), matVisor);
+                AddSculpted(parent, "AltynDome", ProceduralMeshCache.GetOrBuild("AltynDome", WorldModelBuilder.AltynDome), c, matHelmet);
+                AddSculpted(parent, "AltynShield", ProceduralMeshCache.GetOrBuild("AltynShield", WorldModelBuilder.AltynShield), c, matHelmet);
+                AddSculpted(parent, "AltynSlit", ProceduralMeshCache.GetOrBuild("AltynSlit", WorldModelBuilder.AltynSlit), c, matVisor);
             }
             else if (showHelmet && p.HelmetStyle == 3)
             {
-                // Tactical Cap / Boonie
-                AddPart(parent, "CapCrown", PrimitiveType.Sphere, c + new Vector3(0f, 0.046f, -0.006f), Vector3.zero, new Vector3(0.205f, 0.122f, 0.218f), matHelmet);
-                AddPart(parent, "CapBrim", PrimitiveType.Cube, c + new Vector3(0f, 0.032f, 0.106f), new Vector3(8f, 0f, 0f), new Vector3(0.162f, 0.012f, 0.080f), matHelmet);
+                AddSculpted(parent, "TacticalCap", ProceduralMeshCache.GetOrBuild("TacticalCap", WorldModelBuilder.TacticalCap), c, matHelmet);
             }
 
-            // 02 Eyewear
-            if (showEyewear && (p.EyewearStyle == 0 || p.EyewearStyle == 1))
+            // 02 Eyewear (curved wraparound frame + lenses)
+            if (showEyewear && p.EyewearStyle >= 0 && p.EyewearStyle <= 2)
             {
-                float h = p.EyewearStyle == 0 ? 0.034f : 0.028f;
-                AddPart(parent, "GlassesFrame", PrimitiveType.Cube, c + new Vector3(0f, 0.002f, 0.106f), Vector3.zero, new Vector3(0.146f, h, 0.020f), matVisor);
-                AddPart(parent, "GlassesBridge", PrimitiveType.Cube, c + new Vector3(0f, 0.017f, 0.108f), Vector3.zero, new Vector3(0.150f, 0.008f, 0.022f), matDark);
-            }
-            else if (showEyewear && p.EyewearStyle == 2)
-            {
-                AddPart(parent, "Goggles", PrimitiveType.Cube, c + new Vector3(0f, 0.004f, 0.106f), Vector3.zero, new Vector3(0.160f, 0.054f, 0.030f), matDark);
-                AddPart(parent, "GogglesLens", PrimitiveType.Cube, c + new Vector3(0f, 0.004f, 0.120f), Vector3.zero, new Vector3(0.140f, 0.038f, 0.010f), matVisor);
+                int ew = p.EyewearStyle;
+                AddSculpted(parent, "EyewearFrame", ProceduralMeshCache.GetOrBuild("EyewearFrame_" + ew, () => WorldModelBuilder.EyewearFrame(ew)), c, matDark);
+                AddSculpted(parent, "EyewearLens", ProceduralMeshCache.GetOrBuild("EyewearLens_" + ew, () => WorldModelBuilder.EyewearLens(ew)), c, matVisor);
             }
 
-            // 03 Earpro (Peltor ComTac / Helmet Headset — suppress top headband when wearing a helmet so it never floats above shell!)
+            // 03 Earpro (contoured Peltor ComTac earcups + boom mic, headband suppressed under helmet)
             if (showEarpro && p.EarproStyle < 2)
             {
-                float ex = 0.108f;
-                AddPart(parent, "EarCupL", PrimitiveType.Cylinder, c + new Vector3(-ex, -0.004f, -0.004f), new Vector3(0f, 0f, 90f), new Vector3(0.072f, 0.018f, 0.064f), matDark);
-                AddPart(parent, "EarCupR", PrimitiveType.Cylinder, c + new Vector3(ex, -0.004f, -0.004f), new Vector3(0f, 0f, 90f), new Vector3(0.072f, 0.018f, 0.064f), matDark);
-                AddPart(parent, "BoomMic", PrimitiveType.Cylinder, c + new Vector3(-0.066f, -0.042f, 0.072f), new Vector3(72f, -38f, 0f), new Vector3(0.009f, 0.048f, 0.009f), matDark);
-                if (p.EarproStyle == 0 && (p.HelmetStyle >= 4 || isolatedSlot == OperatorSlotId.Earpro))
-                {
-                    AddPart(parent, "Headband", PrimitiveType.Cube, c + new Vector3(0f, 0.112f, -0.004f), Vector3.zero, new Vector3(0.214f, 0.012f, 0.024f), matDark);
-                }
+                bool withBand = p.EarproStyle == 0 && (p.HelmetStyle >= 4 || isolatedSlot == OperatorSlotId.Earpro);
+                string ek = withBand ? "Earpro_Band" : "Earpro_NoBand";
+                AddSculpted(parent, "EarproHeadset", ProceduralMeshCache.GetOrBuild(ek, () => WorldModelBuilder.EarproHeadset(withBand)), c, matDark);
             }
 
-            // 04 Face Cover
-            if (showFace && p.FaceStyle == 0)
+            // 04 Face Cover (sculpted balaclava / contoured half-mask / twin-filter respirator)
+            if (showFace && p.FaceStyle >= 0 && p.FaceStyle <= 2)
             {
-                AddPart(parent, "Balaclava", PrimitiveType.Cube, c + new Vector3(0f, -0.054f, 0.044f), Vector3.zero, new Vector3(0.140f, 0.056f, 0.098f), matDark);
-            }
-            else if (showFace && p.FaceStyle == 1)
-            {
-                AddPart(parent, "HalfMask", PrimitiveType.Cube, c + new Vector3(0f, -0.052f, 0.074f), new Vector3(6f, 0f, 0f), new Vector3(0.152f, 0.062f, 0.068f), matHelmet);
-            }
-            else if (showFace && p.FaceStyle == 2)
-            {
-                AddPart(parent, "RespiratorBase", PrimitiveType.Cube, c + new Vector3(0f, -0.048f, 0.088f), Vector3.zero, new Vector3(0.124f, 0.066f, 0.052f), matDark);
-                AddPart(parent, "FilterL", PrimitiveType.Cylinder, c + new Vector3(-0.054f, -0.056f, 0.112f), new Vector3(90f, 18f, 0f), new Vector3(0.044f, 0.022f, 0.044f), matDark);
-                AddPart(parent, "FilterR", PrimitiveType.Cylinder, c + new Vector3(0.054f, -0.056f, 0.112f), new Vector3(90f, -18f, 0f), new Vector3(0.044f, 0.022f, 0.044f), matDark);
+                int fs = p.FaceStyle;
+                Material fMat = fs == 1 ? matHelmet : matDark;
+                AddSculpted(parent, "FaceGear", ProceduralMeshCache.GetOrBuild("FaceGear_" + fs, () => WorldModelBuilder.FaceGear(fs)), c, fMat);
             }
 
             // Level-3 Helmet NVG mount
@@ -349,52 +357,20 @@ namespace DummyWarMod.Tactics
             float vestH = p.VestStyle == 0 ? 0.19f : (0.31f + p.VestStyle * 0.025f);
             float vestD = 0.235f + p.VestStyle * 0.024f;
             float fz = Mathf.Max(frontZ, vestD * 0.5f + 0.008f);
+            string fzKey = fz.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
 
-            // 07 Plate Carrier / Vest Shell
-            if (p.VestStyle == 0)
+            // 07 Sculpted Plate Carrier / Vest Shell (1-2 draw calls instead of 8-11!)
+            int vs = Mathf.Clamp(p.VestStyle, 0, 3);
+            AddSculpted(parent, "VestBody", ProceduralMeshCache.GetOrBuild($"VestBody_{vs}_{fzKey}", () => WorldModelBuilder.VestBody(vs, fz)), c, matVest);
+            if (vs >= 1)
             {
-                AddPart(parent, "ChestRigPanel", PrimitiveType.Cube, c + new Vector3(0f, -0.04f, fz - 0.008f), Vector3.zero, new Vector3(0.30f, 0.15f, 0.042f), matVest);
-            }
-            else
-            {
-                AddPart(parent, "PlateFront", PrimitiveType.Cube, c + new Vector3(0f, 0.01f, fz - 0.014f), Vector3.zero, new Vector3(vestW, vestH, 0.046f), matVest);
-                AddPart(parent, "PlateBack", PrimitiveType.Cube, c + new Vector3(0f, 0.01f, -(fz - 0.014f)), Vector3.zero, new Vector3(vestW, vestH, 0.042f), matVest);
-                AddPart(parent, "CummerL", PrimitiveType.Cube, c + new Vector3(-vestW * 0.52f, -0.03f, 0f), Vector3.zero, new Vector3(0.032f, 0.16f, fz * 1.72f), matVest);
-                AddPart(parent, "CummerR", PrimitiveType.Cube, c + new Vector3(vestW * 0.52f, -0.03f, 0f), Vector3.zero, new Vector3(0.032f, 0.16f, fz * 1.72f), matVest);
-                AddPart(parent, "ShoulderL", PrimitiveType.Cube, c + new Vector3(-0.115f, vestH * 0.52f + 0.012f, 0f), Vector3.zero, new Vector3(0.068f, 0.024f, fz * 1.55f), matDark);
-                AddPart(parent, "ShoulderR", PrimitiveType.Cube, c + new Vector3(0.115f, vestH * 0.52f + 0.012f, 0f), Vector3.zero, new Vector3(0.068f, 0.024f, fz * 1.55f), matDark);
-            }
-            if (p.VestStyle >= 2)
-            {
-                AddPart(parent, "GroinFlap", PrimitiveType.Cube, c + new Vector3(0f, -0.20f, fz + 0.008f), new Vector3(8f, 0f, 0f), new Vector3(0.18f, 0.13f, 0.026f), matVest);
-            }
-            if (p.VestStyle >= 3)
-            {
-                AddPart(parent, "PauldronL", PrimitiveType.Cube, c + new Vector3(-0.225f, 0.12f, 0f), new Vector3(0f, 0f, 14f), new Vector3(0.095f, 0.13f, 0.155f), matVest);
-                AddPart(parent, "PauldronR", PrimitiveType.Cube, c + new Vector3(0.225f, 0.12f, 0f), new Vector3(0f, 0f, -14f), new Vector3(0.095f, 0.13f, 0.155f), matVest);
-                AddPart(parent, "NeckCollar", PrimitiveType.Cylinder, c + new Vector3(0f, 0.21f, 0f), Vector3.zero, new Vector3(0.225f, 0.036f, 0.215f), matVest);
+                AddSculpted(parent, "VestStraps", ProceduralMeshCache.GetOrBuild($"VestStraps_{vs}_{fzKey}", () => WorldModelBuilder.VestShoulderStraps(vs, fz)), c, matDark);
             }
 
-            // Level-3 Vest Pouches
-            int magCount = p.VestPouchPreset == 1 ? 4 : (p.VestPouchPreset == 2 ? 2 : 3);
-            if (p.VestPouchPreset == 3)
-            {
-                // MG Box pouch
-                AddPart(parent, "MgBoxL", PrimitiveType.Cube, c + new Vector3(-0.088f, -0.08f, fz + 0.032f), Vector3.zero, new Vector3(0.118f, 0.125f, 0.068f), matOlive);
-                AddPart(parent, "MgBoxR", PrimitiveType.Cube, c + new Vector3(0.088f, -0.08f, fz + 0.032f), Vector3.zero, new Vector3(0.118f, 0.125f, 0.068f), matOlive);
-            }
-            else
-            {
-                float spacing = magCount == 4 ? 0.064f : 0.074f;
-                float startX = -(magCount - 1) * spacing * 0.5f;
-                float pw = p.VestPouchPreset == 2 ? 0.062f : 0.052f;
-                for (int m = 0; m < magCount; m++)
-                {
-                    AddPart(parent, "MagPouch_" + m, PrimitiveType.Cube,
-                        c + new Vector3(startX + m * spacing, -0.082f, fz + 0.024f), Vector3.zero,
-                        new Vector3(pw, p.VestPouchPreset == 1 ? 0.132f : 0.115f, p.VestPouchPreset == 1 ? 0.048f : 0.036f), matPouch);
-                }
-            }
+            // Level-3 Vest Pouches (1 combined mesh instead of 2-4!)
+            int pp = Mathf.Clamp(p.VestPouchPreset, 0, 3);
+            AddSculpted(parent, "VestPouches", ProceduralMeshCache.GetOrBuild($"VestPouches_{pp}_{fzKey}", () => WorldModelBuilder.VestPouches(pp, fz)),
+                c, pp == 3 ? matOlive : matPouch);
 
             // Level-3 ATAK Chest Phone (muted tactical olive-teal inside thicker dark bezel)
             if (p.HasChestPhone)
@@ -403,11 +379,10 @@ namespace DummyWarMod.Tactics
                 AddPart(parent, "AtakScreen", PrimitiveType.Cube, c + new Vector3(0.004f, 0.073f, fz + 0.035f), new Vector3(-16f, 0f, 0f), new Vector3(0.104f, 0.052f, 0.005f), matScreen);
             }
 
-            // Level-3 PRC-152 Radio + Whip Antenna
+            // Level-3 PRC-152 Radio + tapered Whip Antenna (1 combined mesh)
             if (p.HasChestRadio)
             {
-                AddPart(parent, "RadioBody", PrimitiveType.Cube, c + new Vector3(-0.138f, 0.045f, fz + 0.026f), Vector3.zero, new Vector3(0.054f, 0.128f, 0.038f), matDark);
-                AddPart(parent, "RadioAnt", PrimitiveType.Cylinder, c + new Vector3(-0.146f, 0.215f, fz + 0.024f), new Vector3(0f, 0f, 8f), new Vector3(0.009f, 0.145f, 0.009f), matDark);
+                AddSculpted(parent, "ChestRadio", ProceduralMeshCache.GetOrBuild("ChestRadio_" + fzKey, () => WorldModelBuilder.ChestRadio(fz)), c, matDark);
             }
 
             // Level-3 IFAK Medical Pouch (staggered cross Z prevents z-fighting with pouch or itself!)
@@ -426,41 +401,35 @@ namespace DummyWarMod.Tactics
                 AddPart(parent, "Patch", PrimitiveType.Cube, c + new Vector3(0f, 0.132f, fz + 0.018f), Vector3.zero, new Vector3(0.086f, 0.030f, 0.006f), pMat);
             }
 
-            // 08 Backpack
+            // 08 Backpack (sculpted combined shell + pocket with compression straps)
             if (p.BackpackStyle > 0)
             {
-                Material bpMat = p.BackpackStyle == 2 ? matMedWhite : (p.BackpackStyle == 3 ? matDark : matVest);
-                float bz = -(fz + 0.068f);
-                AddPart(parent, "BackpackMain", PrimitiveType.Cube, c + new Vector3(0f, 0.005f, bz), Vector3.zero, new Vector3(0.28f, 0.34f, 0.135f), bpMat);
-                AddPart(parent, "BackpackPocket", PrimitiveType.Cube, c + new Vector3(0f, -0.06f, bz - 0.074f), Vector3.zero, new Vector3(0.22f, 0.17f, 0.040f), matPouch);
-                if (p.BackpackStyle == 2)
+                int bs = p.BackpackStyle;
+                Material bpMat = bs == 2 ? matMedWhite : (bs == 3 ? matDark : matVest);
+                AddSculpted(parent, "BackpackMain", ProceduralMeshCache.GetOrBuild($"BackpackShell_{bs}_{fzKey}", () => WorldModelBuilder.BackpackShell(bs, fz)), c, bpMat);
+                AddSculpted(parent, "BackpackPocket", ProceduralMeshCache.GetOrBuild("BackpackPocket_" + fzKey, () => WorldModelBuilder.BackpackPocket(fz)), c, matPouch);
+                if (bs == 2)
                 {
+                    float bz = -(fz + 0.068f);
                     AddPart(parent, "MedCrossV", PrimitiveType.Cube, c + new Vector3(0f, 0.06f, bz - 0.074f), Vector3.zero, new Vector3(0.036f, 0.12f, 0.012f), matMedRed);
                     AddPart(parent, "MedCrossH", PrimitiveType.Cube, c + new Vector3(0f, 0.06f, bz - 0.074f), Vector3.zero, new Vector3(0.12f, 0.036f, 0.012f), matMedRed);
-                }
-                else if (p.BackpackStyle == 3)
-                {
-                    AddPart(parent, "EwAntL", PrimitiveType.Cylinder, c + new Vector3(-0.085f, 0.29f, bz), new Vector3(-6f, 0f, 6f), new Vector3(0.012f, 0.22f, 0.012f), matDark);
-                    AddPart(parent, "EwAntR", PrimitiveType.Cylinder, c + new Vector3(0.085f, 0.27f, bz), new Vector3(-6f, 0f, -6f), new Vector3(0.012f, 0.19f, 0.012f), matDark);
                 }
             }
         }
 
         private static void BuildBeltGear(Transform parent, OperatorProfile p, Material matDark, Material matPouch, Material matOlive, Material matBrass)
         {
-            float beltW = p.BeltStyle == 0 ? 0.375f : 0.355f;
-            float beltH = p.BeltStyle == 0 ? 0.064f : 0.046f;
-            AddPart(parent, "BeltBand", PrimitiveType.Cube, new Vector3(0f, 0.055f, 0f), Vector3.zero, new Vector3(beltW, beltH, 0.245f), matDark);
-            if (p.BeltStyle == 0)
+            int bs = p.BeltStyle;
+            AddSculpted(parent, "WarBelt", ProceduralMeshCache.GetOrBuild("WarBelt_" + bs, () => WorldModelBuilder.WarBelt(bs)), Vector3.zero, matDark);
+            if (bs == 0)
             {
-                AddPart(parent, "HolsterR", PrimitiveType.Cube, new Vector3(0.198f, -0.025f, 0.015f), new Vector3(4f, 0f, -6f), new Vector3(0.054f, 0.145f, 0.085f), matPouch);
+                AddSculpted(parent, "BeltHolster", ProceduralMeshCache.GetOrBuild("BeltHolster", WorldModelBuilder.BeltHolster), Vector3.zero, matPouch);
             }
             int visGrenades = Mathf.Clamp(p.GrenadeCount, 0, 4);
-            for (int g = 0; g < visGrenades; g++)
+            if (visGrenades > 0)
             {
-                float gx = -0.135f + g * 0.09f;
-                AddPart(parent, "BeltGren_" + g, PrimitiveType.Sphere, new Vector3(gx, 0.048f, 0.138f), Vector3.zero, new Vector3(0.048f, 0.064f, 0.048f), matOlive);
-                AddPart(parent, "BeltFuze_" + g, PrimitiveType.Cylinder, new Vector3(gx, 0.088f, 0.138f), Vector3.zero, new Vector3(0.016f, 0.016f, 0.016f), matBrass);
+                AddSculpted(parent, "BeltGrenades", ProceduralMeshCache.GetOrBuild("BeltGrenBody_" + visGrenades, () => WorldModelBuilder.BeltGrenadeBodies(visGrenades)), Vector3.zero, matOlive);
+                AddSculpted(parent, "BeltFuzes", ProceduralMeshCache.GetOrBuild("BeltGrenFuze_" + visGrenades, () => WorldModelBuilder.BeltGrenadeFuzes(visGrenades)), Vector3.zero, matBrass);
             }
         }
 

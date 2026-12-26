@@ -118,23 +118,23 @@ namespace DummyWarMod.Tactics
             Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
             if (sh != null)
             {
-                matSandbag = new Material(sh) { color = new Color(0.58f, 0.52f, 0.39f), hideFlags = HideFlags.HideAndDontSave };
+                matSandbag = new Material(sh) { color = new Color(0.58f, 0.52f, 0.39f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (matSandbag.HasProperty("_Metallic")) matSandbag.SetFloat("_Metallic", 0.0f);
                 if (matSandbag.HasProperty("_Glossiness")) matSandbag.SetFloat("_Glossiness", 0.08f);
 
-                matDarkMetal = new Material(sh) { color = new Color(0.28f, 0.30f, 0.33f), hideFlags = HideFlags.HideAndDontSave };
+                matDarkMetal = new Material(sh) { color = new Color(0.28f, 0.30f, 0.33f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (matDarkMetal.HasProperty("_Metallic")) matDarkMetal.SetFloat("_Metallic", 0.42f);
                 if (matDarkMetal.HasProperty("_Glossiness")) matDarkMetal.SetFloat("_Glossiness", 0.32f);
 
-                matCrateGreen = new Material(sh) { color = new Color(0.28f, 0.39f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
+                matCrateGreen = new Material(sh) { color = new Color(0.28f, 0.39f, 0.24f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (matCrateGreen.HasProperty("_Metallic")) matCrateGreen.SetFloat("_Metallic", 0.04f);
                 if (matCrateGreen.HasProperty("_Glossiness")) matCrateGreen.SetFloat("_Glossiness", 0.16f);
 
-                matMedWhite = new Material(sh) { color = new Color(0.84f, 0.86f, 0.86f), hideFlags = HideFlags.HideAndDontSave };
+                matMedWhite = new Material(sh) { color = new Color(0.84f, 0.86f, 0.86f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (matMedWhite.HasProperty("_Metallic")) matMedWhite.SetFloat("_Metallic", 0.0f);
                 if (matMedWhite.HasProperty("_Glossiness")) matMedWhite.SetFloat("_Glossiness", 0.18f);
 
-                matEwBlue = new Material(sh) { color = new Color(0.22f, 0.46f, 0.72f), hideFlags = HideFlags.HideAndDontSave };
+                matEwBlue = new Material(sh) { color = new Color(0.22f, 0.46f, 0.72f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (matEwBlue.HasProperty("_Metallic")) matEwBlue.SetFloat("_Metallic", 0.16f);
                 if (matEwBlue.HasProperty("_Glossiness")) matEwBlue.SetFloat("_Glossiness", 0.28f);
             }
@@ -206,23 +206,38 @@ namespace DummyWarMod.Tactics
             switch (kind)
             {
                 case FieldEquipmentKind.SandbagBarricade:
-                    AddPart(root.transform, meshCube, matSandbag, new Vector3(0f, 0.55f, 0f), new Vector3(2.4f, 1.1f, 0.65f), true);
+                    ProceduralMeshCache.AddMeshObject(root.transform, "Sandbags",
+                        ProceduralMeshCache.GetOrBuild("UnitSandbagWall", WorldModelBuilder.UnitSandbagWall),
+                        matSandbag, Vector3.zero, Vector3.zero, new Vector3(2.4f, 1.1f, 0.65f));
+                    var sbCol = root.AddComponent<BoxCollider>();
+                    sbCol.center = new Vector3(0f, 0.55f, 0f);
+                    sbCol.size = new Vector3(2.4f, 1.1f, 0.65f);
                     break;
                 case FieldEquipmentKind.BarbedWire:
-                    AddPart(root.transform, meshCyl, matDarkMetal, new Vector3(0f, 0.35f, 0f), new Vector3(0.55f, 1.9f, 0.55f), false, Quaternion.Euler(0f, 0f, 90f));
+                    ProceduralMeshCache.AddMeshObject(root.transform, "Wire",
+                        ProceduralMeshCache.GetOrBuild("EquipBarbedWire", WorldModelBuilder.EquipBarbedWire), matDarkMetal);
                     break;
                 case FieldEquipmentKind.AmmoCrate:
-                    AddPart(root.transform, meshCube, matCrateGreen, new Vector3(0f, 0.25f, 0f), new Vector3(0.85f, 0.48f, 0.52f), true);
+                    ProceduralMeshCache.AddMeshObject(root.transform, "AmmoCrate",
+                        ProceduralMeshCache.GetOrBuild("EquipAmmoCrate", WorldModelBuilder.EquipAmmoCrate), matCrateGreen);
+                    var acCol = root.AddComponent<BoxCollider>();
+                    acCol.center = new Vector3(0f, 0.25f, 0f);
+                    acCol.size = new Vector3(0.88f, 0.50f, 0.54f);
                     uses = TacticalEquipmentModel.AmmoCrateMaxUses;
                     break;
                 case FieldEquipmentKind.MedkitStation:
-                    AddPart(root.transform, meshCube, matMedWhite, new Vector3(0f, 0.22f, 0f), new Vector3(0.75f, 0.42f, 0.48f), true);
+                    ProceduralMeshCache.AddMeshObject(root.transform, "MedkitCase",
+                        ProceduralMeshCache.GetOrBuild("EquipMedkitCase", WorldModelBuilder.EquipMedkitCase), matMedWhite);
+                    var mkCol = root.AddComponent<BoxCollider>();
+                    mkCol.center = new Vector3(0f, 0.22f, 0f);
+                    mkCol.size = new Vector3(0.76f, 0.44f, 0.50f);
                     break;
                 case FieldEquipmentKind.Floodlight:
-                    AddPart(root.transform, meshCyl, matDarkMetal, new Vector3(0f, 1.0f, 0f), new Vector3(0.12f, 1.0f, 0.12f), false);
+                    ProceduralMeshCache.AddMeshObject(root.transform, "FloodStand",
+                        ProceduralMeshCache.GetOrBuild("EquipFloodlightStand", WorldModelBuilder.EquipFloodlightStand), matDarkMetal);
                     var lightGo = new GameObject("FloodSpot");
                     lightGo.transform.SetParent(root.transform, false);
-                    lightGo.transform.localPosition = new Vector3(0f, 2.05f, 0.1f);
+                    lightGo.transform.localPosition = new Vector3(0f, 2.05f, 0.16f);
                     lightGo.transform.localRotation = Quaternion.Euler(10f, 0f, 0f);
                     var spot = lightGo.AddComponent<Light>();
                     spot.type = LightType.Spot;
@@ -232,17 +247,32 @@ namespace DummyWarMod.Tactics
                     spot.color = new Color(0.96f, 0.98f, 1.0f);
                     break;
                 case FieldEquipmentKind.EwDroneJammer:
-                    AddPart(root.transform, meshCube, matDarkMetal, new Vector3(0f, 0.35f, 0f), new Vector3(0.65f, 0.7f, 0.55f), true);
-                    AddPart(root.transform, meshCyl, matEwBlue, new Vector3(0f, 1.35f, 0f), new Vector3(0.08f, 0.9f, 0.08f), false);
+                    ProceduralMeshCache.AddMeshObject(root.transform, "EwBody",
+                        ProceduralMeshCache.GetOrBuild("EquipEwJammerBody", WorldModelBuilder.EquipEwJammerBody), matDarkMetal);
+                    ProceduralMeshCache.AddMeshObject(root.transform, "EwAntennas",
+                        ProceduralMeshCache.GetOrBuild("EquipEwAntennas", WorldModelBuilder.EquipEwAntennas), matEwBlue);
+                    var ewCol = root.AddComponent<BoxCollider>();
+                    ewCol.center = new Vector3(0f, 0.35f, 0f);
+                    ewCol.size = new Vector3(0.68f, 0.70f, 0.56f);
                     break;
                 case FieldEquipmentKind.MotionRadar:
-                    AddPart(root.transform, meshCyl, matDarkMetal, new Vector3(0f, 0.65f, 0f), new Vector3(0.14f, 0.65f, 0.14f), false);
-                    turretHead = AddPart(root.transform, meshCube, matEwBlue, new Vector3(0f, 1.42f, 0f), new Vector3(0.68f, 0.40f, 0.16f), false).transform;
+                    ProceduralMeshCache.AddMeshObject(root.transform, "RadarTripod",
+                        ProceduralMeshCache.GetOrBuild("EquipTripod_130", () => WorldModelBuilder.EquipTripodStand(1.30f)), matDarkMetal);
+                    turretHead = ProceduralMeshCache.AddMeshObject(root.transform, "RadarHead",
+                        ProceduralMeshCache.GetOrBuild("EquipRadarHead", WorldModelBuilder.EquipRadarHead),
+                        matEwBlue, new Vector3(0f, 1.42f, 0f)).transform;
                     break;
                 case FieldEquipmentKind.SentryTurret:
-                    AddPart(root.transform, meshCyl, matDarkMetal, new Vector3(0f, 0.55f, 0f), new Vector3(0.24f, 0.55f, 0.24f), true);
-                    turretHead = AddPart(root.transform, meshCube, matCrateGreen, new Vector3(0f, 1.20f, 0f), new Vector3(0.36f, 0.28f, 0.55f), false).transform;
-                    AddPart(turretHead, meshCyl, matDarkMetal, new Vector3(0f, 0f, 0.55f), new Vector3(0.07f, 0.45f, 0.07f), false, Quaternion.Euler(90f, 0f, 0f));
+                    ProceduralMeshCache.AddMeshObject(root.transform, "SentryTripod",
+                        ProceduralMeshCache.GetOrBuild("EquipTripod_110", () => WorldModelBuilder.EquipTripodStand(1.10f)), matDarkMetal);
+                    turretHead = ProceduralMeshCache.AddMeshObject(root.transform, "SentryHead",
+                        ProceduralMeshCache.GetOrBuild("EquipSentryHead", WorldModelBuilder.EquipSentryHead),
+                        matCrateGreen, new Vector3(0f, 1.20f, 0f)).transform;
+                    ProceduralMeshCache.AddMeshObject(turretHead, "SentryBarrel",
+                        ProceduralMeshCache.GetOrBuild("EquipSentryBarrel", WorldModelBuilder.EquipSentryBarrel), matDarkMetal);
+                    var stCol = root.AddComponent<BoxCollider>();
+                    stCol.center = new Vector3(0f, 0.55f, 0f);
+                    stCol.size = new Vector3(0.55f, 1.1f, 0.55f);
                     uses = TacticalEquipmentModel.SentryInitialAmmo;
                     break;
             }

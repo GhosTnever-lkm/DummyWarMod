@@ -91,7 +91,7 @@ namespace DummyWarMod.Maps
 
             Material Make(string name, Color c, Texture2D tex, Texture2D norm, float bumpScale = 0.8f, float tileX = 1f, float tileY = 1f, float gloss = 0.08f, float metal = 0f)
             {
-                Material m = new Material(std) { name = name, color = c, hideFlags = HideFlags.HideAndDontSave };
+                Material m = new Material(std) { name = name, color = c, enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (tex != null)
                 {
                     m.mainTexture = tex;
@@ -761,85 +761,63 @@ namespace DummyWarMod.Maps
         private void AddDetailedTruck(string name, Vector3 pos, float yawDeg, Material cabMat)
         {
             Quaternion rot = Quaternion.Euler(0f, yawDeg, 0f);
-            Vector3 W(float lx, float ly, float lz) => pos + rot * new Vector3(lx, ly, lz);
-
             // Single clean bullet/movement collider matching full footprint (X=5.6m along local +X front, Z=2.3m width)
-            GameObject colGo = AddRoofBox(name + "_Hull", W(0f, 1.18f, 0f), new Vector3(5.6f, 2.36f, 2.28f), cabMat);
+            GameObject colGo = AddRoofBox(name + "_Hull", pos + rot * new Vector3(0f, 1.18f, 0f), new Vector3(5.6f, 2.36f, 2.28f), cabMat);
             colGo.transform.localRotation = rot;
-            // Make hull box invisible so the multi-part detailed silhouette renders cleanly!
             Renderer hullR = colGo.GetComponent<Renderer>();
             if (hullR != null) hullR.enabled = false;
 
-            // Chassis frame + steel bumper
-            AddBox(name + "_Chassis", W(0f, 0.56f, 0f), new Vector3(5.5f, 0.24f, 1.92f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_BumperF", W(2.80f, 0.52f, 0f), new Vector3(0.18f, 0.26f, 2.26f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_BumperR", W(-2.78f, 0.52f, 0f), new Vector3(0.16f, 0.24f, 2.20f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-
-            // Engine hood + cab + windshield + roof
-            AddBox(name + "_Hood", W(2.15f, 1.05f, 0f), new Vector3(1.25f, 0.78f, 1.88f), cabMat, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_Cab", W(1.05f, 1.38f, 0f), new Vector3(1.35f, 1.48f, 2.16f), cabMat, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_Windshield", W(1.74f, 1.66f, 0f), new Vector3(0.08f, 0.56f, 1.92f), matGlassTint, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_SideGlassL", W(1.10f, 1.66f, 1.09f), new Vector3(0.95f, 0.52f, 0.06f), matGlassTint, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_SideGlassR", W(1.10f, 1.66f, -1.09f), new Vector3(0.95f, 0.52f, 0.06f), matGlassTint, withCollider: false, yawDeg: yawDeg);
-
-            // Cargo wooden bed + canvas troop canopy
-            AddBox(name + "_Bed", W(-1.18f, 0.96f, 0f), new Vector3(3.15f, 0.68f, 2.24f), cabMat, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_Canopy", W(-1.18f, 1.80f, 0f), new Vector3(3.10f, 1.06f, 2.20f), matSandbag, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_CanopyTop", W(-1.18f, 2.36f, 0f), new Vector3(3.04f, 0.14f, 1.86f), matSandbag, withCollider: false, yawDeg: yawDeg);
-
-            // 4 chunky off-road wheels
-            float[] wx = { 1.85f, -0.85f, -2.05f };
-            for (int i = 0; i < wx.Length; i++)
-            {
-                AddBox($"{name}_WheelL{i}", W(wx[i], 0.44f, 1.04f), new Vector3(0.86f, 0.86f, 0.32f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-                AddBox($"{name}_WheelR{i}", W(wx[i], 0.44f, -1.04f), new Vector3(0.86f, 0.86f, 0.32f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-            }
+            var vis = new GameObject(name + "_Vis").transform;
+            vis.SetParent(roomRoot.transform, false);
+            vis.localPosition = pos;
+            vis.localRotation = rot;
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Body",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapTruckBody", DummyWarMod.Simulation.WorldModelBuilder.MapTruckBody), cabMat);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Dark",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapTruckDarkMetal", DummyWarMod.Simulation.WorldModelBuilder.MapTruckDarkMetal), matDarkMetal);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Glass",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapTruckGlass", DummyWarMod.Simulation.WorldModelBuilder.MapTruckGlass), matGlassTint);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Canopy",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapTruckCanopy", DummyWarMod.Simulation.WorldModelBuilder.MapTruckCanopy), matSandbag);
         }
 
-        /// <summary>Detailed civilian/tactical pickup truck (1 collider + multi-part body/wheels/glass).</summary>
+        /// <summary>Detailed civilian/tactical pickup truck (1 collider + 3 combined sculpted meshes).</summary>
         private void AddDetailedPickup(string name, Vector3 pos, float yawDeg, Material bodyMat)
         {
             Quaternion rot = Quaternion.Euler(0f, yawDeg, 0f);
-            Vector3 W(float lx, float ly, float lz) => pos + rot * new Vector3(lx, ly, lz);
-
-            GameObject colGo = AddRoofBox(name + "_Hull", W(0f, 0.85f, 0f), new Vector3(4.5f, 1.70f, 1.95f), bodyMat);
+            GameObject colGo = AddRoofBox(name + "_Hull", pos + rot * new Vector3(0f, 0.85f, 0f), new Vector3(4.5f, 1.70f, 1.95f), bodyMat);
             colGo.transform.localRotation = rot;
             Renderer hullR = colGo.GetComponent<Renderer>();
             if (hullR != null) hullR.enabled = false;
 
-            AddBox(name + "_Body", W(0f, 0.68f, 0f), new Vector3(4.45f, 0.62f, 1.92f), bodyMat, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_Cab", W(0.25f, 1.32f, 0f), new Vector3(1.65f, 0.72f, 1.80f), bodyMat, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_GlassF", W(1.09f, 1.34f, 0f), new Vector3(0.08f, 0.50f, 1.62f), matGlassTint, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_GlassR", W(-0.59f, 1.34f, 0f), new Vector3(0.08f, 0.48f, 1.62f), matGlassTint, withCollider: false, yawDeg: yawDeg);
-            AddBox(name + "_BedFloor", W(-1.40f, 0.80f, 0f), new Vector3(1.55f, 0.14f, 1.72f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-
-            float[] wx = { 1.35f, -1.35f };
-            for (int i = 0; i < wx.Length; i++)
-            {
-                AddBox($"{name}_WL{i}", W(wx[i], 0.36f, 0.92f), new Vector3(0.70f, 0.70f, 0.26f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-                AddBox($"{name}_WR{i}", W(wx[i], 0.36f, -0.92f), new Vector3(0.70f, 0.70f, 0.26f), matDarkMetal, withCollider: false, yawDeg: yawDeg);
-            }
+            var vis = new GameObject(name + "_Vis").transform;
+            vis.SetParent(roomRoot.transform, false);
+            vis.localPosition = pos;
+            vis.localRotation = rot;
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Body",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapPickupBody", DummyWarMod.Simulation.WorldModelBuilder.MapPickupBody), bodyMat);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Dark",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapPickupDarkMetal", DummyWarMod.Simulation.WorldModelBuilder.MapPickupDarkMetal), matDarkMetal);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Glass",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapPickupGlass", DummyWarMod.Simulation.WorldModelBuilder.MapPickupGlass), matGlassTint);
         }
 
-        /// <summary>Detailed corrugated shipping container with corner posts, top rails & cargo doors.</summary>
+        /// <summary>Detailed corrugated shipping container (1 collider + 2 combined sculpted meshes).</summary>
         private void AddDetailedContainer(string name, Vector3 centerPos, float lenX, float widthZ, Material mat)
         {
             const float H = 2.48f;
-            AddRoofBox(name + "_Body", new Vector3(centerPos.x, centerPos.y + H * 0.5f, centerPos.z), new Vector3(lenX, H, widthZ), mat);
-            // Corner steel frame & roof trim (visual only)
-            float hx = lenX * 0.5f, hz = widthZ * 0.5f;
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                for (int sz = -1; sz <= 1; sz += 2)
-                {
-                    AddBox($"{name}_P_{sx}_{sz}", new Vector3(centerPos.x + sx * (hx - 0.04f), centerPos.y + H * 0.5f, centerPos.z + sz * (hz - 0.04f)),
-                        new Vector3(0.14f, H + 0.04f, 0.14f), matDarkMetal, withCollider: false);
-                }
-            }
-            AddBox(name + "_TopRail", new Vector3(centerPos.x, centerPos.y + H + 0.03f, centerPos.z), new Vector3(lenX + 0.06f, 0.08f, widthZ + 0.06f), matDarkMetal, withCollider: false);
-            AddBox(name + "_DoorSeam", new Vector3(centerPos.x + hx + 0.02f, centerPos.y + H * 0.5f, centerPos.z), new Vector3(0.05f, H - 0.24f, 0.07f), matDarkMetal, withCollider: false);
-            AddBox(name + "_Lock1", new Vector3(centerPos.x + hx + 0.03f, centerPos.y + H * 0.5f, centerPos.z - 0.24f), new Vector3(0.06f, H - 0.34f, 0.05f), matCurb, withCollider: false);
-            AddBox(name + "_Lock2", new Vector3(centerPos.x + hx + 0.03f, centerPos.y + H * 0.5f, centerPos.z + 0.24f), new Vector3(0.06f, H - 0.34f, 0.05f), matCurb, withCollider: false);
+            GameObject colGo = AddRoofBox(name + "_Body", new Vector3(centerPos.x, centerPos.y + H * 0.5f, centerPos.z), new Vector3(lenX, H, widthZ), mat);
+            Renderer colR = colGo.GetComponent<Renderer>();
+            if (colR != null) colR.enabled = false;
+
+            var vis = new GameObject(name + "_Vis").transform;
+            vis.SetParent(roomRoot.transform, false);
+            vis.localPosition = centerPos;
+            vis.localScale = new Vector3(lenX, H, widthZ);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Shell",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("UnitContainerBody", DummyWarMod.Simulation.WorldModelBuilder.UnitContainerBody), mat);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(vis, "Trim",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("UnitContainerTrim", DummyWarMod.Simulation.WorldModelBuilder.UnitContainerTrim), matDarkMetal);
         }
 
         // ---------------- ROOM FURNITURE & TACTICAL PROPS ----------------
@@ -890,43 +868,70 @@ namespace DummyWarMod.Maps
         private void AddSandbagEmplacement(string name, Vector3 floorPos, float sizeX, float sizeZ)
         {
             const float h = 1.22f;
-            AddBox(name + "_Core", floorPos + new Vector3(0f, h * 0.5f, 0f), new Vector3(sizeX, h, sizeZ), matSandbag);
-            // Layered top row for unmistakable sandbag silhouette (visual only)
-            AddBox(name + "_TierTop", floorPos + new Vector3(0f, h + 0.06f, 0f), new Vector3(sizeX * 0.94f, 0.14f, sizeZ * 0.82f), matSandbag, withCollider: false);
+            GameObject colGo = AddBox(name + "_Core", floorPos + new Vector3(0f, h * 0.5f, 0f), new Vector3(sizeX, h, sizeZ), matSandbag);
+            Renderer colR = colGo.GetComponent<Renderer>();
+            if (colR != null) colR.enabled = false;
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(roomRoot.transform, name + "_Sandbags",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("UnitSandbagWall", DummyWarMod.Simulation.WorldModelBuilder.UnitSandbagWall),
+                matSandbag, floorPos, Vector3.zero, new Vector3(sizeX, h, sizeZ));
         }
 
         private void AddJerseyBarrier(string name, Vector3 floorPos, float sizeX, float sizeZ)
         {
             const float h = 1.16f;
-            AddBox(name + "_Base", floorPos + new Vector3(0f, h * 0.5f, 0f), new Vector3(sizeX, h, sizeZ), matCurb);
-            AddBox(name + "_Stripe", floorPos + new Vector3(0f, h - 0.14f, 0f), new Vector3(sizeX + 0.04f, 0.22f, sizeZ + 0.04f), matDangerStripe, withCollider: false);
+            GameObject colGo = AddBox(name + "_Base", floorPos + new Vector3(0f, h * 0.5f, 0f), new Vector3(sizeX, h, sizeZ), matCurb);
+            Renderer colR = colGo.GetComponent<Renderer>();
+            if (colR != null) colR.enabled = false;
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(roomRoot.transform, name + "_Jersey",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("UnitJerseyBarrier", DummyWarMod.Simulation.WorldModelBuilder.UnitJerseyBarrier),
+                matCurb, floorPos, Vector3.zero, new Vector3(sizeX, h, sizeZ));
+            AddBox(name + "_Stripe", floorPos + new Vector3(0f, h - 0.14f, 0f), new Vector3(sizeX + 0.02f, 0.18f, sizeZ * 0.37f), matDangerStripe, withCollider: false);
         }
 
         private void AddStreetLamp(string name, Vector3 floorPos, float armDirX, float armDirZ)
         {
-            AddBox(name + "_Pole", floorPos + new Vector3(0f, 2.6f, 0f), new Vector3(0.16f, 5.2f, 0.16f), matDarkMetal, withCollider: false);
-            AddBox(name + "_Base", floorPos + new Vector3(0f, 0.22f, 0f), new Vector3(0.42f, 0.44f, 0.42f), matCurb, withCollider: false);
-            AddBox(name + "_Arm", floorPos + new Vector3(armDirX * 0.7f, 5.1f, armDirZ * 0.7f), new Vector3(Mathf.Abs(armDirX) > 0.1f ? 1.5f : 0.14f, 0.12f, Mathf.Abs(armDirZ) > 0.1f ? 1.5f : 0.14f), matDarkMetal, withCollider: false);
-            AddBox(name + "_LampHead", floorPos + new Vector3(armDirX * 1.3f, 4.98f, armDirZ * 1.3f), new Vector3(0.42f, 0.12f, 0.28f), matRoadMark, withCollider: false);
+            float yaw = Mathf.Atan2(-armDirZ, armDirX) * 57.29578f;
+            var lamp = new GameObject(name).transform;
+            lamp.SetParent(roomRoot.transform, false);
+            lamp.localPosition = floorPos;
+            lamp.localRotation = Quaternion.Euler(0f, yaw, 0f);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(lamp, "Pole",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapStreetLampPole", DummyWarMod.Simulation.WorldModelBuilder.MapStreetLampPole),
+                matDarkMetal, Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(lamp, "Glow",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapStreetLampGlow", DummyWarMod.Simulation.WorldModelBuilder.MapStreetLampGlow),
+                matRoadMark, Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, false);
         }
 
         private void AddTreeProp(string name, Vector3 floorPos, float scale = 1.0f)
         {
-            // Layered natural tree with tapered trunk, multi-tier foliage canopy & base grass/shrub ring (zero NavMesh blocking)
-            AddBox(name + "_TrunkBase", floorPos + new Vector3(0f, 0.85f * scale, 0f), new Vector3(0.36f * scale, 1.7f * scale, 0.36f * scale), matDarkWood, withCollider: false, yawDeg: 12f);
-            AddBox(name + "_TrunkTop", floorPos + new Vector3(0.04f * scale, 2.05f * scale, -0.02f * scale), new Vector3(0.24f * scale, 1.4f * scale, 0.24f * scale), matDarkWood, withCollider: false, yawDeg: 35f);
-            AddBox(name + "_CrownLow", floorPos + new Vector3(0f, 2.65f * scale, 0f), new Vector3(2.55f * scale, 1.15f * scale, 2.55f * scale), matFoliage, withCollider: false, yawDeg: 18f);
-            AddBox(name + "_CrownMid", floorPos + new Vector3(0.16f * scale, 3.45f * scale, -0.10f * scale), new Vector3(2.05f * scale, 1.05f * scale, 1.95f * scale), matFoliage, withCollider: false, yawDeg: 52f);
-            AddBox(name + "_CrownTop", floorPos + new Vector3(-0.08f * scale, 4.20f * scale, 0.08f * scale), new Vector3(1.25f * scale, 0.90f * scale, 1.25f * scale), matFoliage, withCollider: false, yawDeg: 28f);
+            // Tapered 8-sided trunk + branches + multi-tier faceted organic canopy (2 meshes instead of 9 cubes)
+            var tree = new GameObject(name).transform;
+            tree.SetParent(roomRoot.transform, false);
+            tree.localPosition = floorPos;
+            tree.localRotation = Quaternion.Euler(0f, (floorPos.x * 37f + floorPos.z * 17f) % 360f, 0f);
+            tree.localScale = Vector3.one * scale;
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(tree, "Trunk",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapTreeTrunk", DummyWarMod.Simulation.WorldModelBuilder.MapTreeTrunk), matDarkWood);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(tree, "Canopy",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapTreeCanopy", DummyWarMod.Simulation.WorldModelBuilder.MapTreeCanopy), matFoliage);
             AddBushCluster(name + "_Underbrush", floorPos + new Vector3(0.55f * scale, 0f, -0.45f * scale), 0.72f * scale);
         }
 
         private void AddBushCluster(string name, Vector3 floorPos, float scale = 1.0f)
         {
-            // Multi-part tactical concealment shrub & tall grass cluster (zero collider so soldiers & rounds move cleanly through foliage)
-            AddBox(name + "_Core", floorPos + new Vector3(0f, 0.42f * scale, 0f), new Vector3(1.35f * scale, 0.84f * scale, 1.25f * scale), matFoliage, withCollider: false, yawDeg: 22f);
-            AddBox(name + "_LobeA", floorPos + new Vector3(0.45f * scale, 0.34f * scale, 0.30f * scale), new Vector3(0.92f * scale, 0.68f * scale, 0.88f * scale), matGrass, withCollider: false, yawDeg: 58f);
-            AddBox(name + "_LobeB", floorPos + new Vector3(-0.42f * scale, 0.30f * scale, -0.26f * scale), new Vector3(0.84f * scale, 0.60f * scale, 0.90f * scale), matFoliage, withCollider: false, yawDeg: -34f);
+            // Organic multi-lobe concealment shrub (2 meshes instead of 3 cubes, zero collider)
+            var bush = new GameObject(name).transform;
+            bush.SetParent(roomRoot.transform, false);
+            bush.localPosition = floorPos;
+            bush.localRotation = Quaternion.Euler(0f, (floorPos.x * 53f + floorPos.z * 29f) % 360f, 0f);
+            bush.localScale = Vector3.one * scale;
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(bush, "Primary",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapBushPrimary", DummyWarMod.Simulation.WorldModelBuilder.MapBushPrimary),
+                matFoliage, Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+            DummyWarMod.Tactics.ProceduralMeshCache.AddMeshObject(bush, "Accent",
+                DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("MapBushAccent", DummyWarMod.Simulation.WorldModelBuilder.MapBushAccent),
+                matGrass, Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
         }
 
         private void AddGrassPatch(string name, Vector3 floorPos, float radius = 2.8f, int tufts = 6)

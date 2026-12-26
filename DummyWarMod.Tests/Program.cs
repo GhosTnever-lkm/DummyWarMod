@@ -51,6 +51,9 @@ namespace DummyWarMod.Tests
             Run("Vehicle models: damage look and LOD bands", TestVehicleDamageLook);
             Run("Vehicle models: procedural Kord and Tigr mount", TestVehicleProceduralParts);
             Run("Vehicle models: steer extraction, hull kick and seamed wheels", TestVehicleSteerAndSeams);
+            Run("World models: operator tactical gear", TestWorldModelsOperatorGear);
+            Run("World models: map props and loose props", TestWorldModelsPropsAndVehicles);
+            Run("World models: air support, mines and field equipment", TestWorldModelsAirMinesAndEquip);
             Run("Native vehicles: steering never divides by zero, turrets reach the firing window", TestNativeVehicleDriveTuning);
             Run("Slope hold: a standing man does not creep downhill", TestSlopeHold);
             Run("New weapon modules survive saving and have prices", TestNewAttachmentsSurviveSanitize);

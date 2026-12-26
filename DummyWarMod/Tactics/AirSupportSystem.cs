@@ -179,7 +179,7 @@ namespace DummyWarMod.Tactics
 
         private static Material MakePbrMat(Shader sh, string name, Color col, float metallic, float gloss)
         {
-            var m = new Material(sh) { name = name, color = col, hideFlags = HideFlags.HideAndDontSave };
+            var m = new Material(sh) { name = name, color = col, enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
             return m;
@@ -214,38 +214,26 @@ namespace DummyWarMod.Tactics
 
             Material hull = team == 0 ? matCamoAlly : matCamoEnemy;
             Material glass = matCanopy != null ? matCanopy : matRotor;
-            AddPart(root.transform, meshCube, hull, Vector3.zero, new Vector3(1.9f, 1.8f, 7.6f)); // Fuselage
-            AddPart(root.transform, meshCube, hull, new Vector3(0f, 0.2f, -5.8f), new Vector3(0.55f, 0.65f, 5.4f)); // Tail boom
-            AddPart(root.transform, meshCube, hull, new Vector3(0f, 0.95f, -8.35f), new Vector3(0.28f, 1.45f, 1.05f)); // Vertical fin
-            AddPart(root.transform, meshCube, hull, new Vector3(0f, 0.15f, -7.8f), new Vector3(2.8f, 0.16f, 0.65f)); // Horizontal stabilizer
-            AddPart(root.transform, meshCube, glass, new Vector3(0f, 0.55f, 3.05f), new Vector3(1.18f, 0.92f, 2.35f)); // Tandem cockpit canopy
-            AddPart(root.transform, meshCyl, matRotor, new Vector3(0f, -0.58f, 3.95f), new Vector3(0.32f, 0.22f, 0.32f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f); // Chin turret housing
-            AddPart(root.transform, meshCyl, matRotor, new Vector3(0f, -0.58f, 4.75f), new Vector3(0.09f, 0.85f, 0.09f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f); // YakB/GSh-30K barrel
-            AddPart(root.transform, meshCube, hull, new Vector3(0f, -0.25f, 0.4f), new Vector3(6.2f, 0.25f, 1.3f)); // Stub wings
-            // Wing pylons & UB-32 rocket pods
-            AddPart(root.transform, meshCube, matRotor, new Vector3(-2.15f, -0.55f, 0.45f), new Vector3(0.18f, 0.42f, 0.95f));
-            AddPart(root.transform, meshCube, matRotor, new Vector3(2.15f, -0.55f, 0.45f), new Vector3(0.18f, 0.42f, 0.95f));
-            AddPart(root.transform, meshCyl, matMissile, new Vector3(-2.15f, -0.82f, 0.48f), new Vector3(0.46f, 0.72f, 0.46f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            AddPart(root.transform, meshCyl, matMissile, new Vector3(2.15f, -0.82f, 0.48f), new Vector3(0.46f, 0.72f, 0.46f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-
-            // Main rotor mast shaft connecting fuselage top (y=0.90) to rotor hub (y=1.35)
-            AddPart(root.transform, meshCyl, matRotor, new Vector3(0f, 1.08f, 0.4f), new Vector3(0.28f, 0.34f, 0.28f));
+            ProceduralMeshCache.AddMeshObject(root.transform, "Mi24Hull",
+                ProceduralMeshCache.GetOrBuild("Mi24Hull", WorldModelBuilder.Mi24Hull), hull);
+            ProceduralMeshCache.AddMeshObject(root.transform, "Mi24Canopy",
+                ProceduralMeshCache.GetOrBuild("Mi24Canopy", WorldModelBuilder.Mi24Canopy), glass);
+            ProceduralMeshCache.AddMeshObject(root.transform, "Mi24DarkParts",
+                ProceduralMeshCache.GetOrBuild("Mi24DarkParts", WorldModelBuilder.Mi24DarkParts), matRotor);
+            ProceduralMeshCache.AddMeshObject(root.transform, "Mi24Pods",
+                ProceduralMeshCache.GetOrBuild("Mi24Pods", WorldModelBuilder.Mi24Pods), matMissile);
 
             GameObject mRotor = new GameObject("MainRotor");
             mRotor.transform.SetParent(root.transform, false);
             mRotor.transform.localPosition = new Vector3(0f, 1.35f, 0.4f);
-            AddPart(mRotor.transform, meshCyl, matRotor, Vector3.zero, new Vector3(0.55f, 0.16f, 0.55f)); // Rotor hub
-            AddPart(mRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(11.5f, 0.08f, 0.35f));
-            AddPart(mRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.35f, 0.08f, 11.5f));
-
-            // Tail rotor gearbox shaft connecting tail boom (x=0.275) to rotor hub (x=0.42)
-            AddPart(root.transform, meshCyl, matRotor, new Vector3(0.34f, 0.45f, -8.2f), new Vector3(0.22f, 0.18f, 0.22f)).transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+            ProceduralMeshCache.AddMeshObject(mRotor.transform, "MainBlades",
+                ProceduralMeshCache.GetOrBuild("Mi24MainRotor", WorldModelBuilder.Mi24MainRotor), matRotor);
 
             GameObject tRotor = new GameObject("TailRotor");
             tRotor.transform.SetParent(root.transform, false);
             tRotor.transform.localPosition = new Vector3(0.42f, 0.45f, -8.2f);
-            AddPart(tRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.08f, 2.2f, 0.22f));
-            AddPart(tRotor.transform, meshCube, matRotor, Vector3.zero, new Vector3(0.08f, 0.22f, 2.2f));
+            ProceduralMeshCache.AddMeshObject(tRotor.transform, "TailBlades",
+                ProceduralMeshCache.GetOrBuild("Mi24TailRotor", WorldModelBuilder.Mi24TailRotor), matRotor);
 
             gunships.Add(new GunshipInstance
             {
@@ -325,11 +313,10 @@ namespace DummyWarMod.Tactics
             Vector3 startPos = cam.transform.position + cam.transform.forward * 1.6f;
             mg.transform.position = startPos;
             mg.transform.rotation = cam.transform.rotation;
-            AddPart(mg.transform, meshCyl, matMissile, Vector3.zero, new Vector3(0.14f, 0.85f, 0.14f)).transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            AddPart(mg.transform, meshSphere, matRotor, new Vector3(0f, 0f, 0.86f), new Vector3(0.15f, 0.15f, 0.28f)); // IR seeker nose
-            // 4 rear stabilizer fins
-            AddPart(mg.transform, meshCube, matRotor, new Vector3(0f, 0f, -0.72f), new Vector3(0.46f, 0.03f, 0.22f));
-            AddPart(mg.transform, meshCube, matRotor, new Vector3(0f, 0f, -0.72f), new Vector3(0.03f, 0.46f, 0.22f));
+            ProceduralMeshCache.AddMeshObject(mg.transform, "Body",
+                ProceduralMeshCache.GetOrBuild("MissileBody_Igla", () => WorldModelBuilder.MissileBody(1.65f, 0.072f)), matMissile);
+            ProceduralMeshCache.AddMeshObject(mg.transform, "Fins",
+                ProceduralMeshCache.GetOrBuild("MissileFins_Igla", () => WorldModelBuilder.MissileFins(1.65f, 0.072f)), matRotor);
             Light mPlume = mg.AddComponent<Light>();
             mPlume.type = LightType.Point;
             mPlume.color = new Color(1.0f, 0.72f, 0.26f);

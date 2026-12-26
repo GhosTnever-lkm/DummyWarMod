@@ -189,24 +189,35 @@ namespace DummyWarMod.Tactics
         {
             if (kind == MineKind.TM62M_AntiTank)
             {
-                AddPart(root, "Body", meshCyl, matOliveMine, new Vector3(0f, 0.055f, 0f), new Vector3(0.36f, 0.055f, 0.36f));
-                AddPart(root, "Fuze", meshCyl, matDarkMetal, new Vector3(0f, 0.115f, 0f), new Vector3(0.11f, 0.025f, 0.11f));
-                AddPart(root, "Led", meshCube, matArmedLed, new Vector3(0f, 0.145f, 0f), new Vector3(0.03f, 0.015f, 0.03f));
+                ProceduralMeshCache.AddMeshObject(root, "Body",
+                    ProceduralMeshCache.GetOrBuild("MineTm62Body", WorldModelBuilder.MineTm62Body), matOliveMine,
+                    Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+                ProceduralMeshCache.AddMeshObject(root, "Fuze",
+                    ProceduralMeshCache.GetOrBuild("MineTm62Fuze", WorldModelBuilder.MineTm62Fuze), matDarkMetal,
+                    Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+                AddPart(root, "Led", meshCube, matArmedLed, new Vector3(0f, 0.165f, 0f), new Vector3(0.028f, 0.014f, 0.028f));
             }
             else if (kind == MineKind.MON50_Directional)
             {
-                AddPart(root, "Case", meshCube, matOliveMine, new Vector3(0f, 0.16f, 0f), new Vector3(0.26f, 0.14f, 0.06f));
-                AddPart(root, "LegL", meshCube, matDarkMetal, new Vector3(-0.09f, 0.06f, 0f), new Vector3(0.02f, 0.12f, 0.02f));
-                AddPart(root, "LegR", meshCube, matDarkMetal, new Vector3(0.09f, 0.06f, 0f), new Vector3(0.02f, 0.12f, 0.02f));
+                ProceduralMeshCache.AddMeshObject(root, "Case",
+                    ProceduralMeshCache.GetOrBuild("MineMon50Body", WorldModelBuilder.MineMon50Body), matOliveMine,
+                    Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+                ProceduralMeshCache.AddMeshObject(root, "Legs",
+                    ProceduralMeshCache.GetOrBuild("MineMon50Legs", WorldModelBuilder.MineMon50Legs), matDarkMetal,
+                    Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
                 // Subtle tripwire stretching 3.5m ahead
                 AddPart(root, "Tripwire", meshCube, matTripwire, new Vector3(0f, 0.14f, 1.75f), new Vector3(0.008f, 0.008f, 3.5f));
-                AddPart(root, "Led", meshCube, matArmedLed, new Vector3(0f, 0.24f, 0f), new Vector3(0.025f, 0.02f, 0.025f));
+                AddPart(root, "Led", meshCube, matArmedLed, new Vector3(0f, 0.255f, 0.01f), new Vector3(0.022f, 0.018f, 0.022f));
             }
             else
             {
-                AddPart(root, "Body", meshCyl, matOliveMine, new Vector3(0f, 0.032f, 0f), new Vector3(0.15f, 0.032f, 0.15f));
-                AddPart(root, "Cap", meshCyl, matDarkMetal, new Vector3(0f, 0.066f, 0f), new Vector3(0.09f, 0.012f, 0.09f));
-                AddPart(root, "Led", meshCube, matArmedLed, new Vector3(0f, 0.082f, 0f), new Vector3(0.02f, 0.012f, 0.02f));
+                ProceduralMeshCache.AddMeshObject(root, "Body",
+                    ProceduralMeshCache.GetOrBuild("MinePmn2Body", WorldModelBuilder.MinePmn2Body), matOliveMine,
+                    Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+                ProceduralMeshCache.AddMeshObject(root, "Cap",
+                    ProceduralMeshCache.GetOrBuild("MinePmn2Cap", WorldModelBuilder.MinePmn2Cap), matDarkMetal,
+                    Vector3.zero, Vector3.zero, null, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+                AddPart(root, "Led", meshCube, matArmedLed, new Vector3(0f, 0.082f, 0f), new Vector3(0.018f, 0.012f, 0.018f));
             }
         }
 

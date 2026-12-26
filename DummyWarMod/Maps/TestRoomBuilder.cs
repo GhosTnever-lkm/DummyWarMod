@@ -484,7 +484,7 @@ namespace DummyWarMod.Maps
 
             Material Make(string name, Color c, float gloss = 0.08f, float metal = 0f)
             {
-                Material m = new Material(std) { name = name, color = c, hideFlags = HideFlags.HideAndDontSave };
+                Material m = new Material(std) { name = name, color = c, enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
                 if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metal);
                 return m;

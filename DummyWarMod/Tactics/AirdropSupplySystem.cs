@@ -104,11 +104,11 @@ namespace DummyWarMod.Tactics
             Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
             if (sh != null)
             {
-                matCrate = new Material(sh) { name = "DW_AirdropCrate", color = new Color(0.24f, 0.34f, 0.22f), hideFlags = HideFlags.HideAndDontSave };
+                matCrate = new Material(sh) { name = "DW_AirdropCrate", color = new Color(0.24f, 0.34f, 0.22f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (matCrate.HasProperty("_Metallic")) matCrate.SetFloat("_Metallic", 0.10f);
                 if (matCrate.HasProperty("_Glossiness")) matCrate.SetFloat("_Glossiness", 0.16f);
 
-                matCanopy = new Material(sh) { name = "DW_AirdropCanopy", color = new Color(0.86f, 0.84f, 0.74f), hideFlags = HideFlags.HideAndDontSave };
+                matCanopy = new Material(sh) { name = "DW_AirdropCanopy", color = new Color(0.86f, 0.84f, 0.74f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 if (matCanopy.HasProperty("_Metallic")) matCanopy.SetFloat("_Metallic", 0.0f);
                 if (matCanopy.HasProperty("_Glossiness")) matCanopy.SetFloat("_Glossiness", 0.06f);
             }
@@ -172,18 +172,11 @@ namespace DummyWarMod.Tactics
             var root = new GameObject("DW_SupplyAirdrop");
             root.transform.position = spawnPos;
 
-            var crateBody = new GameObject("Crate");
-            crateBody.transform.SetParent(root.transform, false);
-            crateBody.transform.localScale = new Vector3(1.15f, 0.85f, 0.95f);
-            crateBody.AddComponent<MeshFilter>().sharedMesh = meshCube;
-            crateBody.AddComponent<MeshRenderer>().sharedMaterial = matCrate;
+            ProceduralMeshCache.AddMeshObject(root.transform, "Crate",
+                ProceduralMeshCache.GetOrBuild("AirdropCrate", WorldModelBuilder.AirdropCrate), matCrate);
 
-            var canopy = new GameObject("ParachuteCanopy");
-            canopy.transform.SetParent(root.transform, false);
-            canopy.transform.localPosition = new Vector3(0f, 3.4f, 0f);
-            canopy.transform.localScale = new Vector3(3.6f, 1.3f, 3.6f);
-            canopy.AddComponent<MeshFilter>().sharedMesh = meshSphere;
-            canopy.AddComponent<MeshRenderer>().sharedMaterial = matCanopy;
+            var canopy = ProceduralMeshCache.AddMeshObject(root.transform, "ParachuteCanopy",
+                ProceduralMeshCache.GetOrBuild("ParachuteCanopy", WorldModelBuilder.ParachuteCanopy), matCanopy, new Vector3(0f, 3.4f, 0f));
 
             var beacon = root.AddComponent<Light>();
             beacon.type = LightType.Point;
