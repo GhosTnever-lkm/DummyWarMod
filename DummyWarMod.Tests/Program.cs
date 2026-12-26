@@ -244,6 +244,14 @@ namespace DummyWarMod.Tests
             Run("Campaign: wounds, deaths, prisoners, recruits, end", TestCampaignSoldierFates);
             Run("Campaign: experience, fatigue and morale change a soldier in battle", TestCampaignRecordChangesBattle);
             Run("Graphics/VFX: Zero-Loss VFX governor, Micro-Bloom & crowd budgets", TestGraphicsVfxGovernorAndBudgets);
+            Run("Graphics/VFX: quarter-res SSAO hysteresis", TestGraphicsSsaoHysteresis);
+            Run("Graphics/VFX: cached SSAO depth cadence and history lifetime", TestGraphicsTemporalSsaoCadence);
+            Run("Graphics/VFX: quarter-res and one-shot reflection contracts", TestGraphicsQuarterResAndReflectionContracts);
+            Run("Graphics/VFX: atmosphere and first-person pure models", TestGraphicsAtmosphereAndFirstPersonModels);
+            Run("Graphics/VFX: weather shadows and sun pitch", TestGraphicsWeatherShadowProfiles);
+            Run("Graphics/VFX: bounded atmospheric runtime contracts", TestGraphicsAtmosphericRuntimeContracts);
+            Run("Graphics/VFX: player polish, visor, NVG and vapor runtime contracts", TestGraphicsFirstPersonRuntimeContracts);
+            Run("Graphics/VFX: bootstrap, warmup, presets and settings contracts", TestGraphicsBootstrapAndSettingsContracts);
             Run("Graphics/VFX: color grading, upscale crispness, rain wetness, muzzle gas & blasts", TestGraphicsPostGradeWetnessGasAndBlasts);
             Run("Graphics/VFX: static stripped-API & BattlefieldVfxSystem invariants", TestGraphicsStaticEngineGuards);
 

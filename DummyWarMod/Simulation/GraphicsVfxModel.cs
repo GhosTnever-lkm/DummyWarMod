@@ -102,8 +102,134 @@ namespace DummyWarMod.Simulation
     /// upscale sharpness compensation, PBR rain wetness, muzzle gas signatures,
     /// and multi-stage blast visuals. Zero UnityEngine dependencies.
     /// </summary>
+    public struct QuarterResSsaoState
+    {
+        public bool Active;
+        public float OverloadSec;
+        public float HeadroomSec;
+    }
+
+    public struct AtmosphericVisualSpec
+    {
+        public float ConeDensity;
+        public float LaserHdrMultiplier;
+        public int DustCount;
+        public float DustAlpha;
+        public float HaloAlpha;
+        public float HaloSizeDeg;
+    }
+
+    public struct WeaponHeatGlowSpec
+    {
+        public float Intensity;
+        public float R, G, B;
+    }
+
+    public struct VisorDropletSpec
+    {
+        public float Wetness;
+        public float SpawnRateHz;
+        public float DryRateHz;
+        public float ClearCenterFraction;
+        public bool Visible;
+    }
+
+    public struct CaliberVaporTrailSpec
+    {
+        public bool Enabled;
+        public float LifetimeSec;
+        public float WidthM;
+        public int MaxPerSecond;
+    }
+
     public static class GraphicsVfxModel
     {
+        // UHD live profiles: geometry depth costs ~7 FPS at 20 alive, but stays within budget at 14.
+        public const int SsaoDisableAlive = 18;
+        public const int SsaoReturnBelowAlive = 16;
+        public static float EvaluateConeViewFade(float axisAlignment)
+        {
+            float t = SimMath.Clamp((Math.Abs(SimMath.Sanitize(axisAlignment)) - 0.65f) / 0.33f, 0f, 1f);
+            return 1f - t * t;
+        }
+        public static float GetSsaoRefreshIntervalSec(bool cameraMoving) => cameraMoving ? 0.05f : 0.10f;
+        public static bool ShouldRefreshSsao(bool active, bool historyValid, float nowSec, float nextRefreshSec)
+        {
+            if (!active) return false;
+            return !historyValid || SimMath.Sanitize(nowSec) >= SimMath.Sanitize(nextRefreshSec);
+        }
+        // Stateless transition: caller owns the clock, making hysteresis deterministic in tests.
+        public static QuarterResSsaoState EvaluateQuarterResSsaoState(
+            QuarterResSsaoState previous, GovernorTier tier, float emaFrameMs, int alive, float deltaSec)
+        {
+            float dt = SimMath.Clamp(SimMath.Sanitize(deltaSec), 0f, 1f);
+            float ms = SimMath.Clamp(SimMath.Sanitize(emaFrameMs, 30f), 0f, 1000f);
+            previous.OverloadSec = SimMath.Clamp(SimMath.Sanitize(previous.OverloadSec), 0f, 0.75f);
+            previous.HeadroomSec = SimMath.Clamp(SimMath.Sanitize(previous.HeadroomSec), 0f, 3f);
+            if (tier == GovernorTier.EmergencyLow)
+                return new QuarterResSsaoState();
+            if (previous.Active)
+            {
+                previous.HeadroomSec = 0f;
+                previous.OverloadSec = ms >= 28.5f || alive >= SsaoDisableAlive ? previous.OverloadSec + dt : 0f;
+                if (previous.OverloadSec >= 0.75f) return new QuarterResSsaoState();
+            }
+            else
+            {
+                previous.OverloadSec = 0f;
+                previous.HeadroomSec = ms <= 22.5f && alive < SsaoReturnBelowAlive ? previous.HeadroomSec + dt : 0f;
+                if (previous.HeadroomSec >= 3f)
+                    return new QuarterResSsaoState { Active = true };
+            }
+            return previous;
+        }
+
+        public static AtmosphericVisualSpec EvaluateAtmosphericVisuals(int lightingMode, WeatherMode weather,
+            bool indoors, bool inSmoke, bool enabled = true)
+        {
+            if (!enabled) return new AtmosphericVisualSpec { LaserHdrMultiplier = 1f };
+            bool dark = lightingMode == 2 || weather == WeatherMode.Rain || weather == WeatherMode.HeavyFog;
+            bool dust = indoors || lightingMode == 1;
+            return new AtmosphericVisualSpec
+            {
+                ConeDensity = inSmoke ? 0.72f : dark ? 0.48f : dust ? 0.26f : 0.06f,
+                LaserHdrMultiplier = inSmoke ? 2.6f : dark ? 1.8f : lightingMode == 1 ? 1.35f : 1f,
+                DustCount = dust ? 56 : 0,
+                DustAlpha = indoors ? 0.055f : 0.035f,
+                HaloAlpha = weather == WeatherMode.Clear && !indoors ? (lightingMode == 2 ? 0.09f : 0.16f) : 0.025f,
+                HaloSizeDeg = lightingMode == 2 ? 9f : 13f
+            };
+        }
+
+        public static WeaponHeatGlowSpec EvaluateWeaponHeatGlow(MuzzleDeviceClass device, float heat01)
+        {
+            float heat = SimMath.Clamp01(SimMath.Sanitize(heat01));
+            float threshold = device == MuzzleDeviceClass.Suppressor ? 0.30f : 0.38f;
+            if (heat <= threshold) return new WeaponHeatGlowSpec();
+            float t = SimMath.Clamp01((heat - threshold) / (1f - threshold));
+            return new WeaponHeatGlowSpec { Intensity = t * t * 2.8f,
+                R = 1f, G = SimMath.Lerp(0.025f, 0.34f, t), B = SimMath.Lerp(0.008f, 0.025f, t) };
+        }
+
+        public static VisorDropletSpec EvaluateVisorDroplets(float wetness, bool raining, bool underRoof,
+            float explosionSplash01, bool scopeSight, float deltaSec)
+        {
+            float dt = SimMath.Clamp(SimMath.Sanitize(deltaSec), 0f, 1f);
+            float dryRate = underRoof ? 0.12f : 0.045f;
+            bool wet = raining && !underRoof;
+            float w = SimMath.Clamp01(SimMath.Sanitize(wetness) + (wet ? 0.22f : -dryRate) * dt
+                + SimMath.Clamp01(SimMath.Sanitize(explosionSplash01)) * 0.65f);
+            return new VisorDropletSpec { Wetness = w, SpawnRateHz = wet ? 3.2f : 0f,
+                DryRateHz = dryRate, ClearCenterFraction = 0.36f, Visible = !scopeSight && w > 0.001f };
+        }
+
+        public static CaliberVaporTrailSpec EvaluateCaliberVaporTrail(float massGrams, float speedMps)
+        {
+            bool enabled = SimMath.Sanitize(massGrams) >= 8.5f && SimMath.Sanitize(speedMps) >= 720f;
+            return new CaliberVaporTrailSpec { Enabled = enabled, LifetimeSec = enabled ? 0.085f : 0f,
+                WidthM = enabled ? 0.024f : 0f, MaxPerSecond = enabled ? 6 : 0 };
+        }
+
         public static VfxFrameBudget EvaluateVfxFrameBudget(
             VfxQualityPreset preset,
             GovernorTier govTier,

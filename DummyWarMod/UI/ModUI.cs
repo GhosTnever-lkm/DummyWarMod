@@ -947,8 +947,14 @@ namespace DummyWarMod.UI
             y = AddSelectRow(content, y, "Разрешение оптики PiP", new[] { "256×256", "384×384", "512×512", "768×768", "1024×1024" }, Mathf.Max(0, Array.IndexOf(scopeRes, ModConfig.ScopeResolution.Value)),
                 i => { ModConfig.ScopeResolution.Value = scopeRes[i]; ModConfig.NotifyOptimizationChanged(); });
 
-            y = AddSelectRow(content, y, "UltraLook (Bloom/SSAO)", new[] { "Ваниль", "Fast (Цвет)", "Выкл", "Smart (Micro-Bloom)" }, Mathf.Clamp(ModConfig.UltraLookMode.Value, 0, 3),
+            y = AddSelectRow(content, y, "UltraLook (Bloom/SSAO)", new[] { "Ваниль", "Fast (Цвет)", "Выкл", "Smart (Micro-Bloom)", "SSAO Lite + Micro-Bloom" }, Mathf.Clamp(ModConfig.UltraLookMode.Value, 0, 4),
                 i => { ModConfig.UltraLookMode.Value = i; ModConfig.NotifyOptimizationChanged(); });
+            y = AddSwitchRow(content, y, "One-Shot отражения неба (128px)", ModConfig.EnableOneShotSkyReflections.Value,
+                b => { ModConfig.EnableOneShotSkyReflections.Value = b; ModConfig.NotifyOptimizationChanged(); });
+            y = AddSwitchRow(content, y, "Объёмный свет и живой воздух", ModConfig.EnableAtmosphericVolumetrics.Value,
+                b => { ModConfig.EnableAtmosphericVolumetrics.Value = b; ModConfig.NotifyOptimizationChanged(); });
+            y = AddSwitchRow(content, y, "Полировка оружия, визора и ПНВ", ModConfig.EnableFirstPersonPolish.Value,
+                b => { ModConfig.EnableFirstPersonPolish.Value = b; ModConfig.NotifyOptimizationChanged(); });
 
             y = AddSelectRow(content, y, "Цветовой профиль", new[] { "Реализм", "Кино", "Bodycam", "Ваниль" },
                 ModConfig.ColorGradingProfile != null ? Mathf.Clamp(ModConfig.ColorGradingProfile.Value, 0, 3) : 0,

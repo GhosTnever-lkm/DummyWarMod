@@ -53,6 +53,8 @@ namespace DummyWarMod.Optimization
         {
             public float Intensity;
             public Color Color;
+            public Quaternion Rotation;
+            public float ShadowStrength;
         }
 
         private readonly List<GameObject> distantSmokeObjects = new List<GameObject>(32);
@@ -86,6 +88,9 @@ namespace DummyWarMod.Optimization
         private Color origFogColor = new Color(0.5f, 0.5f, 0.5f, 1f);
         private bool origFogEnabled;
         private bool applyingLighting;
+        private ReflectionProbe oneShotSky;
+        private int reflectionLighting = -1;
+        private WeatherMode reflectionWeather;
 
         private void Awake()
         {
@@ -97,6 +102,16 @@ namespace DummyWarMod.Optimization
 
         private void OnDestroy()
         {
+            ReleaseOneShotSky();
+            for (int i = 0; i < cachedSunLights.Count; i++)
+            {
+                Light l = cachedSunLights[i];
+                if (l != null && origLights.TryGetValue(l.GetInstanceID(), out OrigLightState original))
+                {
+                    l.transform.rotation = original.Rotation;
+                    l.shadowStrength = original.ShadowStrength;
+                }
+            }
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ModConfig.OnOptimizationChanged -= ApplyMapOptimization;
             if (Instance == this) Instance = null;
@@ -104,6 +119,7 @@ namespace DummyWarMod.Optimization
 
         private void OnSceneLoaded(Scene s, LoadSceneMode m)
         {
+            ReleaseOneShotSky();
             ClearCaches();
             originalShadows.Clear();
             origAtmospheres.Clear();
@@ -221,7 +237,9 @@ namespace DummyWarMod.Optimization
                 origLights[id] = new OrigLightState
                 {
                     Intensity = l.intensity,
-                    Color = l.color
+                    Color = l.color,
+                    Rotation = l.transform.rotation,
+                    ShadowStrength = l.shadowStrength
                 };
             }
             if (seenSunIds.Add(id))
@@ -439,11 +457,12 @@ namespace DummyWarMod.Optimization
             int clutterCulled = 0;
             int shadowStripped = 0;
 
-            bool disableProbe = ModConfig.DisableReflectionProbe.Value;
+            bool disableProbe = ModConfig.DisableReflectionProbe.Value || ModConfig.EnableOneShotSkyReflections.Value;
             for (int i = skyProbes.Count - 1; i >= 0; i--)
             {
                 ReflectionProbe rp = skyProbes[i];
                 if (rp == null) { skyProbes.RemoveAt(i); continue; }
+                if (rp == oneShotSky) continue;
                 if (rp.enabled == disableProbe) rp.enabled = !disableProbe;
             }
 
@@ -553,9 +572,6 @@ namespace DummyWarMod.Optimization
                 return;
 
             int mode = ModConfig.LightingMode != null ? Mathf.Clamp(ModConfig.LightingMode.Value, 0, 2) : 0;
-            if (mode == 0 && !hasCapturedDayRenderSettings && CurrentLightingMode == 0)
-                return;
-
             applyingLighting = true;
             try
             {
@@ -603,6 +619,9 @@ namespace DummyWarMod.Optimization
                         {
                             l.intensity = orig.Intensity;
                             l.color = orig.Color;
+                            l.transform.rotation = orig.Rotation;
+                            l.shadowStrength = orig.ShadowStrength;
+                            if (ModConfig.UltraLookMode.Value == 4) l.shadowStrength = profile.ShadowStrength;
                         }
                     }
 
@@ -646,6 +665,13 @@ namespace DummyWarMod.Optimization
                         Color baseCol = origLights.TryGetValue(l.GetInstanceID(), out orig) ? orig.Color : l.color;
                         l.intensity = Mathf.Clamp(baseInt * profile.SunIntensityMult, profile.SunIntensityMin, profile.SunIntensityMax);
                         l.color = mode == 0 ? baseCol : sunTint;
+                        l.shadowStrength = profile.ShadowStrength;
+                        if (origLights.TryGetValue(l.GetInstanceID(), out orig))
+                        {
+                            Vector3 angles = orig.Rotation.eulerAngles;
+                            l.transform.rotation = profile.SunPitchDeg < 0f ? orig.Rotation
+                                : Quaternion.Euler(profile.SunPitchDeg, angles.y, angles.z);
+                        }
                     }
 
                     Color zenith = new Color(profile.SkyZenithR, profile.SkyZenithG, profile.SkyZenithB, 1f);
@@ -688,6 +714,7 @@ namespace DummyWarMod.Optimization
                 }
 
                 CurrentLightingMode = mode;
+                RefreshOneShotSky(profile, activeWeather);
                 DummyWarMod.Maps.TestRoomBuilder.Instance?.RefreshWeatherAndLighting();
             }
             catch (Exception ex)
@@ -698,6 +725,42 @@ namespace DummyWarMod.Optimization
             {
                 applyingLighting = false;
             }
+        }
+
+        private void ReleaseOneShotSky()
+        {
+            if (oneShotSky != null) Destroy(oneShotSky.gameObject);
+            oneShotSky = null;
+            reflectionLighting = -1;
+        }
+
+        private void RefreshOneShotSky(LightingProfile profile, WeatherMode weather)
+        {
+            if (DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode
+                || ModConfig.EnableOneShotSkyReflections == null || !ModConfig.EnableOneShotSkyReflections.Value)
+            {
+                ReleaseOneShotSky();
+                return;
+            }
+            if (oneShotSky != null && reflectionLighting == (int)profile.Mode && reflectionWeather == weather) return;
+            if (oneShotSky == null)
+            {
+                var go = new GameObject("DummyWar_OneShotSky") { hideFlags = HideFlags.HideAndDontSave };
+                oneShotSky = go.AddComponent<ReflectionProbe>();
+                oneShotSky.mode = ReflectionProbeMode.Realtime;
+                oneShotSky.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
+                oneShotSky.timeSlicingMode = ReflectionProbeTimeSlicingMode.IndividualFaces;
+                oneShotSky.clearFlags = ReflectionProbeClearFlags.Skybox;
+                oneShotSky.cullingMask = 0;
+                oneShotSky.resolution = 128;
+                oneShotSky.size = new Vector3(4000f, 4000f, 4000f);
+                oneShotSky.importance = 100;
+            }
+            oneShotSky.intensity = profile.ReflectionIntensity;
+            reflectionLighting = (int)profile.Mode;
+            reflectionWeather = weather;
+            oneShotSky.RenderProbe(); // only here: one capture per scene or environment change, never Update.
+            Plugin.Log?.LogInfo($"[GraphicsOverhaul] OneShotSky capture: mode={profile.Mode} weather={weather} resolution=128 cullingMask=0");
         }
 
         private static void InvokeApplySky(Atmosphere a)

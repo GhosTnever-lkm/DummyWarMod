@@ -4,21 +4,21 @@
 > **Правило контекста**: НЕ читай всю документацию и исторические логи целиком — открывай профильный документ из таблицы ниже **только когда он нужен для текущей задачи**.
 
 ## 1. О проекте
-- **Что это**: мод `DummyWarMod` (**v2.5.1**, BepInEx 5.4.23.6 + HarmonyX, C# `netstandard2.1`) + опциональный Rust-модуль `DummyWarNative` (`dummywar_native.dll`) + 131 автономный тест `.NET 8` (`DummyWarMod.Tests`).
-- **Репозиторий (рабочая папка)**: `D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\src` (ветка `night-fixes`).
+- **Что это**: мод `DummyWarMod` (**v2.5.1**, BepInEx 5.4.23.6 + HarmonyX, C# `netstandard2.1`) + опциональный Rust-модуль `DummyWarNative` (`dummywar_native.dll`) + 228 автономных тестов `.NET 8` (`DummyWarMod.Tests`).
+- **Репозиторий (рабочая папка)**: `D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\src` (ветка `feat/campaign`).
 - **Папка игры**: `D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\DummyWar Alpha 0.0.5 Hotfix1`.
 - **Никогда** не работай в старых копиях из `.gemini\antigravity\scratch`.
 
 ## 2. Основные команды (из `src\`)
 ```powershell
-# Безопасная проверка (по умолчанию): сборка БЕЗ установки DLL + 131 юнит-тест + отчёт TestReports\latest_check.md
+# Безопасная проверка (по умолчанию): сборка БЕЗ установки DLL + 228 юнит-тестов + отчёт TestReports\latest_check.md
 .\verify.ps1
 
 # Только сборка мода (DeployToGame=false по умолчанию — папку игры НЕ трогает!)
 .\verify.ps1 -Mode build
 # или: dotnet build DummyWarMod\DummyWarMod.csproj -c Release
 
-# Только автономные юнит-тесты (~5 с, ~50 МБ ОЗУ, без Unity)
+# Только автономные юнит-тесты (~13 с, ~65 МБ ОЗУ, без Unity)
 .\verify.ps1 -Mode unit
 # или: dotnet run --project DummyWarMod.Tests\DummyWarMod.Tests.csproj -c Release
 

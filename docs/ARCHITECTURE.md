@@ -37,7 +37,9 @@ D:\Games\DummyWar_Alpha_0.0.5_Hotfix1\
 
 ## 2. Архитектурный принцип: `Simulation/` vs Unity Runtime
 
-Проект разделён на **два чётких слоя**, чтобы 131 тест выполнялся за ~5 секунд без запуска Unity:
+Графический пакет `UltraLookMode=4`: [GRAPHICS_OVERHAUL.md](GRAPHICS_OVERHAUL.md). Новые runtime-модули `Tactics/AtmosphericVisualsSystem.cs` и `Weapons/FirstPersonWeaponVisualsSystem.cs` зарегистрированы только в графическом bootstrap; модели — в `Simulation/GraphicsVfxModel.cs`, 228 автономных тестов суммарно. AO кэшируется на 10/20 Гц с постоянным depth, пока активен; crowd-гистерезис 18/16 отключает только AO, не остальные эффекты. Результаты живого FPS/визуального контроля — в `../walkthrough.md`.
+
+Проект разделён на **два чётких слоя**, чтобы 228 тестов выполнялись за ~13 секунд без запуска Unity:
 
 1. **Чистый слой (`DummyWarMod/Simulation/`, 64 `.cs`)**
    - **НОЛЬ** зависимостей от `UnityEngine`, `BepInEx` или `Assembly-CSharp`.

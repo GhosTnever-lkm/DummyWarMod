@@ -47,6 +47,9 @@ namespace DummyWarMod.Simulation
         public float CloudCover;
         public int MinPixelLightCount;
         public float AiSightRangeMult;
+        public float ShadowStrength;
+        public float SunPitchDeg;
+        public float ReflectionIntensity;
     }
 
     /// <summary>
@@ -189,6 +192,9 @@ namespace DummyWarMod.Simulation
                 return new LightingProfile
                 {
                     Mode = BattlefieldLightingMode.Dusk,
+                    ShadowStrength = 0.86f,
+                    SunPitchDeg = 15.5f,
+                    ReflectionIntensity = 0.70f,
                     SunIntensityMult = 0.42f,
                     SunIntensityMin = 0.34f,
                     SunIntensityMax = 0.65f,
@@ -222,6 +228,9 @@ namespace DummyWarMod.Simulation
                 return new LightingProfile
                 {
                     Mode = BattlefieldLightingMode.Night,
+                    ShadowStrength = 0.58f,
+                    SunPitchDeg = 34f,
+                    ReflectionIntensity = 0.34f,
                     SunIntensityMult = 0.14f,
                     SunIntensityMin = 0.10f,
                     SunIntensityMax = 0.22f,
@@ -254,6 +263,9 @@ namespace DummyWarMod.Simulation
             return new LightingProfile
             {
                 Mode = BattlefieldLightingMode.Day,
+                ShadowStrength = 0.86f,
+                SunPitchDeg = -1f,
+                ReflectionIntensity = 1f,
                 SunIntensityMult = 1.0f,
                 SunIntensityMin = 0.0f,
                 SunIntensityMax = 10.0f,
@@ -289,6 +301,11 @@ namespace DummyWarMod.Simulation
         public static LightingProfile CombineLightingWithWeather(LightingProfile baseProfile, WeatherMode weather)
         {
             LightingProfile p = baseProfile;
+            p.ShadowStrength = p.Mode == BattlefieldLightingMode.Night ? 0.58f
+                : weather == WeatherMode.HeavyFog ? 0.25f : weather == WeatherMode.Rain ? 0.36f
+                : weather == WeatherMode.Overcast ? 0.46f : 0.86f;
+            p.ReflectionIntensity = GetLightingProfile((int)p.Mode).ReflectionIntensity
+                * (weather == WeatherMode.HeavyFog ? 0.65f : weather == WeatherMode.Rain ? 0.78f : 1f);
             if (p.Mode == BattlefieldLightingMode.Day)
             {
                 // Ensure Day sky RGB multipliers stay valid if fed directly into weather tinting

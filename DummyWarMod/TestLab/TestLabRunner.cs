@@ -463,6 +463,11 @@ namespace DummyWarMod.TestLab
                     yield return ReflexBench.Capture(activeScreenshotDir);
                 }
 
+                if (scenario == "graphics_audit")
+                    yield return GraphicsOverhaulAudit.Run(dir, report, activeScreenshotDir);
+                if (scenario == "graphics_fps" || scenario == "graphics_motion")
+                    yield return GraphicsPerformanceBench.Prepare(dir, report, activeScreenshotDir, scenario == "graphics_motion");
+
                 bool isPlaytest = IsPlaytestScenario(scenario);
                 int playtestPossessions = 0;
                 if (isPlaytest)
@@ -966,6 +971,7 @@ namespace DummyWarMod.TestLab
                 report.FailReason = "Failed to spawn soldiers";
             }
 
+            OptimizationPatches.LogSsaoStatistics();
             completedReports.Add(report);
             activeReport = null;
 
@@ -1082,6 +1088,11 @@ namespace DummyWarMod.TestLab
             {
                 case "10v10":
                     SpawnOpposingFormations(dir, mid - axis * 32f, mid + axis * 32f, right, 10, baseB, baseA, true, true, out spawnedA, out spawnedB);
+                    break;
+                case "graphics_audit":
+                case "graphics_fps":
+                case "graphics_motion":
+                    SpawnOpposingFormations(dir, mid - axis * 20f, mid + axis * 20f, right, 2, baseB, baseA, true, true, out spawnedA, out spawnedB);
                     break;
 
                 case "50v50":

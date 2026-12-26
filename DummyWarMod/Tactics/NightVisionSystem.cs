@@ -6,6 +6,7 @@ using DummyWarMod.Simulation;
 using DummyWarMod.TestLab;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 namespace DummyWarMod.Tactics
 {
@@ -25,6 +26,9 @@ namespace DummyWarMod.Tactics
         private float pendingFlash01;
         private float pendingMuzzleFlash01;
         private float pendingFireAmbient01;
+        private Texture2D binocularMask, tubeGrain;
+        private GameObject nvgOverlay;
+        private RawImage grainImage, maskImage;
 
         private void Awake()
         {
@@ -43,6 +47,9 @@ namespace DummyWarMod.Tactics
             SceneManager.sceneLoaded -= OnSceneLoaded;
             ClearAll();
             if (irLight != null) { Destroy(irLight.gameObject); irLight = null; }
+            if (binocularMask != null) Destroy(binocularMask);
+            if (tubeGrain != null) Destroy(tubeGrain);
+            if (nvgOverlay != null) Destroy(nvgOverlay);
             if (Instance == this) Instance = null;
         }
 
@@ -53,6 +60,7 @@ namespace DummyWarMod.Tactics
             pendingMuzzleFlash01 = 0f;
             pendingFireAmbient01 = 0f;
             if (irLight != null) irLight.enabled = false;
+            if (nvgOverlay != null) nvgOverlay.SetActive(false);
         }
 
         public void NotifyBrightFlash(float intensity01)
@@ -149,9 +157,67 @@ namespace DummyWarMod.Tactics
             {
                 irLight.enabled = false;
             }
+            bool overlayVisible = IsNvgActive && ModConfig.EnableFirstPersonPolish.Value && !GameMenu.Blocking
+                && !UI.ModUI.IsAnyWindowOpen && !UI.OperatorLoadoutUI.IsOpen
+                && (FpvDroneSystem.Instance == null || !FpvDroneSystem.Instance.IsPilotingFpv);
+            if (overlayVisible) WarmupVisualAssets();
+            if (nvgOverlay != null) nvgOverlay.SetActive(overlayVisible);
+            if (overlayVisible && grainImage != null)
+            {
+                int phase = (int)(Time.unscaledTime * 24f);
+                grainImage.uvRect = new Rect((phase * 37 % 128) / 128f, (phase * 53 % 128) / 128f,
+                    Screen.width / 128f, Screen.height / 128f);
+                float width = Mathf.Max(Screen.width, Screen.height * 2f);
+                maskImage.rectTransform.sizeDelta = new Vector2(width, width * 0.5f);
+            }
         }
 
         private int cachedNvgKey = int.MinValue;
+        public void WarmupVisualAssets()
+        {
+            if (TestLabConfig.IsHeadless || !ModConfig.EnableFirstPersonPolish.Value || binocularMask != null) return;
+            binocularMask = new Texture2D(512, 256, TextureFormat.RGBA32, false)
+                { name = "DW_Gen3Binocular512x256", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp };
+            var mask = new Color32[512 * 256];
+            for (int y = 0; y < 256; y++) for (int x = 0; x < 512; x++)
+            {
+                float dy = (y - 127.5f) / 119f;
+                float left = (x - 205f) / 119f, right = (x - 307f) / 119f;
+                float radius = Mathf.Min(Mathf.Sqrt(left * left + dy * dy), Mathf.Sqrt(right * right + dy * dy));
+                float alpha = Mathf.Clamp01((radius - 0.90f) / 0.10f);
+                mask[y * 512 + x] = new Color32(2,3,3,(byte)(alpha * 255f));
+            }
+            binocularMask.SetPixels32(mask); binocularMask.Apply(false, true);
+            tubeGrain = new Texture2D(128, 128, TextureFormat.RGBA32, false)
+                { name = "DW_Gen3TubeGrain128", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Point };
+            var grain = new Color32[128 * 128];
+            uint rng = 89123;
+            for (int i = 0; i < grain.Length; i++)
+            {
+                rng = rng * 1664525u + 1013904223u;
+                byte value = (byte)(rng >> 24);
+                grain[i] = new Color32(value,value,value,180);
+            }
+            tubeGrain.SetPixels32(grain); tubeGrain.Apply(false, true);
+            nvgOverlay = new GameObject("DW_Gen3Overlay", typeof(RectTransform), typeof(Canvas)) { hideFlags = HideFlags.HideAndDontSave };
+            nvgOverlay.transform.SetParent(transform, false);
+            Canvas canvas = nvgOverlay.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 800;
+            var grainGo = new GameObject("TubeGrain", typeof(RectTransform), typeof(RawImage)) { hideFlags = HideFlags.HideAndDontSave };
+            grainGo.transform.SetParent(nvgOverlay.transform, false);
+            grainImage = grainGo.GetComponent<RawImage>();
+            grainImage.texture = tubeGrain; grainImage.color = new Color(1f,1f,1f,0.045f); grainImage.raycastTarget = false;
+            UI.TacticalTheme.Fill(grainImage.rectTransform);
+            var maskGo = new GameObject("BinocularMask", typeof(RectTransform), typeof(RawImage)) { hideFlags = HideFlags.HideAndDontSave };
+            maskGo.transform.SetParent(nvgOverlay.transform, false);
+            maskImage = maskGo.GetComponent<RawImage>();
+            maskImage.texture = binocularMask; maskImage.raycastTarget = false;
+            maskImage.rectTransform.anchorMin = maskImage.rectTransform.anchorMax = new Vector2(0.5f,0.5f);
+            maskImage.rectTransform.pivot = new Vector2(0.5f,0.5f);
+            maskImage.rectTransform.anchoredPosition = Vector2.zero;
+            nvgOverlay.SetActive(false);
+        }
         private string cachedNvgLabel = string.Empty;
 
         private void OnGUI()
@@ -170,14 +236,7 @@ namespace DummyWarMod.Tactics
             GUI.color = tint;
             GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), p);
 
-            // Subtle binocular edge frame
-            float sideW = Screen.width * 0.06f;
-            float topH = Screen.height * 0.05f;
-            GUI.color = new Color(0.03f, 0.035f, 0.042f, 0.64f);
-            GUI.DrawTexture(new Rect(0f, 0f, sideW, Screen.height), p);
-            GUI.DrawTexture(new Rect(Screen.width - sideW, 0f, sideW, Screen.height), p);
-            GUI.DrawTexture(new Rect(sideW, 0f, Screen.width - sideW * 2f, topH), p);
-            GUI.DrawTexture(new Rect(sideW, Screen.height - topH, Screen.width - sideW * 2f, topH), p);
+            // Gen-3 mask/grain are two non-interactive RawImages (DrawTextureWithTexCoords is stripped).
             GUI.color = Color.white;
 
             int batPct = Mathf.RoundToInt(State.Battery01 * 100f);

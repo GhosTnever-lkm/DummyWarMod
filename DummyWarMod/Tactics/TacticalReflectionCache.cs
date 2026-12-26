@@ -192,6 +192,8 @@ namespace DummyWarMod.Tactics
         // CaptureMode, BattleDirector, CommandWheel, CarriedRifle & SandboxEditor fast field refs & delegates
         public static AccessTools.FieldRef<CaptureMode, Dictionary<CapturePoint, float>[]> CaptureStuckRef;
         public static AccessTools.FieldRef<CarriedRifle, float> RifleDriveRef;
+        // Explicit graphics QA only: avoid reflective SetValue boxing in per-frame heat holds.
+        public static AccessTools.FieldRef<CarriedRifle, float> RifleHeatRef;
         public static DirectorPossessFn DirectorPossess;
         public static DirectorShowHeadFn DirectorShowOwnHead;
         public static DirectorPocketFn DirectorPocket;
@@ -378,6 +380,7 @@ namespace DummyWarMod.Tactics
             // 7. CaptureMode, CarriedRifle, BattleDirector & SandboxEditor
             CaptureStuckRef = SafeFieldRef<CaptureMode, Dictionary<CapturePoint, float>[]>("stuck");
             RifleDriveRef = SafeFieldRef<CarriedRifle, float>("drive");
+            RifleHeatRef = SafeFieldRef<CarriedRifle, float>("<Heat>k__BackingField");
             DirectorPossess = SafeDelegate<DirectorPossessFn>(typeof(BattleDirector), "Possess", new[] { typeof(CombatBrain) });
             DirectorShowOwnHead = SafeDelegate<DirectorShowHeadFn>(typeof(BattleDirector), "ShowOwnHead", new[] { typeof(bool), typeof(bool) });
             DirectorPocket = SafeDelegate<DirectorPocketFn>(typeof(BattleDirector), "Pocket", new[] { typeof(RagdollBody), typeof(Vector3), typeof(bool) });

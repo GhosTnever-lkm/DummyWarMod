@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using CombatSandbox;
 using CombatSandbox.Demo;
+using DummyWarMod.Simulation;
+using DummyWarMod.Tactics;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -40,6 +42,12 @@ namespace DummyWarMod.Weapons
         private Vector3 cachedLaserEndPos;
         private float cachedLaserBestDist = 160f;
         private bool cachedLaserHit;
+        private GameObject volumeCone;
+        private MeshRenderer volumeRenderer;
+        private readonly MaterialPropertyBlock volumeProperties = new MaterialPropertyBlock();
+        private Color laserBaseColor;
+        private float nextVolumeProbeAt;
+        private float volumeLength = 12f;
 
         private const int SolidMask = -5; // Everything except IgnoreRaycast
         private const float AiLaserRaycastIntervalSec = 0.083f; // ~12 Hz cap for non-player AI lasers (Intel UHD safe)
@@ -217,6 +225,7 @@ namespace DummyWarMod.Weapons
             if (beam != null) beam.enabled = false;
             if (dotObj != null) dotObj.SetActive(false);
             if (spotLight != null) spotLight.enabled = false;
+            if (volumeCone != null) volumeCone.SetActive(false);
             SyncActiveFlashlightRegistry(false);
         }
 
@@ -254,6 +263,7 @@ namespace DummyWarMod.Weapons
 
         private void CleanupFlashlight()
         {
+            if (volumeCone != null) { Destroy(volumeCone); volumeCone = null; volumeRenderer = null; }
             SyncActiveFlashlightRegistry(false);
             if (spotLight != null) { Destroy(spotLight.gameObject); spotLight = null; }
         }
@@ -300,6 +310,7 @@ namespace DummyWarMod.Weapons
             if (cachedSpriteShader == null) return;
 
             beamMat = new Material(cachedSpriteShader) { color = c, hideFlags = HideFlags.HideAndDontSave };
+            laserBaseColor = c;
             dotMat = new Material(cachedSpriteShader) { color = new Color(c.r, c.g, c.b, 1f), hideFlags = HideFlags.HideAndDontSave };
 
             GameObject beamGo = new GameObject("ModLaserBeam");
@@ -411,6 +422,7 @@ namespace DummyWarMod.Weapons
 
         private void LateUpdate()
         {
+            UpdateAtmosphericLight();
             if (Rifle == null)
             {
                 SyncActiveFlashlightRegistry(false);
@@ -513,6 +525,60 @@ namespace DummyWarMod.Weapons
                 bool showDot = showLaser && hitSomething;
                 if (dotObj.activeSelf != showDot) dotObj.SetActive(showDot);
             }
+        }
+
+        internal void UpdateAtmosphericLight()
+        {
+            bool enabled = AtmosphericVisualsSystem.Enabled;
+            if (Rifle == null || !Rifle.Held) { if (volumeCone != null) volumeCone.SetActive(false); return; }
+            AtmosphericVisualSpec spec = AtmosphericVisualsSystem.EvaluateAt(Rifle.transform.position);
+            if (beamMat != null)
+            {
+                Color hdr = new Color(laserBaseColor.r * spec.LaserHdrMultiplier, laserBaseColor.g * spec.LaserHdrMultiplier,
+                    laserBaseColor.b * spec.LaserHdrMultiplier, laserBaseColor.a);
+                beamMat.color = hdr;
+                if (dotMat != null) dotMat.color = new Color(hdr.r, hdr.g, hdr.b, 1f);
+            }
+            Camera camera = ModCameraUtil.GetActiveCamera();
+            bool show = enabled && FlashlightEnabled && spotLight != null && FlashlightOrigin != null && camera != null
+                && (camera.transform.position - Rifle.transform.position).sqrMagnitude <= 30f * 30f;
+            if (!show) { if (volumeCone != null) volumeCone.SetActive(false); return; }
+            var air = AtmosphericVisualsSystem.Instance;
+            if (air == null) return;
+            air.WarmupAssets();
+            if (air.ConeMesh == null || air.ConeMaterial == null) return;
+            if (volumeCone == null)
+            {
+                volumeCone = new GameObject("DW_FlashlightVolume12") { hideFlags = HideFlags.HideAndDontSave };
+                volumeCone.transform.SetParent(FlashlightOrigin, false);
+                volumeCone.AddComponent<MeshFilter>().sharedMesh = air.ConeMesh;
+                volumeRenderer = volumeCone.AddComponent<MeshRenderer>();
+                volumeRenderer.sharedMaterial = air.ConeMaterial;
+                volumeRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                volumeRenderer.receiveShadows = false;
+            }
+            volumeCone.SetActive(true);
+            Vector3 bore = Rifle.Bore;
+            if (bore.sqrMagnitude < 0.001f) bore = FlashlightOrigin.forward;
+            bore.Normalize();
+            if (Time.unscaledTime >= nextVolumeProbeAt)
+            {
+                nextVolumeProbeAt = Time.unscaledTime + 0.1f;
+                volumeLength = Physics.Raycast(FlashlightOrigin.position + bore * 0.15f, bore, out RaycastHit hit,
+                    18f, SolidMask, QueryTriggerInteraction.Ignore) ? Mathf.Max(0.2f, hit.distance) : 18f;
+            }
+            volumeCone.transform.rotation = ModCameraUtil.SafeLookRotation(bore);
+            float radius = Mathf.Tan(spotLight.spotAngle * 0.008726646f) * volumeLength;
+            volumeCone.transform.localScale = new Vector3(radius, radius, volumeLength);
+            Color color = spotLight.color;
+            // The open cone skin must not project a bright polygonal disc when viewed along its axis.
+            float viewFade = GraphicsVfxModel.EvaluateConeViewFade(Vector3.Dot(camera.transform.forward, bore));
+            volumeRenderer.enabled = viewFade > 0.001f;
+            float density = spec.ConeDensity * viewFade;
+            volumeProperties.SetColor("_TintColor", new Color(color.r, color.g, color.b, density));
+            volumeProperties.SetColor("_Color", new Color(color.r * density, color.g * density, color.b * density, density));
+            volumeProperties.SetColor("_EmissionColor", new Color(color.r * density, color.g * density, color.b * density, 1f));
+            volumeRenderer.SetPropertyBlock(volumeProperties);
         }
     }
 }

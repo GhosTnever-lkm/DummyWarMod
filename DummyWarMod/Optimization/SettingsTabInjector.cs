@@ -265,11 +265,21 @@ namespace DummyWarMod.Optimization
 
                 AddSelect(
                     ru ? "Постобработка UltraLook (SSAO + Bloom)" : "UltraLook Post-Processing",
-                    ru ? "Smart включает сверхлёгкий Quarter-Res Micro-Bloom и компенсацию резкости БЕЗ лишнего Depth-прохода!" : "Smart adds Quarter-Res Micro-Bloom & upscale crispness with NO duplicate depth prepass!",
-                    ru ? new[] { "Ваниль (SSAO+Bloom)", "Fast (Только цвет)", "Выкл", "Smart (Micro-Bloom + Резкость)" }
-                       : new[] { "Vanilla (SSAO+Bloom)", "Fast (Color Only)", "Off", "Smart (Micro-Bloom + Crisp)" },
-                    Mathf.Clamp(ModConfig.UltraLookMode.Value, 0, 3),
+                    ru ? "SSAO Lite: четверть разрешения + Micro-Bloom; автоматически снимает Depth-проход при перегрузке. Smart — без SSAO." : "SSAO Lite: quarter-resolution AO + Micro-Bloom; removes depth prepass under load. Smart has no SSAO.",
+                    ru ? new[] { "Ваниль (SSAO+Bloom)", "Fast (Только цвет)", "Выкл", "Smart (Micro-Bloom + Резкость)", "SSAO Lite + Micro-Bloom" }
+                       : new[] { "Vanilla (SSAO+Bloom)", "Fast (Color Only)", "Off", "Smart (Micro-Bloom + Crisp)", "SSAO Lite + Micro-Bloom" },
+                    Mathf.Clamp(ModConfig.UltraLookMode.Value, 0, 4),
                     i => ModConfig.UltraLookMode.Value = i);
+
+                AddSwitch(ru ? "One-Shot отражения неба" : "One-Shot Sky Reflections",
+                    ru ? "Один захват 128px на карту/погоду/время; отключает периодические пробы ванили." : "One 128px capture per map/weather/time change; suppresses periodic vanilla probes.",
+                    ModConfig.EnableOneShotSkyReflections.Value, b => ModConfig.EnableOneShotSkyReflections.Value = b);
+                AddSwitch(ru ? "Объёмные фонари, пыль и ореол" : "Atmospheric Volumetrics",
+                    ru ? "12-гранные конусы, до 56 пылинок и редкие угольки вблизи камеры." : "12-sided cones, up to 56 dust motes and bounded nearby embers.",
+                    ModConfig.EnableAtmosphericVolumetrics.Value, b => ModConfig.EnableAtmosphericVolumetrics.Value = b);
+                AddSwitch(ru ? "Полировка оружия, визора и ПНВ" : "First-Person Polish",
+                    ru ? "Микронормаль и накал оружия игрока, периферийные капли, маска Gen-3." : "Player-only weapon finish/heat, peripheral visor droplets, Gen-3 mask.",
+                    ModConfig.EnableFirstPersonPolish.Value, b => ModConfig.EnableFirstPersonPolish.Value = b);
 
                 AddSelect(
                     ru ? "Цветовой профиль картинки" : "Color Grading Profile",

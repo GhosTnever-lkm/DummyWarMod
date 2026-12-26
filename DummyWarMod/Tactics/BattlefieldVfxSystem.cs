@@ -385,6 +385,7 @@ namespace DummyWarMod.Tactics
             if (distSq > budget.MaxVfxDistanceM * budget.MaxVfxDistanceM) return;
 
             BlastVisualSpec spec = GraphicsVfxModel.EvaluateBlastVisual(power, budget.ParticleCountScale01);
+            AtmosphericVisualsSystem.Instance?.OnNearbyExplosion(centre, power);
 
             Vector3 surfacePt = centre;
             Vector3 surfaceNrm = Vector3.up;

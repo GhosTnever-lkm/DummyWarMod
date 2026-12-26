@@ -675,6 +675,7 @@ namespace DummyWarMod.Diagnostics
             Field(typeof(CarriedRifle), "kit", typeof(RifleKit), critical: true);
             Field(typeof(CarriedRifle), "shapeKnown", typeof(bool), critical: true);
             Field(typeof(CarriedRifle), "drive", typeof(float), critical: true);
+            Field(typeof(CarriedRifle), "<Heat>k__BackingField", typeof(float), critical: false);
             Method(typeof(CarriedRifle), "Drop", new[] { typeof(Vector3), typeof(bool?) }, critical: true);
             Method(typeof(CarriedRifle), "Restore", new[] { typeof(bool) }, critical: true);
             Method(typeof(CarriedRifle), "Fired", new[] { typeof(float) }, critical: true);

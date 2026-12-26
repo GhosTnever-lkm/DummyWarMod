@@ -129,6 +129,30 @@ namespace DummyWarMod.Optimization
             // Step 1d: Prewarm PBR arena textures & normal maps if a custom arena is active
             try
             {
+                AtmosphericVisualsSystem.Instance?.WarmupAssets();
+                DummyWarMod.Weapons.FirstPersonWeaponVisualsSystem.Instance?.WarmupAssets();
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("FrameWarmup.GraphicsOverhaulAirWeapon", ex);
+            }
+            yield return null;
+            if (gen != warmupGeneration) yield break;
+            try
+            {
+                DummyWarMod.Audio.CombatImmersionSystem.Instance?.WarmupVisualAssets();
+                NightVisionSystem.Instance?.WarmupVisualAssets();
+            }
+            catch (Exception ex)
+            {
+                ModDiagnostics.LogCaught("FrameWarmup.GraphicsOverhaulVisorNvg", ex);
+            }
+            yield return null;
+            if (gen != warmupGeneration) yield break;
+
+            // PBR arena textures follow the bounded graphics-overhaul warmup chunks.
+            try
+            {
                 if (DummyWarMod.Maps.TestRoomBuilder.IsTestRoomActive)
                 {
                     DummyWarMod.Maps.TestRoomBuilder.Instance?.WarmupMaterialsStep();

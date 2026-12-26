@@ -103,6 +103,8 @@ namespace DummyWarMod
                     runtimeHost.AddComponent<TacticalAcousticsEngine>();
                     runtimeHost.AddComponent<SupersonicCrackSystem>();
                     runtimeHost.AddComponent<BattlefieldVfxSystem>();
+                    runtimeHost.AddComponent<AtmosphericVisualsSystem>();
+                    runtimeHost.AddComponent<FirstPersonWeaponVisualsSystem>();
                 }
                 runtimeHost.AddComponent<FootstepAudioSystem>();
                 runtimeHost.AddComponent<OptimizationManager>();

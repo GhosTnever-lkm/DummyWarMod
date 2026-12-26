@@ -95,6 +95,9 @@ namespace DummyWarMod
         public static ConfigEntry<int> ScopeResolution;        // 192..1024 (presets: 256, 384, 512, 768, 1024)
         public static ConfigEntry<bool> ScopeMsaa;             // false = faster PiP scope
         public static ConfigEntry<int> UltraLookMode;          // 0 = Vanilla, 1 = Fast (Color Only), 2 = Off, 3 = Smart (Micro-Bloom + Crisp)
+        public static ConfigEntry<bool> EnableOneShotSkyReflections;
+        public static ConfigEntry<bool> EnableAtmosphericVolumetrics;
+        public static ConfigEntry<bool> EnableFirstPersonPolish;
         public static ConfigEntry<int> ColorGradingProfile;    // 0 = TacticalRealism, 1 = CinematicContrast, 2 = ColdBodycam, 3 = Vanilla
 
         // --- Shadows & Lighting ---
@@ -274,7 +277,10 @@ namespace DummyWarMod
 
             ScopeResolution = cfg.Bind("ScopeAndPost", "ScopeResolution", 512, new ConfigDescription("PiP scope RenderTexture size (192..1024; presets: 256, 384, 512, 768, 1024)", new AcceptableValueRange<int>(192, 1024)));
             ScopeMsaa = cfg.Bind("ScopeAndPost", "ScopeMsaa", false, "Enable 2x MSAA on PiP scopes (off = faster)");
-            UltraLookMode = cfg.Bind("ScopeAndPost", "UltraLookMode", 3, new ConfigDescription("0 = Vanilla (SSAO+Bloom), 1 = Fast (Color Only), 2 = Off, 3 = Smart (Quarter-Res Micro-Bloom + Crisp, no Depth prepass)", new AcceptableValueRange<int>(0, 3)));
+            UltraLookMode = cfg.Bind("ScopeAndPost", "UltraLookMode", 4, new ConfigDescription("0 = Vanilla (SSAO+Bloom), 1 = Fast (Color Only), 2 = Off, 3 = Smart Micro-Bloom, 4 = SSAO Lite + Micro-Bloom (quarter resolution, adaptive)", new AcceptableValueRange<int>(0, 4)));
+            EnableOneShotSkyReflections = cfg.Bind("ScopeAndPost", "EnableOneShotSkyReflections", true, "One sky-only 128px reflection capture per map/time/weather change; no periodic combat updates");
+            EnableAtmosphericVolumetrics = cfg.Bind("ScopeAndPost", "EnableAtmosphericVolumetrics", true, "Low-cost flashlight cones, airborne dust, embers and sky halo");
+            EnableFirstPersonPolish = cfg.Bind("ScopeAndPost", "EnableFirstPersonPolish", true, "Player weapon micro-normal/heat, peripheral visor droplets and Gen-3 NVG mask");
             ColorGradingProfile = cfg.Bind("ScopeAndPost", "ColorGradingProfile", 0, new ConfigDescription("Color grading preset: 0 = Tactical Realism, 1 = Cinematic Contrast, 2 = Cold Bodycam, 3 = Vanilla", new AcceptableValueRange<int>(0, 3)));
 
             ShadowMode = cfg.Bind("Shadows", "ShadowMode", 3, new ConfigDescription("0 = Off, 1 = Hard, 2 = Soft, 3 = Vanilla", new AcceptableValueRange<int>(0, 3)));
@@ -356,6 +362,9 @@ namespace DummyWarMod
                     ScopeResolution.Value = 1024;
                     ScopeMsaa.Value = true;
                     UltraLookMode.Value = 0;
+                    EnableOneShotSkyReflections.Value = false;
+                    EnableAtmosphericVolumetrics.Value = false;
+                    EnableFirstPersonPolish.Value = false;
                     ShadowMode.Value = 3;
                     ShadowDistance.Value = -1f;
                     ShadowCascades.Value = -1;
@@ -387,7 +396,10 @@ namespace DummyWarMod
                     UpscaleFilter.Value = 0;
                     ScopeResolution.Value = 512;
                     ScopeMsaa.Value = false;
-                    UltraLookMode.Value = 3;
+                    UltraLookMode.Value = 4;
+                    EnableOneShotSkyReflections.Value = true;
+                    EnableAtmosphericVolumetrics.Value = true;
+                    EnableFirstPersonPolish.Value = true;
                     VfxQualityMode.Value = 0;
                     ShadowMode.Value = 1; // Hard shadows (much faster, crisp)
                     ShadowDistance.Value = 65f;
@@ -422,6 +434,9 @@ namespace DummyWarMod
                     ScopeMsaa.Value = false;
                     UltraLookMode.Value = 2;
                     VfxQualityMode.Value = 2;
+                    EnableOneShotSkyReflections.Value = false;
+                    EnableAtmosphericVolumetrics.Value = false;
+                    EnableFirstPersonPolish.Value = false;
                     ShadowMode.Value = 1;
                     ShadowDistance.Value = 45f;
                     ShadowCascades.Value = 0;
@@ -455,6 +470,9 @@ namespace DummyWarMod
                     ScopeMsaa.Value = false;
                     UltraLookMode.Value = 2;
                     VfxQualityMode.Value = 2;
+                    EnableOneShotSkyReflections.Value = false;
+                    EnableAtmosphericVolumetrics.Value = false;
+                    EnableFirstPersonPolish.Value = false;
                     ShadowMode.Value = 0; // Shadows off
                     ShadowDistance.Value = 0f;
                     ShadowCascades.Value = 0;

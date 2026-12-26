@@ -22,6 +22,8 @@ namespace DummyWarMod.Tactics
         private static int tracerShotCounter;
         private static int vfxWindowSec = -1;
         private static int vfxCountThisSec;
+        private static readonly object[] vaporRounds = new object[6];
+        private static int vaporWindow = -1, vaporCount;
         private const int MaxEnhancedImpactsPerSec = 28;
         private const float MaxImpactVfxDistSq = 135f * 135f;
 
@@ -33,6 +35,8 @@ namespace DummyWarMod.Tactics
             tracerShotCounter = 0;
             vfxWindowSec = -1;
             vfxCountThisSec = 0;
+            System.Array.Clear(vaporRounds, 0, vaporRounds.Length);
+            vaporWindow = -1; vaporCount = 0;
         }
 
         [HarmonyPatch(typeof(Ballistics), "Awake")]
@@ -125,6 +129,7 @@ namespace DummyWarMod.Tactics
 
                 float travelled = TacticalReflectionCache.RoundTravelledRef != null ? TacticalReflectionCache.RoundTravelledRef(r) : 8f;
                 float age = TacticalReflectionCache.RoundAgeRef != null ? TacticalReflectionCache.RoundAgeRef(r) : 0.05f;
+                EmitCaliberVapor(r, pos, vel, age);
                 float streakSec = TacticalReflectionCache.BallisticsStreakTimeRef != null
                     ? Mathf.Max(0.044f, TacticalReflectionCache.BallisticsStreakTimeRef(__instance))
                     : 0.046f;
@@ -168,10 +173,11 @@ namespace DummyWarMod.Tactics
 
                 // Crisp Linear-ColorSpace luminance preserving exact tracer hue (red/green/amber) without sky blow-out
                 float lumBoost = 2.35f * (0.45f + 0.55f * vis);
+                if (ModConfig.LightingMode.Value > 0) lumBoost *= 1.20f;
                 Color headCol = new Color(
-                    Mathf.Min(2.5f, cr * lumBoost),
-                    Mathf.Min(2.5f, cg * lumBoost),
-                    Mathf.Min(2.5f, cb * lumBoost),
+                    Mathf.Min(3.0f, cr * lumBoost),
+                    Mathf.Min(3.0f, cg * lumBoost),
+                    Mathf.Min(3.0f, cb * lumBoost),
                     Mathf.Clamp01(0.95f * vis));
 
                 Color tailCol = new Color(
@@ -186,6 +192,35 @@ namespace DummyWarMod.Tactics
                 lr.endWidth = headWidth;
                 lr.startColor = tailCol;
                 lr.endColor = headCol;
+            }
+        }
+
+        private static void EmitCaliberVapor(object round, Vector3 position, Vector3 velocity, float age)
+        {
+            if (!ModConfig.EnableFirstPersonPolish.Value || age > 0.12f || age < 0.015f
+                || TacticalReflectionCache.RoundMassRef == null || ShotEffects.Instance == null) return;
+            CaliberVaporTrailSpec spec = GraphicsVfxModel.EvaluateCaliberVaporTrail(
+                TacticalReflectionCache.RoundMassRef(round) * 1000f, velocity.magnitude);
+            if (!spec.Enabled) return;
+            int second = (int)Time.unscaledTime;
+            if (second != vaporWindow)
+            {
+                vaporWindow = second; vaporCount = 0;
+                System.Array.Clear(vaporRounds, 0, vaporRounds.Length);
+            }
+            if (vaporCount >= spec.MaxPerSecond) return;
+            for (int i = 0; i < vaporCount; i++) if (ReferenceEquals(vaporRounds[i], round)) return;
+            ParticleSystem smoke = TacticalReflectionCache.ShotFxGunSmokeRef != null
+                ? TacticalReflectionCache.ShotFxGunSmokeRef(ShotEffects.Instance) : null;
+            if (smoke == null) return;
+            vaporRounds[vaporCount++] = round;
+            Vector3 direction = velocity.normalized;
+            for (int i = 0; i < 6; i++)
+            {
+                var particle = new ParticleSystem.EmitParams { position = position - direction * (i * 0.8f),
+                    velocity = Vector3.up * 0.025f, startSize = spec.WidthM,
+                    startLifetime = spec.LifetimeSec, startColor = new Color(0.9f, 0.94f, 1f, 0.12f) };
+                smoke.Emit(particle, 1);
             }
         }
 

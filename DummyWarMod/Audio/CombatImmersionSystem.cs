@@ -35,6 +35,16 @@ namespace DummyWarMod.Audio
         private float threatArcAlpha;
         private float threatArcAngleDeg;
         private float dropletAlpha;
+        private struct VisorDrop
+        {
+            public float X, Y, Size, Alpha, Speed;
+            public bool Mud;
+        }
+        private readonly VisorDrop[] visorDrops = new VisorDrop[18];
+        private Texture2D visorWaterTexture, visorMudTexture;
+        private int nextDropSlot;
+        private float nextVisorSpawnAt, nextRoofProbeAt, pendingVisorSplash;
+        private bool visorUnderRoof;
         private float nextHeartbeatTime;
         private float lastRadioEmitSec = -100f;
 
@@ -68,6 +78,8 @@ namespace DummyWarMod.Audio
             SceneManager.sceneLoaded -= OnSceneLoaded;
             if (tinnitusClip != null) Destroy(tinnitusClip);
             if (heartbeatClip != null) Destroy(heartbeatClip);
+            if (visorWaterTexture != null) Destroy(visorWaterTexture);
+            if (visorMudTexture != null) Destroy(visorMudTexture);
             if (Instance == this) Instance = null;
         }
 
@@ -77,6 +89,8 @@ namespace DummyWarMod.Audio
             Tinnitus = default;
             threatArcAlpha = 0f;
             dropletAlpha = 0f;
+            System.Array.Clear(visorDrops, 0, visorDrops.Length);
+            nextDropSlot = 0; nextVisorSpawnAt = nextRoofProbeAt = pendingVisorSplash = 0f;
             lastRadioEmitSec = -100f;
             VehicleOpticsMode = 0;
             if (tinnitusSource != null) tinnitusSource.volume = 0f;
@@ -130,7 +144,11 @@ namespace DummyWarMod.Audio
             if (float.IsNaN(distSq) || float.IsInfinity(distSq)) return;
             float dist = Mathf.Sqrt(distSq);
             Tinnitus = CombatImmersionModel.TriggerBlastTinnitus(Tinnitus.Intensity01, dist, blastPower);
-            if (distSq < 196f) dropletAlpha = Mathf.Clamp01(dropletAlpha + 0.45f);
+            if (distSq < 196f && ModConfig.EnableFirstPersonPolish.Value && !TestLabConfig.IsHeadless)
+            {
+                pendingVisorSplash = Mathf.Clamp01(1f - dist / 14f);
+                SpawnVisorDrops(6, true);
+            }
             if (distSq < 576f)
             {
                 DummyWarMod.Tactics.NightVisionSystem.Instance?.NotifyBrightFlash(Mathf.Clamp01(1f - dist / 24f));
@@ -209,8 +227,7 @@ namespace DummyWarMod.Audio
             if (threatArcAlpha > 0f) threatArcAlpha = Mathf.Max(0f, threatArcAlpha - dt * 0.9f);
 
             bool raining = DynamicWeatherAndAcousticsSystem.Instance != null && (int)DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather == 2;
-            if (raining) dropletAlpha = Mathf.Clamp(dropletAlpha + dt * 0.12f, 0f, 0.35f);
-            else if (dropletAlpha > 0f) dropletAlpha = Mathf.Max(0f, dropletAlpha - dt * 0.14f);
+            UpdateVisorDrops(raining, dt, now);
 
             for (int i = radioFeed.Count - 1; i >= 0; i--)
             {
@@ -232,6 +249,76 @@ namespace DummyWarMod.Audio
                     nextHeartbeatTime = now + (60f / Mathf.Clamp(hr, 50f, 180f));
                     heartbeatSource.PlayOneShot(heartbeatClip, Mathf.Clamp(0.16f * shock, 0.16f, 0.54f) * effects);
                 }
+            }
+        }
+
+        public void WarmupVisualAssets()
+        {
+            if (TestLabConfig.IsHeadless || !ModConfig.EnableFirstPersonPolish.Value || visorWaterTexture != null) return;
+            visorWaterTexture = BuildVisorTexture(false);
+            visorMudTexture = BuildVisorTexture(true);
+        }
+
+        private static Texture2D BuildVisorTexture(bool mud)
+        {
+            var texture = new Texture2D(64, 64, TextureFormat.RGBA32, false)
+                { name = mud ? "DW_VisorMud64" : "DW_VisorWater64", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp };
+            var pixels = new Color32[64 * 64];
+            for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
+            {
+                float dx = (x - 31.5f) / 27f, dy = (y - 31.5f) / 29f;
+                float radius = Mathf.Sqrt(dx * dx + dy * dy);
+                float edge = Mathf.Clamp01((1f - radius) * 9f);
+                float highlight = Mathf.Clamp01(1f - Mathf.Abs(radius - 0.78f) * 12f) * Mathf.Clamp01((dy - dx + 0.2f) * 0.7f);
+                float a = edge * (mud ? 0.36f + 0.15f * Mathf.Sin(x * 1.7f + y * 2.4f) : 0.06f + highlight * 0.58f);
+                pixels[y * 64 + x] = mud ? new Color32(91,72,48,(byte)(Mathf.Clamp01(a)*255f))
+                    : new Color32((byte)(175+highlight*65f),(byte)(196+highlight*48f),240,(byte)(Mathf.Clamp01(a)*255f));
+            }
+            texture.SetPixels32(pixels); texture.Apply(false, true);
+            return texture;
+        }
+        private void SpawnVisorDrops(int count, bool mud)
+        {
+            if (!ModConfig.EnableFirstPersonPolish.Value || TestLabConfig.IsHeadless) return;
+            WarmupVisualAssets();
+            for (int i = 0; i < count; i++)
+            {
+                int slot = nextDropSlot++ % visorDrops.Length;
+                // x + full drop width <= .25 or x >= .76: no drift into the .32..68 aiming area.
+                bool left = (slot & 1) == 0;
+                visorDrops[slot] = new VisorDrop { X = left ? UnityEngine.Random.Range(0.015f,0.21f) : UnityEngine.Random.Range(0.76f,0.95f),
+                    Y = UnityEngine.Random.Range(0.02f,0.90f), Size = UnityEngine.Random.Range(0.014f,0.032f),
+                    Alpha = mud ? 0.85f : 0.72f, Speed = UnityEngine.Random.Range(0.007f,0.028f), Mud = mud };
+            }
+        }
+        private void UpdateVisorDrops(bool raining, float dt, float now)
+        {
+            if (TestLabConfig.IsHeadless || !ModConfig.EnableFirstPersonPolish.Value) return;
+            Camera camera = ModCameraUtil.GetActiveCamera();
+            if (camera == null) return;
+            if (now >= nextRoofProbeAt)
+            {
+                nextRoofProbeAt = now + 0.5f;
+                visorUnderRoof = Physics.Raycast(camera.transform.position, Vector3.up, 12f,
+                    ~((1 << 2) | (1 << 8) | (1 << 29) | (1 << 30)), QueryTriggerInteraction.Ignore);
+            }
+            VisorDropletSpec spec = GraphicsVfxModel.EvaluateVisorDroplets(dropletAlpha, raining, visorUnderRoof,
+                pendingVisorSplash, ScopeSight.Current != null && ScopeSight.Current.Live, dt);
+            pendingVisorSplash = 0f;
+            dropletAlpha = spec.Wetness;
+            if (spec.SpawnRateHz > 0f && now >= nextVisorSpawnAt)
+            {
+                nextVisorSpawnAt = now + 1f / spec.SpawnRateHz;
+                SpawnVisorDrops(1, false);
+            }
+            for (int i = 0; i < visorDrops.Length; i++)
+            {
+                VisorDrop drop = visorDrops[i];
+                if (drop.Alpha <= 0f) continue;
+                drop.Y += drop.Speed * dt;
+                drop.Alpha = Mathf.Max(0f, drop.Alpha - spec.DryRateHz * dt);
+                if (drop.Y >= 1f) drop.Alpha = 0f;
+                visorDrops[i] = drop;
             }
         }
 
@@ -282,11 +369,18 @@ namespace DummyWarMod.Audio
                 GUI.color = Color.white;
             }
 
-            // 4. Screen droplets subtle tint
-            if (dropletAlpha > 0.05f)
+            // 4. Fixed pool of peripheral droplets; the central 36% sight rectangle is never touched.
+            if (ModConfig.EnableFirstPersonPolish.Value && visorWaterTexture != null
+                && !(ScopeSight.Current != null && ScopeSight.Current.Live))
             {
-                GUI.color = new Color(0.55f, 0.65f, 0.75f, dropletAlpha * 0.12f);
-                GUI.DrawTexture(new Rect(0, 0, w, 18), px);
+                for (int i = 0; i < visorDrops.Length; i++)
+                {
+                    VisorDrop drop = visorDrops[i];
+                    if (drop.Alpha <= 0.001f) continue;
+                    GUI.color = new Color(1f, 1f, 1f, drop.Alpha);
+                    GUI.DrawTexture(new Rect(drop.X * w, drop.Y * h, drop.Size * w, drop.Size * h * 1.8f),
+                        drop.Mud ? visorMudTexture : visorWaterTexture);
+                }
                 GUI.color = Color.white;
             }
 

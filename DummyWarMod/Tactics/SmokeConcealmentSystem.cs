@@ -41,6 +41,15 @@ namespace DummyWarMod.Tactics
         private static Material matSmokeParticle;
 
         public int ActiveSmokeCount => activeCount;
+        public bool IsPointInSmoke(Vector3 position)
+        {
+            if (!IsFinite(position)) return false;
+            var point = new SimVec3(position.x, position.y, position.z);
+            for (int i = 0; i < activeCount; i++)
+                if (activeVolumes[i].Density01 > 0.2f && (point - activeVolumes[i].Center).SqrMagnitude
+                    <= activeVolumes[i].RadiusM * activeVolumes[i].RadiusM) return true;
+            return false;
+        }
         private static bool IsHeadless => DummyWarMod.TestLab.TestLabConfig.IsHeadless || Application.isBatchMode;
 
         private void Awake()

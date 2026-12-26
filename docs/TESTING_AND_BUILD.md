@@ -10,9 +10,9 @@
 
 | Этап | Команда из `src\` | Команда из папки игры | Что делает | Трогает папку игры / `DummyWar.exe`? |
 | :--- | :--- | :--- | :--- | :---: |
-| **1. Безопасная проверка (по умолчанию)** | `.\verify.ps1` | `.\run_tests.ps1 -Mode check` | Сборка `Release` (`DeployToGame=false`) + все `144` автономных теста + отчёт `src\TestReports\latest_check.*` | **НЕТ** |
+| **1. Безопасная проверка (по умолчанию)** | `.\verify.ps1` | `.\run_tests.ps1 -Mode check` | Сборка `Release` (`DeployToGame=false`) + все `228` автономных тестов + отчёт `src\TestReports\latest_check.*` | **НЕТ** |
 | **2. Только сборка** | `.\verify.ps1 -Mode build` (или `dotnet build DummyWarMod\DummyWarMod.csproj -c Release`) | `.\run_tests.ps1 -Mode build` | Компиляция `DummyWarMod.dll` в `src\DummyWarMod\bin\Release\netstandard2.1\` | **НЕТ** |
-| **3. Только юнит-тесты** | `.\verify.ps1 -Mode unit` (или `dotnet run --project DummyWarMod.Tests\DummyWarMod.Tests.csproj -c Release`) | `.\run_tests.ps1 -Mode unit` | Запуск всех 144 тестов чистой логики, регрессий и 5/30-мин headless-симуляций (`~5 с`, `~50 МБ ОЗУ`) | **НЕТ** |
+| **3. Только юнит-тесты** | `.\verify.ps1 -Mode unit` (или `dotnet run --project DummyWarMod.Tests\DummyWarMod.Tests.csproj -c Release`) | `.\run_tests.ps1 -Mode unit` | Запуск всех 228 тестов чистой логики, регрессий и 5/30-мин headless-симуляций | **НЕТ** |
 | **4. Явная установка мода** | `.\verify.ps1 -Mode deploy` | `.\run_tests.ps1 -Mode deploy` | Проверяет, что `DummyWar.exe` не запущен -> сохраняет `.bak` прошлой DLL -> копирует новую `DummyWarMod.dll` -> сверяет SHA-256 | **Только DLL** (безопасно, с `.bak`) |
 | **5. Живой `AI_TEST_LAB`** | `.\verify.ps1 -Mode smoke -Deploy` | `.\run_tests.ps1 -Mode smoke -Deploy` | Сборка + юнит-тесты + (если `-Deploy`) установка DLL + запуск `DummyWar.exe` под замком `src\game.lock` | **ДА** (1 копия игры, без авто-убийства) |
 
@@ -41,20 +41,29 @@ dotnet build DummyWarMod\DummyWarMod.csproj -c Release -p:DeployToGame=true
 ## 3. Примеры запуска живых сценариев `AI_TEST_LAB`
 
 ```powershell
-# Безопасная локальная проверка (сборка без деплоя + 131 unit-тест + отчёт):
+# Безопасная локальная проверка (сборка без деплоя + 228 unit-тестов + отчёт):
 .\verify.ps1
 
 # Явная установка собранной DLL в игру (с бэкапом и SHA-256 проверкой):
 .\verify.ps1 -Mode deploy
 
-# Дымовой прогон (8 headless-сценариев: 10v10, cqb_room, civilians, perfidy, realism_audit, anatomy_audio, v24_audit, v25_audit):
+# Дымовой прогон (9 headless-сценариев: 10v10, cqb_room, civilians, perfidy, pow_flow, realism_audit, anatomy_audio, v24_audit, v25_audit):
 .\verify.ps1 -Mode smoke -Deploy
 
-# Полный прогон всех 19 headless-сценариев:
+# Полный прогон всех 20 headless-сценариев:
 .\verify.ps1 -Mode full -Deploy -Duration 18 -TimeScale 2.5
 
 # Выборочный сценарий в оконном визуальном режиме со скриншотами:
 .\verify.ps1 -Mode custom -Scenario "optics_audit" -Visual -Deploy
+
+# Целевая визуальная проверка Graphics Overhaul (не FPS-замер):
+.\verify.ps1 -Mode custom -Scenario "graphics_audit" -Visual -SkipBuild -Duration 8 -TimeScale 1
+
+# Изолированный FP benchmark: 8с warmup с Heat=.72, ночь/дождь/ПНВ, затем 30с метрик:
+.\verify.ps1 -Mode custom -Scenario "graphics_fps" -Visual -SkipBuild -Duration 30 -TimeScale 1 -Seed 1337
+
+# AO on/off на замороженном кадре, 10 PNG до метрик, затем 30с движения камеры:
+.\verify.ps1 -Mode custom -Scenario "graphics_motion" -Visual -SkipBuild -Duration 30 -TimeScale 1 -Seed 1337
 
 # Полный визуальный аудит всего UI (24 скриншота в qa_screens\, 1280x720 + 1024x600):
 .\verify.ps1 -Mode custom -Scenario "ui_qa_audit" -Visual -Deploy -TimeoutSec 180

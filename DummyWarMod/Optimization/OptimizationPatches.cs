@@ -39,9 +39,62 @@ namespace DummyWarMod.Optimization
         private static readonly int PropAO = Shader.PropertyToID("_AO");
         private static readonly int PropScopeTex = Shader.PropertyToID("_ScopeTex");
         private static readonly List<Material> createdUltraMats = new List<Material>(4);
+        private sealed class SsaoRuntime
+        {
+            public QuarterResSsaoState State = new QuarterResSsaoState { Active = true };
+            public int Frame = -1;
+            public bool RenderLogged;
+            public float Fade;
+            public RenderTexture History;
+            public bool HistoryValid, Refresh;
+            public float NextRefreshAt, MovingUntil;
+            public Vector3 PreviousPosition, PreviousForward;
+            public int Rendered, Displayed, Refreshes;
+        }
+        internal static bool SuppressSsaoForAudit;
+        private static readonly Dictionary<int, SsaoRuntime> ssaoStates = new Dictionary<int, SsaoRuntime>(4);
+
+        private static SsaoRuntime StepSsao(Camera camera)
+        {
+            int id = camera.GetInstanceID();
+            if (!ssaoStates.TryGetValue(id, out SsaoRuntime state))
+                ssaoStates[id] = state = new SsaoRuntime();
+            if (state.Frame != Time.frameCount)
+            {
+                state.Frame = Time.frameCount;
+                int alive = 0;
+                for (int i = 0; i < CombatBrain.All.Count; i++)
+                    if (CombatBrain.All[i] != null && CombatBrain.All[i].Alive) alive++;
+                var gov = PerformanceGovernorSystem.Instance;
+                bool wasActive = state.State.Active;
+                state.State = GraphicsVfxModel.EvaluateQuarterResSsaoState(state.State,
+                    gov != null ? gov.CurrentDecision.Tier : GovernorTier.Balanced,
+                    gov != null ? gov.EmaFrameMs : 16.6f, alive, Time.unscaledDeltaTime);
+                state.Fade = Mathf.MoveTowards(state.Fade, state.State.Active ? 1f : 0f, Time.unscaledDeltaTime * 2f);
+                float now = Time.unscaledTime;
+                bool moving = (camera.transform.position - state.PreviousPosition).sqrMagnitude > 0.0001f
+                    || Vector3.Dot(camera.transform.forward, state.PreviousForward) < 0.99998f;
+                if (moving) state.MovingUntil = now + 0.15f;
+                if ((camera.transform.position - state.PreviousPosition).sqrMagnitude > 1f
+                    || Vector3.Dot(camera.transform.forward, state.PreviousForward) < 0.98f) state.HistoryValid = false;
+                state.PreviousPosition = camera.transform.position; state.PreviousForward = camera.transform.forward;
+                if (!state.State.Active) state.HistoryValid = false;
+                state.Refresh = GraphicsVfxModel.ShouldRefreshSsao(state.State.Active, state.HistoryValid, now, state.NextRefreshAt);
+                if (wasActive != state.State.Active)
+                    Plugin.Log?.LogInfo($"[GraphicsOverhaul] SSAO active={state.State.Active} emaMs={(gov != null ? gov.EmaFrameMs : 16.6f):0.00} alive={alive} tier={(gov != null ? gov.CurrentDecision.Tier : GovernorTier.Balanced)} camera={camera.name}");
+            }
+            // Keep native depth consumers stable: toggling the camera prepass per refresh can flash the whole scene.
+            if (state.State.Active) camera.depthTextureMode |= DepthTextureMode.Depth;
+            else camera.depthTextureMode &= ~DepthTextureMode.Depth;
+            return state;
+        }
 
         public static void ClearCache()
         {
+            LogSsaoStatistics();
+            foreach (SsaoRuntime state in ssaoStates.Values) ReleaseAoHistory(state);
+            ssaoStates.Clear();
+            SuppressSsaoForAudit = false;
             for (int i = createdUltraMats.Count - 1; i >= 0; i--)
             {
                 Material mat = createdUltraMats[i];
@@ -49,6 +102,26 @@ namespace DummyWarMod.Optimization
                 createdUltraMats[i] = null;
             }
             createdUltraMats.Clear();
+        }
+        internal static void LogSsaoAuditFrame(string label)
+        {
+            Camera camera = ModCameraUtil.GetActiveCamera();
+            if (camera == null || !ssaoStates.TryGetValue(camera.GetInstanceID(), out SsaoRuntime s)) return;
+            var gov = PerformanceGovernorSystem.Instance;
+            Plugin.Log?.LogInfo($"[GraphicsOverhaul] AO_FRAME {label} active={s.State.Active} refresh={s.Refresh} fade={s.Fade:0.00} history={s.HistoryValid} depth={camera.depthTextureMode} emaMs={(gov != null ? gov.EmaFrameMs : 0f):0.00}");
+        }
+        private static void ReleaseAoHistory(SsaoRuntime state)
+        {
+            if (state.History != null) { state.History.Release(); UnityEngine.Object.Destroy(state.History); }
+            state.History = null; state.HistoryValid = false;
+        }
+        internal static void LogSsaoStatistics()
+        {
+            foreach (var entry in ssaoStates)
+            {
+                SsaoRuntime s = entry.Value;
+                if (s.Rendered > 0) Plugin.Log?.LogInfo($"[GraphicsOverhaul] AO_STATS cameraId={entry.Key} displayed={s.Displayed}/{s.Rendered} refreshes={s.Refreshes} cadence=10Hz-static/20Hz-moving cachedCompositeEveryFrame=True");
+            }
         }
 
         // 1. Detail distance scaling (scales Eyes, KitSwing, SoldierLook, CarriedRifle, ShotEffects LOD globally!)
@@ -254,7 +327,7 @@ namespace DummyWarMod.Optimization
         {
             private static bool Prefix()
             {
-                return !ModConfig.DisableReflectionProbe.Value;
+                return !ModConfig.DisableReflectionProbe.Value && !ModConfig.EnableOneShotSkyReflections.Value;
             }
         }
 
@@ -301,6 +374,14 @@ namespace DummyWarMod.Optimization
         {
             private static bool Prefix(Camera c)
             {
+                if (ModConfig.UltraLookMode.Value == 4 && c != null)
+                {
+                    UltraLook lite = c.GetComponent<UltraLook>();
+                    if (lite == null) lite = c.gameObject.AddComponent<UltraLook>();
+                    lite.enabled = true;
+                    StepSsao(c); // before culling: depth must be requested before OnRenderImage!
+                    return false;
+                }
                 if (ModConfig.UltraLookMode.Value == 2)
                 {
                     if (c != null)
@@ -359,9 +440,17 @@ namespace DummyWarMod.Optimization
 
                 // Modes 1 (Fast Color Only) & 3 (Smart Quarter-Res Micro-Bloom) do NOT use SSAO ->
                 // disable DepthTextureMode.Depth to eliminate Unity's full-scene duplicate geometry prepass!
-                if (ulCam != null && ulCam.depthTextureMode != DepthTextureMode.None)
+                SsaoRuntime aoState = mode == 4 && ulCam != null ? StepSsao(ulCam) : null;
+                bool useAo = aoState != null && aoState.State.Active && !SuppressSsaoForAudit;
+                if (aoState != null) aoState.Rendered++;
+                if (mode == 4 && ulCam != null && !StepSsao(ulCam).RenderLogged)
                 {
-                    ulCam.depthTextureMode = DepthTextureMode.None;
+                    StepSsao(ulCam).RenderLogged = true;
+                    Plugin.Log?.LogInfo($"[GraphicsOverhaul] Mode4 render src={src.width}x{src.height} AO={src.width / 4}x{src.height / 4} R8={SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.R8)} active={useAo} depth={ulCam.depthTextureMode}");
+                }
+                if ((aoState == null || !aoState.State.Active) && ulCam != null && ulCam.depthTextureMode != DepthTextureMode.None)
+                {
+                    ulCam.depthTextureMode &= ~DepthTextureMode.Depth;
                 }
 
                 Material m = EnsureUltraMat(__instance);
@@ -386,7 +475,34 @@ namespace DummyWarMod.Optimization
                 m.SetVector("_Grade", new Vector4(grade.GradeX_Contrast, grade.GradeY_Saturation, grade.GradeZ_GammaLift, grade.GradeW_Vignette));
                 m.SetVector("_WhiteBalance", new Vector4(grade.WbR, grade.WbG, grade.WbB, 1f));
 
-                if (mode == 3 && src != null && src.width >= 64 && src.height >= 64)
+                RenderTexture aoRaw = null;
+                try
+                {
+                if (useAo && src != null)
+                {
+                    int aw = Mathf.Max(1, src.width / 4);
+                    int ah = Mathf.Max(1, src.height / 4);
+                    m.SetVector("_AOParams", new Vector4(0.5f, 0.45f, aoState.Fade, 0f));
+                    if (aoState.History == null || aoState.History.width != aw || aoState.History.height != ah)
+                    {
+                        ReleaseAoHistory(aoState);
+                        aoState.History = new RenderTexture(aw, ah, 0, RenderTextureFormat.R8)
+                            { name = "DW_QuarterAO_History", hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear };
+                        aoState.History.Create();
+                    }
+                    // Refresh was decided in Keep, before culling. Never request a late depth prepass here.
+                    if (aoState.Refresh)
+                    {
+                        aoRaw = RenderTexture.GetTemporary(aw, ah, 0, RenderTextureFormat.R8);
+                        m.SetVector("_AOParams", new Vector4(0.5f, 0.45f, aoState.Fade, 0f));
+                        Graphics.Blit(src, aoRaw, m, 0);
+                        Graphics.Blit(aoRaw, aoState.History, m, 1);
+                        aoState.HistoryValid = true; aoState.Refreshes++;
+                        aoState.NextRefreshAt = Time.unscaledTime + GraphicsVfxModel.GetSsaoRefreshIntervalSec(Time.unscaledTime < aoState.MovingUntil);
+                    }
+                    if (aoState.HistoryValid) { m.SetTexture(PropAO, aoState.History); aoState.Displayed++; }
+                }
+                if ((mode == 3 || mode == 4) && src != null && src.width >= 64 && src.height >= 64)
                 {
                     var vfxPreset = ModConfig.VfxQualityMode != null ? (VfxQualityPreset)ModConfig.VfxQualityMode.Value : VfxQualityPreset.AutoZeroLoss;
                     var gov = PerformanceGovernorSystem.Instance;
@@ -433,6 +549,12 @@ namespace DummyWarMod.Optimization
                 m.SetFloat(PropBodyCam, 1f);
                 Graphics.Blit(src, dst, m, 5);
                 return false;
+                }
+                finally
+                {
+                    m.SetTexture(PropAO, Texture2D.whiteTexture);
+                    if (aoRaw != null) RenderTexture.ReleaseTemporary(aoRaw);
+                }
             }
         }
 
