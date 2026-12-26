@@ -64,6 +64,7 @@ namespace DummyWarMod.Tactics
         public int SmokeSalvosRemaining = CombatImmersionModel.VehicleSmokeMaxSalvos;
         public float HullRecoilPitchDeg;
         public float HullRecoilRollDeg;
+        public VehicleModelRig ModelRig;
     }
 
     /// <summary>
@@ -199,6 +200,7 @@ namespace DummyWarMod.Tactics
                 texArmorBump = BuildArmorMicroNormal128();
             }
             if (sootMpb == null) sootMpb = new MaterialPropertyBlock();
+            ExternalVehicleMeshLoader.BeginWarmup();
             // Calibrated for Linear ColorSpace: matte painted armor + rolled steel micro-normal relief
             matOliveArmor = MakeMat(sh, new Color(0.25f, 0.29f, 0.20f), 0.18f, 0.22f);
             matDarkCamo = MakeMat(sh, new Color(0.20f, 0.23f, 0.18f), 0.20f, 0.24f);
@@ -585,14 +587,15 @@ namespace DummyWarMod.Tactics
                 hullGo.transform.SetParent(root.transform, false);
                 veh.HullVisual = hullGo.transform;
 
+                Transform[] wheelTransforms = null;
                 if (bundle != null && bundle.Hull != null && bundle.Hull.Length > 0)
                 {
-                    ExternalVehicleMeshLoader.InstantiateParts(bundle.Hull, hullGo.transform, "HullMesh");
+                    ExternalVehicleMeshLoader.InstantiateHull(bundle, hullGo.transform, out wheelTransforms);
                     BuildRunningGearTrim(hullGo.transform, typeId, bc.size);
                 }
                 else if (typeId == VehicleTypeId.Guntruck_UralZU23)
                 {
-                    BuildOpenGuntruck(hullGo.transform);
+                    BuildOpenGuntruck(hullGo.transform, out wheelTransforms);
                 }
                 else
                 {
@@ -636,20 +639,19 @@ namespace DummyWarMod.Tactics
                 }
                 else if (typeId == VehicleTypeId.ArmoredCar_TigrM)
                 {
-                    // Low-profile roof turret ring + armored shield for 12.7mm Kord HMG on GAZ Tigr-M
-                    GameObject ring = new GameObject("RoofRing");
-                    ring.transform.SetParent(turretGo.transform, false);
-                    ring.transform.localPosition = new Vector3(0f, 0.04f, 0f);
-                    ring.transform.localScale = new Vector3(0.72f, 0.06f, 0.72f);
-                    ring.AddComponent<MeshFilter>().sharedMesh = meshCyl;
-                    ring.AddComponent<MeshRenderer>().sharedMaterial = matDarkCamo;
-
-                    GameObject shield = new GameObject("GunShield");
-                    shield.transform.SetParent(turretGo.transform, false);
-                    shield.transform.localPosition = new Vector3(0f, 0.24f, 0.28f);
-                    shield.transform.localScale = new Vector3(0.54f, 0.34f, 0.05f);
-                    shield.AddComponent<MeshFilter>().sharedMesh = meshCube;
-                    shield.AddComponent<MeshRenderer>().sharedMaterial = matDarkCamo;
+                    // Roof ring, pintle and bent shield for the 12.7mm Kord: one shared detailed mesh, one draw call
+                    GameObject mount = new GameObject("RoofMount");
+                    mount.transform.SetParent(turretGo.transform, false);
+                    mount.AddComponent<MeshFilter>().sharedMesh = ExternalVehicleMeshLoader.TigrRoofMountMesh();
+                    mount.AddComponent<MeshRenderer>().sharedMaterial = matDarkCamo;
+                }
+                else if (typeId == VehicleTypeId.Guntruck_UralZU23)
+                {
+                    // Sculpted ZU-23-2 carriage, angled shield, ammo boxes and gunner seat (one shared mesh)
+                    GameObject mount = new GameObject("Zu23Mount");
+                    mount.transform.SetParent(turretGo.transform, false);
+                    mount.AddComponent<MeshFilter>().sharedMesh = ExternalVehicleMeshLoader.Zu23MountMesh();
+                    mount.AddComponent<MeshRenderer>().sharedMaterial = matDarkCamo;
                 }
                 else
                 {
@@ -687,8 +689,22 @@ namespace DummyWarMod.Tactics
                     int barrelCount = typeId == VehicleTypeId.Guntruck_UralZU23 ? 2 : 1;
                     if (typeId == VehicleTypeId.ArmoredCar_TigrM)
                     {
-                        AddPart(gunPivot.transform, "KordReceiver", new Vector3(0f, 0f, -0.13f), new Vector3(0.15f, 0.16f, 0.51f), matGunmetal);
-                        AddPart(gunPivot.transform, "FeedBox", new Vector3(-0.16f, -0.04f, -0.15f), new Vector3(0.19f, 0.22f, 0.27f), matOliveArmor);
+                        // Detailed Kord (receiver, barrel, gas tube, muzzle brake, ammo box) as one shared mesh
+                        GameObject kord = new GameObject("Kord");
+                        kord.transform.SetParent(gunPivot.transform, false);
+                        kord.AddComponent<MeshFilter>().sharedMesh = ExternalVehicleMeshLoader.KordMesh(
+                            (bundle != null && bundle.HasMeta) ? bundle.MuzzleOffset.z : spec.BarrelLength + 0.15f);
+                        kord.AddComponent<MeshRenderer>().sharedMaterial = matGunmetal;
+                        barrelCount = 0;
+                    }
+                    else if (typeId == VehicleTypeId.Guntruck_UralZU23)
+                    {
+                        // Detailed twin 23mm 2A14 autocannons with cooling jackets, gas blocks & conical flash suppressors
+                        GameObject barrels = new GameObject("Zu23Barrels");
+                        barrels.transform.SetParent(gunPivot.transform, false);
+                        barrels.AddComponent<MeshFilter>().sharedMesh = ExternalVehicleMeshLoader.Zu23BarrelsMesh(spec.BarrelLength);
+                        barrels.AddComponent<MeshRenderer>().sharedMaterial = matGunmetal;
+                        barrelCount = 0;
                     }
                     for (int b = 0; b < barrelCount; b++)
                     {
@@ -729,6 +745,11 @@ namespace DummyWarMod.Tactics
                 PrepareVehicleAudio(veh);
 
                 veh.HullRenderers = root.GetComponentsInChildren<MeshRenderer>(true);
+                if (bundle != null && bundle.Hull != null && bundle.Hull.Length > 0)
+                    veh.ModelRig = VehicleModelRig.Attach(root, wheelTransforms, bundle,
+                        typeId == VehicleTypeId.Tank_T72B3 || typeId == VehicleTypeId.IFV_BMP2M, null, true, veh);
+                else if (typeId == VehicleTypeId.Guntruck_UralZU23 && wheelTransforms != null)
+                    veh.ModelRig = VehicleModelRig.AttachProcedural(root, wheelTransforms, 0.54f, false, veh, true);
             }
 
             vehicles.Add(veh);
@@ -765,25 +786,40 @@ namespace DummyWarMod.Tactics
             }
         }
 
-        // The generic truck OBJ has an enclosed 3m cargo box through the ZU mount.
-        private static void BuildOpenGuntruck(Transform hull)
+        // Ural-4320 ZU-23-2 open flatbed: 3 shared sculpted hull meshes + 1 instanced wheel mesh x6.
+        private static void BuildOpenGuntruck(Transform hull, out Transform[] wheelTransforms)
         {
-            AddPart(hull, "Frame", new Vector3(0f, 0.79f, 0f), new Vector3(1.64f, 0.38f, 6.5f), matGunmetal);
-            AddPart(hull, "Deck", new Vector3(0f, 1.13f, -1.25f), new Vector3(2.31f, 0.28f, 4.10f), matDarkCamo);
-            AddPart(hull, "Cab", new Vector3(0f, 1.59f, 1.45f), new Vector3(2.18f, 1.36f, 1.35f), matOliveArmor);
-            AddPart(hull, "Windshield", new Vector3(0f, 2f, 2.13f), new Vector3(1.96f, 0.43f, 0.04f), matGunmetal);
-            AddPart(hull, "Hood", new Vector3(0f, 1.31f, 2.65f), new Vector3(1.62f, 0.71f, 1.24f), matOliveArmor);
-            AddPart(hull, "Grille", new Vector3(0f, 1.32f, 3.27f), new Vector3(1.12f, 0.55f, 0.055f), matGunmetal);
-            AddPart(hull, "GunPlinth", new Vector3(0f, 1.77f, -1.4f), new Vector3(0.73f, 0.54f, 0.73f), matDarkCamo, true);
+            var body = new GameObject("UralBody");
+            body.transform.SetParent(hull, false);
+            body.AddComponent<MeshFilter>().sharedMesh = ExternalVehicleMeshLoader.UralBodyMesh();
+            body.AddComponent<MeshRenderer>().sharedMaterial = matOliveArmor;
+
+            var chassis = new GameObject("UralChassis");
+            chassis.transform.SetParent(hull, false);
+            chassis.AddComponent<MeshFilter>().sharedMesh = ExternalVehicleMeshLoader.UralChassisMesh();
+            chassis.AddComponent<MeshRenderer>().sharedMaterial = matDarkCamo;
+
+            var glass = new GameObject("UralGlass");
+            glass.transform.SetParent(hull, false);
+            glass.AddComponent<MeshFilter>().sharedMesh = ExternalVehicleMeshLoader.UralGlassMesh();
+            glass.AddComponent<MeshRenderer>().sharedMaterial = matGunmetal;
+
+            Mesh wheelMesh = ExternalVehicleMeshLoader.UralWheelMesh();
+            float[] zs = { 2.37f, -1.11f, -2.42f };
+            wheelTransforms = new Transform[6];
+            int idx = 0;
             for (int side = -1; side <= 1; side += 2)
             {
-                AddPart(hull, "SideBoard", new Vector3(side * 1.11f, 1.46f, -1.25f), new Vector3(0.08f, 0.43f, 4.07f), matOliveArmor);
-                AddPart(hull, "CabWindow", new Vector3(side * 1.09f, 1.99f, 1.45f), new Vector3(0.05f, 0.43f, 1.10f), matGunmetal);
                 for (int axle = 0; axle < 3; axle++)
                 {
-                    float z = axle == 0 ? 2.37f : (axle == 1 ? -1.11f : -2.42f);
-                    AddPart(hull, "Tire", new Vector3(side * 0.99f, 0.54f, z), new Vector3(1.08f, 0.2f, 1.08f), matCharredWreck, true).localRotation = Quaternion.Euler(0f, 0f, 90f);
-                    AddPart(hull, "Hub", new Vector3(side * 1.19f, 0.54f, z), new Vector3(0.53f, 0.03f, 0.53f), matDarkCamo, true).localRotation = Quaternion.Euler(0f, 0f, 90f);
+                    var pivot = new GameObject("Wheel_" + idx).transform;
+                    pivot.SetParent(hull, false);
+                    pivot.localPosition = new Vector3(side * 1.02f, 0.54f, zs[axle]);
+                    var mr = pivot.gameObject.AddComponent<MeshRenderer>();
+                    mr.sharedMaterial = matCharredWreck;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    pivot.gameObject.AddComponent<MeshFilter>().sharedMesh = wheelMesh;
+                    wheelTransforms[idx++] = pivot;
                 }
             }
         }
@@ -891,6 +927,13 @@ namespace DummyWarMod.Tactics
                 float dmg = blastPower * 240f * falloff;
                 float height = (center.y - v.transform.position.y) / v.HullCollider.size.y;
                 ApplyDamageToVehicle(v, face, penMm, dmg, height);
+                if (!v.IsDestroyed && dmg >= 15f)
+                {
+                    Vector3 localHit = v.transform.InverseTransformDirection(hitDir);
+                    VehicleRunningGearModel.ComputeImpactHullKick(localHit.x, localHit.z, dmg, v.Spec.MassTons, out float pKick, out float rKick);
+                    v.HullRecoilPitchDeg = Mathf.Clamp(v.HullRecoilPitchDeg + pKick, -3.2f, 3.2f);
+                    v.HullRecoilRollDeg = Mathf.Clamp(v.HullRecoilRollDeg + rKick, -3.2f, 3.2f);
+                }
             }
         }
 
@@ -1049,6 +1092,8 @@ namespace DummyWarMod.Tactics
                 float yaw = cmd.DesiredSteer * v.Spec.TurnRateDegPerSec * 0.85f * steerFactor * drive * dt;
                 v.transform.rotation = Quaternion.Euler(0f, yaw, 0f) * v.transform.rotation;
                 v.TurretYawDeg = VehicleAiModel.NormalizeDeltaAngleDeg(v.TurretYawDeg - yaw);
+                if (v.ModelRig != null && !canPivot)
+                    v.ModelRig.VisualSteerDeg = Mathf.MoveTowards(v.ModelRig.VisualSteerDeg, cmd.DesiredSteer * 28f, 120f * dt);
 
                 if (Mathf.Abs(v.CurrentSpeedMps) > 0.05f)
                 {
@@ -1244,6 +1289,8 @@ namespace DummyWarMod.Tactics
             bool canPivot = v.Spec.TypeId == VehicleTypeId.Tank_T72B3 || v.Spec.TypeId == VehicleTypeId.IFV_BMP2M;
             float steerFactor = canPivot ? 1f : Mathf.Clamp(v.CurrentSpeedMps / 4.5f, -1f, 1f);
             v.transform.rotation = Quaternion.Euler(0f, steer * drive * v.Spec.TurnRateDegPerSec * steerFactor * dt, 0f) * v.transform.rotation;
+            if (v.ModelRig != null && !canPivot)
+                v.ModelRig.VisualSteerDeg = Mathf.MoveTowards(v.ModelRig.VisualSteerDeg, steer * 28f, 140f * dt);
 
             // Forward/reverse movement with obstacle collision & ground hugging
             MoveVehicleWithCollision(v, dt);
@@ -1516,6 +1563,13 @@ namespace DummyWarMod.Tactics
                             float height = (hit.point.y - hitVeh.transform.position.y) / hitVeh.HullCollider.size.y;
                             ApplyDamageToVehicle(hitVeh, face, s.CaliberMm * 3.8f, s.BlastPower * 220f, height,
                                 Vector3.Dot(hit.normal, -(seg / dist)));
+                            if (!hitVeh.IsDestroyed)
+                            {
+                                Vector3 localDir = hitVeh.transform.InverseTransformDirection(seg / dist);
+                                VehicleRunningGearModel.ComputeImpactHullKick(localDir.x, localDir.z, s.BlastPower * 220f, hitVeh.Spec.MassTons, out float pKick, out float rKick);
+                                hitVeh.HullRecoilPitchDeg = Mathf.Clamp(hitVeh.HullRecoilPitchDeg + pKick, -3.2f, 3.2f);
+                                hitVeh.HullRecoilRollDeg = Mathf.Clamp(hitVeh.HullRecoilRollDeg + rKick, -3.2f, 3.2f);
+                            }
                             if (!IsHeadless) Audio.TacticalAcousticsEngine.Instance?.PlayMaterialImpact(hit.point, ImpactSurfaceKind.ArmorPlate);
                         }
 
