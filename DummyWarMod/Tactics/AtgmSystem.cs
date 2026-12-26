@@ -116,10 +116,10 @@ namespace DummyWarMod.Tactics
                 Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
                 if (sh != null)
                 {
-                    matMissile = new Material(sh) { color = new Color(0.32f, 0.39f, 0.27f), hideFlags = HideFlags.HideAndDontSave };
+                    matMissile = new Material(sh) { color = new Color(0.32f, 0.39f, 0.27f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                     if (matMissile.HasProperty("_Metallic")) matMissile.SetFloat("_Metallic", 0.18f);
                     if (matMissile.HasProperty("_Glossiness")) matMissile.SetFloat("_Glossiness", 0.26f);
-                    matFins = new Material(sh) { color = new Color(0.20f, 0.22f, 0.24f), hideFlags = HideFlags.HideAndDontSave };
+                    matFins = new Material(sh) { color = new Color(0.20f, 0.22f, 0.24f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                     if (matFins.HasProperty("_Metallic")) matFins.SetFloat("_Metallic", 0.42f);
                     if (matFins.HasProperty("_Glossiness")) matFins.SetFloat("_Glossiness", 0.34f);
                 }
@@ -308,35 +308,11 @@ namespace DummyWarMod.Tactics
 
             var body = new GameObject("Body");
             body.transform.SetParent(go.transform, false);
-            body.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            body.transform.localScale = new Vector3(0.14f, 0.55f, 0.14f);
-            body.AddComponent<MeshFilter>().sharedMesh = meshCyl;
+            body.AddComponent<MeshFilter>().sharedMesh = ProceduralMeshCache.GetOrBuild("MissileBody_Atgm", () => WorldModelBuilder.MissileBody(1.22f, 0.072f));
             body.AddComponent<MeshRenderer>().sharedMaterial = matMissile;
-            if (meshSphere != null)
-            {
-                var nose = new GameObject("NoseCone");
-                nose.transform.SetParent(go.transform, false);
-                nose.transform.localPosition = new Vector3(0f, 0f, 0.56f);
-                nose.transform.localScale = new Vector3(0.145f, 0.145f, 0.26f);
-                nose.AddComponent<MeshFilter>().sharedMesh = meshSphere;
-                nose.AddComponent<MeshRenderer>().sharedMaterial = matFins != null ? matFins : matMissile;
-            }
-            if (meshCube != null)
-            {
-                var finsH = new GameObject("FinsH");
-                finsH.transform.SetParent(go.transform, false);
-                finsH.transform.localPosition = new Vector3(0f, 0f, -0.44f);
-                finsH.transform.localScale = new Vector3(0.44f, 0.03f, 0.20f);
-                finsH.AddComponent<MeshFilter>().sharedMesh = meshCube;
-                finsH.AddComponent<MeshRenderer>().sharedMaterial = matFins != null ? matFins : matMissile;
-
-                var finsV = new GameObject("FinsV");
-                finsV.transform.SetParent(go.transform, false);
-                finsV.transform.localPosition = new Vector3(0f, 0f, -0.44f);
-                finsV.transform.localScale = new Vector3(0.03f, 0.44f, 0.20f);
-                finsV.AddComponent<MeshFilter>().sharedMesh = meshCube;
-                finsV.AddComponent<MeshRenderer>().sharedMaterial = matFins != null ? matFins : matMissile;
-            }
+            ProceduralMeshCache.AddMeshObject(go.transform, "Fins",
+                ProceduralMeshCache.GetOrBuild("MissileFins_Atgm", () => WorldModelBuilder.MissileFins(1.22f, 0.072f)),
+                matFins != null ? matFins : matMissile);
 
             var plume = go.AddComponent<Light>();
             plume.type = LightType.Point;

@@ -56,6 +56,16 @@ namespace DummyWarMod.Maps
                 go.transform.position = pos;
                 go.transform.rotation = Quaternion.Euler(0f, rng.Range(0f, 360f), 0f);
                 go.transform.localScale = new Vector3(spec.Width, spec.Round ? spec.Height * 0.5f : spec.Height, spec.Depth);
+                MeshFilter mf = go.GetComponent<MeshFilter>();
+                if (mf != null)
+                {
+                    if (spec.Kind == LoosePropKind.Box)
+                        mf.sharedMesh = DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("LooseCrate", DummyWarMod.Simulation.WorldModelBuilder.LooseCrate);
+                    else if (spec.Kind == LoosePropKind.Canister)
+                        mf.sharedMesh = DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("LooseCanister", DummyWarMod.Simulation.WorldModelBuilder.LooseCanister);
+                    else
+                        mf.sharedMesh = DummyWarMod.Tactics.ProceduralMeshCache.GetOrBuild("LooseBarrel", DummyWarMod.Simulation.WorldModelBuilder.LooseBarrel);
+                }
                 Renderer r = go.GetComponent<Renderer>();
                 Material mat = spec.Kind == LoosePropKind.Box ? boxMat : (spec.Kind == LoosePropKind.Canister ? canMat : barrelMat);
                 if (r != null && mat != null) r.sharedMaterial = mat;

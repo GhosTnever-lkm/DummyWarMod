@@ -113,10 +113,10 @@ namespace DummyWarMod.Tactics
                 Shader sh = Shader.Find("Standard") ?? Shader.Find("Diffuse");
                 if (sh != null)
                 {
-                    matSteel = new Material(sh) { color = new Color(0.18f, 0.20f, 0.22f), hideFlags = HideFlags.HideAndDontSave };
+                    matSteel = new Material(sh) { color = new Color(0.18f, 0.20f, 0.22f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                     if (matSteel.HasProperty("_Metallic")) matSteel.SetFloat("_Metallic", 0.65f);
                     if (matSteel.HasProperty("_Glossiness")) matSteel.SetFloat("_Glossiness", 0.28f);
-                    matGlass = new Material(sh) { color = new Color(0.28f, 0.42f, 0.46f), hideFlags = HideFlags.HideAndDontSave };
+                    matGlass = new Material(sh) { color = new Color(0.28f, 0.42f, 0.46f), enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                     if (matGlass.HasProperty("_Metallic")) matGlass.SetFloat("_Metallic", 0.10f);
                     if (matGlass.HasProperty("_Glossiness")) matGlass.SetFloat("_Glossiness", 0.85f);
                 }
@@ -125,21 +125,20 @@ namespace DummyWarMod.Tactics
             shieldGo = new GameObject("DW_BallisticShield_VantVM");
             shieldGo.layer = 0;
 
-            // Lower & upper steel armor plates (leaving clear viewport slit in the center)
+            // Single beveled ballistic shield visual mesh + 2 BoxColliders preserving clear viewport slit!
+            ProceduralMeshCache.AddMeshObject(shieldGo.transform, "VantShieldMesh",
+                ProceduralMeshCache.GetOrBuild("VantShieldBody", WorldModelBuilder.VantShieldBody), matSteel);
+
             var lowerPlate = new GameObject("LowerArmorPlate");
             lowerPlate.transform.SetParent(shieldGo.transform, false);
             lowerPlate.transform.localPosition = new Vector3(0f, -0.34f, 0f);
             lowerPlate.transform.localScale = new Vector3(0.68f, 0.62f, 0.045f);
-            lowerPlate.AddComponent<MeshFilter>().sharedMesh = meshCube;
-            lowerPlate.AddComponent<MeshRenderer>().sharedMaterial = matSteel;
             lowerPlate.AddComponent<BoxCollider>();
 
             var upperPlate = new GameObject("UpperArmorPlate");
             upperPlate.transform.SetParent(shieldGo.transform, false);
             upperPlate.transform.localPosition = new Vector3(0f, 0.24f, 0f);
             upperPlate.transform.localScale = new Vector3(0.68f, 0.22f, 0.045f);
-            upperPlate.AddComponent<MeshFilter>().sharedMesh = meshCube;
-            upperPlate.AddComponent<MeshRenderer>().sharedMaterial = matSteel;
             upperPlate.AddComponent<BoxCollider>();
 
             var strobeGo = new GameObject("StrobeLight");
