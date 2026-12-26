@@ -24,6 +24,8 @@ PLUGIN = Path(__file__).resolve().parents[2] / 'DummyWar Alpha 0.0.5 Hotfix1/Bep
 class Part(Furniture, Mesh):
     def lathe(self, mat, pts, y=0, x=0, n=24):
         """Closed (z, radius) outline revolved about a Z axis. Keeps real through-holes open."""
+        if self.lod:  # distance levels only; the close model keeps its exact glass windows
+            n = self.segments(n, 2 * max(r for _, r in pts))
         ring = [[(x + r * cos(2 * pi * i / n), y + r * sin(2 * pi * i / n), z) for i in range(n)] for z, r in pts]
         tris = []
         for a, b in zip(ring, ring[1:] + ring[:1]):
@@ -47,7 +49,7 @@ class Part(Furniture, Mesh):
 
     def turned(self, build, angle=0, x=0, y=0, z=0, sy=1.0):
         """Build in a scratch part, roll it about Z, then move it here."""
-        p = type(self)(); build(p)
+        p = type(self)(); p.lod = self.lod; build(p)
         a = radians(angle); c, s = cos(a), sin(a)
         for mat, tris in p.groups.items():
             self.groups[mat].extend([tuple((x + vx * c - vy * s, y + (vx * s + vy * c) * sy, z + vz) for vx, vy, vz in t) for t in tris])
@@ -80,25 +82,42 @@ class Part(Furniture, Mesh):
             self.pin('black', z, y, d + 2, h * .6, x + side * h * .3, 20)
             self.pin('steel', z, y, d, h * .5, x + side * h * .8, 20)
 
-    def export(self, key, dest):
+    @staticmethod
+    def surface(key, name, tris):
+        t = np.array(tris, float).reshape(-1, 3, 3)
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]); L = np.linalg.norm(n, axis=1)
+        t, n, L = t[L > 1e-6], n[L > 1e-6], L[L > 1e-6]
+        normals = np.repeat(n / L[:, None], 3, axis=0); v = t.reshape(-1, 3)
+        if len(v) > 65000 or not np.all(np.isfinite(v)): raise ValueError((key, name, len(v)))
+        if not len(v): return v, normals, np.zeros((0, 2)), 0
+        _, inv = np.unique(np.round(v, 4), axis=0, return_inverse=True); inv = inv.ravel()
+        w = np.zeros((inv.max() + 1, 3)); np.add.at(w, inv, normals)
+        avg = w[inv]; avg /= np.maximum(1e-8, np.linalg.norm(avg, axis=1)[:, None])
+        smooth = np.sum(avg * normals, axis=1) > .93; normals[smooth] = avg[smooth]
+        axis = np.argmax(abs(normals), axis=1)
+        uv = np.c_[np.where(axis == 2, v[:, 0], v[:, 2]), np.where(axis == 1, v[:, 0], v[:, 1])] * .005
+        return v, normals, uv, len(t)
+
+    def export(self, key, dest, levels=()):
         mats = sorted(self.groups); out = bytearray(struct.pack('<4sI', b'DWM1', len(mats))); total = 0; lo = np.full(3, 1e9); hi = -lo
         for name in mats:
             tint, metal, gloss = PALETTE[name]
-            t = np.array(self.groups[name], float)
-            n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]); L = np.linalg.norm(n, axis=1)
-            t, n, L = t[L > 1e-6], n[L > 1e-6], L[L > 1e-6]
-            normals = np.repeat(n / L[:, None], 3, axis=0); v = t.reshape(-1, 3)
-            if len(v) > 65000 or not np.all(np.isfinite(v)): raise ValueError((key, name, len(v)))
-            _, inv = np.unique(np.round(v, 4), axis=0, return_inverse=True); inv = inv.ravel()
-            w = np.zeros((inv.max() + 1, 3)); np.add.at(w, inv, normals)
-            avg = w[inv]; avg /= np.maximum(1e-8, np.linalg.norm(avg, axis=1)[:, None])
-            smooth = np.sum(avg * normals, axis=1) > .93; normals[smooth] = avg[smooth]
-            axis = np.argmax(abs(normals), axis=1)
-            uv = np.c_[np.where(axis == 2, v[:, 0], v[:, 2]), np.where(axis == 1, v[:, 0], v[:, 1])] * .005
+            v, normals, uv, count = self.surface(key, name, self.groups[name])
             out += struct.pack('<6fI', *(c / 255 for c in bytes.fromhex(tint)), 1, metal, gloss, len(v))
             out += (v * .001).astype('<f4').tobytes() + normals.astype('<f4').tobytes() + uv.astype('<f4').tobytes()
-            total += len(t); lo = np.minimum(lo, v.min(0)); hi = np.maximum(hi, v.max(0))
+            total += count; lo = np.minimum(lo, v.min(0)); hi = np.maximum(hi, v.max(0))
         (dest / ('att_dw_' + key + '.dwmesh')).write_bytes(out)
+        if levels:
+            # DWL1 distance levels: same finishes in the same order; an empty finish hides that part at that level.
+            lod = bytearray(struct.pack('<4sII', b'DWL1', len(levels), len(mats)))
+            for level in levels:
+                extra = set(k for k, t in level.groups.items() if t) - set(mats)
+                if extra: raise ValueError((key, 'finish missing from the close model', extra))
+                for name in mats:
+                    v, normals, uv, _ = self.surface(key, name, level.groups.get(name, []))
+                    lod += struct.pack('<I', len(v))
+                    lod += (v * .001).astype('<f4').tobytes() + normals.astype('<f4').tobytes() + uv.astype('<f4').tobytes()
+            (dest / ('att_dw_' + key + '.dwlod')).write_bytes(lod)
         return total, lo, hi
 
 
@@ -708,10 +727,14 @@ if __name__ == '__main__':
     built = {}
     for key, build in PARTS.items():
         p = Part(); build(p); built[key] = p
-        tris, lo, hi = p.export(key, dest)
+        levels = []
+        for lod in (1, 2):
+            q = Part(); q.lod = lod; build(q); q.fold(); levels.append(q)
+        tris, lo, hi = p.export(key, dest, levels)
         print('%-30s %5d tris  x %4d..%-4d y %4d..%-4d z %4d..%-4d' % (key, tris, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
     if '--install' in sys.argv:
-        for key in PARTS: (PLUGIN / ('att_dw_%s.dwmesh' % key)).write_bytes((dest / ('att_dw_%s.dwmesh' % key)).read_bytes())
+        for key in PARTS:
+            for ext in ('.dwmesh', '.dwlod'): (PLUGIN / ('att_dw_%s%s' % (key, ext))).write_bytes((dest / ('att_dw_%s%s' % (key, ext))).read_bytes())
         print('installed', len(PARTS))
     if '--sheet' in sys.argv:
         from PIL import Image, ImageDraw

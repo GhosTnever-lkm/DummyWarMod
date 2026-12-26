@@ -32,6 +32,8 @@ namespace DummyWarMod.Weapons
             public string PartName;
             public Vector3 Offset;
             public float BoreHeight;
+            /// <summary>Distance copies from the optional `.dwlod` (null entry = hidden at that level); built by WeaponLodSystem.</summary>
+            public Mesh[] Lods;
         }
 
         internal static bool TryGetBoreHeight(string id, out float y)
@@ -77,6 +79,7 @@ namespace DummyWarMod.Weapons
                 if (sub == null) continue;
                 if (sub.Mesh != null) UnityEngine.Object.Destroy(sub.Mesh);
                 if (sub.Material != null) UnityEngine.Object.Destroy(sub.Material);
+                DestroyLods(sub);
             }
         }
 
@@ -89,12 +92,21 @@ namespace DummyWarMod.Weapons
                 if (sub == null) continue;
                 if (sub.Mesh != null) UnityEngine.Object.Destroy(sub.Mesh);
                 if (sub.Material != null) UnityEngine.Object.Destroy(sub.Material);
+                DestroyLods(sub);
             }
+        }
+
+        private static void DestroyLods(SubmeshAsset sub)
+        {
+            if (sub.Lods == null) return;
+            foreach (Mesh m in sub.Lods) if (m != null) UnityEngine.Object.Destroy(m);
+            sub.Lods = null;
         }
 
         /// <summary>Releases cached weapon/attachment meshes, materials, and grain texture.</summary>
         public static void ClearCache()
         {
+            WeaponLodSystem.ClearRegistry();
             foreach (var kv in weaponCache) DestroySubmeshes(kv.Value);
             weaponCache.Clear();
             foreach (var kv in attachmentCache) DestroySubmeshes(kv.Value);
@@ -209,7 +221,7 @@ namespace DummyWarMod.Weapons
         }
 
         /// <summary>Per-face tangents, needed for a normal map to be lit from the right side.</summary>
-        private static Vector4[] BuildTangents(Vector3[] v, Vector3[] n, Vector2[] uv)
+        internal static Vector4[] BuildTangents(Vector3[] v, Vector3[] n, Vector2[] uv)
         {
             var result = new Vector4[v.Length];
             for (int i = 0; i + 2 < v.Length; i += 3)
@@ -230,6 +242,9 @@ namespace DummyWarMod.Weapons
             }
             return result;
         }
+
+        /// <summary>Object-space walnut UV, so grain runs along the furniture across UV seams.</summary>
+        internal static Vector2 WoodUv(Vector3 v) => new Vector2(v.z * 3.2f, (v.y + v.x * 0.55f) * 10f);
 
         private static Texture2D WalnutTexture()
         {
@@ -349,7 +364,9 @@ namespace DummyWarMod.Weapons
                     Mathf.Clamp01(SanitizeFinite(g, 0.5f)),
                     Mathf.Clamp01(SanitizeFinite(b, 0.5f)),
                     Mathf.Clamp01(SanitizeFinite(a, 1f))),
-                hideFlags = HideFlags.HideAndDontSave
+                hideFlags = HideFlags.HideAndDontSave,
+                // Soldiers carrying the same gun at the same distance level share one instanced draw.
+                enableInstancing = true
             };
             if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", Mathf.Clamp01(SanitizeFinite(metallic, 0f)));
             if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", Mathf.Clamp01(SanitizeFinite(gloss, 0.5f)));
@@ -402,6 +419,10 @@ namespace DummyWarMod.Weapons
                     byte[] kinds = assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal) ? ReadSurfaceKinds(bytes, (int)subCount) : null;
                     WeaponSurface[] skins = kinds != null ? EnsureSurfaces() : null;
                     result = new List<SubmeshAsset>((int)subCount);
+                    var woodParts = new bool[subCount];
+                    var tangentParts = new bool[subCount];
+                    int lodMagazine = -1;
+                    Vector3 lodPivot = Vector3.zero;
                     for (int s = 0; s < subCount; s++)
                     {
                         if (ms.Length - ms.Position < 28)
@@ -471,7 +492,7 @@ namespace DummyWarMod.Weapons
                         {
                             // Use object space so grain runs along the furniture across UV seams.
                             for (int i = 0; i < vCount; i++)
-                                uvs[i] = new Vector2(verts[i].z * 3.2f, (verts[i].y + verts[i].x * 0.55f) * 10f);
+                                uvs[i] = WoodUv(verts[i]);
                         }
                         else if (weapon && metallic > 0.4f)
                         {
@@ -504,6 +525,8 @@ namespace DummyWarMod.Weapons
                             mat.mainTextureScale = new Vector2(1f, 1f);
                         }
                         if (skin != null) ApplySurface(mat, skin);
+                        woodParts[s] = wood;
+                        tangentParts[s] = skin != null;
                         result.Add(new SubmeshAsset { Mesh = mesh, Material = mat });
                     }
 
@@ -524,10 +547,20 @@ namespace DummyWarMod.Weapons
                             for (int k = 0; k < local.Length; k++) local[k] -= pivot;
                             part.Mesh.vertices = local;
                             part.Mesh.RecalculateBounds();
+                            lodMagazine = magazine;
+                            lodPivot = pivot;
                         }
                         if (slide < result.Count && slide != magazine) result[slide].PartName = "Bolt";
                     }
-                    return result.ToArray();
+                    SubmeshAsset[] loaded = result.ToArray();
+                    // Optional distance copies (ModelArt `.dwlod`), built over the next frames.
+                    if (!reverse)
+                        WeaponLodSystem.Queue(new WeaponLodSystem.PendingLevels
+                        {
+                            Path = Path.ChangeExtension(filePath, ".dwlod"), Tag = assetTag, Assets = loaded,
+                            Wood = woodParts, Tangents = tangentParts, Magazine = lodMagazine, Pivot = lodPivot
+                        });
+                    return loaded;
                 }
             }
             catch (Exception ex)

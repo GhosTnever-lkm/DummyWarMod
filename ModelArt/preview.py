@@ -1,4 +1,4 @@
-"""Offline side-view preview of DWM1 weapons. Usage: preview.py <weapons dir> <out.jpg> id [id ...]"""
+"""Offline side-view preview of DWM1 weapons. Usage: preview.py <weapons dir> <out.jpg> id [id ...]; id@1 / id@2 = distance level."""
 import struct, sys
 from pathlib import Path
 import numpy as np
@@ -18,6 +18,23 @@ def load(path):
         subs.append(((r, g, b), metal, gloss, arr[:n * 3].reshape(-1, 3), arr[n * 3:n * 6].reshape(-1, 3), arr[n * 6:].reshape(-1, 2)))
     kinds = d[pos + 27:] if d[pos + 22:pos + 26] == b'ART2' else [None] * count
     return [s + (k,) for s, k in zip(subs, kinds)]
+
+
+def load_level(path, level):
+    """One distance level from weapon_<id>.dwlod, with the body's finishes. Empty finishes are left out."""
+    body = load(path)
+    d = Path(path).with_suffix('.dwlod').read_bytes()
+    levels, count = struct.unpack_from('<II', d, 4)
+    if d[:4] != b'DWL1' or count != len(body) or not 1 <= level <= levels:
+        raise ValueError('bad level %d of %s' % (level, path))
+    pos, out = 12, []
+    for lv in range(1, level + 1):
+        for s in body:
+            n = struct.unpack_from('<I', d, pos)[0]; pos += 4
+            arr = np.frombuffer(d, '<f4', n * 8, pos); pos += n * 32
+            if lv == level and n:
+                out.append(s[:3] + (arr[:n * 3].reshape(-1, 3), arr[n * 3:n * 6].reshape(-1, 3), arr[n * 6:].reshape(-1, 2), s[6]))
+    return out
 
 
 def surfaces():
@@ -96,7 +113,8 @@ if __name__ == '__main__':
     draw = ImageDraw.Draw(sheet)
     tex = surfaces()
     for i, key in enumerate(ids):
-        subs = load(src / ('weapon_%s.dwmesh' % key))
+        name, _, level = key.partition('@')  # id@1 / id@2 shows a distance level
+        subs = load_level(src / ('weapon_%s.dwmesh' % name), int(level)) if level else load(src / ('weapon_%s.dwmesh' % name))
         at = (640 * (i % 2), 250 * (i // 2))
         sheet.paste(render(subs, 1280, 500, tex).resize((640, 250), Image.BOX), at)
         draw.text((at[0] + 8, at[1] + 6), '%s  %d tris  %d mats' % (key, sum(len(s[3]) for s in subs) // 3, len(subs)), fill='white')

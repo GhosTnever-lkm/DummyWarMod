@@ -452,5 +452,11 @@
 - **2026-12-26 (Low-Cost Next-Gen Graphics Overhaul)**:
   - Реализованы все пять разделов нового пакета: adaptive quarter-res R8 SSAO Lite (режим 4), One-Shot 128px sky reflections, погодные тени/наклон солнца, 12-гранные объёмные фонари и HDR ЛЦУ, пыль/угольки/ореол, player-only микронормаль/накал/дымок с возвратом материалов, периферийный визор, Gen-3 маска/зерно, pooled тяжёлые воздушные следы и HDR трассеры.
   - Пресет 1 включает новый пакет; FPS-пресеты 2/3 отключают новые эффекты. Прогрев и обе панели настроек обновлены, девять Hotkeys сохранены. 228/228 автономных тестов PASS. По разрешению Азиза SSAO переведён на кэш 10/20 Гц и crowd-гистерезис 18/16 для бюджета UHD: видим в лёгком CQB, выключен в 20-бойцовом 10v10. Остальные эффекты не урезаны; конус плавно скрывается при взгляде вдоль оси, сохраняя боковую дымку. Подробности и ограничения — docs/GRAPHICS_OVERHAUL.md, измерения финального DLL — walkthrough.md.
+<<<<<<< HEAD
 
 - **2026-12-26 — hit presentation (`feat/hits`)**: conserved vector momentum for body exits/stops/ricochets, no duplicate physical spin, calibre/region-bounded reflex; flesh/vehicle-aware pooled surface effects, distinct brick/plaster/concrete and distance/governor budgets. Damage/balance unchanged. Offline: 235/235 tests, Release 0 warnings/errors; live FPS/visual validation still pending. See [HIT_PRESENTATION.md](HIT_PRESENTATION.md).
+=======
+- **2026-12-26 (feat/models-weapons — оружие и обвесы ModelArt)**:
+  - Ближняя модель (LOD0) 26 стволов и 55 обвесов: кромки скруглены дугой из 3–4 граней со сглаженными нормалями, мелкие круглые детали (штифты, винты, трубки) получили 16–48 граней вместо 8–12. Силуэт, точки прицеливания, дульный срез и посадка магазина не сдвинуты (`ModelArt/check_rig.py`, допуск 0.6 мм).
+  - Уровни дальности `.dwlod` (формат `DWL1`, `Simulation/WeaponLodModel.cs`): ~45% треугольников с 12 м, ~12% с 35 м (по экранному размеру: зум, прицел `ScopeSight.Magnifying` и `LodBias` учитываются), на дальнем уровне отделка сведена в 3–6 материалов и тень выключена. `Weapons/WeaponLodSystem.cs` меняет `sharedMesh` без аллокаций в кадре, меши строятся по частям за несколько кадров, заменённые стриппером меши не трогает. Материалы оружия с GPU instancing. Выключатель `Rendering.WeaponModelLod`.
+>>>>>>> feat/models-weapons
