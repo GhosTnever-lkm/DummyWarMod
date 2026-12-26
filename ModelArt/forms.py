@@ -17,7 +17,7 @@ class Furniture:
         self.profile(trim,[at(u,h) for u,h in [(-20,.945),(19,.945),(19,1),(-18,1.025),(-21,.99)]],width+.7,1)
         panel='rubber' if mat in ('black','rubber') else mat
         self.profile(panel,[at(u,h) for u,h in [(-8,.24),(8,.24),(12,.42),(10,.87),(-13,.87),(-14,.59)]],width+1.1,1)
-        for i in range(10):
+        for i in range(10 if self.lod<2 else 0):
             h=.38+i*.048
             self.slab(mat,*at(-11,h+.032),*at(9,h),1.6,width+2.4,.25)
         self.pin('edge',*at(0,.288),4.6,width+2.2,n=10)
@@ -30,6 +30,7 @@ class Furniture:
             dz=tilt+2*bend*t;h=hypot(length,dz)
             return z+t*(tilt+bend*t)+length*u/h, y-length*t+dz*u/h
         def band(t0,t1,offset,span,w,bevel,samples,x=0):
+            samples=max(1,samples>>self.lod)
             ts=[t0+(t1-t0)*i/samples for i in range(samples+1)]
             p=[at(t,offset+span/2) for t in ts]+[at(t,offset-span/2) for t in ts[::-1]]
             self.profile(mat,p,w,bevel,x)
@@ -38,7 +39,7 @@ class Furniture:
         band(.18,.22,0,depth+2,width+2,.8,2)
         band(.94,.967,0,depth+1,width+.9,.7,2)
         band(.965,1.01,0,depth+4,width+4,.9,2)
-        for i in range(ribs):
+        for i in range(ribs if self.lod<2 else 0):
             u=depth*(.69*(i/max(1,ribs-1)-.5)) if ribs>1 else 0
             band(.255,.905,u,min(6.5,depth*.48/ribs),width+2.6,1.0,10)
         if mat in ('magpoly','magolive'):

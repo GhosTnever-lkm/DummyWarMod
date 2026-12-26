@@ -254,6 +254,10 @@ namespace DummyWarMod.Tests
             Run("Graphics/VFX: bootstrap, warmup, presets and settings contracts", TestGraphicsBootstrapAndSettingsContracts);
             Run("Graphics/VFX: color grading, upscale crispness, rain wetness, muzzle gas & blasts", TestGraphicsPostGradeWetnessGasAndBlasts);
             Run("Graphics/VFX: static stripped-API & BattlefieldVfxSystem invariants", TestGraphicsStaticEngineGuards);
+            Run("Weapon models: distance level selection", TestWeaponLodSelection);
+            Run("Weapon models: DWL1 level file reader", TestWeaponLodFile);
+            Run("Weapon models: generated levels and budgets", TestWeaponLodArt);
+            Run("Weapon models: runtime swapper guards", TestWeaponLodRuntimeGuards);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

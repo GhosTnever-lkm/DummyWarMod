@@ -110,6 +110,7 @@ namespace DummyWarMod
         // --- Geometry & Rendering ---
         public static ConfigEntry<int> MsaaLevel;              // 0, 2, 4
         public static ConfigEntry<float> LodBias;              // 0.35 .. 1.5
+        public static ConfigEntry<bool> WeaponModelLod;
         public static ConfigEntry<float> FarClipPlane;         // 200 .. 1500 (0 = Vanilla)
         public static ConfigEntry<float> DetailDistanceScale;  // 0.25 .. 1.25 (scales Detail.Near)
         public static ConfigEntry<bool> HideGrassAndWeeds;     // Hides small ground grass/weeds/leaves
@@ -291,6 +292,7 @@ namespace DummyWarMod
 
             MsaaLevel = cfg.Bind("Rendering", "MsaaLevel", 0, new ConfigDescription("Hardware MSAA (0, 2, 4)", new AcceptableValueList<int>(0, 2, 4)));
             LodBias = cfg.Bind("Rendering", "LodBias", 1.0f, new ConfigDescription("Mesh LOD bias", new AcceptableValueRange<float>(0.35f, 1.5f)));
+            WeaponModelLod = cfg.Bind("Rendering", "WeaponModelLod", true, "Distance levels for weapon and attachment models: full detail up close, lighter copies on far soldiers (more FPS, same look)");
             FarClipPlane = cfg.Bind("Rendering", "FarClipPlane", 0f, new ConfigDescription("Camera far clip plane in meters (0 = Vanilla, 200..1500)", new AcceptableValueRange<float>(0f, 1500f)));
             DetailDistanceScale = cfg.Bind("Rendering", "DetailDistanceScale", 0.85f, new ConfigDescription("Scales visual detail & face/kit culling distance", new AcceptableValueRange<float>(0.25f, 1.25f)));
             HideGrassAndWeeds = cfg.Bind("Rendering", "HideGrassAndWeeds", false, "Hide small ground grass, weeds and leaves for extra FPS");
