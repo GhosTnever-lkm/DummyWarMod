@@ -142,6 +142,13 @@ namespace DummyWarMod.Tests
             Run("AnatomyBallistics: tissue specs, bone deflection & multi-target collateral penetration", TestAnatomyTissueAndPenetrationCollateral);
             Run("AnatomyBallistics: backface-free exit point & 1.5-3m angle/vessel wall blood splatter", TestBackfaceFreeExitAndWallSplatter);
             Run("AnatomyBallistics: energy-lost proportional impulse (stopped vs exit) & bounded live flinch", TestBallisticImpulseAndLocalFlinch);
+            Run("Hits: conserved momentum vector for exits, stops and ricochets", TestHitMomentumVector);
+            Run("Hits: finite momentum guards and direction normalization", TestHitMomentumInvalidInputs);
+            Run("Hits: calibre/region reflex without invented ragdoll spin", TestHitCalibreAndRegionReflex);
+            Run("Hits: armour blunt reflex preserves physical momentum", TestHitArmourReflex);
+            Run("Hits: material identity and non-increasing pooled VFX budget", TestHitMaterialVfxBudget);
+            Run("Hits: flesh ownership and unnamed vehicle hull fallback", TestHitSurfaceOwnership);
+            Run("Hits: runtime wiring in this worktree and pooled rendering", TestHitRuntimeWiring);
             Run("DeepAnatomy: expanded major vessels (Subclavian/Iliac/Popliteal/Radial/VenaCava) & joints (Elbow/Ankle/Scapula)", TestExpandedAnatomyVesselsAndJoints);
             Run("Dismemberment: ballistic heavy-caliber/multi-hit half-limb sever & systolic arterial stump pulse (tourniquet cutoff)", TestBallisticDismembermentAndStumpPulse);
             Run("AshfrontJuice: weighted knee-buckle crumple kinematics, expanding death pools & fading bloody footprints", TestAshfrontKneeBucklePoolsAndFootprints);

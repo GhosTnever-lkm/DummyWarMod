@@ -453,10 +453,9 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             if (WasArmorStoppedThisFrame(target))
             {
                 float stoppedEnergy = Mathf.Max(0.05f, Ballistics.EnergyOf(mass, speed));
-                LocalFlinchController.ApplyImpactAndFlinch(
-                    target, zone, hitPos, dir,
-                    stoppedEnergy, stoppedEnergy, 1.15f, bulletStopped: true,
-                    momentumNs: RoundSpecs.Of(round).Spec != null ? mass * speed : -1f);
+                LocalFlinchController.ApplyMomentumImpactAndFlinch(
+                    target, zone, hitPos, dir, mass, speed, Vector3.zero,
+                    stoppedEnergy, stoppedEnergy, 1.15f, bulletStopped: true);
                 st.PenetrationPower = 0f;
                 st.CurrentEnergy = 0f;
                 velocity = Vector3.zero;
@@ -540,8 +539,8 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                             TacticalReflectionCache.fiRoundVel.SetValue(round, ricVel);
                             TacticalReflectionCache.fiRoundLast.SetValue(round, null);
                         }
-                        LocalFlinchController.ApplyImpactAndFlinch(
-                            target, zone, hitPos, dir,
+                        LocalFlinchController.ApplyMomentumImpactAndFlinch(
+                            target, zone, hitPos, dir, mass, speed, ricVel,
                             incomingEnergy, armorRes.EnergyLost, 0.85f, bulletStopped: false);
                         TacticalTelemetry.BoneDeflectionsRecorded++;
                         return true;
@@ -586,12 +585,11 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                     HandledImpulse = true
                 };
 
-                LocalFlinchController.ApplyImpactAndFlinch(
-                    target, zone, hitPos, dir,
-                    incomingEnergy, stepRes.EnergyLost, evalSpec.ImpulseMultiplier, stepRes.BulletStopped,
-                    RoundSpecs.Of(round).Spec != null
-                        ? BulletSpecModel.DeliveredMomentumNs(mass, speed, new SimVec3(dir.x, dir.y, dir.z), stepRes.RemainingSpeedMps, stepRes.ExitDirection)
-                        : -1f);
+                Vector3 exitVelocity = new Vector3(stepRes.ExitDirection.X, stepRes.ExitDirection.Y, stepRes.ExitDirection.Z)
+                    * stepRes.RemainingSpeedMps;
+                LocalFlinchController.ApplyMomentumImpactAndFlinch(
+                    target, zone, hitPos, dir, mass, speed, exitVelocity,
+                    incomingEnergy, stepRes.EnergyLost, evalSpec.ImpulseMultiplier, stepRes.BulletStopped);
 
                 // Heavy-caliber (.50 BMG / .338 / 4-gauge) or concentrated bone-shattering fire can sever limbs!
                 if (DismembermentModel.CanRegionDismember(region))

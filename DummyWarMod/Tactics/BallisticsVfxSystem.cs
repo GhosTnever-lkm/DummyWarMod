@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
 using DummyWarMod.Simulation;
@@ -27,7 +28,13 @@ namespace DummyWarMod.Tactics
         private const int MaxEnhancedImpactsPerSec = 28;
         private const float MaxImpactVfxDistSq = 135f * 135f;
 
-        private static readonly Dictionary<int, ObstacleMaterial> impactMatCache = new Dictionary<int, ObstacleMaterial>(256);
+        private struct ImpactSurface
+        {
+            public Collider Collider;
+            public ObstacleMaterial Material;
+            public bool IsBody;
+        }
+        private static readonly Dictionary<int, ImpactSurface> impactMatCache = new Dictionary<int, ImpactSurface>(1024);
 
         public static void ResetCache()
         {
@@ -245,6 +252,8 @@ namespace DummyWarMod.Tactics
                 float distSq = cam != null ? (hit.point - cam.transform.position).sqrMagnitude : 100f;
                 float maxDist = Mathf.Max(45f, vfxBudget.MaxVfxDistanceM);
                 if (distSq > maxDist * maxDist) return;
+                ImpactSurface surface = ClassifyColliderMaterial(col);
+                if (!ImpactPresentationModel.ShouldEmitSurface(surface.IsBody)) return;
 
                 int sec = (int)Time.unscaledTime;
                 if (sec != vfxWindowSec)
@@ -258,7 +267,7 @@ namespace DummyWarMod.Tactics
                     return;
                 vfxCountThisSec++;
 
-                ObstacleMaterial mat = ClassifyColliderMaterial(col);
+                ObstacleMaterial mat = surface.Material;
                 Vector3 pt = hit.point;
                 Vector3 nrm = hit.normal.sqrMagnitude > 0.01f ? hit.normal.normalized : Vector3.up;
                 Vector3 refl = direction.sqrMagnitude > 0.01f
@@ -269,62 +278,42 @@ namespace DummyWarMod.Tactics
                 ParticleSystem smokePs = TacticalReflectionCache.ShotFxGunSmokeRef != null ? TacticalReflectionCache.ShotFxGunSmokeRef(__instance) : null;
                 ParticleSystem chipsPs = TacticalReflectionCache.ShotFxChipsRef != null ? TacticalReflectionCache.ShotFxChipsRef(__instance) : null;
 
-                switch (mat)
+                ImpactVisualSpec spec = ImpactPresentationModel.Evaluate(mat, Mathf.Sqrt(distSq), vfxBudget.ParticleCountScale01);
+                if (spec.ParticleCount <= 0) return;
+                Color dustTint = new Color(spec.DustTint.X, spec.DustTint.Y, spec.DustTint.Z, 0.52f);
+                Color chipTint = new Color(spec.ChipTint.X, spec.ChipTint.Y, spec.ChipTint.Z,
+                    mat == ObstacleMaterial.Glass ? 0.82f : 0.92f);
+                if (spec.SparkCount > 0)
                 {
-                    case ObstacleMaterial.EarthSandbag:
-                        // Crisp earthy dust puff + 3 dark dirt clods kicking up so hits on ground/sandbags are clearly readable!
-                        EmitPuff(dustPs ?? smokePs, pt, nrm, 3, 0.16f, 0.34f, 0.45f, 0.95f,
-                            new Color(0.56f, 0.49f, 0.39f, 0.58f), 1.4f, 3.2f);
-                        for (int i = 0; i < 3; i++)
-                        {
-                            Vector3 v = (nrm * UnityEngine.Random.Range(1.8f, 3.8f))
-                                + Vector3.up * UnityEngine.Random.Range(0.9f, 2.2f)
-                                + UnityEngine.Random.insideUnitSphere * 1.1f;
-                            __instance.Clod(pt + nrm * 0.02f, v, UnityEngine.Random.Range(0.025f, 0.055f));
-                        }
-                        break;
-
-                    case ObstacleMaterial.SheetMetal:
-                    case ObstacleMaterial.SteelArmor:
-                        // Crisp bright spark burst + hot ricochet core flare + tiny metallic smoke wisp
-                        __instance.Sparks(pt + nrm * 0.015f, (refl * 0.65f + nrm * 0.35f), 7, 6.4f);
-                        if (distSq <= 30f * 30f) __instance.Flare(pt + nrm * 0.01f, 0.16f);
-                        EmitPuff(smokePs ?? dustPs, pt, nrm, 1, 0.09f, 0.18f, 0.28f, 0.55f,
-                            new Color(0.75f, 0.75f, 0.72f, 0.42f), 0.7f, 1.5f);
-                        break;
-
-                    case ObstacleMaterial.Wood:
-                        // Warm brown wooden splinters + subtle tan sawdust puff
-                        EmitChips(chipsPs, pt, nrm, 5, 0.018f, 0.048f, 0.22f, 0.55f,
-                            new Color(0.52f, 0.36f, 0.20f, 0.95f), 1.4f, 3.4f);
-                        EmitPuff(dustPs ?? smokePs, pt, nrm, 2, 0.10f, 0.22f, 0.30f, 0.65f,
-                            new Color(0.62f, 0.52f, 0.38f, 0.44f), 0.8f, 1.9f);
-                        break;
-
-                    case ObstacleMaterial.Glass:
-                        // Pale crystalline shards
-                        EmitChips(chipsPs, pt, nrm, 5, 0.014f, 0.036f, 0.20f, 0.45f,
-                            new Color(0.84f, 0.92f, 0.96f, 0.82f), 1.5f, 3.6f);
-                        break;
-
-                    default:
-                        // Concrete / Brick / Plaster: clean compact grey-beige dust cloud + crisp stone chips
-                        EmitPuff(dustPs ?? smokePs, pt, nrm, 3, 0.14f, 0.30f, 0.38f, 0.82f,
-                            new Color(0.68f, 0.66f, 0.61f, 0.52f), 1.1f, 2.6f);
-                        EmitChips(chipsPs, pt, nrm, 4, 0.016f, 0.042f, 0.20f, 0.52f,
-                            new Color(0.55f, 0.53f, 0.49f, 0.92f), 1.3f, 3.3f);
-                        break;
+                    __instance.Sparks(pt + nrm * 0.015f, refl * 0.65f + nrm * 0.35f, spec.SparkCount, 6.4f);
+                    if (spec.Flare) __instance.Flare(pt + nrm * 0.01f, 0.16f);
+                }
+                EmitPuff(dustPs ?? smokePs, pt, nrm, spec.DustCount,
+                    0.14f * spec.SizeScale, 0.30f * spec.SizeScale,
+                    0.38f * spec.LifeScale, 0.82f * spec.LifeScale, dustTint, 1.1f, 2.6f);
+                // Splinters/shards retain narrow size, rather than reading as floating rocks.
+                EmitChips(chipsPs, pt, nrm, spec.ChipCount,
+                    0.016f * spec.SizeScale, 0.042f * spec.SizeScale,
+                    0.20f * spec.LifeScale, 0.52f * spec.LifeScale, chipTint, 1.3f, 3.3f);
+                for (int i = 0; i < spec.ClodCount; i++)
+                {
+                    Vector3 v = nrm * UnityEngine.Random.Range(1.8f, 3.8f)
+                        + Vector3.up * UnityEngine.Random.Range(0.9f, 2.2f)
+                        + UnityEngine.Random.insideUnitSphere * 1.1f;
+                    __instance.Clod(pt + nrm * 0.02f, v, UnityEngine.Random.Range(0.025f, 0.055f));
                 }
 
                 TacticalTelemetry.MaterialImpactsRendered++;
             }
 
-            private static ObstacleMaterial ClassifyColliderMaterial(Collider col)
+            private static ImpactSurface ClassifyColliderMaterial(Collider col)
             {
                 int id = col.GetInstanceID();
-                if (!impactMatCache.TryGetValue(id, out ObstacleMaterial mat))
+                if (!impactMatCache.TryGetValue(id, out ImpactSurface cached) || cached.Collider != col)
                 {
                     if (impactMatCache.Count >= 1024) impactMatCache.Clear();
+                    ObstacleMaterial mat;
+                    bool isBody = col.GetComponentInParent<HitZone>() != null;
                     if (col.GetType().Name == "TerrainCollider")
                     {
                         mat = ObstacleMaterial.EarthSandbag;
@@ -336,9 +325,17 @@ namespace DummyWarMod.Tactics
                         string matName = (r != null && r.sharedMaterial != null) ? r.sharedMaterial.name : "";
                         mat = BallisticsModel.ClassifyMaterial(matName, col.name);
                     }
-                    impactMatCache[id] = mat;
+                    Vehicle nv = col.GetComponentInParent<Vehicle>();
+                    TacticalVehicle tv = col.GetComponentInParent<TacticalVehicle>();
+                    bool isHeavyArmor = (nv != null && nv.Armoured)
+                        || (tv != null && (tv.Spec.TypeId == VehicleTypeId.Tank_T72B3
+                            || tv.Spec.TypeId == VehicleTypeId.IFV_BMP2M
+                            || tv.Spec.TypeId == VehicleTypeId.APC_BTR82A));
+                    mat = ImpactPresentationModel.ResolveVehicleFallback(mat, nv != null || tv != null, isHeavyArmor);
+                    cached = new ImpactSurface { Collider = col, Material = mat, IsBody = isBody };
+                    impactMatCache[id] = cached;
                 }
-                return mat;
+                return cached;
             }
 
             private static void EmitPuff(
