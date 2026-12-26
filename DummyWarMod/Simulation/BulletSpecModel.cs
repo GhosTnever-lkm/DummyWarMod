@@ -380,10 +380,17 @@ namespace DummyWarMod.Simulation
         /// </summary>
         public static float DeliveredMomentumNs(float massKg, float speedInMs, SimVec3 dirIn, float speedOutMs, SimVec3 dirOut)
         {
-            massKg = SimMath.Clamp(SimMath.Sanitize(massKg), 0f, 1f);
-            SimVec3 lost = dirIn * SimMath.Clamp(SimMath.Sanitize(speedInMs), 0f, 2000f) - dirOut * SimMath.Clamp(SimMath.Sanitize(speedOutMs), 0f, 2000f);
-            float p = massKg * lost.Magnitude;
-            return float.IsNaN(p) || float.IsInfinity(p) ? 0f : p;
+            return DeliveredMomentumVectorNs(massKg, speedInMs, dirIn, speedOutMs, dirOut).Magnitude;
+        }
+
+        /// <summary>Conserved vector, not its magnitude along the original flight direction.
+        /// Deflection transfers sideways momentum; a central stop adds no invented spin.</summary>
+        public static SimVec3 DeliveredMomentumVectorNs(float massKg, float speedInMs, SimVec3 dirIn, float speedOutMs, SimVec3 dirOut)
+        {
+            float mass = SimMath.Clamp(SimMath.Sanitize(massKg), 0f, 1f);
+            float incoming = SimMath.Clamp(SimMath.Sanitize(speedInMs), 0f, 2000f);
+            float outgoing = SimMath.Clamp(SimMath.Sanitize(speedOutMs), 0f, incoming);
+            return (dirIn.Normalized() * incoming - dirOut.Normalized() * outgoing) * mass;
         }
 
         public const float PlateSteelMm = 16f;   // hard rifle plate, expressed in the same mild-steel scale

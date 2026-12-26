@@ -24,6 +24,19 @@ namespace DummyWarMod.Simulation
     /// </summary>
     public static class BallisticHitReactionModel
     {
+        /// <summary>Keep reflex animation separate from conserved bullet momentum.
+        /// AddForceAtPosition already supplies the entire physical angular impulse.</summary>
+        public static BallisticImpulseOutput WithDeliveredMomentum(BallisticImpulseOutput result, float momentumNs)
+        {
+            float p = SimMath.Clamp(SimMath.Sanitize(momentumNs), 0f, 4000f);
+            result.LinearImpulseNs = p;
+            result.TorqueImpulseNm = 0f;
+            float reflex = SimMath.Clamp((float)Math.Sqrt(p / 6f), 0f, 1f);
+            result.FlinchTargetAngleDeg *= reflex;
+            result.ApplyLocalFlinch &= result.FlinchTargetAngleDeg >= 0.5f;
+            return result;
+        }
+
         public static float GetFlinchAngleLimitDeg(AnatomicalRegion region)
         {
             switch (region)

@@ -157,6 +157,25 @@ namespace DummyWarMod.Tactics.TerminalBallistics
         }
 
         /// <summary>
+        /// Exact bullet momentum including the transverse component of an exit/ricochet.
+        /// Called by the existing penetration pipeline; damage/penetration stay untouched.
+        /// </summary>
+        public static void ApplyMomentumImpactAndFlinch(
+            ArenaTarget target, HitZone zone, Vector3 hitPoint, Vector3 incomingDirection,
+            float massKg, float incomingSpeed, Vector3 outgoingVelocity,
+            float incomingEnergy, float energyLost, float tissueImpulseMult, bool bulletStopped)
+        {
+            float outSpeed = outgoingVelocity.magnitude;
+            Vector3 outDir = outSpeed > 1e-6f ? outgoingVelocity / outSpeed : Vector3.zero;
+            SimVec3 p = BulletSpecModel.DeliveredMomentumVectorNs(massKg, incomingSpeed,
+                new SimVec3(incomingDirection.x, incomingDirection.y, incomingDirection.z),
+                bulletStopped ? 0f : outSpeed, new SimVec3(outDir.x, outDir.y, outDir.z));
+            Vector3 delivered = new Vector3(p.X, p.Y, p.Z);
+            ApplyImpactAndFlinch(target, zone, hitPoint, delivered, incomingEnergy, energyLost,
+                tissueImpulseMult, bulletStopped, p.Magnitude);
+        }
+
+        /// <summary>
         /// Applies energy-lost proportional impulse via AddForceAtPosition on parent ragdoll Rigidbody
         /// and registers a bounded local-segment flinch if the target stays alive.
         /// </summary>
@@ -189,8 +208,7 @@ namespace DummyWarMod.Tactics.TerminalBallistics
             {
                 // The bullet pushes with the momentum it lost and nothing more. The visible jerk of a living man is
                 // his own reflex, driven by the bounded flinch below.
-                imp.LinearImpulseNs = momentumNs;
-                imp.TorqueImpulseNm = momentumNs * (region == AnatomicalRegion.Head ? 0.05f : 0.035f);
+                imp = BallisticHitReactionModel.WithDeliveredMomentum(imp, momentumNs);
             }
             ApplyImpulseOutput(target, zone, rb, region, hitPoint, shotDirection, targetAlive, in imp);
         }
@@ -287,7 +305,10 @@ namespace DummyWarMod.Tactics.TerminalBallistics
                     {
                         // Refresh existing segment flinch without drifting rest orientation!
                         slots[i].WorldTorqueAxis = torqueAxis;
+                        slots[i].MaxAngleDeg = imp.FlinchMaxAngleDeg;
                         slots[i].TargetAngleDeg = Mathf.Min(imp.FlinchMaxAngleDeg, Mathf.Max(slots[i].TargetAngleDeg, imp.FlinchTargetAngleDeg));
+                        slots[i].ReturnStiffness = imp.ReturnStiffness;
+                        slots[i].ReturnDamping = imp.ReturnDamping;
                         slots[i].Elapsed = 0f;
                         slots[i].Duration = imp.FlinchDurationSec;
                         return;
