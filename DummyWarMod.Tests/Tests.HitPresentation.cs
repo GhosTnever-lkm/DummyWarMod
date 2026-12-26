@@ -103,8 +103,12 @@ namespace DummyWarMod.Tests
             Assert(!ImpactPresentationModel.ShouldEmitSurface(true) && ImpactPresentationModel.ShouldEmitSurface(false),
                 "Flesh keeps the existing blood/body effect, not concrete chips");
             Assert(ImpactPresentationModel.ResolveVehicleFallback(ObstacleMaterial.Concrete, true) == ObstacleMaterial.SheetMetal,
-                "Unnamed hull uses metal rather than masonry");
-            Assert(ImpactPresentationModel.ResolveVehicleFallback(ObstacleMaterial.Glass, true) == ObstacleMaterial.Glass,
+                "Unnamed light hull uses sheet metal rather than masonry");
+            Assert(ImpactPresentationModel.ResolveVehicleFallback(ObstacleMaterial.Concrete, true, true) == ObstacleMaterial.SteelArmor,
+                "Unnamed heavy armored hull uses steel armor sparks and near flare");
+            Assert(ImpactPresentationModel.ResolveVehicleFallback(ObstacleMaterial.Concrete, true, false) == ObstacleMaterial.SheetMetal,
+                "Unnamed light vehicle hull uses sheet metal");
+            Assert(ImpactPresentationModel.ResolveVehicleFallback(ObstacleMaterial.Glass, true, true) == ObstacleMaterial.Glass,
                 "Glass on vehicles stays glass");
             Assert(ImpactPresentationModel.ResolveVehicleFallback(ObstacleMaterial.Concrete, false) == ObstacleMaterial.Concrete,
                 "Ordinary walls stay concrete");

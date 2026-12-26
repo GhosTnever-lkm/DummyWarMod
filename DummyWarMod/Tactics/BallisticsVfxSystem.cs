@@ -325,8 +325,13 @@ namespace DummyWarMod.Tactics
                         string matName = (r != null && r.sharedMaterial != null) ? r.sharedMaterial.name : "";
                         mat = BallisticsModel.ClassifyMaterial(matName, col.name);
                     }
-                    mat = ImpactPresentationModel.ResolveVehicleFallback(mat, col.GetComponentInParent<Vehicle>() != null
-                        || col.GetComponentInParent<TacticalVehicle>() != null);
+                    Vehicle nv = col.GetComponentInParent<Vehicle>();
+                    TacticalVehicle tv = col.GetComponentInParent<TacticalVehicle>();
+                    bool isHeavyArmor = (nv != null && nv.Armoured)
+                        || (tv != null && (tv.Spec.TypeId == VehicleTypeId.Tank_T72B3
+                            || tv.Spec.TypeId == VehicleTypeId.IFV_BMP2M
+                            || tv.Spec.TypeId == VehicleTypeId.APC_BTR82A));
+                    mat = ImpactPresentationModel.ResolveVehicleFallback(mat, nv != null || tv != null, isHeavyArmor);
                     cached = new ImpactSurface { Collider = col, Material = mat, IsBody = isBody };
                     impactMatCache[id] = cached;
                 }

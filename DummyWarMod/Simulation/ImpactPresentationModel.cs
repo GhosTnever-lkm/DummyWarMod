@@ -73,7 +73,14 @@ namespace DummyWarMod.Simulation
         // Fallback only: explicit glass/metal/wood materials on a vehicle retain their identity.
         public static ObstacleMaterial ResolveVehicleFallback(ObstacleMaterial material, bool isVehicle)
         {
-            return isVehicle && material == ObstacleMaterial.Concrete ? ObstacleMaterial.SheetMetal : material;
+            return ResolveVehicleFallback(material, isVehicle, false);
+        }
+
+        // Heavy armored hulls emit SteelArmor sparks/flare; light vehicles emit SheetMetal sparks.
+        public static ObstacleMaterial ResolveVehicleFallback(ObstacleMaterial material, bool isVehicle, bool isHeavyArmor)
+        {
+            if (!isVehicle || material != ObstacleMaterial.Concrete) return material;
+            return isHeavyArmor ? ObstacleMaterial.SteelArmor : ObstacleMaterial.SheetMetal;
         }
     }
 }
