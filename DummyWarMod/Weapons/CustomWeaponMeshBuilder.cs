@@ -1596,6 +1596,7 @@ namespace DummyWarMod.Weapons
             {
                 pieces.AddRange(dwPieces);
                 CalibrateDwMeshRigPoints(id, dwPieces, kit);
+                TryAttachStockDwScope(id, pieces, kit, scope, recvMat);
             }
             else if (fullObj != null)
             {
@@ -1640,6 +1641,120 @@ namespace DummyWarMod.Weapons
             return kit;
         }
 
+        // Native kits also carry case, belt, launcher and animation data. Never modify the Resources asset.
+        internal static RifleKit TryFitCatalogKit(string id, RifleKit original)
+        {
+            var pieces = ExternalWeaponMeshLoader.TryLoadWeaponPieces(id);
+            if (pieces == null || ExternalWeaponMeshLoader.AssemblyFor(id, pieces.ToArray()) == null) return null;
+            RifleKit kit = UnityEngine.Object.Instantiate(original);
+            kit.name = "Fitted_" + id;
+            kit.hideFlags = HideFlags.HideAndDontSave;
+            if (!kit.Measured)
+            {
+                kit.Measured = true;
+                kit.Muzzle = new Vector3(0f, .055f, .65f);
+                kit.Support = new Vector3(0f, .024f, .29f);
+                kit.EjectionPort = new Vector3(.019f, .060f, .132f);
+                kit.FrontSight = new Vector3(0f, .107f, .556f);
+                kit.RearSight = new Vector3(0f, .107f, .132f);
+            }
+            if (id != "rpg7" && id != "rgm40") CalibrateDwMeshRigPoints(id, pieces, kit);
+            if (original.HasOptic && !AttachFittedSight(id, pieces, kit))
+            {
+                UnityEngine.Object.Destroy(kit);
+                return null; // incomplete optional pack: retain the original optic and body together
+            }
+            kit.Pieces = pieces.ToArray();
+            return kit;
+        }
+
+        private static bool AttachFittedSight(string id, List<RifleKit.Piece> pieces, RifleKit kit)
+        {
+            OpticType type;
+            switch (id)
+            {
+                case "ak74m": type = OpticType.Cobra; break;
+                case "svd": case "vss": type = OpticType.PSO1_4x; break;
+                case "urgi": type = OpticType.Vortex_Razor_1_6x; break;
+                case "uar10": case "awm": case "dvl10": type = OpticType.Leupold_3_12x; break;
+                case "m82": type = OpticType.Nightforce_4_16x; break;
+                default: return false;
+            }
+            var assembly = ExternalWeaponMeshLoader.AssemblyFor(id, pieces.ToArray());
+            if (assembly == null) return false;
+            Vector3 pos = new Vector3(kit.Muzzle.x, assembly.RailY, assembly.RailZ);
+            var housing = ExternalWeaponMeshLoader.TryLoadAttachmentPieces("att_dw_optic_" + type.ToString().ToLowerInvariant(), "Scope", pos);
+            if (housing == null) return false;
+            if (type == OpticType.Cobra)
+            {
+                var spec = AttachmentCatalog.GetOptic(type);
+                kit.LensRadius = spec.LensRadius;
+                kit.LensRear = kit.LensFront = pos + new Vector3(0f, spec.SightRiseY, .024f);
+            }
+            else if (OpticCalibrationModel.TryGetScopeCalibration((int)type, out var cal))
+            {
+                kit.LensRadius = cal.LensRadius;
+                kit.LensRear = pos + new Vector3(0f, cal.LensY, cal.LensRearZ);
+                kit.LensFront = pos + new Vector3(0f, cal.LensY, cal.LensFrontZ);
+            }
+            else return false;
+            pieces.RemoveAll(p => p.Name != null && p.Name.StartsWith("RearSight_", StringComparison.Ordinal));
+            pieces.AddRange(housing);
+            return true;
+        }
+
+        private static void TryAttachStockDwScope(string id, List<RifleKit.Piece> pieces, RifleKit kit, MeshComposer fallbackScope, Material fallbackMat)
+        {
+            if (AttachFittedSight(id, pieces, kit)) return;
+            string attKey;
+            int opticTypeId;
+            Vector3 railSeat;
+            switch (id)
+            {
+                case "vss":
+                    attKey = "att_mwp_scope_4x";
+                    opticTypeId = 8; // PSO1_4x
+                    railSeat = new Vector3(kit.Muzzle.x, 0.080f, 0.042f);
+                    break;
+                case "awm":
+                    attKey = "att_mwp_scope_8x";
+                    opticTypeId = 9; // Leupold_3_12x
+                    railSeat = new Vector3(kit.Muzzle.x, 0.083f, 0.065f);
+                    break;
+                case "m82":
+                    attKey = "att_mwp_scope_8x";
+                    opticTypeId = 10; // Nightforce_4_16x
+                    railSeat = new Vector3(kit.Muzzle.x, 0.090f, 0.140f);
+                    break;
+                case "dvl10":
+                    attKey = "att_mwp_scope_8x";
+                    opticTypeId = 9; // Leupold_3_12x
+                    railSeat = new Vector3(kit.Muzzle.x, 0.081f, 0.065f);
+                    break;
+                default:
+                    return;
+            }
+
+            if (OpticCalibrationModel.TryGetScopeCalibration(opticTypeId, out var cal))
+            {
+                Vector3 meshOffset = railSeat + new Vector3(cal.MwpOffsetX, cal.MwpOffsetY, cal.MwpOffsetZ);
+                List<RifleKit.Piece> scopePieces = ExternalWeaponMeshLoader.TryLoadAttachmentPieces(attKey, "Scope", meshOffset);
+                if (scopePieces != null && scopePieces.Count > 0)
+                {
+                    pieces.AddRange(scopePieces);
+                    kit.LensRadius = cal.LensRadius;
+                    kit.LensRear = railSeat + new Vector3(0f, cal.LensY, cal.LensRearZ);
+                    kit.LensFront = railSeat + new Vector3(0f, cal.LensY, cal.LensFrontZ);
+                    return;
+                }
+            }
+
+            if (fallbackScope != null && fallbackScope.HasGeometry)
+            {
+                pieces.Add(new RifleKit.Piece { Name = "Scope", Mesh = fallbackScope.Bake(id + "_Scope"), Materials = new[] { fallbackMat }, Position = Vector3.zero });
+            }
+        }
+
         /// <summary>
         /// Calibrates kit.Muzzle, kit.RearSight, and kit.FrontSight directly from loaded .dwmesh vertices
         /// so in-game iron-sight ADS always clears solid low-poly rear peep sights (e.g. HK416, M4A1, SCAR-H)
@@ -1671,8 +1786,8 @@ namespace DummyWarMod.Weapons
             if (allVerts.Count < 12 || maxZ <= minZ + 0.05f) return;
 
             float gunLen = maxZ - minZ;
-            bool isPistol = id == "deagle" || id == "aps" || id == "g19";
-            bool isShotgun = id == "ks23" || id == "saiga12";
+            bool isPistol = id == "deagle" || id == "aps" || id == "g19" || id == "g17" || id == "m1911";
+            bool isShotgun = id == "ks23" || id == "saiga12" || id == "vepr12" || id == "mp153" || id == "m4super";
 
             // 1. Exact barrel bore center from frontmost 8mm slice (prefer narrow centerline to avoid wide muzzle brakes)
             float tipSlice = maxZ - Mathf.Clamp(gunLen * 0.015f, 0.005f, 0.010f);

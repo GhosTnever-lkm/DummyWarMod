@@ -99,7 +99,7 @@ namespace DummyWarMod.Tactics
             if (count == 0) return;
 
             int acousticEnv = DynamicWeatherAndAcousticsSystem.Instance != null
-                ? (int)DynamicWeatherAndAcousticsSystem.Instance.CurrentAcoustics.Environment
+                ? (int)DynamicWeatherAndAcousticsSystem.Instance.SampleAcousticsAt(center).Environment
                 : 0;
             float indoorMult = FragmentationModel.GetIndoorBarotraumaMultiplier(acousticEnv);
 
@@ -119,7 +119,9 @@ namespace DummyWarMod.Tactics
                 float incidenceCos = targetIncidenceScratch[i];
 
                 bool armored = TacticalReflectionCache.TargetPlateRef != null && TacticalReflectionCache.TargetPlateRef(b.Body);
-                var trauma = FragmentationModel.ResolveBatchHit(outFragDmg[i], outOverp[i], dist,
+                // Vanilla Detonate owns real fragments and body motion. Resolve only pressure here;
+                // feeding the synthetic fragment channel back into medicine double-counts chest wounds.
+                var trauma = FragmentationModel.ResolveBatchHit(0f, outOverp[i], dist,
                     cover01, incidenceCos, acousticEnv, armored, out bool canDismember);
 
                 if (trauma.BleedMlPerSec > 0f || trauma.TriggersPneumothorax)
@@ -131,16 +133,7 @@ namespace DummyWarMod.Tactics
                         trauma.Overpressure01 * 0.7f);
                 }
 
-                if ((trauma.CausesKnockdown || canDismember) && b.Body.Body != null && b.Body.Body.Pelvis != null && b.Body.Body.Pelvis.Body != null)
-                {
-                    Vector3 push = b.Body.Body.Pelvis.Body.position - center;
-                    push.y = 0.35f;
-                    if (push.sqrMagnitude > 0.01f)
-                    {
-                        float impulse = 12f + trauma.Overpressure01 * 22f + (canDismember ? 8f : 0f);
-                        b.Body.Body.Pelvis.Body.AddForce(push.normalized * impulse, ForceMode.Impulse);
-                    }
-                }
+                // Do not add a second impulse: ReconstructionDemo.Detonate already moves ragdolls.
             }
         }
     }

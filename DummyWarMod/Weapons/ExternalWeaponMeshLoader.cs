@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -32,6 +33,7 @@ namespace DummyWarMod.Weapons
             public string PartName;
             public Vector3 Offset;
             public float BoreHeight;
+            internal WeaponAssembly Assembly;
             /// <summary>Distance copies from the optional `.dwlod` (null entry = hidden at that level); built by WeaponLodSystem.</summary>
             public Mesh[] Lods;
         }
@@ -42,6 +44,15 @@ namespace DummyWarMod.Weapons
             if (!weaponCache.TryGetValue(id, out var pack) || pack == null || pack.Length == 0) return false;
             y = pack[0].BoreHeight;
             return y > 0.01f && y < 0.15f;
+        }
+
+        // A kit supplied by another mod may reuse an ID but have entirely different mesh origins.
+        internal static WeaponAssembly AssemblyFor(string id, RifleKit.Piece[] pieces)
+        {
+            if (string.IsNullOrEmpty(id) || pieces == null || pieces.Length == 0 ||
+                !weaponCache.TryGetValue(id, out var pack) || pack == null || pack.Length == 0 ||
+                pieces[0]?.Mesh != pack[0].Mesh) return null;
+            return pack[0].Assembly;
         }
 
         public static string AssetsRootDir = "";
@@ -106,6 +117,7 @@ namespace DummyWarMod.Weapons
         /// <summary>Releases cached weapon/attachment meshes, materials, and grain texture.</summary>
         public static void ClearCache()
         {
+            CustomWeaponRegistry.ClearFittedKits();
             WeaponLodSystem.ClearRegistry();
             foreach (var kv in weaponCache) DestroySubmeshes(kv.Value);
             weaponCache.Clear();
@@ -416,7 +428,8 @@ namespace DummyWarMod.Weapons
                     // The bundled MP7 was exported butt-first. Rotate both normals and
                     // positions about the grip pivot before calibrating its rig points.
                     bool reverse = assetTag == "DW_Wpn_mp7" && subCount == 2 && bytes.Length == 466144;
-                    byte[] kinds = assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal) ? ReadSurfaceKinds(bytes, (int)subCount) : null;
+                    byte[] kinds = assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal) ||
+                        assetTag.StartsWith("DW_Att_att_dw_", StringComparison.Ordinal) ? ReadSurfaceKinds(bytes, (int)subCount) : null;
                     WeaponSurface[] skins = kinds != null ? EnsureSurfaces() : null;
                     result = new List<SubmeshAsset>((int)subCount);
                     var woodParts = new bool[subCount];
@@ -532,7 +545,10 @@ namespace DummyWarMod.Weapons
 
                     // Optional ART1 metadata on the new weapon pack. Plain DWM1 and unrelated packs
                     // keep their existing part names and origins. Shift vertices only once, before caching.
-                    if (ms.Length - ms.Position == (kinds != null ? 27 + kinds.Length : 22) && assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal)
+                    long remaining = ms.Length - ms.Position;
+                    int footerBytes = kinds != null ? 27 + kinds.Length : 22;
+                    bool fitted = remaining == footerBytes + WeaponAssembly.HeaderBytes + subCount;
+                    if ((remaining == footerBytes || fitted) && assetTag.StartsWith("DW_Wpn_", StringComparison.Ordinal)
                         && br.ReadUInt32() == 0x31545241)
                     {
                         int magazine = br.ReadByte(), slide = br.ReadByte();
@@ -551,6 +567,13 @@ namespace DummyWarMod.Weapons
                             lodPivot = pivot;
                         }
                         if (slide < result.Count && slide != magazine) result[slide].PartName = "Bolt";
+                        if (fitted)
+                        {
+                            var assembly = WeaponAssembly.Read(br, result.Count);
+                            result[0].Assembly = assembly;
+                            for (int i = 0; i < result.Count; i++)
+                                if (result[i].PartName == null) result[i].PartName = assembly.Name(i);
+                        }
                     }
                     SubmeshAsset[] loaded = result.ToArray();
                     // Optional distance copies (ModelArt `.dwlod`), built over the next frames.
@@ -687,7 +710,8 @@ namespace DummyWarMod.Weapons
             Raw = 0,
             TopRail = 1,
             MuzzleCoaxial = 2,
-            UnderRail = 3
+            UnderRail = 3,
+            StockFace = 4
         }
 
         /// <summary>
@@ -792,6 +816,10 @@ namespace DummyWarMod.Weapons
                         -combined.center.y * scaleY,
                         -combined.min.z * scaleZ - 0.006f * Mathf.Clamp(scaleZ, 0.5f, 1.2f));
                 }
+                else if (mountMode == AttachmentMountMode.StockFace)
+                {
+                    pivotOffset = new Vector3(0f, 0f, -combined.max.z * scaleZ);
+                }
                 else if (mountMode == AttachmentMountMode.UnderRail)
                 {
                     // Top of rail clamp sits flush at localY = 0; centered in X and Z
@@ -824,6 +852,35 @@ namespace DummyWarMod.Weapons
             }
 
             return true;
+        }
+
+        internal static List<RifleKit.Piece> TryLoadAttachmentPieces(string attKey, string piecePrefix, Vector3 localOffset)
+        {
+            if (string.IsNullOrEmpty(attKey) || string.IsNullOrEmpty(AttachmentsDir)) return null;
+
+            if (!attachmentCache.TryGetValue(attKey, out SubmeshAsset[] cached))
+            {
+                string path = Path.Combine(AttachmentsDir, attKey + ".dwmesh");
+                cached = LoadDwMesh(path, "DW_Att_" + attKey);
+                attachmentCache[attKey] = cached;
+            }
+
+            if (cached == null || cached.Length == 0) return null;
+
+            var pieces = new List<RifleKit.Piece>(cached.Length);
+            for (int i = 0; i < cached.Length; i++)
+            {
+                SubmeshAsset sub = cached[i];
+                if (sub == null || sub.Mesh == null || sub.Material == null) continue;
+                pieces.Add(new RifleKit.Piece
+                {
+                    Name = piecePrefix + "_" + i,
+                    Mesh = sub.Mesh,
+                    Materials = new[] { sub.Material },
+                    Position = localOffset
+                });
+            }
+            return pieces.Count > 0 ? pieces : null;
         }
     }
 }

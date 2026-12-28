@@ -497,7 +497,7 @@ namespace DummyWarMod.Weapons
                 fiShapeKnown?.SetValue(rifle, false);
                 if (st.OriginalDef != null)
                 {
-                    ClampAmmoToMagazine(rifle, st.OriginalDef.Magazine);
+                    PreserveAmmoAcrossCapacityChange(rifle, st.OriginalDef.Magazine);
                 }
                 if (!isNonPlayerAi) RebuildScopeSight(rifle);
                 return;
@@ -526,10 +526,17 @@ namespace DummyWarMod.Weapons
             bool stripBakedOptic = cfg.OpticEnum != OpticType.Stock;
             bool stripBakedStock = cfg.StockEnum != StockType.Stock;
             var fit = WeaponMountLayout.For(baseKit, st.OriginalDef, stripBakedOptic, cfg.HandguardEnum);
-            Vector3 topRailPos = fit.Top, muzzlePos = fit.Muzzle, underPos = fit.Bottom;
+            bool replaceTip = (cfg.Barrel != 0 && AttachmentCatalog.IsBarrelCompatible(st.OriginalDef, cfg.BarrelEnum)) ||
+                (cfg.Muzzle != 0 && AttachmentCatalog.IsMuzzleCompatible(st.OriginalDef, cfg.MuzzleEnum));
+            Vector3 topRailPos = fit.Top, muzzlePos = fit.BarrelSeat(replaceTip), underPos = fit.Bottom;
             Vector3 sideRightPos = fit.Right, sideLeftPos = fit.Left;
             bool stripGrip = cfg.Grip != 0 || cfg.Underbarrel;
-            if (stripBakedOptic || stripBakedStock || stripGrip)
+            if (fit.Assembly != null)
+            {
+                if (stripGrip || cfg.Handguard != 0) HideMatchingStockPieces(rifle, st, IsFixedGrip);
+                if (replaceTip) HideMatchingStockPieces(rifle, st, IsFactoryTip);
+            }
+            else if (stripBakedOptic || stripBakedStock || stripGrip)
             {
                 foreach (Transform child in rifle.transform)
                 {
@@ -908,16 +915,8 @@ namespace DummyWarMod.Weapons
             fiKit?.SetValue(rifle, modKit);
             fiShapeKnown?.SetValue(rifle, false);
 
-            // Top off ammo if extended mag was equipped, or clamp if switching back to standard mag
-            if ((cfg.MagAmmoEnum == MagAmmoType.ExtendedMag || cfg.MagAmmoEnum == MagAmmoType.Drum) && rifle.Rounds < modDef.Magazine)
-            {
-                rifle.Rounds = modDef.Magazine;
-                rifle.IssueMagazines();
-            }
-            else
-            {
-                ClampAmmoToMagazine(rifle, modDef.Magazine);
-            }
+            // Never create ammunition when changing attachments. Preserve overflow as a spare magazine.
+            PreserveAmmoAcrossCapacityChange(rifle, modDef.Magazine);
 
             if (!isNonPlayerAi)
             {
@@ -975,17 +974,19 @@ namespace DummyWarMod.Weapons
             return null;
         }
 
-        private static void ClampAmmoToMagazine(CarriedRifle rifle, int magCap)
+        private static void PreserveAmmoAcrossCapacityChange(CarriedRifle rifle, int magCap)
         {
             if (rifle == null || magCap <= 0) return;
-            if (rifle.Rounds > magCap) rifle.Rounds = magCap;
-            if (rifle.Spare != null)
+            int overflow = Math.Max(0, rifle.Rounds - magCap);
+            if (overflow > 0) rifle.Rounds = magCap;
+            if (rifle.Spare == null) return;
+            for (int i = 0; i < rifle.Spare.Count; i++)
             {
-                for (int i = 0; i < rifle.Spare.Count; i++)
-                {
-                    if (rifle.Spare[i] > magCap) rifle.Spare[i] = magCap;
-                }
+                if (rifle.Spare[i] <= magCap) continue;
+                overflow += rifle.Spare[i] - magCap;
+                rifle.Spare[i] = magCap;
             }
+            for (; overflow > 0; overflow -= magCap) rifle.Spare.Add(Math.Min(magCap, overflow));
         }
 
         private static readonly Dictionary<MagAmmoType, Material> magBandMaterials = new Dictionary<MagAmmoType, Material>();
@@ -1103,6 +1104,9 @@ namespace DummyWarMod.Weapons
                 }
             }
         }
+
+        internal static bool IsFixedGrip(string name) => name != null && name.StartsWith("FixedGrip_", StringComparison.Ordinal);
+        internal static bool IsFactoryTip(string name) => name != null && name.StartsWith("FactoryTip_", StringComparison.Ordinal);
 
         public static bool IsStockOpticPieceName(string name)
         {

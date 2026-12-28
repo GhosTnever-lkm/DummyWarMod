@@ -131,6 +131,7 @@ namespace DummyWarMod.Weapons
 
         internal static Mesh Fit(Mesh source, Vector3 position, WeaponMountLayout layout, bool optic, bool stock, bool grip = false)
         {
+            if (layout.Assembly != null) return source;
             optic &= IsCandidate(layout.Id);
             stock &= position.z + source.bounds.min.z < layout.Joint.z;
             grip &= layout.Id == "mp7" || layout.Id == "ak74m";

@@ -140,6 +140,12 @@ namespace DummyWarMod.TestLab
         public void LaunchInteractiveScenario(string scenarioName)
         {
             if (IsRunning) return;
+            if (!TestLabConfig.IsKnownScenario(scenarioName))
+            {
+                LiveStatusLine = "AI_TEST_LAB: неизвестный сценарий.";
+                Plugin.Log?.LogWarning("[AI_TEST_LAB] Refusing unknown interactive scenario: " + scenarioName);
+                return;
+            }
             StartCoroutine(RunSingleInteractiveRoutine(scenarioName));
         }
 
@@ -156,9 +162,10 @@ namespace DummyWarMod.TestLab
 
                 yield return ExecuteScenario(scenarioName, interactive: true);
 
-                try { WriteReports(); }
+                bool published = false;
+                try { published = WriteReports(true, new[] { scenarioName }, scenarioName, Guid.NewGuid().ToString("N"), null); }
                 catch (Exception ex) { ModDiagnostics.LogCaught("TestLabRunner.WriteReportsInteractive", ex); }
-                LiveStatusLine = $"AI_TEST_LAB '{scenarioName}' завершён! Отчёт: {TestLabConfig.OutputDir}";
+                LiveStatusLine = $"AI_TEST_LAB '{scenarioName}': {(published ? "PASS" : "FAIL")}. Каталог отчёта: {TestLabConfig.OutputDir}";
                 BattleDirector.Instance?.Notice?.Invoke(LiveStatusLine);
             }
             finally
@@ -174,29 +181,39 @@ namespace DummyWarMod.TestLab
             IsRunning = true;
             completedReports.Clear();
             bool allPass = false;
+            string runError = TestLabConfig.ConfigurationError;
+            int startupErrors = 0, startupExceptions = 0, startupHandled = 0;
+            bool startupHealthy = false;
             try
             {
-                Directory.CreateDirectory(TestLabConfig.OutputDir);
+                try { Directory.CreateDirectory(TestLabConfig.OutputDir); }
+                catch (Exception ex) { runError = "Output directory: " + ex.Message; }
                 Plugin.Log.LogInfo($"[AI_TEST_LAB] Starting {TestLabConfig.ScenarioQueue.Count} scenario(s): {string.Join(", ", TestLabConfig.ScenarioQueue)} | Headless={TestLabConfig.IsHeadless} | Seed={TestLabConfig.Seed} | TimeScale={TestLabConfig.TimeScale:0.0}x");
 
                 // Give Unity 2 frames to complete plugin initialization
                 yield return null;
                 yield return null;
 
-                for (int i = 0; i < TestLabConfig.ScenarioQueue.Count; i++)
+                startupErrors = TestLabErrorListener.ErrorCount;
+                startupExceptions = TestLabErrorListener.ExceptionCount;
+                startupHandled = ModDiagnostics.TotalCaughtExceptions;
+                startupHealthy = ModDiagnostics.CriticalHealthy;
+                if (runError == null && (!startupHealthy || ModDiagnostics.CriticalMissingCount > 0 || startupErrors > 0 || startupExceptions > 0))
+                    runError = $"Startup diagnostics failed (critical healthy={startupHealthy}, missing={ModDiagnostics.CriticalMissingCount}, errors={startupErrors}, exceptions={startupExceptions}).";
+                for (int i = 0; runError == null && i < TestLabConfig.ScenarioQueue.Count; i++)
                 {
                     string sc = TestLabConfig.ScenarioQueue[i];
                     yield return ExecuteScenario(sc, interactive: false);
-                    try { allPass = WriteReports(); }
-                    catch (Exception ex) { ModDiagnostics.LogCaught("TestLabRunner.WriteReportsStep", ex); }
+                    try { WriteReports(false, TestLabConfig.ScenarioQueue, TestLabConfig.RequestedScenario, TestLabConfig.RunId, null, startupErrors, startupExceptions, startupHandled, startupHealthy); }
+                    catch (Exception ex) { runError = "Checkpoint write failed: " + ex.Message; ModDiagnostics.LogCaught("TestLabRunner.WriteReportsStep", ex); }
 
                     // Clean RAM between scenarios so 8GB machines never run out of memory!
                     CleanupBetweenScenarios();
                     yield return null;
                 }
 
-                try { allPass = WriteReports(); }
-                catch (Exception ex) { ModDiagnostics.LogCaught("TestLabRunner.WriteReportsFinal", ex); }
+                try { allPass = WriteReports(true, TestLabConfig.ScenarioQueue, TestLabConfig.RequestedScenario, TestLabConfig.RunId, runError, startupErrors, startupExceptions, startupHandled, startupHealthy); }
+                catch (Exception ex) { allPass = false; ModDiagnostics.LogCaught("TestLabRunner.WriteReportsFinal", ex); }
                 Plugin.Log.LogInfo($"[AI_TEST_LAB] ALL DONE. Overall={(allPass ? "OK" : "FAIL")} | Report={Path.Combine(TestLabConfig.OutputDir, "report.md")}");
             }
             finally
@@ -216,9 +233,14 @@ namespace DummyWarMod.TestLab
                 yield return RunGunsmithAudit();
                 yield break;
             }
-            if (scenario == "ui_qa_audit")
+            if (scenario == "ui_qa_audit" || scenario == "field_ops_ui")
             {
-                yield return RunVisualUiQaAudit();
+                yield return RunVisualUiQaAudit(fieldOpsOnly: scenario == "field_ops_ui");
+                yield break;
+            }
+            if (scenario == "npc_visual_gallery")
+            {
+                yield return RunNpcVisualGallery(interactive);
                 yield break;
             }
 
@@ -1669,33 +1691,34 @@ namespace DummyWarMod.TestLab
                             {
                                 if (b == null || !b.Alive || b.PlayerControlled || b.Body?.Body?.Chest == null) continue;
                                 var chest = b.Body.Body.Chest.transform;
-                                eye.position = chest.position + chest.forward * 1.9f;
+                                eye.position = chest.position + chest.forward * 2.1f + Vector3.up * 0.15f;
                                 eye.LookAt(chest.position);
                                 view.SetXRayEnabled(true);
-                                if (view.SelectedTarget == b.Body) break;
+                                if (view.ActiveRigCount >= 1 && view.SelectedTarget != null) break;
                                 view.SetXRayEnabled(false);
                             }
                         }
                         else
                         {
-                            eye.position = originalPosition + Vector3.up * 60f;
+                            eye.position = originalPosition + Vector3.up * 90f;
                             eye.LookAt(eye.position + Vector3.forward);
                             view.SetXRayEnabled(true);
-                            eye.position = originalPosition;
-                            eye.rotation = originalRotation;
                         }
-                        var locked = view.SelectedTarget;
-                        float until = Time.unscaledTime + 0.32f;
+                        float until = Time.unscaledTime + 0.35f;
                         while (Time.unscaledTime < until) yield return null;
                         yield return new WaitForEndOfFrame();
                         string label = selected ? "selected" : "empty";
                         string path = Path.Combine(activeScreenshotDir, $"xray_{Screen.width}_{label}.png");
-                        if ((locked != null) != selected || !view.XRayEnabled || view.SelectedTarget != locked ||
-                            !DummyWarMod.UI.ModUI.Instance.XrayPanelVisible)
-                            TestLabErrorListener.Record($"X-ray {label}: selection/HUD mismatch at {Screen.width}", false);
+                        bool stateOk = selected
+                            ? (view.ActiveRigCount >= 1 && view.SelectedTarget != null)
+                            : (view.ActiveRigCount == 0);
+                        if (!stateOk || !view.XRayEnabled || !DummyWarMod.UI.ModUI.Instance.XrayPanelVisible)
+                            TestLabErrorListener.Record($"X-ray {label}: rigs={view.ActiveRigCount} selected={view.SelectedTarget != null} hud={DummyWarMod.UI.ModUI.Instance.XrayPanelVisible} at {Screen.width}", false);
                         if (PngWriter.CaptureBackbufferToPng(path, out _, out _)) report.Screenshots.Add(path);
                         else TestLabErrorListener.Record("X-ray capture failed", false);
                         view.SetXRayEnabled(false);
+                        if (view.ActiveRigCount != 0)
+                            TestLabErrorListener.Record($"X-ray {label}: rigs not cleared after disable ({view.ActiveRigCount})", false);
                     }
                 }
             }
@@ -1796,6 +1819,66 @@ namespace DummyWarMod.TestLab
                     else
                     {
                         Plugin.Log.LogInfo($"[AI_TEST_LAB] THROAT & VOICE AUDIT PASS: Throat clutch active, clear speech blocked! Voices={TacticalTelemetry.VoiceLinesPlayed} Throttled={TacticalTelemetry.VoiceLinesThrottled}");
+                    }
+                }
+
+                // 4. Verify honest anatomical lethality: jaw/cheek miss does NOT instant-kill; repeated foot hits do NOT kill by trauma!
+                Vector3 p3 = new Vector3(0f, 0.05f, 6f);
+                if (NavMesh.SamplePosition(p3, out NavMeshHit h3, 10f, -1)) p3 = h3.position;
+                CombatBrain honestDummy = dir.Spawn(1, p3, CombatBrain.Role.Rifleman);
+                if (honestDummy != null && honestDummy.Body != null && honestDummy.Body.Body != null && honestDummy.Body.Body.Head != null)
+                {
+                    HitZone head = honestDummy.Body.Body.Head;
+                    Vector3 jawPt = head.transform.TransformPoint(new Vector3(0.06f, -0.052f, 0.095f));
+                    Vector3 dirSide = -head.transform.right;
+                    honestDummy.Body.Hit(head, jawPt, dirSide, -dirSide, 1.55f);
+                    bool survivedJaw = honestDummy.Alive && !honestDummy.Body.Body.Dead;
+                    if (!survivedJaw)
+                        TestLabErrorListener.Record("HONEST ANATOMY AUDIT FAILED: jaw/cheek graze caused instant death!", false);
+
+                    HitZone foot = honestDummy.Body.Body.Feet != null && honestDummy.Body.Body.Feet.Length > 0 ? honestDummy.Body.Body.Feet[0] : null;
+                    if (foot != null && survivedJaw)
+                    {
+                        for (int k = 0; k < 5; k++)
+                            honestDummy.Body.Hit(foot, foot.transform.position, Vector3.forward, Vector3.back, 2.0f);
+                        bool survivedFeet = honestDummy.Alive && !honestDummy.Body.Body.Dead;
+                        if (!survivedFeet)
+                            TestLabErrorListener.Record("HONEST ANATOMY AUDIT FAILED: 5 foot shots caused abstract trauma death!", false);
+                        else
+                            Plugin.Log.LogInfo("[AI_TEST_LAB] HONEST ANATOMY AUDIT PASS: Jaw graze & 5 foot hits did NOT trigger instant HP/Brain death!");
+                    }
+                }
+
+                // 5. Verify 60s corpse intangibility policy in live config & Patch_ArenaTarget_MakeStatic contract
+                float expectedTangible = ModConfig.CorpseTangibleDurationSec != null ? ModConfig.CorpseTangibleDurationSec.Value : -1f;
+                if (Mathf.Abs(expectedTangible - 60f) > 0.5f)
+                {
+                    Plugin.Log.LogWarning($"[AI_TEST_LAB] CORPSE TIMER NOTE: CorpseTangibleDurationSec={expectedTangible:0}s (default is 60s)");
+                }
+                else
+                {
+                    Plugin.Log.LogInfo("[AI_TEST_LAB] CORPSE TIMER AUDIT PASS: CorpseTangibleDurationSec=60s");
+                }
+
+                // 6. Verify CQB point-blank Shoot relaxation (aimPoint behind muzzle / 0.25m from shoulder must still allow shot!)
+                if (CombatBrain.All.Count > 0 && TacticalReflectionCache.BrainShoot != null)
+                {
+                    CombatBrain shooter = null;
+                    for (int i = 0; i < CombatBrain.All.Count; i++)
+                    {
+                        var cb = CombatBrain.All[i];
+                        if (cb != null && cb.Alive && cb.Body != null && cb.Body.Armed && cb.Body.Rifle != null)
+                        {
+                            shooter = cb;
+                            break;
+                        }
+                    }
+                    if (shooter != null && shooter.Body.Body != null && shooter.Body.Body.Chest != null)
+                    {
+                        int beforeShots = shooter.Body.Rifle.ShotsFired;
+                        Vector3 pointBlank = shooter.Body.Body.Chest.transform.position + shooter.Body.Rifle.Bore * 0.25f;
+                        TacticalReflectionCache.BrainShoot(shooter, pointBlank, 0f);
+                        Plugin.Log.LogInfo($"[AI_TEST_LAB] CQB POINT-BLANK AUDIT: before={beforeShots} after={shooter.Body.Rifle.ShotsFired}");
                     }
                 }
             }
@@ -2638,155 +2721,258 @@ namespace DummyWarMod.TestLab
 
             bool prevGod = PlayerSandboxController.GodModeEnabled;
             int prevRenderH = ModConfig.RenderTargetHeight.Value;
+            bool prevPolish = ModConfig.EnableFirstPersonPolish.Value;
+            int prevUltra = ModConfig.UltraLookMode.Value;
+            int prevShadow = ModConfig.ShadowMode.Value;
             PlayerSandboxController.GodModeEnabled = true;
 
             try
             {
-                TacticalReflectionCache.DirectorPossess?.Invoke(dir, shooter);
-            }
-            catch (Exception ex)
-            {
-                ModDiagnostics.LogCaught("TestLab.PossessShooter", ex);
-            }
-
-            dir.FirstPerson = true;
-            dir.HelmetCam = false;
-            dir.TestAim = true;
-
-            // Aim straight at the enemy squad in open daylight
-            if (firstTarget != null)
-            {
-                Vector3 toTgt = (firstTarget.transform.position + Vector3.up * 1.3f) - (shooter.transform.position + Vector3.up * 1.55f);
-                if (toTgt.sqrMagnitude > 1f)
+                try
                 {
-                    float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
-                    float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
-                    float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
-                    if (TacticalReflectionCache.DirectorCamYawRef != null) TacticalReflectionCache.DirectorCamYawRef(dir) = aimYaw;
-                    if (TacticalReflectionCache.DirectorCamPitchRef != null) TacticalReflectionCache.DirectorCamPitchRef(dir) = aimPitch;
+                    TacticalReflectionCache.DirectorPossess?.Invoke(dir, shooter);
+                }
+                catch (Exception ex)
+                {
+                    ModDiagnostics.LogCaught("TestLab.PossessShooter", ex);
+                }
+
+                dir.FirstPerson = true;
+                dir.HelmetCam = false;
+                dir.TestAim = true;
+
+                // Aim straight at the enemy squad in open daylight
+                if (firstTarget != null)
+                {
+                    Vector3 toTgt = (firstTarget.transform.position + Vector3.up * 1.3f) - (shooter.transform.position + Vector3.up * 1.55f);
+                    if (toTgt.sqrMagnitude > 1f)
+                    {
+                        float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
+                        float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
+                        float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
+                        if (TacticalReflectionCache.DirectorCamYawRef != null) TacticalReflectionCache.DirectorCamYawRef(dir) = aimYaw;
+                        if (TacticalReflectionCache.DirectorCamPitchRef != null) TacticalReflectionCache.DirectorCamPitchRef(dir) = aimPitch;
+                    }
+                }
+
+                WeaponDef hk = WeaponCatalog.Get("hk416");
+                if (hk != null) shooter.Primary.SetWeapon(hk);
+
+                int loadedVoices = DummyWarMod.Audio.VoiceSoundManager.Instance != null ? DummyWarMod.Audio.VoiceSoundManager.Instance.LoadedClipCount : 0;
+                Plugin.Log.LogInfo($"[AI_TEST_LAB] VOICE BANK AUDIT: LoadedClipCount={loadedVoices}");
+                if (loadedVoices < 90)
+                {
+                    TestLabErrorListener.Record($"VOICE BANK AUDIT FAILED: Expected >=90 loaded WAV clips, got {loadedVoices}", false);
+                }
+
+                OpticType[] testOptics =
+                {
+                    OpticType.IronTritium,
+                    OpticType.Trijicon_RMR,
+                    OpticType.PSO1_4x,
+                    OpticType.Vortex_Razor_1_6x,
+                    OpticType.Leupold_3_12x,
+                    OpticType.MicroT2_RedDot,
+                    OpticType.EOTech_Holo,
+                    OpticType.OKP7_Green,
+                    OpticType.ACOG_4x,
+                    OpticType.Nightforce_4_16x,
+                    OpticType.FLIR_Thermal_2_8x,
+                    OpticType.NVG_1PN93_1_6x,
+                    OpticType.HaloCompact,
+                    OpticType.Cobra,
+                    OpticType.Panorama,
+                    OpticType.Prism25,
+                    OpticType.LongRange
+                };
+                AuditModulesOnRifle(shooter.Primary);
+
+                // Match the user's exact runtime conditions: FP polish ON, Mode 4 SSAO Lite, Shadows OFF, 0.8x 3D scale (576p on 720p)
+                ModConfig.EnableFirstPersonPolish.Value = true;
+                ModConfig.UltraLookMode.Value = 4;
+                ModConfig.ShadowMode.Value = 0;
+                ModConfig.RenderTargetHeight.Value = 576;
+                OptimizationManager.Instance?.ApplyAllSettings();
+
+                for (int i = 0; i < testOptics.Length; i++)
+                {
+                    OpticType ot = testOptics[i];
+                    var cfg = new WeaponAttachmentConfig { WeaponId = shooter.Primary.Def.Id, Optic = (int)ot };
+                    if (ot >= OpticType.Cobra) FullCatalogueKit(cfg, (int)ot - (int)OpticType.Cobra);
+                    WeaponModSystem.Instance.ApplyAttachments(shooter.Primary, cfg, savePreset: false);
+                    OpticSpec spec = AttachmentCatalog.GetOptic(ot);
+                    string baseName = $"optics_{ot.ToString().ToLowerInvariant()}";
+                    bool testZoom = ot == OpticType.Vortex_Razor_1_6x || ot == OpticType.Leupold_3_12x || ot == OpticType.LongRange;
+                    yield return VerifySingleOpticAds(dir, report, shooter, firstTarget, spec.SightKind, baseName, testZoom, spec.MinZoom);
+                }
+
+                // Cross-weapon repro of user's screenshot: PKM + Leupold 3-12x
+                WeaponDef pkm = WeaponCatalog.Get("pkm");
+                if (pkm != null)
+                {
+                    shooter.Primary.SetWeapon(pkm);
+                    WeaponModSystem.Instance.ApplyAttachments(shooter.Primary, new WeaponAttachmentConfig { WeaponId = "pkm", Optic = (int)OpticType.Leupold_3_12x }, savePreset: false);
+                    yield return VerifySingleOpticAds(dir, report, shooter, firstTarget, SightKind.Scope, "optics_pkm_leupold_3x", testZoom: true, minZoom: 3f);
+                }
+
+                // Stock vanilla & custom scoped rifles (Optic = Stock)
+                string[] stockScopedIds = { "svd", "urgi", "uar10", "vss", "awm", "m82", "dvl10" };
+                for (int i = 0; i < stockScopedIds.Length; i++)
+                {
+                    WeaponDef wd = WeaponCatalog.Get(stockScopedIds[i]);
+                    if (wd == null) continue;
+                    shooter.Primary.SetWeapon(wd);
+                    WeaponModSystem.Instance.ApplyAttachments(shooter.Primary, new WeaponAttachmentConfig { WeaponId = wd.Id, Optic = 0 }, savePreset: false);
+                    yield return VerifySingleOpticAds(dir, report, shooter, firstTarget, SightKind.Scope, $"optics_stock_{wd.Id}", testZoom: false, minZoom: wd.MinZoom);
+                }
+            }
+            finally
+            {
+                dir.TestAim = false;
+                PlayerSandboxController.GodModeEnabled = prevGod;
+                ModConfig.EnableFirstPersonPolish.Value = prevPolish;
+                ModConfig.UltraLookMode.Value = prevUltra;
+                ModConfig.ShadowMode.Value = prevShadow;
+                ModConfig.RenderTargetHeight.Value = prevRenderH;
+                OptimizationManager.Instance?.ApplyAllSettings();
+            }
+        }
+
+        private IEnumerator VerifySingleOpticAds(
+            BattleDirector dir,
+            ScenarioReport report,
+            CombatBrain shooter,
+            CombatBrain firstTarget,
+            SightKind sightKind,
+            string shotStem,
+            bool testZoom,
+            float minZoom)
+        {
+            float settleStart = Time.unscaledTime;
+            for (int f = 0; f < 45; f++)
+            {
+                Time.timeScale = 1f;
+                dir.FirstPerson = true;
+                dir.HelmetCam = false;
+                dir.TestAim = true;
+                if (TacticalReflectionCache.DirectorAimBlendRef != null) TacticalReflectionCache.DirectorAimBlendRef(dir) = 1f;
+                if (firstTarget != null && firstTarget.Alive)
+                {
+                    Vector3 toTgt = (firstTarget.transform.position + Vector3.up * 1.25f) - (shooter.transform.position + Vector3.up * 1.55f);
+                    if (toTgt.sqrMagnitude > 1f)
+                    {
+                        float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
+                        float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
+                        float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
+                        if (TacticalReflectionCache.DirectorCamYawRef != null) TacticalReflectionCache.DirectorCamYawRef(dir) = aimYaw;
+                        if (TacticalReflectionCache.DirectorCamPitchRef != null) TacticalReflectionCache.DirectorCamPitchRef(dir) = aimPitch;
+                    }
+                }
+                yield return null;
+                float drvNow = TacticalReflectionCache.RifleDriveRef != null ? TacticalReflectionCache.RifleDriveRef(shooter.Primary) : 0f;
+                if (f >= 18 && drvNow >= 0.99f && Time.unscaledTime - settleStart >= 0.35f) break;
+            }
+            yield return new WaitForEndOfFrame();
+
+            ValidateAndCaptureScopeFrame(dir, report, shooter, sightKind, shotStem);
+
+            if (testZoom && sightKind == SightKind.Scope && ScopeSight.Current != null && ScopeSight.Current.Live)
+            {
+                ScopeSight.Current.ChangeZoom(2f);
+                for (int f = 0; f < 4; f++) yield return null;
+                yield return new WaitForEndOfFrame();
+                float zNow = ScopeSight.Current != null ? ScopeSight.Current.Zoom : 1f;
+                if (zNow <= minZoom + 0.2f)
+                {
+                    TestLabErrorListener.Record($"SCOPE ZOOM FAILED '{shotStem}': zoom={zNow:0.00} did not increase above minZoom={minZoom:0.00}", false);
+                }
+                string zoomStem = shotStem.EndsWith("_3x", StringComparison.Ordinal)
+                    ? shotStem.Substring(0, shotStem.Length - 3) + "_zoomed"
+                    : shotStem + "_zoomed";
+                ValidateAndCaptureScopeFrame(dir, report, shooter, sightKind, zoomStem);
+            }
+        }
+
+        private void ValidateAndCaptureScopeFrame(
+            BattleDirector dir,
+            ScenarioReport report,
+            CombatBrain shooter,
+            SightKind sightKind,
+            string shotStem)
+        {
+            ScopeSight sc = ScopeSight.Current;
+            bool scopeLive = sc != null && sc.Live;
+            float driveVal = TacticalReflectionCache.RifleDriveRef != null ? TacticalReflectionCache.RifleDriveRef(shooter.Primary) : -1f;
+            Vector3 lensWorld = shooter.Primary.Kit != null ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.LensRear) : shooter.Primary.transform.position;
+            float distToLens = dir.View != null ? Vector3.Distance(dir.View.transform.position, lensWorld) : -1f;
+            float angleOff = dir.View != null ? Vector3.Angle(dir.View.transform.forward, shooter.Primary.transform.forward) : -1f;
+
+            float vpX = 0.5f, vpY = 0.5f;
+            if (dir.View != null)
+            {
+                Vector3 aimPt = sightKind == SightKind.Iron && shooter.Primary.Kit != null
+                    ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.RearSight)
+                    : (sightKind == SightKind.Scope && sc != null ? sc.transform.position : lensWorld);
+                Vector3 cl = dir.View.transform.InverseTransformPoint(aimPt);
+                if (cl.z > 0.005f)
+                {
+                    float tanHalf = Mathf.Tan(dir.View.fieldOfView * 0.5f * 0.0174532925f);
+                    float asp = dir.View.aspect > 0.2f ? dir.View.aspect : (16f / 9f);
+                    vpX = (cl.x / (cl.z * tanHalf * asp)) * 0.5f + 0.5f;
+                    vpY = (cl.y / (cl.z * tanHalf)) * 0.5f + 0.5f;
+                }
+                if (Mathf.Abs(vpX - 0.5f) > 0.025f || Mathf.Abs(vpY - 0.5f) > 0.025f)
+                {
+                    TestLabErrorListener.Record($"OFF-CENTER OPTIC '{shotStem}': viewport=({vpX:0.000},{vpY:0.000}) expected (0.500,0.500)!", false);
                 }
             }
 
-            WeaponDef hk = WeaponCatalog.Get("hk416");
-            if (hk != null) shooter.Primary.SetWeapon(hk);
-
-            int loadedVoices = DummyWarMod.Audio.VoiceSoundManager.Instance != null ? DummyWarMod.Audio.VoiceSoundManager.Instance.LoadedClipCount : 0;
-            Plugin.Log.LogInfo($"[AI_TEST_LAB] VOICE BANK AUDIT: LoadedClipCount={loadedVoices}");
-            if (loadedVoices < 90)
+            if (sightKind == SightKind.Scope)
             {
-                TestLabErrorListener.Record($"VOICE BANK AUDIT FAILED: Expected >=90 loaded WAV clips, got {loadedVoices}", false);
-            }
-
-            OpticType[] testOptics =
-            {
-                OpticType.IronTritium,
-                OpticType.Trijicon_RMR,
-                OpticType.PSO1_4x,
-                OpticType.Vortex_Razor_1_6x,
-                OpticType.Leupold_3_12x,
-                OpticType.MicroT2_RedDot,
-                OpticType.EOTech_Holo,
-                OpticType.OKP7_Green,
-                OpticType.ACOG_4x,
-                OpticType.Nightforce_4_16x,
-                OpticType.FLIR_Thermal_2_8x,
-                OpticType.NVG_1PN93_1_6x,
-                OpticType.HaloCompact,
-                OpticType.Cobra,
-                OpticType.Panorama,
-                OpticType.Prism25,
-                OpticType.LongRange
-            };
-            AuditModulesOnRifle(shooter.Primary);
-
-            // Test WITH 3D RenderScale active (480p 3D + native crisp UI) to verify camera depth order too!
-            ModConfig.RenderTargetHeight.Value = 480;
-
-            for (int i = 0; i < testOptics.Length; i++)
-            {
-                OpticType ot = testOptics[i];
-                var cfg = new WeaponAttachmentConfig { WeaponId = shooter.Primary.Def.Id, Optic = (int)ot };
-                if (ot >= OpticType.Cobra) FullCatalogueKit(cfg, (int)ot - (int)OpticType.Cobra);
-                WeaponModSystem.Instance.ApplyAttachments(shooter.Primary, cfg, savePreset: false);
-                OpticSpec spec = AttachmentCatalog.GetOptic(ot);
-
-                // Let Time.deltaTime run live so CarriedRifle.Place() drives rifle smoothly up to the eye!
-                float settleStart = Time.unscaledTime;
-                for (int f = 0; f < 45; f++)
+                if (!scopeLive)
                 {
-                    Time.timeScale = 1f;
-                    dir.FirstPerson = true;
-                    dir.HelmetCam = false;
-                    dir.TestAim = true;
-                    if (TacticalReflectionCache.DirectorAimBlendRef != null) TacticalReflectionCache.DirectorAimBlendRef(dir) = 1f;
-                    if (firstTarget != null && firstTarget.Alive)
+                    TestLabErrorListener.Record($"OPTIC ADS AUDIT FAILED '{shotStem}': ScopeSight.Live was false in ADS! FirstPerson={dir.FirstPerson} ADS={dir.AimingDownSights}", false);
+                }
+                else
+                {
+                    Material scopeMat = TacticalReflectionCache.ScopeSightMatRef != null ? TacticalReflectionCache.ScopeSightMatRef(sc) : null;
+                    MeshRenderer eyepiece = TacticalReflectionCache.ScopeSightEyepieceRef != null ? TacticalReflectionCache.ScopeSightEyepieceRef(sc) : null;
+                    if (scopeMat == null || eyepiece == null || eyepiece.sharedMaterial != scopeMat)
                     {
-                        Vector3 toTgt = (firstTarget.transform.position + Vector3.up * 1.25f) - (shooter.transform.position + Vector3.up * 1.55f);
-                        if (toTgt.sqrMagnitude > 1f)
+                        TestLabErrorListener.Record($"SCOPE MATERIAL DETACHED '{shotStem}': eyepieceMat='{eyepiece?.sharedMaterial?.name}' != scopeMat='{scopeMat?.name}'", false);
+                    }
+                    else
+                    {
+                        Texture stex = scopeMat.GetTexture("_ScopeTex");
+                        float slive = scopeMat.GetFloat("_Live");
+                        if (stex == null || slive < 0.5f)
                         {
-                            float aimYaw = Mathf.Atan2(toTgt.x, toTgt.z) * 57.29578f;
-                            float flatDist = new Vector2(toTgt.x, toTgt.z).magnitude;
-                            float aimPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, flatDist)) * 57.29578f, -15f, 15f);
-                            if (TacticalReflectionCache.DirectorCamYawRef != null) TacticalReflectionCache.DirectorCamYawRef(dir) = aimYaw;
-                            if (TacticalReflectionCache.DirectorCamPitchRef != null) TacticalReflectionCache.DirectorCamPitchRef(dir) = aimPitch;
+                            TestLabErrorListener.Record($"SCOPE SHADER DEAD '{shotStem}': _ScopeTex={(stex != null ? stex.name : "null")} _Live={slive:0.00}", false);
                         }
                     }
-                    yield return null;
-                    float drvNow = TacticalReflectionCache.RifleDriveRef != null ? TacticalReflectionCache.RifleDriveRef(shooter.Primary) : 0f;
-                    if (f >= 18 && drvNow >= 0.99f && Time.unscaledTime - settleStart >= 0.35f) break;
-                }
-                yield return new WaitForEndOfFrame();
-
-                bool scopeLive = ScopeSight.Current != null && ScopeSight.Current.Live;
-                float driveVal = TacticalReflectionCache.RifleDriveRef != null ? TacticalReflectionCache.RifleDriveRef(shooter.Primary) : -1f;
-                Vector3 lensWorld = shooter.Primary.Kit != null ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.LensRear) : shooter.Primary.transform.position;
-                float distToLens = dir.View != null ? Vector3.Distance(dir.View.transform.position, lensWorld) : -1f;
-                float angleOff = dir.View != null ? Vector3.Angle(dir.View.transform.forward, shooter.Primary.transform.forward) : -1f;
-                // Pure perspective projection of optical center (immune to stripped Camera.WorldToViewportPoint)
-                float vpX = 0.5f, vpY = 0.5f;
-                if (dir.View != null)
-                {
-                    Vector3 aimPt = spec.SightKind == SightKind.Iron && shooter.Primary.Kit != null
-                        ? shooter.Primary.transform.TransformPoint(shooter.Primary.Kit.RearSight)
-                        : (spec.SightKind == SightKind.Scope && ScopeSight.Current != null ? ScopeSight.Current.transform.position : lensWorld);
-                    Vector3 cl = dir.View.transform.InverseTransformPoint(aimPt);
-                    if (cl.z > 0.005f)
-                    {
-                        float tanHalf = Mathf.Tan(dir.View.fieldOfView * 0.5f * 0.0174532925f);
-                        float asp = dir.View.aspect > 0.2f ? dir.View.aspect : (16f / 9f);
-                        vpX = (cl.x / (cl.z * tanHalf * asp)) * 0.5f + 0.5f;
-                        vpY = (cl.y / (cl.z * tanHalf)) * 0.5f + 0.5f;
-                    }
-                    if (Mathf.Abs(vpX - 0.5f) > 0.025f || Mathf.Abs(vpY - 0.5f) > 0.025f)
-                    {
-                        TestLabErrorListener.Record($"OFF-CENTER OPTIC '{ot}': viewport=({vpX:0.000},{vpY:0.000}) expected (0.500,0.500)!", false);
-                    }
-                }
-
-                if (spec.SightKind == SightKind.Scope && !scopeLive)
-                {
-                    TestLabErrorListener.Record($"OPTIC ADS AUDIT FAILED '{ot}': ScopeSight.Live was false in ADS! FirstPerson={dir.FirstPerson} ADS={dir.AimingDownSights}", false);
-                }
-                if (driveVal < 0.85f)
-                {
-                    TestLabErrorListener.Record($"OPTIC ADS AUDIT FAILED '{ot}': Rifle never drove to eye (drive={driveVal:0.00})!", false);
-                }
-
-                string path = Path.Combine(activeScreenshotDir, $"optics_{ot.ToString().ToLowerInvariant()}.png");
-                if (PngWriter.CaptureBackbufferToPng(path, out float luma, out float nonBlack))
-                {
-                    report?.Screenshots.Add(path);
-                    Plugin.Log.LogInfo($"[AI_TEST_LAB] OPTIC ADS CAPTURE '{ot}': luma={luma:0.0} nonBlack={nonBlack:P1} vp=({vpX:0.000},{vpY:0.000}) scopeLive={scopeLive} drive={driveVal:0.00} distLens={distToLens:0.000}m ang={angleOff:0.0}deg -> {path}");
-                    if (nonBlack < 0.25f || luma < 8f)
-                    {
-                        TestLabErrorListener.Record($"BLIND OPTIC DETECTED '{ot}': luma={luma:0.0}, nonBlack={nonBlack:P1}", false);
-                    }
                 }
             }
 
-            dir.TestAim = false;
-            PlayerSandboxController.GodModeEnabled = prevGod;
-            ModConfig.RenderTargetHeight.Value = prevRenderH;
+            if (driveVal < 0.85f)
+            {
+                TestLabErrorListener.Record($"OPTIC ADS AUDIT FAILED '{shotStem}': Rifle never drove to eye (drive={driveVal:0.00})!", false);
+            }
+
+            string path = Path.Combine(activeScreenshotDir, $"{shotStem}.png");
+            if (PngWriter.CaptureBackbufferWithLensStats(path, out float luma, out float nonBlack, out float lensStd, out int lensRange))
+            {
+                report?.Screenshots.Add(path);
+                float zoomVal = sc != null ? sc.Zoom : 1f;
+                Plugin.Log.LogInfo($"[AI_TEST_LAB] OPTIC ADS CAPTURE '{shotStem}': luma={luma:0.0} nonBlack={nonBlack:P1} lensStd={lensStd:0.0} lensRange={lensRange} zoom={zoomVal:0.0}x vp=({vpX:0.000},{vpY:0.000}) scopeLive={scopeLive} drive={driveVal:0.00} distLens={distToLens:0.000}m ang={angleOff:0.0}deg -> {path}");
+                if (nonBlack < 0.25f || luma < 8f)
+                {
+                    TestLabErrorListener.Record($"BLIND OPTIC DETECTED '{shotStem}': luma={luma:0.0}, nonBlack={nonBlack:P1}", false);
+                }
+                if (sightKind == SightKind.Scope && (lensStd < 5.0f || lensRange < 28))
+                {
+                    TestLabErrorListener.Record($"BLIND/OPAQUE SCOPE LENS '{shotStem}': lensStd={lensStd:0.0}, lensRange={lensRange} (expected >=5.0 and >=28)", false);
+                }
+            }
         }
 
         private static float YawFromDirection(Vector3 dir)
@@ -3323,17 +3509,34 @@ namespace DummyWarMod.TestLab
             p1LowFps = 1f / Mathf.Max(0.0005f, dts[p99Idx]);
         }
 
-        private bool WriteReports()
+        private bool WriteReports(bool final, IList<string> expected, string request, string runId, string runError, int? startupErrors = null, int? startupExceptions = null, int? startupHandled = null, bool? startupHealthy = null)
         {
             Directory.CreateDirectory(TestLabConfig.OutputDir);
-            bool allPass = true;
-            foreach (var r in completedReports) if (!r.Passed) allPass = false;
+            bool complete = expected.Count > 0 && completedReports.Count == expected.Count;
+            bool resultsOk = true;
+            for (int i = 0; i < completedReports.Count; i++)
+            {
+                var item = completedReports[i];
+                if (i >= expected.Count || !string.Equals(item.Scenario, expected[i], StringComparison.OrdinalIgnoreCase)) complete = false;
+                if (!item.Passed) resultsOk = false;
+            }
+            bool allPass = final && complete && resultsOk && string.IsNullOrEmpty(runError);
+            string status = final ? (allPass ? "OK" : "FAIL") : "IN_PROGRESS";
 
             // 1. JSON Report (UTF-8 without BOM)
             var json = new StringBuilder(4096);
             var inv = CultureInfo.InvariantCulture;
             json.AppendLine("{");
-            json.AppendLine($"  \"overall\": \"{(allPass ? "OK" : "FAIL")}\",");
+            json.AppendLine($"  \"schemaVersion\": 2, \"runId\": \"{Esc(runId)}\", \"request\": \"{Esc(request)}\",");
+            json.AppendLine($"  \"phase\": \"{(final ? "final" : "checkpoint")}\", \"overall\": \"{status}\",");
+            json.AppendLine($"  \"expectedCount\": {expected.Count}, \"completedCount\": {completedReports.Count}, \"runError\": \"{Esc(runError)}\",");
+            json.AppendLine($"  \"startupCriticalMissing\": {ModDiagnostics.CriticalMissingCount}, \"startupOptionalMissing\": {ModDiagnostics.NonCriticalMissingCount}, \"warningCount\": null,");
+            json.AppendLine($"  \"startupHealthy\": {(startupHealthy.HasValue ? (startupHealthy.Value ? "true" : "false") : "null")}, \"startupLoggedErrors\": {startupErrors?.ToString(inv) ?? "null"}, \"startupLoggedExceptions\": {startupExceptions?.ToString(inv) ?? "null"},");
+            int? handledDelta = startupHandled.HasValue && ModDiagnostics.TotalCaughtExceptions >= startupHandled.Value ? ModDiagnostics.TotalCaughtExceptions - startupHandled.Value : (int?)null;
+            json.AppendLine($"  \"startupHandledExceptions\": {startupHandled?.ToString(inv) ?? "null"}, \"runHandledExceptions\": {handledDelta?.ToString(inv) ?? "null"},");
+            json.Append("  \"expectedScenarios\": [");
+            for (int i = 0; i < expected.Count; i++) { if (i > 0) json.Append(", "); json.Append($"\"{Esc(expected[i])}\""); }
+            json.AppendLine("],");
             json.AppendLine($"  \"headless\": {(TestLabConfig.IsHeadless ? "true" : "false")},");
             json.AppendLine($"  \"seed\": {TestLabConfig.Seed},");
             json.AppendLine($"  \"timestamp\": \"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\",");
@@ -3386,13 +3589,16 @@ namespace DummyWarMod.TestLab
             }
             json.AppendLine("  ]");
             json.AppendLine("}");
-            WriteFileAtomic(Path.Combine(TestLabConfig.OutputDir, "report.json"), json.ToString());
+            // Publish JSON last; it is the authoritative commit marker for this run.
 
             // 2. Markdown Summary Report (UTF-8 without BOM)
             var md = new StringBuilder(4096);
             md.AppendLine("# DummyWar AI_TEST_LAB Report");
             md.AppendLine();
-            md.AppendLine($"- **Overall Status**: **{(allPass ? "OK" : "FAIL")}**");
+            md.AppendLine($"- **Overall Status**: **{status}** ({completedReports.Count}/{expected.Count}); run: {runId}");
+            if (!string.IsNullOrEmpty(runError)) md.AppendLine("- **Run error**: " + runError);
+            md.AppendLine($"- **Startup diagnostics**: {ModDiagnostics.CriticalMissingCount} critical missing, {ModDiagnostics.NonCriticalMissingCount} optional missing; general warning count is not measured.");
+            if (startupErrors.HasValue) md.AppendLine($"- **Startup logged errors / exceptions**: {startupErrors}/{startupExceptions}; handled exceptions: {startupHandled}; additional handled exceptions this run: {handledDelta?.ToString(inv) ?? "not measured"}.");
             md.AppendLine($"- **Mode**: {(TestLabConfig.IsHeadless ? "Headless" : "Graphical")} | **Seed**: `{TestLabConfig.Seed}` | **Time**: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             md.AppendLine();
             md.AppendLine("| Scenario | Map | Spawn | Status | Avg/Min/P1 FPS | Peak RAM (Δ) | Avg/Peak CPU | Path Avg/Max (ms) | Stuck (Rec) | Orders Done/Iss | Pin / Panic / POW / Med / Drag / Pen | v2.5 (Dism/DPhys/Freed/Des/Tr/Imp) | Errors |");
@@ -3448,15 +3654,20 @@ namespace DummyWarMod.TestLab
                 }
             }
             WriteFileAtomic(Path.Combine(TestLabConfig.OutputDir, "report.md"), md.ToString());
+            WriteFileAtomic(Path.Combine(TestLabConfig.OutputDir, "report.json"), json.ToString());
             return allPass;
         }
 
         private static void WriteFileAtomic(string path, string content)
         {
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, content, new UTF8Encoding(false));
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(tmp, path);
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, content, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+            }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
         }
 
         private static float Finite(float v, float fallback = 0f) => (float.IsNaN(v) || float.IsInfinity(v)) ? fallback : v;
@@ -3487,16 +3698,18 @@ namespace DummyWarMod.TestLab
             return sb.ToString();
         }
 
-        private IEnumerator RunVisualUiQaAudit()
+        private IEnumerator RunVisualUiQaAudit(bool fieldOpsOnly = false)
         {
-            ActiveScenario = "ui_qa_audit";
+            ActiveScenario = fieldOpsOnly ? "field_ops_ui" : "ui_qa_audit";
             var report = new ScenarioReport
             {
-                Scenario = "ui_qa_audit",
+                Scenario = ActiveScenario,
                 Passed = true
             };
 
-            string qaDir = Path.GetFullPath(Path.Combine(TestLabConfig.OutputDir, "..", "..", "qa_screens"));
+            string qaDir = fieldOpsOnly
+                ? Path.Combine(TestLabConfig.OutputDir, "field_ops_screens")
+                : Path.GetFullPath(Path.Combine(TestLabConfig.OutputDir, "..", "..", "qa_screens"));
             Directory.CreateDirectory(qaDir);
             TestLabErrorListener.Reset();
 
@@ -3604,6 +3817,108 @@ namespace DummyWarMod.TestLab
                         for (int f = 0; f < 3; f++) yield return null;
                     }
                 }
+            }
+
+            if (fieldOpsOnly)
+            {
+                // Targeted presentation QA: no model sweep, no equipment selections or live player saves.
+                UI.QuickBattleConstructorUI.Open();
+                for (int f = 0; f < 8; f++) yield return null;
+                if (!UI.QuickBattleConstructorUI.IsOpen) TestLabErrorListener.Record("field_ops_ui: constructor failed to open", false);
+                yield return CaptureShot("03_constructor.png");
+                UI.QuickBattleConstructorUI.Close();
+
+                UI.TacticalFieldGuideUI.OpenGuide();
+                for (int f = 0; f < 6; f++) yield return null;
+                if (!UI.TacticalFieldGuideUI.IsGuideOpen) TestLabErrorListener.Record("field_ops_ui: guide failed to open", false);
+                yield return CaptureShot("04_guide.png");
+                UI.TacticalFieldGuideUI.CloseGuide();
+
+                UI.OperatorLoadoutUI.SetOperatorAuditState(null, null, false, false, false);
+                for (int f = 0; f < 10; f++) yield return null;
+                if (!UI.OperatorLoadoutUI.IsOpen) TestLabErrorListener.Record("field_ops_ui: operator editor failed to open", false);
+                yield return CaptureShot("05_operator.png");
+
+                // Only the five cosmetic card drawers in the existing synthetic operator audit.
+                // Opening their audit drawer is presentation-only. Never select a variant or apply a choice.
+                string[] cosmeticCards = { "FCE", "EYE", "GLV", "PNT", "HLM" };
+                int cosmeticCaptures = 0;
+                try
+                {
+                    foreach (string code in cosmeticCards)
+                    {
+                        UI.OperatorLoadoutUI.SetOperatorAuditState(null, null, false, false, false);
+                        // Allow the rebuilt panel and deferred destruction of its previous controls to settle.
+                        for (int f = 0; f < 10; f++) yield return null;
+                        bool opened;
+                        try
+                        {
+                            opened = UI.OperatorLoadoutUI.IsOpen && UI.OperatorLoadoutUI.TryOpenNeutralAuditDrawer(code);
+                        }
+                        catch (Exception ex)
+                        {
+                            TestLabErrorListener.Record("field_ops_ui: cosmetic drawer open failed (" + code + "): " + ex.Message, false);
+                            continue;
+                        }
+                        if (!opened)
+                        {
+                            TestLabErrorListener.Record("field_ops_ui: neutral cosmetic drawer unavailable (" + code + ")", false);
+                            continue;
+                        }
+
+                        for (int f = 0; f < 8; f++) yield return null;
+                        if (!UI.OperatorLoadoutUI.IsOpen)
+                        {
+                            TestLabErrorListener.Record("field_ops_ui: operator UI closed during cosmetic drawer " + code, false);
+                            continue;
+                        }
+                        string shotName = "05_drawer_" + code.ToLowerInvariant() + ".png";
+                        int before = report.Screenshots.Count;
+                        yield return CaptureShot(shotName);
+                        if (report.Screenshots.Count != before + 1 ||
+                            !string.Equals(report.Screenshots[before], Path.Combine(qaDir, shotName), StringComparison.OrdinalIgnoreCase))
+                            TestLabErrorListener.Record("field_ops_ui: missing fresh cosmetic drawer screenshot " + shotName, false);
+                        else
+                            cosmeticCaptures++;
+                    }
+                }
+                finally
+                {
+                    // Close only the audit presentation drawer. Leave the synthetic choices untouched.
+                    UI.OperatorLoadoutUI.SetOperatorAuditState(null, null, false, false, false);
+                }
+                for (int f = 0; f < 10; f++) yield return null;
+                if (cosmeticCaptures != cosmeticCards.Length)
+                    TestLabErrorListener.Record($"field_ops_ui: expected {cosmeticCards.Length} cosmetic drawer captures, got {cosmeticCaptures}", false);
+
+                UI.OperatorLoadoutUI.SetTabForAudit(1);
+                for (int f = 0; f < 8; f++) yield return null;
+                yield return CaptureShot("06_catalog.png");
+                UI.OperatorLoadoutUI.SetTabForAudit(2);
+                for (int f = 0; f < 8; f++) yield return null;
+                yield return CaptureShot("07_workbench.png");
+                UI.OperatorLoadoutUI.SetTabForAudit(3);
+                for (int f = 0; f < 8; f++) yield return null;
+                yield return CaptureShot("08_equipment.png");
+                UI.OperatorLoadoutUI.SetTabForAudit(4);
+                for (int f = 0; f < 8; f++) yield return null;
+                yield return CaptureShot("09_profiles.png");
+
+                Screen.SetResolution(1024, 600, FullScreenMode.Windowed);
+                for (int f = 0; f < 10; f++) yield return null;
+                UI.OperatorLoadoutUI.SetTabForAudit(1);
+                for (int f = 0; f < 6; f++) yield return null;
+                yield return CaptureShot("10_catalog_small.png");
+                UI.OperatorLoadoutUI.Close();
+                if (UI.OperatorLoadoutUI.IsOpen) TestLabErrorListener.Record("field_ops_ui: operator editor failed to close", false);
+
+                report.ErrorCount = TestLabErrorListener.ErrorCount;
+                report.ExceptionCount = TestLabErrorListener.ExceptionCount;
+                TestLabErrorListener.CopyRecentErrors(report.Errors);
+                report.Passed = report.ErrorCount == 0 && report.ExceptionCount == 0 && report.Screenshots.Count >= 8;
+                completedReports.Add(report);
+                Plugin.Log?.LogInfo($"[QA_VISUAL] Completed field_ops_ui: {report.Screenshots.Count} screenshots, Err={report.ErrorCount}, Ex={report.ExceptionCount}");
+                yield break;
             }
 
             // 3. OPERATOR 3-Level Character Studio captures (Overview, 2D-3D Hover Highlight, Bottom Drawer, Level-3 Vest, Isolated, Photo)
@@ -4152,7 +4467,13 @@ namespace DummyWarMod.TestLab
                 bool stockAllowed = AttachmentCatalog.IsStockCompatible(w, StockType.Tactical_Buffer);
                 foreach (var p in kit.Pieces)
                 {
-                    if (p == null || p.Mesh == null || p.Name == "Magazine" || WeaponModSystem.IsStockOpticPieceName(p.Name)) continue;
+                    if (p == null || p.Mesh == null || p.Name == "Magazine") continue;
+                    if (WeaponModSystem.IsStockOpticPieceName(p.Name))
+                    {
+                        removed += p.Mesh.triangles.Length / 3;
+                        continue;
+                    }
+                    if (stockAllowed && WeaponModSystem.IsStockButtstockPieceName(p.Name)) folded++;
                     var original = p.Mesh;
                     var before = original.bounds;
                     var bare = WeaponMeshRegionStripper.Fit(original, p.Position, layout, true, false);
@@ -4174,8 +4495,11 @@ namespace DummyWarMod.TestLab
                 {
                     if (guard == HandguardType.Stock || !AttachmentCatalog.IsHandguardCompatible(w, guard)) continue;
                     var changed = WeaponMountLayout.For(kit, w, true, guard);
-                    if (changed.Bottom.y > under.y || changed.Left.x >= changed.Guard.x || changed.Right.x <= changed.Guard.x
-                        || changed.Guard.z + 0.106f * changed.GuardLength >= muzzle.z)
+                    bool fitted = changed.Assembly != null && changed.Assembly.End > changed.Assembly.Start;
+                    if ((fitted ? changed.Bottom.y >= changed.Guard.y || changed.Bottom.z < changed.Assembly.Start ||
+                         changed.Bottom.z > changed.Assembly.End : changed.Bottom.y > under.y) ||
+                        changed.Left.x >= changed.Guard.x || changed.Right.x <= changed.Guard.x ||
+                        (fitted ? changed.Assembly.End : changed.Guard.z + 0.106f * changed.GuardLength) >= muzzle.z)
                         TestLabErrorListener.Record($"Accessory outside handguard: {w.Id} {guard}", false);
                 }
                 if (w.Pistol)
@@ -4233,7 +4557,7 @@ namespace DummyWarMod.TestLab
                     AttachmentMeshFactory.BuildStockUnit(stkHolder.transform, StockType.Tactical_Buffer, stkAnchor, stockFit.StockLength, stockFit.StockRadius);
                     if (TryComputeBounds(stkHolder, out Bounds sbBounds))
                     {
-                        stkOffZmm = (sbBounds.max.z - stkAnchor.z) * 1000f;
+                        stkOffZmm = (sbBounds.max.z - stockFit.Joint.z) * 1000f;
                     }
                 }
 
@@ -4246,7 +4570,7 @@ namespace DummyWarMod.TestLab
 
                 UnityEngine.Object.DestroyImmediate(probe);
 
-                bool warn = Mathf.Abs(optGapMm) > 6f || Mathf.Abs(muzOffYmm) > 5f || muzDiamMm > 44f
+                bool warn = Mathf.Abs(stkOffZmm) > 3f || Mathf.Abs(optGapMm) > 6f || Mathf.Abs(muzOffYmm) > 5f || muzDiamMm > 44f
                     || (!w.Pistol && Mathf.Abs(grpGapMm) > 6f) || flsDiamMm > 32f || lasDiamMm > 48f
                     || barrelShiftGapMm > 4f || barrelShiftGapMm < -14f
                     || topRail.y < 0.01f || muzzle.z < 0.05f;

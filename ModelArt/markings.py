@@ -11,6 +11,9 @@ FONT = {
     'T': '0424 1410', 'U': '04002024', 'V': '041024', 'W': '0400122024', 'X': '0024 0420', 'Y': '041224 1210', 'Z': '04240020',
     '.': '1011', '-': '0222', '/': '0024', ' ': ''}
 CALIBRE = {
+    'ak74':'5.45X39', 'ak74m':'5.45X39', 'ak200':'5.45X39', 'urgi':'5.56X45', 'uar10':'7.62X51', 'svd':'7.62X54R',
+    'pkm':'7.62X54R', 'm60':'7.62X51', 'g17':'9X19', 'm1911':'.45', 'mp153':'12/76', 'm4super':'12/76',
+    'vepr12':'12/76', 'rgm40':'40', 'rpg7':'40',
     'akm': '7.62X39', 'aks74u': '5.45X39', 'vityaz': '9X19', 'rpk74': '5.45X39', 'ak12': '5.45X39', 'saiga12': '12/76',
     'hk416': '5.56X45', 'm4a1': '5.56X45', 'scarh': '7.62X51', 'm110': '7.62X51', 'x95': '5.56X45', 'asval': '9X39',
     'vss': '9X39', 'mp5sd': '9X19', 'dvl10': '7.62X51', 'm82': '12.7X99', 'pkp': '7.62X54R', 'm249': '5.56X45',
@@ -81,8 +84,9 @@ def place(m, depth, allowed, side, text, h):
 
 
 def stamp(m, key):
-    pistol = key in ('g19', 'aps', 'deagle')
-    good = {'black', 'fde', 'olive', 'wood'} | (set() if pistol else {'steel'})
+    from art import PISTOLS
+    pistol = key in PISTOLS
+    good = {'black', 'fde', 'olive', 'wood', 'sand', 'parker'} | (set() if pistol else {'steel','oxide'})
     if key == 'deagle':
         good.add('edge')
     names = list(m.groups)

@@ -2,7 +2,8 @@
 from pathlib import Path
 import struct, sys, importlib
 import numpy as np
-from art import Mesh, PALETTE, FAMILIES, SURFACE
+from art import Mesh, PALETTE, FAMILIES, SURFACE, PISTOLS
+from collections import defaultdict
 from forms import Furniture
 from markings import stamp
 from details import dress
@@ -45,6 +46,39 @@ def pack_lods(key,materials,levels):
     return bytes(out)
 
 class Prop(Furniture,Mesh):
+    # Split at authoring boundaries. No slicing a finished mesh or collapsing vertices in Unity.
+    roles = ('body','stock','guard','rear','grip','cap','bolt')
+    def __init__(self):
+        super().__init__()
+        self.regions = {'body':self.groups}
+        self.rig = None
+        self.shift_y = 0
+
+    def section(self, name='body'):
+        if name not in self.roles: raise ValueError(name)
+        self.groups = self.regions.setdefault(name,defaultdict(list))
+
+    def fit(self, joint, sleeve, lower, upper, lip=0):
+        # z,y on the stock end, z0,z1,y,nominal radius on the sleeve, lower z, upper z/y and forward shoulder.
+        self.rig = (*joint,*sleeve,lower,*upper,lip)
+
+    def finish(self):
+        packed={}
+        for key,parts in self.regions.items():
+            self.groups=parts
+            if key=='bolt':
+                parts=defaultdict(list,steel=[t for group in parts.values() for t in group])
+                self.groups=parts
+            self.fold()
+            for material,triangles in parts.items():
+                if not triangles: continue
+                packed[material if key=='body' else key+'/'+material] = ((np.array(triangles)+[0,self.shift_y,0]).tolist()
+                                                                        if self.shift_y else triangles)
+        self.groups=packed
+        if self.shift_y:
+            if self.magPivot:self.magPivot=(0,self.magPivot[1]+self.shift_y,self.magPivot[2])
+            self.muzzle=(self.muzzle[0],self.muzzle[1]+self.shift_y)
+
     def export(self,key,dest,levels=()):
         materials=sorted(self.groups,key=lambda k:(k.startswith('mag'),k!='steel',k))
         mags=[k for k in materials if k.startswith('mag')]
@@ -52,14 +86,14 @@ class Prop(Furniture,Mesh):
         verts=[];pivot=(0,0,0);tag=255;bolt=255;planes=[]
         out=bytearray(struct.pack('<4sI',b'DWM1',len(materials)))
         for i,name in enumerate(materials):
-            tint,metal,gloss=PALETTE[name]
+            tint,metal,gloss=PALETTE[name.split('/')[-1]]
             v,normals,uv=surface(faces(key,name,self.groups))
             verts.append(v)
             if len(v)>65000:raise ValueError((key,name,len(v)))
             if name in mags:
                 tag=i
                 pivot=self.magPivot or (0,np.max(v[:,1]),(np.min(v[:,2])+np.max(v[:,2]))*.5)
-            if name=='steel' and key in ('g19','aps','deagle'):bolt=i
+            if name=='steel' and key in PISTOLS or name=='bolt/steel':bolt=i
             rgb=[c/255 for c in bytes.fromhex(tint)]
             out.extend(struct.pack('<6fI',*rgb,1,metal,gloss,len(v)))
             out.extend((v*.001).astype('<f4').tobytes())
@@ -75,7 +109,11 @@ class Prop(Furniture,Mesh):
         # Optional semantic footer. Older DWM1 loaders ignore it and still display the whole prop.
         assert self.muzzle[0] >= hi[2]-12, key
         out.extend(struct.pack('<4sBB4f',b'ART1',tag,bolt,*(.001*c for c in pivot),self.muzzle[1]*.001))
-        out.extend(struct.pack('<4sB%dB'%len(materials),b'ART2',len(materials),*(SURFACE[k] for k in materials)))
+        if self.rig is not None:
+            roles=[self.roles.index(k.split('/')[0]) if '/' in k else 0 for k in materials]
+            if len(materials)>64 or len(self.rig)!=10:raise ValueError((key,len(materials),self.rig))
+            out.extend(struct.pack('<4s10f%dB'%len(roles),b'FIT1',*(v*.001 for v in self.rig),*roles))
+        out.extend(struct.pack('<4sB%dB'%len(materials),b'ART2',len(materials),*(SURFACE[k.split('/')[-1]] for k in materials)))
         (dest/('weapon_'+key+'.dwmesh')).write_bytes(out)
         counts=[len(allv)//3]
         if levels:
@@ -85,11 +123,12 @@ class Prop(Furniture,Mesh):
         return counts
 
 def build(module,key,lod=0):
-    m=Prop();m.lod=lod;m.wear=key not in ('g19','aps','deagle');module.build(m,key)
+    m=Prop();m.lod=lod;m.wear=key not in PISTOLS;module.build(m,key)
+    m.section()
     # Hardware sits on the body at close and mid range; stamped lettering only reads up close.
     parts=dress(m,key) if lod<2 else 0
     marks=stamp(m,key) if lod==0 else 0
-    m.fold()
+    m.finish()
     return m,parts,marks
 
 if __name__=='__main__':

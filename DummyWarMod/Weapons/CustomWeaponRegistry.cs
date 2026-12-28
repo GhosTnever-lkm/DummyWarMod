@@ -24,6 +24,14 @@ namespace DummyWarMod.Weapons
 
         private static readonly Dictionary<string, WeaponDef> customById = new Dictionary<string, WeaponDef>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, RifleKit> builtKitsById = new Dictionary<string, RifleKit>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<(string, RifleKit), RifleKit> fittedKits = new Dictionary<(string, RifleKit), RifleKit>();
+
+        internal static void ClearFittedKits()
+        {
+            foreach (var entry in fittedKits)
+                if (entry.Value != null && entry.Value != entry.Key.Item2) UnityEngine.Object.Destroy(entry.Value);
+            fittedKits.Clear();
+        }
         private static readonly List<WeaponDef> customList = new List<WeaponDef>(16);
         private static bool initialized;
 
@@ -969,6 +977,21 @@ namespace DummyWarMod.Weapons
                     return false;
                 }
                 return true;
+            }
+
+            private static void Postfix(WeaponDef __instance, ref RifleKit __result)
+            {
+                string id = __instance?.Id;
+                if (!initialized || string.IsNullOrEmpty(id) || __result == null || customById.ContainsKey(id) ||
+                    string.IsNullOrEmpty(ExternalWeaponMeshLoader.WeaponsDir) ||
+                    ExternalWeaponMeshLoader.AssemblyFor(id, __result.Pieces) != null) return;
+                var key = (id, __result);
+                if (!fittedKits.TryGetValue(key, out var replacement) || replacement == null)
+                {
+                    replacement = CustomWeaponMeshBuilder.TryFitCatalogKit(id, __result);
+                    fittedKits[key] = replacement != null ? replacement : __result;
+                }
+                if (replacement != null) __result = replacement;
             }
         }
     }

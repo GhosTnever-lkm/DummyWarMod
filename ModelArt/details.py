@@ -1,7 +1,7 @@
 """Small hardware laid on the finished bodies. Every part is probed onto the real surface, so nothing floats."""
 import numpy as np
 
-AK = ('akm', 'aks74u', 'vityaz', 'rpk74', 'ak12', 'saiga12')
+AK = ('akm', 'aks74u', 'vityaz', 'rpk74', 'ak12', 'saiga12','ak74','ak74m','ak200','vepr12')
 AR = ('hk416', 'm4a1', 'm110')
 PISTOL = ('g19', 'aps', 'deagle')
 

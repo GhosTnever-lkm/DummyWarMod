@@ -1,4 +1,4 @@
-"""Original stylized gun props for the Unity DWM1 importer. Coordinates: profile (z,y), mesh (x,y,z)."""
+"""Game meshes for the Unity DWM1 importer. Coordinates: profile (z,y), mesh (x,y,z)."""
 from collections import defaultdict
 from math import cos, sin, pi, hypot, atan2
 from pathlib import Path
@@ -11,14 +11,20 @@ PALETTE = {
  'rubber': ('18191a', .01, .20), 'shadow': ('0e1012', .20, .29), 'accent': ('7f7d77', .65, .44),
  'wood': ('753b20', .03, .33), 'amber': ('9b542a', .04, .36), 'bakelite': ('833e25', .14, .36),
  'fde': ('917e62', .09, .32), 'olive': ('4a5142', .07, .29), 'brass': ('af803f', .51, .50),
- 'worn': ('4a4c4e', .66, .55),
+ 'worn': ('393c3e', .61, .49), 'parker': ('353937', .49, .33),
+ 'walnut': ('60381f', .04, .30), 'oxide': ('32343a', .55, .44),
+ 'grip': ('292723', .04, .23), 'sand': ('88785e', .28, .37),
  'mag': ('292b2d', .57, .45), 'magpoly': ('28292a', .06, .24), 'magred': ('964524', .16, .35), 'magolive': ('464b3b', .07, .26)
 }
 # Texture set per material, an index into textures.NAMES. Written to the ART2 footer.
 SURFACE = {'steel': 0, 'mag': 0, 'black': 1, 'magpoly': 1, 'wood': 2, 'amber': 2, 'rubber': 3, 'shadow': 3,
+           'parker': 0, 'oxide': 0, 'walnut': 2, 'grip': 3, 'sand': 4,
            'fde': 4, 'olive': 4, 'magolive': 4, 'bakelite': 4, 'magred': 4, 'edge': 5, 'accent': 5, 'brass': 5, 'worn': 5}
 FAMILIES = {'kalash':'akm aks74u vityaz rpk74 ak12 saiga12', 'carbines':'hk416 m4a1 scarh m110 x95',
-            'suppressed':'asval vss mp5sd dvl10', 'heavy':'m82 pkp m249 awm', 'compact':'mp7 p90 vector ks23 aps g19 deagle'}
+            'suppressed':'asval vss mp5sd dvl10', 'heavy':'m82 pkp m249 awm', 'compact':'mp7 p90 vector ks23 aps g19 deagle',
+            'classic_longarms':'urgi uar10 svd pkm m60', 'classic_sidearms':'g17 m1911 mp153 m4super vepr12 rgm40 rpg7'}
+FAMILIES['kalash'] += ' ak74 ak74m ak200'
+PISTOLS = ('g19','g17','m1911','aps','deagle')
 
 def orient(a,b,c):
     return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])

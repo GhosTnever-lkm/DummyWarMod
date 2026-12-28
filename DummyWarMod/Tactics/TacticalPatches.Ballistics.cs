@@ -444,8 +444,6 @@ namespace DummyWarMod.Tactics
                 TacticalAcousticsEngine.Instance?.PlayMultiLayerExplosion(centre, 26f * Mathf.Clamp(power, 0.6f, 2.5f), power >= 1.35f);
                 TacticalCombatManager mgr = TacticalCombatManager.Instance;
                 if (mgr == null) return;
-                if (!ModConfig.EnableSuppressionOverhaul.Value && !ModConfig.EnableMoraleSystem.Value) return;
-
                 float radius = 26f * Mathf.Clamp(power, 0.6f, 2.5f);
                 mgr.SoldierGrid.QueryRadius(centre.x, centre.z, radius, scratchBrains);
                 try

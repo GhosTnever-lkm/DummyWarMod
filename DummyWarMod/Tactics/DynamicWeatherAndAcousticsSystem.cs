@@ -26,6 +26,26 @@ namespace DummyWarMod.Tactics
         public WeatherMode CurrentWeather => currentWeather;
         public WeatherProfile CurrentWeatherProfile => AtmosphereWeatherModel.GetWeatherProfile(currentWeather);
         public AcousticProfile CurrentAcoustics => currentAcoustics;
+        // Blast systems must sample the detonation site, not the observer camera.
+        public AcousticProfile SampleAcousticsAt(Vector3 pos)
+        {
+            bool roof = Physics.Raycast(pos, Vector3.up, out RaycastHit roofHit, 10.5f, EnvRayMask, QueryTriggerInteraction.Ignore);
+            float ceilDist = roof ? roofHit.distance : 36f;
+            float fDist = ProbeAxis(pos, Vector3.forward, out bool fSoft, out bool fHard);
+            float bDist = ProbeAxis(pos, Vector3.back, out bool bSoft, out bool bHard);
+            float lDist = ProbeAxis(pos, Vector3.left, out bool lSoft, out bool lHard);
+            float rDist = ProbeAxis(pos, Vector3.right, out bool rSoft, out bool rHard);
+            int hard = (fHard ? 1 : 0) + (bHard ? 1 : 0) + (lHard ? 1 : 0) + (rHard ? 1 : 0);
+            int close = (fDist <= 4f ? 1 : 0) + (bDist <= 4f ? 1 : 0) + (lDist <= 4f ? 1 : 0) + (rDist <= 4f ? 1 : 0);
+            int soft = (fSoft ? 1 : 0) + (bSoft ? 1 : 0) + (lSoft ? 1 : 0) + (rSoft ? 1 : 0);
+            Vector3[] diagonals = { new Vector3(0.7071f, 0f, 0.7071f), new Vector3(-0.7071f, 0f, 0.7071f), new Vector3(0.7071f, 0f, -0.7071f), new Vector3(-0.7071f, 0f, -0.7071f) };
+            for (int i = 0; i < diagonals.Length; i++)
+            {
+                float d = ProbeAxis(pos, diagonals[i], out bool s, out bool h);
+                if (h) hard++; if (s) soft++; if (d <= 4f) close++;
+            }
+            return AtmosphereWeatherModel.EvaluateDetailedAcoustics(roof, ceilDist, fDist, bDist, lDist, rDist, hard, close, soft);
+        }
         public SensorVisibilityResult CurrentSensorVisibility { get; private set; } = AtmosphereWeatherModel.EvaluateSensorDetectionRange(100f, 120f, WeatherMode.Clear, 0f);
 
         public SensorVisibilityResult EvaluateCurrentSensorRange(float baseVisualRangeM, float baseThermalRangeM, float darkness01, float fogDensity01 = -1f)

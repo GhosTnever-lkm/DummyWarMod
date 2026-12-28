@@ -547,6 +547,7 @@ namespace DummyWarMod.Weapons
         internal static void BuildUnderbarrel(Transform parent, Vector3 seat, List<Material> materials)
         {
             EnsureAssets();
+            if (ExternalWeaponMeshLoader.TryAttachExternalAttachment(parent, "att_dw_grip_gp25", seat)) return;
             var b = new PartBuilder(parent);
             b.Box("UnderbarrelLatch", seat + new Vector3(0f, -0.004f, 0f), new Vector3(0.024f, 0.012f, 0.068f), matGunmetal);
             Vector3 center = seat + new Vector3(0f, -0.030f, 0.045f);
@@ -1061,9 +1062,19 @@ namespace DummyWarMod.Weapons
             }
 
             float scale = isPistol ? 0.78f : 1.0f;
-            if (type >= MuzzleType.Slot_Compensator && TryAttachArt(root.transform, "muzzle", type, scale))
+            if (TryAttachArt(root.transform, "muzzle", type, scale))
             {
-                addedLength = GunsmithModuleModel.Find(GunsmithModuleModel.Muzzle, (int)type).LengthM * scale;
+                addedLength = scale * (type switch
+                {
+                    MuzzleType.Suppressor_SOCOM => .171f,
+                    MuzzleType.Suppressor_Heavy => .218f,
+                    MuzzleType.Suppressor_Box => .177f,
+                    MuzzleType.Suppressor_Compact => .105f,
+                    MuzzleType.Compensator_DTK => .071f,
+                    MuzzleType.FlashHider => .062f,
+                    MuzzleType.Brake_ThreePort => .0845f,
+                    _ => GunsmithModuleModel.Find(GunsmithModuleModel.Muzzle, (int)type).LengthM
+                });
                 return root;
             }
             string extMuzzleKey = null;
@@ -1671,9 +1682,17 @@ namespace DummyWarMod.Weapons
             // The folded bipod hinge is 30 mm forward of its mesh origin.
             root.transform.localPosition = underPos - (type == GripType.Bipod ? new Vector3(0f, 0f, 0.030f) : Vector3.zero);
             root.transform.localRotation = Quaternion.identity;
-            if (type == GripType.Vertical_Grip && MwpRaw(root.transform, "att_mwp_vertical_grip", new Vector3(0f, -0.124f, 0f))) return root;
-            if (type == GripType.Angled_AFG && MwpRaw(root.transform, "att_mwp_angled_grip", new Vector3(0f, -0.090f, 0.0137f))) return root;
             if (TryAttachArt(root.transform, "grip", type)) return root;
+            // Third-party exports use a foot pivot. Fit the upper face of the whole
+            // imported grip to the seat even if its author changes the pivot or height.
+            if (type == GripType.Vertical_Grip || type == GripType.Angled_AFG)
+            {
+                bool vertical = type == GripType.Vertical_Grip;
+                if (ExternalWeaponMeshLoader.TryAttachExternalAttachment(root.transform,
+                    vertical ? "att_mwp_vertical_grip" : "att_mwp_angled_grip",
+                    new Vector3(0f, 0.0004f, 0f), 1f, ExternalWeaponMeshLoader.AttachmentMountMode.UnderRail,
+                    maxHeightM: vertical ? 0.107f : 0.060f)) return root;
+            }
 
             var b = new PartBuilder(root.transform);
             switch (type)
@@ -1768,7 +1787,7 @@ namespace DummyWarMod.Weapons
             if (TryAttachArt(root.transform, "barrel", type, sc))
             {
                 GunsmithModule module = GunsmithModuleModel.Find(GunsmithModuleModel.Barrel, (int)type);
-                addedLength = sc * (module != null ? module.LengthM : type == BarrelType.Heavy_Long ? 0.092f : type == BarrelType.Fluted_Match ? 0.048f : type == BarrelType.Shrouded ? 0.085f : 0f);
+                  addedLength = sc * (module != null ? module.LengthM : type == BarrelType.Heavy_Long ? 0.092f : type == BarrelType.Fluted_Match ? 0.048f : type == BarrelType.Shrouded ? 0.085f : 0.010f);
                 return root;
             }
 
@@ -1836,10 +1855,11 @@ namespace DummyWarMod.Weapons
                 Mathf.Clamp(radialScale, 0.80f, 1.20f),
                 Mathf.Clamp(radialScale, 0.80f, 1.20f),
                 Mathf.Clamp(lengthScale, 0.72f, 1.28f));
-            string mwpStock = type == StockType.Tactical_Buffer ? "att_mwp_collapsing_stock" : type == StockType.Sniper_CheekRest ? "att_mwp_fixed_stock" : type == StockType.Skeleton_Folded ? "att_mwp_folding_stock" : null;
-            Vector3 mwpPort = type == StockType.Tactical_Buffer ? new Vector3(0f, 0.052f, 0.111f) : type == StockType.Sniper_CheekRest ? new Vector3(0f, 0.0586f, 0.1212f) : new Vector3(0f, 0.052f, 0.125f);
-            if (mwpStock != null && MwpRaw(root.transform, mwpStock, -mwpPort)) return root;
             if (TryAttachArt(root.transform, "stock", type)) return root;
+            string mwpStock = type == StockType.Tactical_Buffer ? "att_mwp_collapsing_stock" : type == StockType.Sniper_CheekRest ? "att_mwp_fixed_stock" : type == StockType.Skeleton_Folded ? "att_mwp_folding_stock" : null;
+            if (mwpStock != null && ExternalWeaponMeshLoader.TryAttachExternalAttachment(root.transform, mwpStock,
+                new Vector3(0f, 0.006f - (type == StockType.Sniper_CheekRest ? 0.0586f : 0.052f), 0.032f),
+                1f, ExternalWeaponMeshLoader.AttachmentMountMode.StockFace)) return root;
 
             var b = new PartBuilder(root.transform);
             switch (type)
@@ -1922,7 +1942,7 @@ namespace DummyWarMod.Weapons
             root.transform.localScale = new Vector3(
                 Mathf.Clamp(radialScale, 0.80f, 1.45f),
                 Mathf.Clamp(radialScale, 0.80f, 1.45f),
-                Mathf.Clamp(lengthScale, 0.58f, 1.32f));
+                Mathf.Clamp(lengthScale, 0.38f, 2.35f));
             if (TryAttachArt(root.transform, "handguard", type)) return root;
 
             var b = new PartBuilder(root.transform);

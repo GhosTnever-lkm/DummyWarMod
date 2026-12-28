@@ -15,6 +15,9 @@ namespace DummyWarMod.Weapons
         internal Vector3 Top, Muzzle, Right, Left, Bottom, Mag, Joint, Guard, Accessory;
         internal float StockLength, StockRadius, GuardLength, GuardRadius;
         internal bool Pistol;
+        internal WeaponAssembly Assembly;
+        internal Vector3 BarrelSeat(bool changed) => changed && Assembly != null && Assembly.Shoulder > 0f
+            ? new Vector3(Muzzle.x, Muzzle.y, Assembly.Shoulder) : Muzzle;
         internal static void ClearCache() { cache.Clear(); WeaponMeshRegionStripper.ClearCache(); }
 
         internal static WeaponMountLayout For(RifleKit kit, WeaponDef def, bool optic, HandguardType guard = HandguardType.Stock)
@@ -34,6 +37,27 @@ namespace DummyWarMod.Weapons
         {
             bool carbon = type == HandguardType.Carbon_FreeFloat;
             bool quad = type == HandguardType.Tactical_QuadRail;
+            if (Assembly != null && Assembly.End > Assembly.Start)
+            {
+                // The tube occupies the complete seat left by the factory fore-end.
+                float rear = type == HandguardType.Ribbed_Polymer ? 0.083f : type == HandguardType.Walnut_Classic ? 0.0835f : 0.084f;
+                float front = carbon ? 0.104f : quad || type == HandguardType.B30_Rail ? 0.082f : 0.083f;
+                GuardLength = (Assembly.End - Assembly.Start + .002f) / (rear + front);
+                GuardRadius = Assembly.Radius / 0.025f;
+                Guard = new Vector3(Muzzle.x, Assembly.CenterY, Assembly.Start - .001f + rear * GuardLength);
+                // Small flat pads cut across the vents. Only the clamp lips extend beyond them.
+                float pad = (quad ? .0293f : carbon ? .0285f : type == HandguardType.B30_Rail ? .0268f :
+                    type == HandguardType.Honeycomb ? .0265f : .0245f) * GuardRadius;
+                float side = (quad ? .0293f : type == HandguardType.B30_Rail ? .0275f : .026f) * GuardRadius;
+                float z0 = Assembly.Start, z1 = Assembly.End;
+                float dz = Mathf.Min(0.048f, (z1 - z0) * .30f);
+                float center = .5f * (z0 + z1);
+                Bottom = new Vector3(Guard.x, Guard.y - pad, center + (carbon ? .031f * GuardLength : 0f));
+                Right = new Vector3(Guard.x + side, Guard.y, center + dz);
+                Left = new Vector3(Guard.x - side, Guard.y, center + dz);
+                Accessory = new Vector3(Guard.x - side, Guard.y, center - dz);
+                return;
+            }
             float halfWidth = (quad ? 0.0295f : carbon ? 0.024f : 0.026f) * GuardRadius;
             float depth = (quad ? 0.0306f : carbon ? 0.028f : 0.023f) * GuardRadius;
             // Handguards are sleeves on monolithic models. Keep the lower rail
@@ -56,8 +80,8 @@ namespace DummyWarMod.Weapons
 
         internal Vector3 StockAnchor(StockType stock)
         {
-            float face = stock == StockType.Skeleton_Folded ? 0.0335f : stock == StockType.Sniper_CheekRest ? 0.0245f : 0.030f;
-            return Joint + new Vector3(0f, -0.006f * StockRadius, 0.004f - face * StockLength);
+            // All furniture uses the same front plate. Its lip seats just inside the joint.
+            return Joint + new Vector3(0f, -0.006f * StockRadius, 0.0015f - 0.032f * StockLength);
         }
 
         private static bool Body(RifleKit.Piece p, bool optic)
@@ -66,13 +90,15 @@ namespace DummyWarMod.Weapons
             string name = p.Name;
             return !string.Equals(name, "Magazine", StringComparison.OrdinalIgnoreCase) && name != "Internals"
                 && name != "BoreAndPort" && name != "ChamberBullet" && name != "ChamberBrass" && name != "TritiumSights"
-                && !(optic && WeaponModSystem.IsStockOpticPieceName(name));
+                && !(optic && WeaponModSystem.IsStockOpticPieceName(name))
+                && !(name != null && name.StartsWith("FixedGrip_", StringComparison.Ordinal));
         }
 
         private static WeaponMountLayout Measure(RifleKit kit, WeaponDef def, string id, bool optic)
         {
             bool pistol = def != null && def.Pistol;
             var pieces = kit != null ? kit.Pieces : null;
+            var assembly = ExternalWeaponMeshLoader.AssemblyFor(id, pieces);
             float lo = float.MaxValue, hi = float.MinValue;
             Vector3? mag = null;
             if (pieces != null) foreach (var p in pieces)
@@ -117,6 +143,15 @@ namespace DummyWarMod.Weapons
             float tacZ = pistol ? hi - 0.044f : Mathf.Min(gripZ + 0.047f, hi - 0.067f);
             if (id == "mp7") tacZ = 0.076f;
             if (id == "aks74u") tacZ = 0.316f;
+            if (assembly != null)
+            {
+                railZ = assembly.RailZ;
+                if (!pistol)
+                {
+                    gripZ = assembly.GripZ;
+                    tacZ = assembly.End > assembly.Start ? Mathf.Min(gripZ + .046f, assembly.End - .025f) : gripZ;
+                }
+            }
             float span = pistol ? 0.015f : 0.032f;
             var rail = new MountSurface(x, railZ, span, true);
             var under = new MountSurface(x, pistol ? tacZ : gripZ, 0.017f, false);
@@ -126,9 +161,10 @@ namespace DummyWarMod.Weapons
             var right = new MountSurface(y, tacZ, 0.016f, true);
             var left = new MountSurface(y, tacZ, 0.016f, false);
             // Behind the lamp on the left side, clear of its longest body.
-            float accZ = tacZ - 0.082f;
+            float accZ = tacZ - 0.090f;
             var accessory = new MountSurface(y, accZ, 0.022f, false);
-            var fit = new WeaponMountLayout { Id = id, Pistol = pistol, Muzzle = new Vector3(x, y, hi - 0.003f) };
+            var fit = new WeaponMountLayout { Id = id, Pistol = pistol, Assembly = assembly,
+                Muzzle = assembly != null ? bore : new Vector3(x, y, hi - 0.003f) };
             if (pieces != null) foreach (var p in pieces)
             {
                 if (!Body(p, optic)) continue;
@@ -151,8 +187,8 @@ namespace DummyWarMod.Weapons
             float bottom = under.Read(y - (pistol ? 0.026f : 0.028f));
             bottom = Mathf.Min(bottom, Mathf.Min(underL.Read(bottom), underR.Read(bottom)));
             // The side bracket on the AK-74M is higher than the cover at x=0.
-            if (id == "ak74m" && optic) top = Mathf.Max(top, y + 0.049f);
-            fit.Top = new Vector3(x, top - 0.001f, railZ);
+            if (id == "ak74m" && optic && assembly == null) top = Mathf.Max(top, y + 0.049f);
+            fit.Top = new Vector3(x, assembly != null ? assembly.RailY : top - 0.001f, railZ);
             fit.Bottom = new Vector3(x, bottom, gripZ);
             fit.Mag = mag ?? new Vector3(x, y - 0.079f, railZ + 0.03f);
             float rx = right.Read(x + 0.016f), lx = left.Read(x - 0.016f);
@@ -165,8 +201,8 @@ namespace DummyWarMod.Weapons
                 fit.Right = new Vector3(x + 0.002f, bottom - 0.006f, tacZ);
                 fit.Left = new Vector3(x - 0.002f, bottom - 0.006f, tacZ);
             }
-            float jointZ = Mathf.Min(-0.047f, lo + length * 0.235f);
-            fit.Joint = new Vector3(x, y - 0.005f, jointZ);
+            float jointZ = assembly?.JointZ ?? Mathf.Min(-0.047f, lo + length * 0.235f);
+            fit.Joint = new Vector3(x, assembly?.JointY ?? (y - 0.005f), jointZ);
             fit.StockLength = Mathf.Clamp((jointZ - lo) / 0.171f, 0.76f, 1.28f);
             fit.StockRadius = Mathf.Clamp(0.78f + 0.24f * length, 0.88f, 1.10f);
             fit.GuardLength = Mathf.Clamp(Mathf.Min(length * 1.12f, (hi - gripZ - 0.026f) / 0.106f), 0.58f, 1.28f);

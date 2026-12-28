@@ -134,6 +134,21 @@ namespace DummyWarMod.Weapons
             }
         }
 
+        /// <summary>Invalidates per-instance ammo state when vanilla reuses a rifle object for another weapon.</summary>
+        internal void NotifyWeaponSet(CarriedRifle rifle)
+        {
+            if (rifle != null) states.Remove(rifle.GetInstanceID());
+        }
+
+        [HarmonyPatch(typeof(CarriedRifle), nameof(CarriedRifle.SetWeapon))]
+        private static class Patch_CarriedRifle_SetWeapon
+        {
+            private static void Prefix(CarriedRifle __instance)
+            {
+                Instance?.NotifyWeaponSet(__instance);
+            }
+        }
+
         /// <summary>Same barrel, real loading: velocity follows this weapon's own muzzle velocity, not a generic one.</summary>
         private static void UseRealLoading(ref EffectiveAmmoBallistics eff, WeaponDef baseDef, AmmoVariantKind variant)
         {

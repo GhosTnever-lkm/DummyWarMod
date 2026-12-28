@@ -290,7 +290,7 @@ namespace DummyWarMod.Weapons
             }
             else if (kind == UglAmmoKind.Vg40Incendiary)
             {
-                ReconstructionDemo.Instance?.Detonate(pos, null, 2.2f, 8f);
+                ReconstructionDemo.Instance?.Detonate(pos, null, 0.4f, 0f);
                 FireSpreadSystem.Instance?.SpawnFireZone(pos, 15f, 3.0f);
             }
             else
@@ -299,8 +299,8 @@ namespace DummyWarMod.Weapons
                 {
                     RocketEffects.Instance.Burst(pos, Vector3.up, Vector3.up, false);
                 }
-                ReconstructionDemo.Instance?.Detonate(pos, null, UnderbarrelLauncherModel.Vog25BlastPower, 22f);
-                TacticalVehicleSystem.Instance?.ApplyExplosionDamage(pos, UnderbarrelLauncherModel.Vog25SplashRadius, UnderbarrelLauncherModel.Vog25BlastPower);
+                // Detonate takes multipliers. Its shared postfix already processes vehicles.
+                ReconstructionDemo.Instance?.Detonate(pos, null, 0.85f, 0.75f);
             }
         }
 

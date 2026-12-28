@@ -105,6 +105,9 @@ namespace DummyWarMod.UI
         // Dedicated real-time 3D attachment thumbnail generator (cached 96x96 textures, 0 ongoing cost!)
         private GameObject thumbStageRoot;
         private Camera thumbCam;
+        // Directional lights reach the entire StudioLayer, irrespective of stage distance.
+        private GameObject mainStudioLights;
+        private GameObject thumbnailStudioLights;
         private RenderTexture thumbRt;
         private readonly Dictionary<int, Texture2D> thumbCache = new Dictionary<int, Texture2D>(64);
         private Vector3 userPanOffset = Vector3.zero;
@@ -170,7 +173,7 @@ namespace DummyWarMod.UI
             {
                 studioCam.backgroundColor = mode == StudioPreviewMode.Operator
                     ? TacticalTheme.BgVoid
-                    : (cleanStudioBackdrop ? TacticalTheme.BgBenchVoid : new Color(0.05f, 0.08f, 0.11f, 1f));
+                    : (cleanStudioBackdrop ? new Color(0.076f, 0.082f, 0.075f, 1f) : TacticalTheme.BgPanelOpaque);
             }
         }
 
@@ -202,7 +205,7 @@ namespace DummyWarMod.UI
                 studioCam.targetTexture = studioRt;
                 studioCam.cullingMask = 1 << StudioLayer;
                 studioCam.clearFlags = CameraClearFlags.SolidColor;
-                studioCam.backgroundColor = new Color(0.11f, 0.125f, 0.145f, 1f);
+                studioCam.backgroundColor = TacticalTheme.BgPanelOpaque;
                 studioCam.fieldOfView = 32f;
                 studioCam.nearClipPlane = 0.03f;
                 studioCam.farClipPlane = 24f;
@@ -215,11 +218,13 @@ namespace DummyWarMod.UI
                 // strictly during StudioCamera render, so Day Mode and Night Mode look 100% identical with zero blowout or black crush!
                 camGo.AddComponent<StudioCameraLightingHook>();
 
-                // Calibrated Tarkov / ABI Matte-Charcoal Studio 3-Point Rig (Linear ColorSpace -> sRGB RT, balanced contrast, zero whiteout)
-                CreateStudioLight(camGo.transform, "CamKeyLight", new Vector3(28f, -24f, 0f), new Color(1.00f, 0.97f, 0.94f), 0.78f);
-                CreateStudioLight(camGo.transform, "CamFillLight", new Vector3(14f, 46f, 0f), new Color(0.86f, 0.93f, 1.00f), 0.40f);
-                CreateStudioLight(camGo.transform, "CamRimLight", new Vector3(34f, 152f, 0f), new Color(0.95f, 0.98f, 1.00f), 0.62f);
-                CreateStudioLight(camGo.transform, "CamUnderBounce", new Vector3(-42f, -6f, 0f), new Color(0.84f, 0.88f, 0.94f), 0.22f);
+                // Neutral product-photography light rig: the thumbnail stage has its own exclusive rig.
+                mainStudioLights = new GameObject("StudioSoftboxes");
+                mainStudioLights.transform.SetParent(camGo.transform, false);
+                CreateStudioLight(mainStudioLights.transform, "CamKeyLight", new Vector3(28f, -24f, 0f), new Color(1.00f, 0.98f, 0.95f), 1.22f);
+                CreateStudioLight(mainStudioLights.transform, "CamFillLight", new Vector3(14f, 46f, 0f), new Color(0.92f, 0.95f, 0.98f), 0.74f);
+                CreateStudioLight(mainStudioLights.transform, "CamRimLight", new Vector3(34f, 152f, 0f), new Color(0.96f, 0.98f, 1.00f), 0.94f);
+                CreateStudioLight(mainStudioLights.transform, "CamUnderBounce", new Vector3(-42f, -6f, 0f), new Color(0.91f, 0.92f, 0.93f), 0.18f);
 
                 // Weapon Stage
                 weaponStageRoot = new GameObject("WeaponStage");
@@ -373,30 +378,81 @@ namespace DummyWarMod.UI
 
         private void BuildOperatorPedestal(Transform parent)
         {
-            // Wide seamless matte-charcoal backdrop (no close box side/ceiling corners) with gentle rim lighting
-            Material matBack = CreateStudioMat("OpStudioWall", new Color(0.020f, 0.022f, 0.020f, 1f), 0.0f, 0.04f, staticStudioMaterials);
-            if (matBack.HasProperty("_EmissionColor"))
+            // The solid camera clear color makes the stage horizonless at every orbit angle.
+            // Only the local matte plinth is visible underfoot; no wall/floor intersection
+            // or oversized luminous outline can cut across the portrait.
+            CreateStudioPointLight(parent, "OpRimNeutralL", new Vector3(-1.85f, 0.90f, -0.85f), new Color(0.91f, 0.95f, 0.98f), 0.32f, 6.0f);
+            CreateStudioPointLight(parent, "OpRimNeutralR", new Vector3(1.85f, 0.95f, -0.85f), new Color(1.00f, 0.96f, 0.91f), 0.35f, 6.0f);
+            CreateStudioPointLight(parent, "OpFrontKey", new Vector3(-0.85f, 2.35f, 2.40f), new Color(1.00f, 0.98f, 0.95f), 0.71f, 7.2f);
+            CreateStudioPointLight(parent, "OpBackHalo", new Vector3(0f, 1.65f, -1.65f), new Color(0.95f, 0.95f, 0.93f), 0.30f, 5.4f);
+
+            Material matBase = CreateStudioMat("OpPedestal", new Color(0.035f, 0.038f, 0.033f, 1f), 0.0f, 0.08f, staticStudioMaterials);
+            // One closed, smoothly shaded bevel, rather than two intersecting cylinders.
+            // The top stays at +0.004m so the existing portrait pose is unchanged.
+            Mesh mesh = BuildStudioPlinthMesh();
+            staticStudioMeshes.Add(mesh);
+            GameObject podium = new GameObject("PedestalMain");
+            podium.transform.SetParent(parent, false);
+            podium.AddComponent<MeshFilter>().sharedMesh = mesh;
+            podium.AddComponent<MeshRenderer>().sharedMaterial = matBase;
+        }
+
+        private static Mesh BuildStudioPlinthMesh()
+        {
+            const int n = 64;
+            var vertices = new List<Vector3>(n * 6 + 2);
+            var normals = new List<Vector3>(n * 6 + 2);
+            var tris = new List<int>(n * 24);
+
+            int AddRing(float radius, float y, float radialNormal, float yNormal)
             {
-                matBack.EnableKeyword("_EMISSION");
-                matBack.SetColor("_EmissionColor", new Color(0.012f, 0.013f, 0.012f, 1f));
+                int start = vertices.Count;
+                for (int i = 0; i < n; i++)
+                {
+                    float a = 6.283185307179586f * i / n;
+                    float c = Mathf.Cos(a), s = Mathf.Sin(a);
+                    vertices.Add(new Vector3(c * radius, y, s * radius));
+                    normals.Add(new Vector3(c * radialNormal, yNormal, s * radialNormal).normalized);
+                }
+                return start;
             }
-            Material matFloor = CreateStudioMat("OpStudioFloor", new Color(0.016f, 0.018f, 0.016f, 1f), 0.0f, 0.06f, staticStudioMaterials);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Back", new Vector3(0f, 1.4f, -4.2f), Vector3.zero, new Vector3(16.0f, 9.0f, 0.12f), matBack);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "OpCyclo_Floor", new Vector3(0f, -0.072f, 0f), Vector3.zero, new Vector3(14.0f, 0.12f, 14.0f), matFloor);
 
-            CreateStudioPointLight(parent, "OpRimGreenL", new Vector3(-1.85f, 0.90f, -0.85f), new Color(0.08f, 0.48f, 0.24f), 0.68f, 6.0f);
-            CreateStudioPointLight(parent, "OpRimAmberR", new Vector3(1.85f, 0.95f, -0.85f), new Color(0.84f, 0.30f, 0.10f), 0.78f, 6.0f);
-            CreateStudioPointLight(parent, "OpFrontKey", new Vector3(-0.85f, 2.35f, 2.40f), new Color(1.00f, 0.96f, 0.90f), 0.62f, 7.2f);
-            CreateStudioPointLight(parent, "OpBackHalo", new Vector3(0f, 1.65f, -1.65f), new Color(0.86f, 0.83f, 0.76f), 0.42f, 5.4f);
+            // Independent planar cap normals; the side rings carry rounded edge normals.
+            int top = AddRing(0.410f, 0.004f, 0f, 1f);
+            int[] side =
+            {
+                AddRing(0.410f, 0.004f, 0.34f, 0.94f),
+                AddRing(0.435f, -0.015f, 0.94f, 0.34f),
+                AddRing(0.435f, -0.045f, 0.94f, -0.34f),
+                AddRing(0.410f, -0.064f, 0.34f, -0.94f)
+            };
+            int bottom = AddRing(0.410f, -0.064f, 0f, -1f);
+            int topCenter = vertices.Count;
+            vertices.Add(new Vector3(0f, 0.004f, 0f));
+            normals.Add(Vector3.up);
+            int bottomCenter = vertices.Count;
+            vertices.Add(new Vector3(0f, -0.064f, 0f));
+            normals.Add(Vector3.down);
 
-            Material matBase = CreateStudioMat("OpPedestal", new Color(0.026f, 0.028f, 0.024f, 1f), 0.06f, 0.16f, staticStudioMaterials);
-            Material matRing = CreateStudioMat("OpPedestalRing", new Color(0.32f, 0.27f, 0.18f, 1f), 0.18f, 0.36f, staticStudioMaterials);
+            for (int i = 0; i < n; i++)
+            {
+                int next = (i + 1) % n;
+                tris.Add(topCenter); tris.Add(top + next); tris.Add(top + i);
+                for (int j = 0; j + 1 < side.Length; j++)
+                {
+                    int upper = side[j], lower = side[j + 1];
+                    tris.Add(upper + i); tris.Add(upper + next); tris.Add(lower + next);
+                    tris.Add(upper + i); tris.Add(lower + next); tris.Add(lower + i);
+                }
+                tris.Add(bottomCenter); tris.Add(bottom + i); tris.Add(bottom + next);
+            }
 
-            // PedestalMain top sits at +0.004m; PedestalRim sits 4mm BELOW top so only the thin outer brass bevel shows (zero yellow floor disc!).
-            CreatePrimitivePart(parent, PrimitiveType.Cylinder, "PedestalMain",
-                new Vector3(0f, -0.030f, 0f), Vector3.zero, new Vector3(1.18f, 0.034f, 1.18f), matBase);
-            CreatePrimitivePart(parent, PrimitiveType.Cylinder, "PedestalRim",
-                new Vector3(0f, -0.006f, 0f), Vector3.zero, new Vector3(1.22f, 0.006f, 1.22f), matRing);
+            var mesh = new Mesh { name = "FieldOpsStudioPlinth", hideFlags = HideFlags.HideAndDontSave };
+            mesh.vertices = vertices.ToArray();
+            mesh.normals = normals.ToArray();
+            mesh.triangles = tris.ToArray();
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         public void SetActive(bool active)
@@ -1101,7 +1157,9 @@ namespace DummyWarMod.UI
             outMagBasePos = Vector3.zero;
 
             var fit = WeaponMountLayout.For(kit, def, hasCustomOptic, (HandguardType)p.Handguard);
-            topRail = fit.Top; muzzlePos = fit.Muzzle; underPos = fit.Bottom; magAnchor = fit.Mag;
+            bool replaceTip = (p.Muzzle > 0 && AttachmentCatalog.IsMuzzleCompatible(def, (MuzzleType)p.Muzzle)) ||
+                (p.Barrel > 0 && AttachmentCatalog.IsBarrelCompatible(def, (BarrelType)p.Barrel));
+            topRail = fit.Top; muzzlePos = fit.BarrelSeat(replaceTip); underPos = fit.Bottom; magAnchor = fit.Mag;
             sideRight = fit.Right; sideLeft = fit.Left;
             rawAccessoryPos = fit.Accessory;
 
@@ -1114,6 +1172,8 @@ namespace DummyWarMod.UI
                     if (piece == null || piece.Mesh == null) continue;
 
                     string pName = piece.Name ?? ("Part_" + i);
+                    if (replaceTip && WeaponModSystem.IsFactoryTip(pName)) continue;
+                    if ((hasCustomHandguard || p.Grip > 0 || p.HasUnderbarrelGp25) && WeaponModSystem.IsFixedGrip(pName)) continue;
                     if (hasCustomOptic && WeaponModSystem.IsStockOpticPieceName(pName))
                     {
                         continue;
@@ -2323,24 +2383,10 @@ namespace DummyWarMod.UI
 
         private void BuildCleanStudioBackdrop(Transform parent)
         {
-            // Wide seamless deep slate-blue Weapon Bench backdrop (#05131B) with zero side-wall seam lines!
-            Material matBack = CreateStudioMat("CleanStudioWall", new Color(0.020f, 0.075f, 0.106f, 1f), 0.0f, 0.05f, staticStudioMaterials);
-            if (matBack.HasProperty("_EmissionColor"))
-            {
-                matBack.EnableKeyword("_EMISSION");
-                matBack.SetColor("_EmissionColor", new Color(0.015f, 0.055f, 0.080f, 1f));
-            }
-            Material matFloor = CreateStudioMat("CleanStudioFloor", new Color(0.014f, 0.052f, 0.076f, 1f), 0.0f, 0.05f, staticStudioMaterials);
-            if (matFloor.HasProperty("_EmissionColor"))
-            {
-                matFloor.EnableKeyword("_EMISSION");
-                matFloor.SetColor("_EmissionColor", new Color(0.010f, 0.038f, 0.056f, 1f));
-            }
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Back", new Vector3(4.2f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 9.0f, 16.0f), matBack);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Front", new Vector3(-4.2f, 0f, 0f), Vector3.zero, new Vector3(0.12f, 9.0f, 16.0f), matBack);
-            CreatePrimitivePart(parent, PrimitiveType.Cube, "StudioCyclorama_Floor", new Vector3(0f, -2.2f, 0f), Vector3.zero, new Vector3(14.0f, 0.12f, 14.0f), matFloor);
-            // Centered overhead gallery fill light (symmetric across all 360° camera orbits without exceeding Forward pixelLightCount).
-            CreateStudioPointLight(parent, "CleanStudioGlow", new Vector3(0f, 1.15f, 0f), new Color(0.92f, 0.96f, 1.00f), 0.72f, 5.2f);
+            // A consistent neutral canvas comes from the camera clear color, not emissive
+            // cubes. This removes blue/gray floor seams and background changes during orbit.
+            // Workshop mode still keeps its original physical scenery.
+            CreateStudioPointLight(parent, "CleanStudioGlow", new Vector3(0f, 1.15f, 0f), new Color(1.00f, 0.98f, 0.95f), 0.64f, 5.2f);
         }
 
         private void InitThumbnailStage()
@@ -2374,10 +2420,14 @@ namespace DummyWarMod.UI
             thumbCam.enabled = false;
             camGo.AddComponent<StudioCameraLightingHook>();
 
-            CreateStudioLight(camGo.transform, "ThumbKey", new Vector3(28f, -26f, 0f), new Color(1f, 0.98f, 0.95f), 1.72f);
-            CreateStudioLight(camGo.transform, "ThumbFill", new Vector3(12f, 48f, 0f), new Color(0.88f, 0.94f, 1f), 0.92f);
-            CreateStudioLight(camGo.transform, "ThumbRim", new Vector3(26f, 152f, 0f), new Color(0.92f, 0.97f, 1f), 1.55f);
+            thumbnailStudioLights = new GameObject("ThumbnailSoftboxes");
+            thumbnailStudioLights.transform.SetParent(camGo.transform, false);
+            CreateStudioLight(thumbnailStudioLights.transform, "ThumbKey", new Vector3(28f, -26f, 0f), new Color(1f, 0.98f, 0.95f), 1.42f);
+            CreateStudioLight(thumbnailStudioLights.transform, "ThumbFill", new Vector3(12f, 48f, 0f), new Color(0.92f, 0.95f, 1f), 0.75f);
+            CreateStudioLight(thumbnailStudioLights.transform, "ThumbRim", new Vector3(26f, 152f, 0f), new Color(0.96f, 0.98f, 1f), 1.18f);
             SetLayerRecursive(thumbStageRoot, StudioLayer);
+            // Never illuminate the main studio with the thumbnail directional lights.
+            thumbnailStudioLights.SetActive(false);
         }
 
         /// <summary>
@@ -2511,7 +2561,19 @@ namespace DummyWarMod.UI
                 thumbCam.transform.rotation = ModCameraUtil.SafeLookRotation((b.center - thumbCam.transform.position).normalized, Vector3.up);
 
                 RenderTexture prevActive = RenderTexture.active;
-                thumbCam.Render();
+                bool hadMainLights = mainStudioLights != null && mainStudioLights.activeSelf;
+                bool hadThumbLights = thumbnailStudioLights != null && thumbnailStudioLights.activeSelf;
+                try
+                {
+                    if (mainStudioLights != null) mainStudioLights.SetActive(false);
+                    if (thumbnailStudioLights != null) thumbnailStudioLights.SetActive(true);
+                    thumbCam.Render();
+                }
+                finally
+                {
+                    if (thumbnailStudioLights != null) thumbnailStudioLights.SetActive(hadThumbLights);
+                    if (mainStudioLights != null) mainStudioLights.SetActive(hadMainLights);
+                }
                 RenderTexture.active = thumbRt;
                 Texture2D snap = new Texture2D(thumbRt.width, thumbRt.height, TextureFormat.RGBA32, false)
                 {
