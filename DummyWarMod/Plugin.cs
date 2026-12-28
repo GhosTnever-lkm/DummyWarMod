@@ -8,6 +8,7 @@ using DummyWarMod.Autopilot;
 using DummyWarMod.CameraFx;
 using DummyWarMod.Civilians;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Simulation;
 using DummyWarMod.Maps;
 using DummyWarMod.Missions;
 using DummyWarMod.Optimization;
@@ -38,10 +39,26 @@ namespace DummyWarMod
             Log = Logger;
             try
             {
-                ModConfig.Init(Config);
+                // Determine the explicit CLI mode before touching the normal plugin Config.
+                // Invalid explicit test requests must be isolated too, then fail in the parser.
+                string[] commandLine = Environment.GetCommandLineArgs();
+                if (TestLabCliMode.IsAutoRunRequested(commandLine))
+                {
+                    string transientPath = Path.Combine(Path.GetTempPath(), "DummyWar_TestLab_" + Guid.NewGuid().ToString("N") + ".cfg");
+                    var transientConfig = new BepInEx.Configuration.ConfigFile(transientPath, false)
+                    {
+                        SaveOnConfigSet = false
+                    };
+                    ModConfig.Init(transientConfig, persist: false);
+                    Log.LogInfo("[AI_TEST_LAB] Explicit CLI run: isolated nonpersistent mod configuration initialized (defaults + test overrides).");
+                }
+                else
+                {
+                    ModConfig.Init(Config);
+                }
 
                 string gameRootDir = Paths.GameRootPath;
-                TestLabConfig.ParseCommandLine(gameRootDir);
+                TestLabConfig.ParseCommandLine(gameRootDir, commandLine);
 
                 errorListener = new TestLabErrorListener();
                 BepInEx.Logging.Logger.Listeners.Add(errorListener);

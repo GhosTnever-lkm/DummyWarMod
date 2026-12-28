@@ -187,13 +187,13 @@ namespace DummyWarMod.Tests
             var near = PhysicsAiLodModel.EvaluateSoldier(10f, 2, 200, false, false, 0f, true, 2, 1, in b100);
             var overCap = PhysicsAiLodModel.EvaluateSoldier(95f, 80, 200, false, false, 0f, false, 2, 2, in b100);
             var deadFresh = PhysicsAiLodModel.EvaluateSoldier(20f, 5, 200, false, true, 15f, false, 2, 2, in b100);
-            var deadOld = PhysicsAiLodModel.EvaluateSoldier(20f, 5, 200, false, true, 185f, false, 2, 2, in b100);
+            var deadOld = PhysicsAiLodModel.EvaluateSoldier(20f, 5, 200, false, true, 65f, false, 2, 2, in b100);
 
             Assert(near.Tier == PhysicsLodTier.NearFull && near.AiTickDivisor == 1, "Near combat soldier must stay NearFull");
             Assert(overCap.Tier == PhysicsLodTier.UltraFarMinimal && overCap.AiTickDivisor >= 8 && overCap.SimplifiedVision,
                 $"Far over-budget soldier must downgrade (tier={overCap.Tier}, div={overCap.AiTickDivisor})");
-            Assert(deadFresh.Tier == PhysicsLodTier.FrozenCorpse, "Corpse at 15s (<180s) must remain tangible FrozenCorpse");
-            Assert(deadOld.Tier == PhysicsLodTier.StaticCorpse, "Old corpse (>=180s) must become StaticCorpse");
+            Assert(deadFresh.Tier == PhysicsLodTier.FrozenCorpse, "Corpse at 15s (<60s) must remain tangible FrozenCorpse");
+            Assert(deadOld.Tier == PhysicsLodTier.StaticCorpse, "Old corpse (>=60s) must become StaticCorpse");
         }
 
         private static void TestCorpseNeverFreezesUprightOrMidFall()
@@ -210,15 +210,17 @@ namespace DummyWarMod.Tests
             Assert(stuckUpright.Tier != PhysicsLodTier.FrozenCorpse && stuckUpright.Tier != PhysicsLodTier.StaticCorpse,
                 $"Unsettled upright corpse must NOT freeze/static, got {stuckUpright.Tier}");
 
-            // Close settled corpse (8m from player) -> stays FrozenCorpse (tangible colliders), NOT collider-less StaticCorpse!
-            var nearSettled = PhysicsAiLodModel.EvaluateSoldier(8f, 2, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
-            Assert(nearSettled.Tier == PhysicsLodTier.FrozenCorpse, $"Close settled corpse should stay tangible FrozenCorpse, got {nearSettled.Tier}");
+            // Close settled corpse at 20s (<60s) stays FrozenCorpse (tangible); after 61s becomes StaticCorpse even at 2m!
+            var nearSettled20s = PhysicsAiLodModel.EvaluateSoldier(2f, 2, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(nearSettled20s.Tier == PhysicsLodTier.FrozenCorpse, $"Close settled corpse at 20s should stay tangible FrozenCorpse, got {nearSettled20s.Tier}");
+            var nearSettled61s = PhysicsAiLodModel.EvaluateSoldier(2f, 2, 80, false, true, 61f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(nearSettled61s.Tier == PhysicsLodTier.StaticCorpse, $"Close settled corpse after 60s should become StaticCorpse even near player, got {nearSettled61s.Tier}");
 
-            // Far settled corpse at 20s (<180s) stays tangible FrozenCorpse; after 185s (>=180s) becomes StaticCorpse
-            var farSettled20s = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 20f, corpseSettledOnGround: true, false, 2, 2, in b);
-            Assert(farSettled20s.Tier == PhysicsLodTier.FrozenCorpse, $"Corpse at 20s must stay tangible FrozenCorpse, got {farSettled20s.Tier}");
-            var farSettled185s = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 185f, corpseSettledOnGround: true, false, 2, 2, in b);
-            Assert(farSettled185s.Tier == PhysicsLodTier.StaticCorpse, $"Far settled corpse after 180s should become StaticCorpse, got {farSettled185s.Tier}");
+            // Far settled corpse at 55s (<60s) stays tangible FrozenCorpse; after 65s (>=60s) becomes StaticCorpse
+            var farSettled55s = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 55f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(farSettled55s.Tier == PhysicsLodTier.FrozenCorpse, $"Corpse at 55s must stay tangible FrozenCorpse, got {farSettled55s.Tier}");
+            var farSettled65s = PhysicsAiLodModel.EvaluateSoldier(28f, 10, 80, false, true, 65f, corpseSettledOnGround: true, false, 2, 2, in b);
+            Assert(farSettled65s.Tier == PhysicsLodTier.StaticCorpse, $"Far settled corpse after 60s should become StaticCorpse, got {farSettled65s.Tier}");
         }
 
         private static void TestBotPersonalityAndSituationalDecisions()

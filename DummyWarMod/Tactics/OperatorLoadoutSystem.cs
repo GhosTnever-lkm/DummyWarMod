@@ -5,6 +5,7 @@ using System.Text;
 using CombatSandbox;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
+using DummyWarMod.Maps;
 using DummyWarMod.Missions;
 using DummyWarMod.Simulation;
 using DummyWarMod.TestLab;
@@ -58,7 +59,7 @@ namespace DummyWarMod.Tactics
         private CombatBrain lastSpawnedOperator;
         private bool pendingAutoSpawn;
         private float autoSpawnAt;
-        private bool pendingFiringRange;
+        private readonly FiringRangeSession firingRange = new FiringRangeSession();
         private float firingRangeSetupAt;
 
         public OperatorPresetStoreData Store
@@ -191,7 +192,10 @@ namespace DummyWarMod.Tactics
         public void InitializeStore(string configDir)
         {
             if (string.IsNullOrEmpty(configDir)) return;
-            configPath = Path.Combine(configDir, "DummyWarMod_Operator.cfg");
+            // Visual QA can open and close the editor (which saves its current profile).
+            // Keep those writes away from the player's actual loadout.
+            configPath = Path.Combine(configDir, TestLabConfig.AutoRunEnabled
+                ? "DummyWarMod_Operator.testlab.cfg" : "DummyWarMod_Operator.cfg");
             Load();
         }
 
@@ -211,18 +215,26 @@ namespace DummyWarMod.Tactics
             SceneManager.sceneLoaded -= OnSceneLoaded;
             CleanupOwnedMaterials();
             ClearCamoCache();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                firingRange.Reset(ref PlayerSandboxController.InfiniteAmmoEnabled, ref PlayerSandboxController.DisableBotAI);
+                Instance = null;
+            }
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
+            if (mode != LoadSceneMode.Single) return;
+            bool setupRange = firingRange.ReplaceScene(scene.name == "CombatZone",
+                ref PlayerSandboxController.InfiniteAmmoEnabled, ref PlayerSandboxController.DisableBotAI);
+            firingRangeSetupAt = 0f;
             CleanupOwnedMaterials();
             ClearCamoCache();
             lastSpawnedOperator = null;
             pendingAutoSpawn = false;
 
             if (TestLabConfig.AutoRunEnabled) return;
-            if (pendingFiringRange && !IsMainMenuScene(scene.name))
+            if (setupRange)
             {
                 firingRangeSetupAt = Time.unscaledTime + 1.5f;
                 return;
@@ -328,13 +340,13 @@ namespace DummyWarMod.Tactics
         {
             if (TestLabConfig.AutoRunEnabled) return;
 
-            if (pendingFiringRange && firingRangeSetupAt > 0f && Time.unscaledTime >= firingRangeSetupAt)
+            if (firingRangeSetupAt > 0f && Time.unscaledTime >= firingRangeSetupAt)
             {
                 if (BattleDirector.Instance != null)
                 {
-                    pendingFiringRange = false;
                     firingRangeSetupAt = 0f;
-                    SetupFiringRangeEntities();
+                    if (TestRoomBuilder.ActiveArenaKind == PendingArenaKind.TrenchRedoubt)
+                        SetupFiringRangeEntities();
                 }
             }
 
@@ -383,19 +395,18 @@ namespace DummyWarMod.Tactics
         /// </summary>
         public void LaunchFiringRange()
         {
+            if (LoadingScreen.Busy || TestLabConfig.AutoRunEnabled) return;
             Save();
-            pendingFiringRange = true;
-            firingRangeSetupAt = 0f;
             MissionDirector.LaunchEmptySandbox(MissionMapKind.TrenchRedoubt, lighting: 0);
+            // Launch schedules an asynchronous Single load. Arm only after it succeeds.
+            firingRange.Request();
+            firingRangeSetupAt = 0f;
         }
 
         private void SetupFiringRangeEntities()
         {
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null) return;
-
-            PlayerSandboxController.InfiniteAmmoEnabled = true;
-            PlayerSandboxController.SetDisableBotAI(true);
 
             CombatBrain op = SpawnAndPossessOperator();
             if (op == null) return;
@@ -438,7 +449,8 @@ namespace DummyWarMod.Tactics
                 }
             }
 
-            PlayerSandboxController.SetDisableBotAI(true);
+            firingRange.Enter(ref PlayerSandboxController.InfiniteAmmoEnabled, ref PlayerSandboxController.DisableBotAI);
+            PlayerSandboxController.SetDisableBotAI(true); // Clear orders for existing bots, including the new targets.
             dir.Notice?.Invoke("ТИР ГОТОВ: ∞ патроны · 3 мишени (12м / 25м / 45м) · [Shift+F10] вернуть редактор");
             Plugin.Log?.LogInfo("[Operator] Firing Range initialized with 3 stationary targets (12m/25m/45m).");
         }

@@ -101,6 +101,63 @@ namespace DummyWarMod.Tests
             CheckProceduralMesh("LooseBarrel", WorldModelBuilder.LooseBarrel(), 800, 1.8f, 2.3f);
         }
 
+        // Separate regression gate for three decorative world props. Keep the shared
+        // procedural check unchanged so this stricter tolerance does not affect other models.
+        private static void TestLooseDecorativePropGeometry()
+        {
+            CheckLooseDecorativeProp("LooseCrate", WorldModelBuilder.LooseCrate(), 400,
+                new[] { -0.500f, -0.500f, -0.500f, 0.500f, 0.500f, 0.500f });
+            CheckLooseDecorativeProp("LooseCanister", WorldModelBuilder.LooseCanister(), 400,
+                new[] { -0.440f, -0.460f, -0.400f, 0.440f, 0.567f, 0.400f });
+            CheckLooseDecorativeProp("LooseBarrel", WorldModelBuilder.LooseBarrel(), 800,
+                new[] { -0.505f, -1.000f, -0.505f, 0.505f, 1.070f, 0.505f });
+        }
+
+        private static void CheckLooseDecorativeProp(string name, ProceduralMeshData mesh, int maxTris, float[] baselineBounds)
+        {
+            Assert(mesh != null && mesh.Positions != null && mesh.Normals != null &&
+                mesh.Uvs != null && mesh.Indices != null, $"{name}: missing mesh channels");
+            Assert(mesh.Positions.Length % 3 == 0, $"{name}: malformed position channel");
+            Assert(mesh.Normals.Length == mesh.Positions.Length && mesh.Uvs.Length == mesh.VertexCount * 2,
+                $"{name}: mismatched vertex channels");
+
+            // Existing gate covers finite positions/UVs, normalized normals, index
+            // validity, outward winding, and the established triangle/vertex budget.
+            CheckProceduralMesh(name, mesh, maxTris);
+            for (int i = 0; i < mesh.Normals.Length; i++)
+                Assert(!float.IsNaN(mesh.Normals[i]) && !float.IsInfinity(mesh.Normals[i]),
+                    $"{name}: non-finite normal component {i}");
+
+            // Unit-scale decorative props may use very small trim faces, but no
+            // repeated vertices or numerically degenerate rendered triangles.
+            const double minCrossProductSq = 1e-12;
+            for (int t = 0; t < mesh.TriangleCount; t++)
+            {
+                int a = mesh.Indices[t * 3], b = mesh.Indices[t * 3 + 1], c = mesh.Indices[t * 3 + 2];
+                Assert(a != b && b != c && c != a, $"{name}: repeated index at triangle {t}");
+                int ia = a * 3, ib = b * 3, ic = c * 3;
+                double ux = (double)mesh.Positions[ib] - mesh.Positions[ia];
+                double uy = (double)mesh.Positions[ib + 1] - mesh.Positions[ia + 1];
+                double uz = (double)mesh.Positions[ib + 2] - mesh.Positions[ia + 2];
+                double vx = (double)mesh.Positions[ic] - mesh.Positions[ia];
+                double vy = (double)mesh.Positions[ic + 1] - mesh.Positions[ia + 1];
+                double vz = (double)mesh.Positions[ic + 2] - mesh.Positions[ia + 2];
+                double x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+                double crossSq = x * x + y * y + z * z;
+                Assert(!double.IsNaN(crossSq) && !double.IsInfinity(crossSq) && crossSq > minCrossProductSq,
+                    $"{name}: degenerate triangle {t} (crossSq={crossSq:G6})");
+            }
+
+            // Bounds of the pre-art-pass meshes, in model coordinates. Allow a
+            // 0.025-unit cosmetic trim tolerance on each face, not a scale or pivot drift.
+            const float envelopeTolerance = 0.025f;
+            mesh.GetBounds(out float x0, out float y0, out float z0, out float x1, out float y1, out float z1);
+            float[] actualBounds = { x0, y0, z0, x1, y1, z1 };
+            for (int i = 0; i < actualBounds.Length; i++)
+                Assert(Math.Abs(actualBounds[i] - baselineBounds[i]) <= envelopeTolerance,
+                    $"{name}: envelope face {i} drifted ({actualBounds[i]:F3}; baseline {baselineBounds[i]:F3})");
+        }
+
         private static void TestWorldModelsAirMinesAndEquip()
         {
             CheckProceduralMesh("Mi24Hull", WorldModelBuilder.Mi24Hull(), 1400, 8.0f, 18.0f);

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using BepInEx;
 using CombatSandbox.Demo;
 using DummyWarMod.Diagnostics;
@@ -32,8 +31,10 @@ namespace DummyWarMod.Missions
         private List<SquadMemberRecord> team = new List<SquadMemberRecord>();
         private CampaignOption option;
         private string savePath;
+        private bool recoveredFromBackup;
 
         public SquadCampaignRoster Roster { get; private set; }
+        public bool HasSaveError { get; private set; }
         /// <summary>Result of the last battle of this session.</summary>
         public CampaignReport LastReport { get; private set; }
 
@@ -57,31 +58,25 @@ namespace DummyWarMod.Missions
 
         public void Load()
         {
-            Roster = null;
-            if (File.Exists(savePath))
+            Roster = CampaignSaveFiles.Load(savePath, out recoveredFromBackup, (path, ex) =>
             {
-                try { Roster = SquadCampaignModel.Deserialize(File.ReadAllText(savePath, Encoding.UTF8)); }
-                catch (Exception ex)
-                {
-                    ModDiagnostics.LogCaught("SquadCampaign.Load", ex);
-                    WeaponLoadoutStore.KeepDamagedFile(savePath);
-                }
-            }
-            if (Roster == null) Roster = new SquadCampaignRoster();
+                ModDiagnostics.LogCaught("SquadCampaign.Load", ex);
+                WeaponLoadoutStore.KeepDamagedFile(path);
+            });
+            HasSaveError = false;
         }
 
         public void Save()
         {
-            try
+            if (CampaignSaveFiles.TrySave(savePath, Roster, recoveredFromBackup, out Exception error))
             {
-                string tmp = savePath + ".tmp";
-                File.WriteAllText(tmp, SquadCampaignModel.Serialize(Roster), new UTF8Encoding(false));
-                File.Copy(tmp, savePath, overwrite: true);
-                File.Delete(tmp);
+                recoveredFromBackup = false;
+                HasSaveError = false;
             }
-            catch (Exception ex)
+            else
             {
-                ModDiagnostics.LogCaught("SquadCampaign.Save", ex);
+                HasSaveError = true;
+                ModDiagnostics.LogCaught("SquadCampaign.Save", error);
             }
         }
 
@@ -118,7 +113,7 @@ namespace DummyWarMod.Missions
         /// <summary>Called when the mission starts placing soldiers, including after a reset of the placement.</summary>
         public void BeginPlacement() => enlisted.Clear();
 
-        public SquadMemberRecord SoldierForSlot(int slot) => slot < team.Count ? team[slot] : null;
+        public SquadMemberRecord SoldierForSlot(int slot) => slot >= 0 && slot < team.Count ? team[slot] : null;
 
         public static CombatBrain.Role DutyFor(SquadMemberRecord m, int slot)
         {

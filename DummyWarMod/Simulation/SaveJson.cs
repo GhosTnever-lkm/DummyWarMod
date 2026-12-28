@@ -23,11 +23,15 @@ namespace DummyWarMod.Simulation
         }
 
         /// <summary>Throws FormatException on damaged input, so callers can tell it from an empty save.</summary>
-        public static object Read(string json)
+        public static object Read(string json) => Read(json, null, null);
+
+        // Allow a schema to validate one unambiguous root numeric field before floating-point conversion.
+        // All other fields (including nested fields of the same name) keep the ordinary reader.
+        internal static object Read(string json, string exactRootNumberKey, Func<string, double> parseExactNumber)
         {
             if (json == null) throw new FormatException("JSON is null");
             int p = json.Length > 0 && json[0] == '\uFEFF' ? 1 : 0;
-            object value = ReadValue(json, ref p, 0);
+            object value = ReadValue(json, ref p, 0, exactRootNumberKey, parseExactNumber);
             SkipSpace(json, ref p);
             if (p != json.Length) throw Bad("unexpected text after the end", p);
             return value;
@@ -118,7 +122,8 @@ namespace DummyWarMod.Simulation
             sb.Append('"');
         }
 
-        private static object ReadValue(string s, ref int p, int depth)
+        private static object ReadValue(string s, ref int p, int depth,
+            string exactRootNumberKey = null, Func<string, double> parseExactNumber = null)
         {
             if (depth > MaxDepth) throw Bad("nested too deep", p);
             SkipSpace(s, ref p);
@@ -134,7 +139,14 @@ namespace DummyWarMod.Simulation
                     SkipSpace(s, ref p);
                     string key = ReadString(s, ref p);
                     if (!TryTake(s, ref p, ':')) throw Bad("expected ':'", p);
-                    map[key] = ReadValue(s, ref p, depth + 1);
+                    if (parseExactNumber != null && key == exactRootNumberKey)
+                    {
+                        // ReadString has already decoded escapes, so equivalent spellings are duplicates too.
+                        if (map.ContainsKey(key)) throw Bad("duplicate " + key, p);
+                        SkipSpace(s, ref p);
+                        map[key] = parseExactNumber(ReadNumberToken(s, ref p));
+                    }
+                    else map[key] = ReadValue(s, ref p, depth + 1);
                 }
                 while (TryTake(s, ref p, ','));
                 if (!TryTake(s, ref p, '}')) throw Bad("expected '}'", p);
@@ -156,9 +168,16 @@ namespace DummyWarMod.Simulation
             if (TryWord(s, ref p, "null")) return null;
 
             int start = p;
-            while (p < s.Length && (char.IsDigit(s[p]) || "+-.eE".IndexOf(s[p]) >= 0)) p++;
-            if (p > start && double.TryParse(s.Substring(start, p - start), NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) return d;
+            string token = ReadNumberToken(s, ref p);
+            if (p > start && double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) return d;
             throw Bad("unexpected character", start);
+        }
+
+        private static string ReadNumberToken(string s, ref int p)
+        {
+            int start = p;
+            while (p < s.Length && (char.IsDigit(s[p]) || "+-.eE".IndexOf(s[p]) >= 0)) p++;
+            return s.Substring(start, p - start);
         }
 
         private static string ReadString(string s, ref int p)

@@ -55,14 +55,6 @@ namespace DummyWarMod.Audio
             }
         }
 
-        private static bool MatchTag(byte[] b, int offset, char c0, char c1, char c2, char c3)
-        {
-            return b[offset] == (byte)c0
-                && b[offset + 1] == (byte)c1
-                && b[offset + 2] == (byte)c2
-                && b[offset + 3] == (byte)c3;
-        }
-
         public static AudioClip LoadFromBytes(byte[] bytes, string clipName)
         {
             return LoadFromBytes(bytes, clipName, out _);
@@ -76,69 +68,13 @@ namespace DummyWarMod.Audio
         public static AudioClip LoadFromBytes(byte[] bytes, string clipName, float pcmMakeupGain, out float rmsLinear)
         {
             rmsLinear = 0.14f;
-            if (bytes == null || bytes.Length < 44) return null;
-            if (!MatchTag(bytes, 0, 'R', 'I', 'F', 'F')) return null;
-            if (!MatchTag(bytes, 8, 'W', 'A', 'V', 'E')) return null;
-
-            bool hasFmt = false;
-            int audioFormat = 0; // 1 = PCM, 3 = IEEE Float, 0xFFFE = Extensible
-            int channels = 0;
-            int sampleRate = 0;
-            int bitsPerSample = 0;
-            int dataOffset = -1;
-            int dataSize = 0;
-
-            int pos = 12;
-            while (pos + 8 <= bytes.Length)
-            {
-                bool isFmt = MatchTag(bytes, pos, 'f', 'm', 't', ' ');
-                bool isData = !isFmt && MatchTag(bytes, pos, 'd', 'a', 't', 'a');
-                uint rawChunkSize = BitConverter.ToUInt32(bytes, pos + 4);
-                pos += 8;
-
-                long remaining = bytes.Length - pos;
-                if (remaining < 0) break;
-                int chunkSize = rawChunkSize > (uint)remaining ? (int)remaining : (int)rawChunkSize;
-
-                if (isFmt && chunkSize >= 16)
-                {
-                    audioFormat = BitConverter.ToUInt16(bytes, pos);
-                    channels = BitConverter.ToUInt16(bytes, pos + 2);
-                    sampleRate = BitConverter.ToInt32(bytes, pos + 4);
-                    bitsPerSample = BitConverter.ToUInt16(bytes, pos + 14);
-
-                    // WAVE_FORMAT_EXTENSIBLE (0xFFFE): real subformat tag (1=PCM, 3=Float) sits at offset +24
-                    if (audioFormat == 0xFFFE && chunkSize >= 40)
-                    {
-                        audioFormat = BitConverter.ToUInt16(bytes, pos + 24);
-                    }
-                    hasFmt = true;
-                }
-                else if (isData)
-                {
-                    dataOffset = pos;
-                    dataSize = chunkSize;
-                }
-
-                if (hasFmt && dataOffset >= 0) break;
-
-                long step = (long)chunkSize + (chunkSize & 1);
-                if (step < 0 || pos + step > bytes.Length) break;
-                pos += (int)step;
-            }
-
-            if (!hasFmt || dataOffset < 0 || dataSize <= 0 || channels < 1 || channels > 2 || sampleRate < 4000 || sampleRate > 192000)
-                return null;
-
-            bool validPcm = (audioFormat == 1) && (bitsPerSample == 8 || bitsPerSample == 16 || bitsPerSample == 24 || bitsPerSample == 32);
-            bool validFloat = (audioFormat == 3) && (bitsPerSample == 32);
-            if (!validPcm && !validFloat) return null;
-
-            int bytesPerSample = bitsPerSample / 8;
-            int availBytes = Math.Min(dataSize, bytes.Length - dataOffset);
-            int frameBytes = bytesPerSample * channels;
-            if (frameBytes <= 0) return null;
-            int frames = availBytes / frameBytes;
+            if (!WavContainerBounds.TryParse(bytes, out WavContainerMetadata metadata)) return null;
+            int audioFormat = metadata.AudioFormat;
+            int channels = metadata.Channels;
+            int sampleRate = metadata.SampleRate;
+            int bitsPerSample = metadata.BitsPerSample;
+            int dataOffset = metadata.DataOffset;
+            int frames = metadata.FrameCount;
             if (frames <= 4) return null;
 
             long totalSampleCount = (long)frames * channels;

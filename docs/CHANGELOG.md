@@ -457,3 +457,61 @@ un_tests.ps1 и обёртке src/verify.ps1 разделены режимы ch
 - **2026-12-26 (feat/models-weapons — оружие, обвесы и .dwlod)**: скруглённые фаски и 16–48-гранные детали на 26 стволах и 55 обвесах ModelArt (rig-допуск <=0.56 мм); уровни дальности `.dwlod` (`DWL1`, `WeaponLodSystem` без аллокаций, GPU instancing, `Rendering.WeaponModelLod`); `ModelArt/build_extra_lods.py` сгенерировал `.dwlod` для 42 обвесов `att_mwp_*`/legacy и 5 `gear_*` (287,446 -> 106,193 -> 35,262 треуг., 128/128 `DWL1` PASS).
 - **2026-12-26 (feat/models-vehicles — техника и ходовая)**: исправлены вырезанные `WheelCollider.center` и геттер `steerAngle` (угол руля извлекается из `GetWorldPose`); 2-проходный 8-секторный поиск колёс находит все 8 колёс `apc_btr82a_hull.dwmesh`; фоновая сварка, слияние сабмешей, LOD1/LOD2, сажа повреждений, общие меши колеса и GPU instancing; скульптурированные меши Урал-4320 + ЗУ-23-2 с вращающимися/поворачивающимися колёсами и микро-раскачкой корпуса от попаданий.
 - **2026-12-26 (feat/models-world — снаряжение, мир, авиация, оборудование)**: `WorldModelBuilder` + `ProceduralMeshCache` заменили грубые примитивы на объединённые скульптурированные меши (шлемы, бронежилеты SAPI, подсумки, рация, рюкзаки, пояс; грузовики/пикапы с круглыми колёсами, деревья, кусты, контейнеры, Нью-Джерси, мешки, фонари, ящики/канистры/бочки; Ми-24П, ракеты «Игла-С»/ПТРК, парашют со стропами, щит «Вант-ВМ», мины ТМ-62М/МОН-50/ПМН-2, 8 видов полевого имущества) с общими GPU-instanced материалами.
+
+- **2026-12-27 (Кампания «Рубеж» — улучшение прохождения и качества интерфейса)**:
+  - `Simulation/MissionModel.cs`, `Missions/MissionDirector.cs`: в кампанийной волновой обороне добавлено альтернативное завершение волны после 60 секунд контроля точки, видимый таймер, ограничение подкреплений с учётом оставшихся противников. Поражение при потере точки сохраняется; правила обычных миссий не меняются.
+  - `Simulation/CampaignModel.cs`: связаны брифинги восьми этапов, понятнее цена выбора, уточнена цель обороны и убрано ложное обещание пополнения из спасённых бойцов.
+  - `UI/ModUI.Campaign.cs`: подтверждение и отмена отступления, сводка готовности, резервов и журнала, перенос длинного текста на карточках.
+  - `Simulation/SquadCampaignModel.cs`, `Missions/SquadCampaignSystem.cs`: атомарное сохранение, резервная копия и восстановление, нормализация загруженного состава/прогресса, уникальные идентификаторы бойцов.
+  - Регрессионные проверки в `DummyWarMod.Tests/Tests.CampaignDefense.cs`, `DummyWarMod.Tests/Tests.Campaign.cs`; сценарий `campaign` в `DummyWarMod/TestLab/TestLabRunner.Campaign.cs` дополнен проверкой резервного сохранения в изолированном TestLab-слоте.
+
+  - Проверка: Release-сборка 0 предупреждений/ошибок, 256/256 автономных тестов PASS; живой сценарий campaign (графический, seed 1337) PASS, 0 ошибок, восемь снимков кампании, проверка восстановления резервного сохранения; SHA-256 личного сохранения не изменился. Полное прохождение всех восьми этапов ботами отдельно не проверено.
+
+- **2026-12-27 (FIELD OPS — оригинальный редизайн интерфейса)**:
+  - `UI/TacticalTheme.cs`, `UI/ModUI.cs`: квадратные графитовые поверхности, песочный акцент, спокойные семантические цвета, единый системный шрифт, различимые disabled/hover/active, адаптивный масштаб основных окон и читаемый HUD.
+  - `UI/ModUI.Campaign.cs`: страницы «Задание / Отряд / Журнал», маршрут операции, полноценные брифинги развилок, плоская ведомость состава и новый дебрифинг.
+  - `UI/MainMenuCleanupPatches.cs`, `UI/QuickBattleConstructorUI.cs`, `Optimization/SettingsTabInjector.cs`: более прямой вход в кампанию, конструктор и экипировку, организованные настройки.
+  - `UI/OperatorLoadoutUI*.cs`: адаптивный док, строки каталога и ведомость экипировки, спокойные выноски.
+  - `UI/ContextualRadialMenu.View.cs`, `TacticalMinimapSystem.cs`, `HitDirectionHud.cs`, `TacticalFieldGuideUI.cs`: унифицированные игровые индикаторы и справочник.
+  - `TestLab/TestLabRunner.Campaign.cs`, `TestLabRunner.cs`, `TestLabConfig.cs` и `Tactics/OperatorLoadoutSystem.cs`: расширенная проверка кампании/визуальный сценарий field_ops_ui, отдельный тестовый профиль экипировки. Игровая механика не изменена. См. `docs/FIELD_OPS_UI.md`.
+
+  - Визуальная полировка по реальным кадрам: полноразмерный первый пункт «Кампания» в главном меню, тёплый нейтральный фон 3D-предпросмотра, маркер выбранного элемента в песочном цвете, палитра нативных вкладок настроек. Проверено на 1280×600, 1280×720 и 1024×600. Компиляция 0 ошибок/предупреждений, 256/256 автономных тестов PASS; campaign + field_ops_ui PASS (0 ошибок), повторный field_ops_ui после полировки PASS (0 ошибок). SHA-256 личного отряда и профиля оператора совпали до/после. Предыдущая рабочая DLL сохранена отдельно в backups/2026-12-27_041857_before_FIELD_OPS.
+
+- **2026-12-27 (ART PASS — визуальная полировка 3D)**:
+  - UV-шов ткани, нейтральная одежда, цельная оправа, матовые нашивки (`CivilianVisualBuilder.cs`, `SoldierRoleVisuals.cs`); бесшовная фактура древесины/штукатурки и собственная ткань мебели (`TestRoomBuilder.MapProps.cs`).
+  - Три декоративных пропса с прежними размерами и коллизиями (`WorldModelBuilder.cs`), корректные PBR-касательные только шести ключей мирного реквизита (`ProceduralMeshCache.cs`), спокойная микротекстура ткани и матовые параметры (`OperatorGearVisualBuilder.cs`).
+  - Чистый нейтральный фон, цельный подиум, независимый свет миниатюр и студии, калибровка портретного света по кадрам (`OperatorPreviewStudio.cs`). Новая регрессия нейтральных мешей в `Tests.WorldModels.cs` / `Program.cs`.
+  - Проверено: Release, 257/257 тестов, field_ops_ui PASS (повтор после света PASS), civilians/cqb_room/labyrinth 3/3 PASS, 0 ошибок; исходная DLL и предыдущие кадры зарезервированы, личные сохранения по SHA-256 не изменены. См. `docs/ART_PASS.md`. Не заявляется полное исчерпывающее покрытие всех моделей.
+
+- **2026-12-27 (NPC VISUAL — нейтральная художественная анимация)**:
+  - `NeutralArrivalCueModel.cs`, `CivilianFacialPresentationModel.cs`, визуальные участки `CivilianAgent.cs`: плавная мимика, индивидуальное моргание детских глазных слоёв, краткое нейтральное косметическое выражение, без изменения AI/игрового состояния.
+  - `CivilianManager.cs`, `CivilianClothIdleMotion.cs`, `CivilianClothIdleModel.cs`: мягкая синхронная renderer-only микродеформация одежды, точный neutral reset, fail-closed при отсутствующем/перенесённом leaf, без костей/коллайдеров/физики. `Tests.NpcVisualPresentation.cs`, `Program.cs`: чистые регрессии.
+  - Release 258/258 PASS, isolated civilians smoke PASS (0 ошибок); личные сохранения по SHA-256 неизменны. `docs/NPC_VISUAL.md`; перед NPC сохранена предыдущая установленная DLL. Крупные планы всех NPC пока не подтверждены, нужна отдельная нейтральная галерея.
+
+- **2026-12-27 (NPC visual QA / плечи и веки)**:
+  - Opt-in `npc_visual_gallery` (TestLabConfig/Runner/new partial), 57/57 render-only 1280×720 frames, paired manifest; truthful staging/coverage limits.
+  - `CivilianVisualBuilder.cs` T32 periodic cosmetic textile patterns 0/1/3, no geometry change; T36 shoulder decorative joins women/elderly only: 6/6 through-background gaps closed, 36 outer bboxes unchanged, hair deferred.
+  - T38 `CivilianFacialPresentationModel.cs`, `CivilianAgent.cs`, gallery staged helper and pure tests: child minimum white/blue pixels gone, dark crease visible + exact open/reopen geometry; previous blink timing unchanged; no adult/live temporal claim.
+  - Release 258/258, paired gallery + independent acceptance, isolated civilians smoke PASS, new post-return SHA-only before/after match. See `docs/NPC_VISUAL.md`.
+
+## 2026-12-27 — надёжность TestLab и UI (T33–T56)
+- Кампания: строгая валидация активной ведомости, резервное восстановление/безопасная повторная запись; синтетические фикстуры. TestLab: schema2 strict run report, cooperative lease, staged SHA deployment/package, fail-closed CLI и изолированный неперсистентный mod config; опциональная NPC render-only галерея 57 PNG, manifest + индекс; общая проверка границ WAV.
+- Нейтральный HUD/справка: exact visible Q hint, строка состояния в панели при подтверждённой привязке, категории/поиск/активный spacing и сохранение collapse state; точные внутриматчевые визуальные контексты пока не аттестованы.
+- Общие графические ресурсы: native fallback при неудачном Create, точное восстановление исходного состояния reflection probe, отказ неполного импорта и очистка только собственных ресурсов. Не утверждать прямое обнаружение device-loss без stripped API.
+- Компактный каталог 1024×600, generic studio backdrop и scrim только окна миссий; независимое сравнение 12 кадров подтвердило улучшение текста, композиции и сохранение портретов. Прокрутка теперь хранится по ранее отображённому ключу, 11 синтетических проверок; реальное взаимодействие ещё не аттестовано.
+- Unit 261/261, strict gallery 1/1, UI/civilians 2/2 и field_ops_ui 1/1 PASS; текущий SHA 35F47B286860347AEC579EC9EEB4E96245ECCB0ABBABF0B8909E1A77EA186ABA. Резервы, реестр путей, точные измерения и ограничения: `docs/CORRECTNESS_TESTLAB.md`.
+
+## 2026-12-27 — пропорции области предпросмотра (T62)
+- `UI/OperatorLoadoutUI.cs`: общие физические отступы и blended scale для нейтрального aspect, исходные режимы dock/fullWidth/hidden сохранены; 2560×1080 1.9493→2.0390, 16:9/компактные прежние. Независимое source review, 8+16 синтетических сравнений и 261/261 unit PASS; реальный ultrawide кадр не аттестован. Live resize/reflow намеренно отложен до изоляции смешанного UI/data rebuild.
+- Standalone deploy SHA **AED7C43E73F31E58CB0B77CF5F517E58BC351F0F9372110FE8147FA4CD40593F** проверен; предыдущая DLL в `backups/2026-12-27_1116_before_AdaptiveLayout/BeforeDeploy_35F47B.dll`. См. `docs/CORRECTNESS_TESTLAB.md`.
+
+## 2026-12-27 — схемы косметических карточек (T78–T81)
+- `UI/OperatorLoadoutUI.Studio.cs`: пять нейтральных category pictograms вместо кодовых placeholders, честная подпись «СХЕМА КАТЕГОРИИ · #n», сохранены названия/статусы/выбор. Это не индивидуальные фото предметов и не исправление фактических 3D вариантов.
+- `TestLab/TestLabRunner.cs` + ограниченный `TryOpenNeutralAuditDrawer`: в изолированном field_ops_ui пять новых drawer-captures без выбора варианта или личного профиля, сброс UI/строгий контроль количества. Unit 261/261, final 1/1 PASS, 17 свежих PNG, независимая визуальная приёмка пяти окон/18 карточек 1280×720. Compact/click/A→B→A не аттестованы.
+- Installed SHA AA8E51244FF4A6CEE6B080F118EFE6A434C20647B932EE9EC0A0837846B54DE3; предыдущая DLL резервирована и SHA проверена. `docs/CORRECTNESS_TESTLAB.md` содержит точные пути, отчет и ограничения.
+
+## 2026-12-28 — исправления жизненного цикла тира, миссии и сохранения кампании
+- `Tactics/OperatorLoadoutSystem.cs`, `Simulation/FiringRangeSession.cs`: временная аренда двух переключателей песочницы; после Single-перехода, повторной загрузки или уничтожения владелец восстанавливает исходные значения. Неудачный спавн не включает режим. Additive-переход не завершает тир.
+- `Missions/MissionDirector.cs`, `Simulation/MissionPlacement.cs`: фазы Idle/Preparing/Ready/Combat и поколение подготовки; F2/кнопки старта не запускают бой до завершения расстановки, устаревшие вложенные корутины прекращаются; Single-переход завершает старую миссию, очередь новой миссии сохраняется до целевой сцены. Отступление учитывается только для фактически начавшегося боя.
+- `Simulation/SaveJson.cs`, `SquadCampaignModel.cs`, `CampaignSaveFiles.cs`: проверка точного верхнеуровневого Outcome до округления, отказ неверных/повторяющихся полей, совместимость старых сохранений без Outcome и допустимых целых числовых эквивалентов; корректный .bak сохраняется при повреждённом основном файле и повторе записи. Межпроцессная гонка между проверкой и заменой не аттестована.
+- Регрессии: `Tests.FiringRange.cs`, `Tests.MissionPlacement.cs`, `Tests.CampaignOutcomeRecovery.cs`, регистрация в `Program.cs`. Изолированные проверки тира 32/32, миссии 22/22 плюс 8/8 сценовых, 9/9 групп сохранений; полный Release check 264/264 PASS, 0 warnings/errors. Живая игра не запускалась, личные сохранения не открывались. DLL установлена штатно, SHA-256 F9256D117267D67C34CEEF1452A8AD52A81FB040324173FFC8C92AEED131ADBE; прежняя версия проверена и сохранена в `backups/2026-12-28_0055_before_CampaignRangeFix_AA8E5124/DummyWarMod.dll`.

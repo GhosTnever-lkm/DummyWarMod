@@ -17,6 +17,20 @@ namespace DummyWarMod.TestLab
 
         public static bool CaptureCameraToPng(Camera cam, string filePath, int width = 960, int height = 540)
         {
+            return CaptureCameraCore(cam, filePath, width, height, false, out _, out _);
+        }
+
+        // Gallery publishes files once and inspects the same rendered pixel buffer.
+        internal static bool CaptureGalleryCameraToPng(Camera cam, string filePath, int width, int height, out bool uniformRgb, out string digest)
+        {
+            return CaptureCameraCore(cam, filePath, width, height, true, out uniformRgb, out digest);
+        }
+
+        private static bool CaptureCameraCore(Camera cam, string filePath, int width, int height, bool gallery, out bool uniformRgb, out string digest)
+        {
+            uniformRgb = false;
+            digest = null;
+            string pending = null;
             if (TestLabConfig.IsHeadless || Application.isBatchMode || cam == null || width <= 0 || height <= 0 || string.IsNullOrEmpty(filePath))
                 return false;
 
@@ -41,7 +55,20 @@ namespace DummyWarMod.TestLab
 
                 Color32[] pixels = tex.GetPixels32();
                 byte[] png = EncodeRgb24Png(pixels, width, height);
-                File.WriteAllBytes(filePath, png);
+                if (gallery)
+                {
+                    Color32 first = pixels[0];
+                    uniformRgb = true;
+                    foreach (Color32 p in pixels)
+                        if (p.r != first.r || p.g != first.g || p.b != first.b) { uniformRgb = false; break; }
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                        digest = BitConverter.ToString(sha.ComputeHash(png)).Replace("-", "").ToLowerInvariant();
+                    pending = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    File.WriteAllBytes(pending, png);
+                    File.Move(pending, filePath);
+                    pending = null;
+                }
+                else File.WriteAllBytes(filePath, png);
                 return true;
             }
             catch (Exception ex)
@@ -55,6 +82,11 @@ namespace DummyWarMod.TestLab
                 RenderTexture.active = prevActive;
                 if (rt != null) RenderTexture.ReleaseTemporary(rt);
                 if (tex != null) UnityEngine.Object.Destroy(tex);
+                if (pending != null)
+                {
+                    try { File.Delete(pending); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("PngWriter.GalleryTemporary", ex); }
+                }
             }
         }
 
@@ -64,8 +96,20 @@ namespace DummyWarMod.TestLab
         /// </summary>
         public static bool CaptureBackbufferToPng(string filePath, out float centerAvgLuma, out float centerNonBlackPct)
         {
+            return CaptureBackbufferWithLensStats(filePath, out centerAvgLuma, out centerNonBlackPct, out _, out _);
+        }
+
+        public static bool CaptureBackbufferWithLensStats(
+            string filePath,
+            out float centerAvgLuma,
+            out float centerNonBlackPct,
+            out float lensStdDev,
+            out int lensRange)
+        {
             centerAvgLuma = 0f;
             centerNonBlackPct = 0f;
+            lensStdDev = 0f;
+            lensRange = 0;
             if (TestLabConfig.IsHeadless || Application.isBatchMode || string.IsNullOrEmpty(filePath))
                 return false;
 
@@ -109,6 +153,36 @@ namespace DummyWarMod.TestLab
                 {
                     centerAvgLuma = (float)(sum / total);
                     centerNonBlackPct = (float)nonBlack / total;
+                }
+
+                // Measure central 12% x 12% square (inside magnified scope lens) for flat/opaque dead disc detection
+                int lx0 = (int)(sw * 0.44f), lx1 = Mathf.Max((int)(sw * 0.56f), lx0 + 1);
+                int ly0 = (int)(sh * 0.44f), ly1 = Mathf.Max((int)(sh * 0.56f), ly0 + 1);
+                int lStep = Mathf.Max(1, sw / 320);
+                double lSum = 0.0, lSumSq = 0.0;
+                int lCount = 0;
+                int minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+                for (int y = ly0; y < ly1; y += lStep)
+                {
+                    int row = y * sw;
+                    for (int x = lx0; x < lx1; x += lStep)
+                    {
+                        Color32 c = pixels[row + x];
+                        double lum = (c.r + c.g + c.b) / 3.0;
+                        lSum += lum;
+                        lSumSq += lum * lum;
+                        lCount++;
+                        if (c.r < minR) minR = c.r; if (c.r > maxR) maxR = c.r;
+                        if (c.g < minG) minG = c.g; if (c.g > maxG) maxG = c.g;
+                        if (c.b < minB) minB = c.b; if (c.b > maxB) maxB = c.b;
+                    }
+                }
+                if (lCount > 0)
+                {
+                    double mean = lSum / lCount;
+                    double variance = Math.Max(0.0, lSumSq / lCount - mean * mean);
+                    lensStdDev = (float)Math.Sqrt(variance);
+                    lensRange = Math.Max(maxR - minR, Math.Max(maxG - minG, maxB - minB));
                 }
 
                 byte[] png = EncodeRgb24Png(pixels, sw, sh);

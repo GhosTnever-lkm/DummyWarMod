@@ -486,6 +486,13 @@ namespace DummyWarMod.Simulation
 
     public static class MissionModel
     {
+        /// <summary>Seconds of uncontested objective control that complete each wave in the campaign.</summary>
+        public const float CampaignDefenseHoldSec = 60f;
+
+        /// <summary>Existing opponents count toward the next wave budget; they must not accumulate without a limit.</summary>
+        public static int CampaignDefenseReinforcements(int waveBudget, int remainingOpponents)
+            => Math.Max(0, Math.Max(0, waveBudget) - Math.Max(0, remainingOpponents));
+
         public static MissionRuntimeState CreateInitialState(MissionDefinition def)
         {
             var st = new MissionRuntimeState
@@ -634,14 +641,31 @@ namespace DummyWarMod.Simulation
                 st.EnemyHoldSec = Math.Max(0f, st.EnemyHoldSec - dt * 1.2f);
             }
 
-            // Wave cleared -> countdown to next wave or victory
-            if (st.ElapsedSec >= 5f && inp.AliveEnemies <= 0)
+            // Campaign waves can also be completed by controlling the objective: a distant or stuck
+            // opponent should not hold the entire operation hostage. Standalone missions keep their rules.
+            bool zoneControlled = inp.AlliesInPrimaryZone > 0 && inp.EnemiesInPrimaryZone <= 0;
+            if (def.IsCampaign && st.NextWaveCountdownSec <= 0f)
+            {
+                if (zoneControlled)
+                    st.HoldProgressSec = Math.Min(CampaignDefenseHoldSec, st.HoldProgressSec + dt);
+                else if (enemiesCapturing)
+                    st.HoldProgressSec = Math.Max(0f, st.HoldProgressSec - dt);
+            }
+
+            bool heldObjective = def.IsCampaign && st.HoldProgressSec >= CampaignDefenseHoldSec;
+            bool waveComplete = inp.AliveEnemies <= 0 || heldObjective ||
+                (def.IsCampaign && st.NextWaveCountdownSec > 0f);
+            // Once a campaign wave was completed, the break cannot be paused by a stray opponent.
+            // Losing the position or the squad still takes precedence over completing a wave.
+            if (st.ElapsedSec >= 5f && waveComplete)
             {
                 if (st.CurrentWave >= totalWaves)
                 {
                     st.PrimaryComplete = true;
                     st.Status = MissionStatus.Victory;
-                    st.ResultReasonRu = $"Все {totalWaves} волны штурма отбиты за {FormatTime(st.ElapsedSec)}!";
+                    st.ResultReasonRu = def.IsCampaign
+                        ? $"Позиция удержана: завершены все {totalWaves} волны за {FormatTime(st.ElapsedSec)}!"
+                        : $"Все {totalWaves} волны штурма отбиты за {FormatTime(st.ElapsedSec)}!";
                     st.StatusBannerRu = "ПОБЕДА — ОБОРОНА ВЫСТОЯЛА!";
                     st.ProgressLineRu = st.ResultReasonRu;
                     return;
@@ -658,6 +682,7 @@ namespace DummyWarMod.Simulation
                     {
                         st.NextWaveCountdownSec = 0f;
                         st.CurrentWave++;
+                        st.HoldProgressSec = 0f;
                         st.SpawnWaveRequested = true;
                         st.WaveSpawnSize = def.EnemyCount + (st.CurrentWave - 1) * Math.Max(1, def.WaveEnemyAdd);
                     }
@@ -669,6 +694,11 @@ namespace DummyWarMod.Simulation
                 ? $"Волна {st.CurrentWave}/{totalWaves} отбита — следующая через {st.NextWaveCountdownSec:0} с"
                 : $"Волна {st.CurrentWave}/{totalWaves}  •  Врагов: {inp.AliveEnemies}  •  Защитников: {inp.AliveAllies}{warn}";
             st.StatusBannerRu = $"{def.TitleRu}  |  ВОЛНА {st.CurrentWave}/{totalWaves}";
+            if (def.IsCampaign && st.NextWaveCountdownSec <= 0.1f)
+            {
+                string holdState = zoneControlled ? "Удержание" : "Пауза удержания";
+                waveInfo = $"Волна {st.CurrentWave}/{totalWaves}  •  {holdState} {st.HoldProgressSec:0}/{CampaignDefenseHoldSec:0} с  •  Враги: {inp.AliveEnemies}  •  Свои: {inp.AliveAllies}{warn}";
+            }
             st.ProgressLineRu = waveInfo;
         }
 

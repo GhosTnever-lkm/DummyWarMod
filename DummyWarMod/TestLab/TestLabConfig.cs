@@ -32,7 +32,7 @@ namespace DummyWarMod.TestLab
 
         public static readonly string[] ExtraScenarios =
         {
-            "graphics_audit", "graphics_fps", "graphics_motion", "campaign", "campaign_run", "defence_run", "playtest", "autopilot", "playtest_cqb", "playtest_trench", "playtest_urban", "ui_qa_audit", "gunsmith_audit", "vehicle_audit", "native_vehicle_audit", "bot_pickup_audit", "labyrinth", "labyrinth_mission"
+            "graphics_audit", "graphics_fps", "graphics_motion", "campaign", "campaign_run", "defence_run", "playtest", "autopilot", "playtest_cqb", "playtest_trench", "playtest_urban", "ui_qa_audit", "field_ops_ui", "gunsmith_audit", "vehicle_audit", "native_vehicle_audit", "bot_pickup_audit", "labyrinth", "labyrinth_mission", "npc_visual_gallery"
         };
 
         public static bool AutoRunEnabled { get; private set; }
@@ -44,11 +44,15 @@ namespace DummyWarMod.TestLab
         public static float TimeScale { get; private set; } = 2.5f;
         public static float ScenarioDurationSec { get; private set; } = 25f;
         public static string OutputDir { get; private set; }
+        public static string RunId { get; private set; }
+        public static string RequestedScenario { get; private set; }
+        public static string ConfigurationError { get; private set; }
         public static readonly List<string> ScenarioQueue = new List<string>();
 
-        public static void ParseCommandLine(string gameRootDir)
+        public static void ParseCommandLine(string gameRootDir, string[] args = null)
         {
-            AutoRunEnabled = false;
+            args = args ?? Environment.GetCommandLineArgs();
+            AutoRunEnabled = TestLabCliMode.IsAutoRunRequested(args);
             IsHeadless = Application.isBatchMode;
             CaptureScreenshots = false;
             Seed = 1337;
@@ -62,19 +66,21 @@ namespace DummyWarMod.TestLab
                 : Path.Combine(Path.GetTempPath(), "DummyWar_TestLabResults");
             ScenarioQueue.Clear();
 
-            string[] args = Environment.GetCommandLineArgs();
             string scenarioArg = null;
+            RunId = Guid.NewGuid().ToString("N");
+            RequestedScenario = null;
+            ConfigurationError = null;
+            int? requestedRamMb = null;
 
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i] ?? "";
                 string low = a.ToLowerInvariant();
 
-                if (low == "--test-lab" || low == "--test" || low == "-testlab")
-                {
-                    AutoRunEnabled = true;
-                }
-                else if (low == "--headless" || low == "-nographics" || low == "-batchmode")
+                // Explicit mode was already selected using the same pure predicate as Plugin.Awake.
+                if (TestLabCliMode.IsRunFlag(a))
+                    continue;
+                if (low == "--headless" || low == "-nographics" || low == "-batchmode")
                 {
                     IsHeadless = true;
                 }
@@ -82,10 +88,16 @@ namespace DummyWarMod.TestLab
                 {
                     CaptureScreenshots = true;
                 }
-                else if (low.StartsWith("--scenario="))
+                else if (TestLabCliMode.IsScenarioArgument(a))
                 {
-                    AutoRunEnabled = true;
+                    if (scenarioArg != null) ConfigurationError = "Multiple --scenario arguments; provide one comma-separated queue.";
                     scenarioArg = a.Substring("--scenario=".Length).Trim();
+                }
+                else if (low.StartsWith("--test-run-id="))
+                {
+                    string input = a.Substring("--test-run-id=".Length);
+                    if (Guid.TryParseExact(input, "N", out var id)) RunId = id.ToString("N");
+                    else ConfigurationError = "Invalid --test-run-id (expected GUID in N format).";
                 }
                 else if (low.StartsWith("--seed="))
                 {
@@ -131,7 +143,7 @@ namespace DummyWarMod.TestLab
                 {
                     if (int.TryParse(a.Substring("--ram-limit-mb=".Length), out int mb) && mb >= 800)
                     {
-                        ModConfig.RamLimitMb.Value = mb;
+                        requestedRamMb = mb;
                     }
                 }
             }
@@ -140,7 +152,10 @@ namespace DummyWarMod.TestLab
             {
                 DeterministicSeedActive = true;
                 Reseed(Seed);
-                ResolveScenarios(scenarioArg);
+                RequestedScenario = scenarioArg ?? "smoke";
+                ResolveScenarios(RequestedScenario);
+                if (ConfigurationError != null) { ScenarioQueue.Clear(); return; }
+                if (requestedRamMb.HasValue) ModConfig.RamLimitMb.Value = requestedRamMb.Value;
 
                 // In headless mode, disable GPU-heavy systems & audio cleanly
                 if (IsHeadless)
@@ -176,7 +191,7 @@ namespace DummyWarMod.TestLab
         private static void ResolveScenarios(string raw)
         {
             ScenarioQueue.Clear();
-            if (string.IsNullOrEmpty(raw) || raw.Equals("smoke", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(raw, "smoke", StringComparison.OrdinalIgnoreCase))
             {
                 ScenarioQueue.AddRange(SmokeScenarios);
                 return;
@@ -186,18 +201,25 @@ namespace DummyWarMod.TestLab
                 ScenarioQueue.AddRange(AllScenarios);
                 return;
             }
-            string[] parts = raw.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+            string[] parts = raw.Split(new[] { ',', ';' }, StringSplitOptions.None);
             for (int i = 0; i < parts.Length; i++)
             {
                 string p = parts[i].Trim().ToLowerInvariant();
-                if (string.IsNullOrEmpty(p)) continue;
                 if (!IsKnownScenario(p))
                 {
-                    Plugin.Log?.LogWarning($"[AI_TEST_LAB] Unknown scenario '{p}' will fall back to default 10v10 skirmish.");
+                    ConfigurationError = string.IsNullOrEmpty(p) ? "Empty scenario name." : $"Unknown scenario '{p}'.";
+                    Plugin.Log?.LogError("[AI_TEST_LAB] " + ConfigurationError);
+                    ScenarioQueue.Clear();
+                    return;
                 }
                 ScenarioQueue.Add(p);
             }
-            if (ScenarioQueue.Count == 0) ScenarioQueue.Add("10v10");
+            if (ScenarioQueue.Count == 0) ConfigurationError = "No scenarios requested.";
+            if (ScenarioQueue.Count > 1 && ScenarioQueue.Contains("npc_visual_gallery"))
+            {
+                ConfigurationError = "npc_visual_gallery is an isolated opt-in; request it as the only scenario.";
+                ScenarioQueue.Clear();
+            }
         }
 
         public static bool IsKnownScenario(string name)

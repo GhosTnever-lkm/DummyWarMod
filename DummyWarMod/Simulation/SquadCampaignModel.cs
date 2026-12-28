@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace DummyWarMod.Simulation
 {
@@ -131,13 +133,24 @@ namespace DummyWarMod.Simulation
         {
             var recruit = new SquadMemberRecord
             {
-                Id = roster.NextSoldierId++,
+                Id = AllocateSoldierId(roster),
                 Callsign = FreeCallsign(roster),
                 Role = role,
                 PreferredWeaponId = WeaponsFor(role)[0]
             };
             roster.Members.Add(recruit);
             return recruit;
+        }
+
+        // Repair legacy/edited saves without ever giving two soldiers the same identity.
+        private static int AllocateSoldierId(SquadCampaignRoster roster)
+        {
+            var used = new HashSet<int>();
+            foreach (SquadMemberRecord member in roster.Members) used.Add(member.Id);
+            int candidate = Math.Max(1, roster.NextSoldierId);
+            while (used.Contains(candidate)) candidate = candidate == int.MaxValue ? 1 : candidate + 1;
+            roster.NextSoldierId = candidate == int.MaxValue ? 1 : candidate + 1;
+            return candidate;
         }
 
         private static string FreeCallsign(SquadCampaignRoster roster)
@@ -276,15 +289,26 @@ namespace DummyWarMod.Simulation
         /// <summary>Also reads files from before the campaign existed: those give a squad with Outcome = NotStarted.</summary>
         public static SquadCampaignRoster Deserialize(string json)
         {
-            var root = SaveJson.Read(json) as Dictionary<string, object>;
-            int outcome = SaveJson.GetInt(root, "Outcome", 0);
+            var root = SaveJson.Read(json, "Outcome", ReadOutcomeNumber) as Dictionary<string, object>;
+            if (root == null) throw new FormatException("Campaign save must be a JSON object");
+            if (root.TryGetValue("Members", out object rawMembers) && !(rawMembers is List<object>))
+                throw new FormatException("Campaign Members must be an array");
+            // Only pre-campaign saves omit Outcome; a present but invalid value is corruption.
+            CampaignOutcome outcome = CampaignOutcome.NotStarted;
+            if (root.TryGetValue("Outcome", out object rawOutcome))
+            {
+                if (!(rawOutcome is double code) || code != Math.Truncate(code) ||
+                    code < (int)CampaignOutcome.NotStarted || code > (int)CampaignOutcome.Lost)
+                    throw new FormatException("Campaign Outcome must be a known numeric integer");
+                outcome = (CampaignOutcome)(int)code;
+            }
             var r = new SquadCampaignRoster
             {
-                Outcome = outcome >= 0 && outcome <= (int)CampaignOutcome.Lost ? (CampaignOutcome)outcome : CampaignOutcome.NotStarted,
+                Outcome = outcome,
                 Day = Math.Max(1, SaveJson.GetInt(root, "Day", 1)),
-                Stage = SaveJson.GetInt(root, "Stage", 0),
-                CompletedMissions = SaveJson.GetInt(root, "CompletedMissions", 0),
-                TotalLosses = SaveJson.GetInt(root, "TotalLosses", 0),
+                Stage = Math.Max(0, Math.Min(CampaignModel.Stages.Length, SaveJson.GetInt(root, "Stage", 0))),
+                CompletedMissions = Math.Max(0, SaveJson.GetInt(root, "CompletedMissions", 0)),
+                TotalLosses = Math.Max(0, SaveJson.GetInt(root, "TotalLosses", 0)),
                 Reserves = Math.Max(0, SaveJson.GetInt(root, "Reserves", 0)),
                 ReliefsLeft = Math.Max(0, SaveJson.GetInt(root, "ReliefsLeft", CampaignModel.StartingReliefs)),
                 Alarm = Math.Max(CampaignModel.MinAlarm, Math.Min(CampaignModel.MaxAlarm, SaveJson.GetInt(root, "Alarm", 0))),
@@ -293,6 +317,15 @@ namespace DummyWarMod.Simulation
                 EnemyCutMissions = Math.Max(0, SaveJson.GetInt(root, "EnemyCutMissions", 0)),
                 NextSoldierId = Math.Max(1, SaveJson.GetInt(root, "NextSoldierId", 1))
             };
+            // Only an active campaign requires an intact, nonempty living roster.
+            // Legacy saves without an outcome and completed campaigns remain readable.
+            if (r.Outcome == CampaignOutcome.Running)
+            {
+                var members = rawMembers as List<object>;
+                if (members == null || members.Count == 0 ||
+                    members.Exists(item => !(item is Dictionary<string, object>)))
+                    throw new FormatException("Active campaign requires a nonempty Members array of objects");
+            }
             foreach (Dictionary<string, object> m in Maps(root, "Members"))
             {
                 if (!SaveJson.GetBool(m, "Alive", true)) continue; // old files kept the dead in the list
@@ -303,22 +336,35 @@ namespace DummyWarMod.Simulation
                     Callsign = SaveJson.GetString(m, "Callsign", d.Callsign),
                     Role = SaveJson.GetString(m, "Role", d.Role),
                     PreferredWeaponId = SaveJson.GetString(m, "PreferredWeaponId", d.PreferredWeaponId),
-                    MissionsSurvived = SaveJson.GetInt(m, "MissionsSurvived", 0),
-                    Kills = SaveJson.GetInt(m, "Kills", 0),
-                    WoundsSurvived = SaveJson.GetInt(m, "WoundsSurvived", 0),
-                    ExperienceXp = SaveJson.GetInt(m, "ExperienceXp", 0),
-                    VeteranLevel = SaveJson.GetInt(m, "VeteranLevel", d.VeteranLevel),
-                    Morale01 = SaveJson.GetFloat(m, "Morale01", d.Morale01),
-                    Fatigue01 = SaveJson.GetFloat(m, "Fatigue01", 0f),
+                    MissionsSurvived = Math.Max(0, SaveJson.GetInt(m, "MissionsSurvived", 0)),
+                    Kills = Math.Max(0, SaveJson.GetInt(m, "Kills", 0)),
+                    WoundsSurvived = Math.Max(0, SaveJson.GetInt(m, "WoundsSurvived", 0)),
+                    ExperienceXp = Math.Max(0, SaveJson.GetInt(m, "ExperienceXp", 0)),
+                    VeteranLevel = Math.Max(1, Math.Min(MaxLevel, SaveJson.GetInt(m, "VeteranLevel", d.VeteranLevel))),
+                    Morale01 = SimMath.Clamp(SaveJson.GetFloat(m, "Morale01", d.Morale01), 0.20f, 1f),
+                    Fatigue01 = SimMath.Clamp01(SaveJson.GetFloat(m, "Fatigue01", 0f)),
                     WoundedDays = Math.Max(0, SaveJson.GetInt(m, "WoundedDays", 0)),
                     Deployed = SaveJson.GetBool(m, "Deployed", false)
                 });
             }
-            foreach (SquadMemberRecord m in r.Members) r.NextSoldierId = Math.Max(r.NextSoldierId, m.Id + 1);
+            if (r.Outcome == CampaignOutcome.Running && r.Members.Count == 0)
+                throw new FormatException("Active campaign has no living roster members");
+            var identities = new HashSet<int>();
             foreach (SquadMemberRecord m in r.Members)
             {
-                if (m.Id <= 0) m.Id = r.NextSoldierId++;
+                if (m.Id <= 0 || !identities.Add(m.Id)) m.Id = 0;
+                else if (m.Id < int.MaxValue) r.NextSoldierId = Math.Max(r.NextSoldierId, m.Id + 1);
             }
+            int deployed = 0;
+            foreach (SquadMemberRecord m in r.Members)
+            {
+                if (m.Id <= 0) m.Id = AllocateSoldierId(r);
+                // Loading must not deploy wounded men or bypass the team-size limit.
+                if (m.Deployed && m.CanFight && deployed < CampaignModel.TeamSize) deployed++;
+                else m.Deployed = false;
+            }
+            if (r.Outcome == CampaignOutcome.Running && r.Stage >= CampaignModel.Stages.Length)
+                r.Stage = CampaignModel.Stages.Length - 1;
             foreach (Dictionary<string, object> f in Maps(root, "Fallen"))
             {
                 r.Fallen.Add(new FallenSoldierRecord
@@ -342,6 +388,31 @@ namespace DummyWarMod.Simulation
                 }
             }
             return r;
+        }
+
+        /// <summary>Validate both the JSON number grammar and exact enum value, without rounding.</summary>
+        private static double ReadOutcomeNumber(string token)
+        {
+            const string error = "Campaign Outcome must be a known numeric integer";
+            var match = Regex.Match(token, @"\A(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?\z");
+            if (!match.Success) throw new FormatException(error);
+            string digits = match.Groups[2].Value + match.Groups[3].Value;
+            string withoutTrailingZeros = digits.TrimEnd('0');
+            string significant = withoutTrailingZeros.TrimStart('0');
+            if (significant.Length == 0) return 0; // Zero remains zero for any exponent.
+            if (match.Groups[1].Length != 0 || significant.Length != 1 ||
+                significant[0] < '1' || significant[0] > '3')
+                throw new FormatException(error);
+
+            long exponent = 0;
+            if (match.Groups[4].Success && !long.TryParse(match.Groups[4].Value,
+                NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out exponent))
+                throw new FormatException(error);
+            // Exactly one nonzero digit, shifted onto the units place by the exponent.
+            int trailingZeros = digits.Length - withoutTrailingZeros.Length;
+            if (exponent != (long)match.Groups[3].Length - trailingZeros)
+                throw new FormatException(error);
+            return significant[0] - '0';
         }
 
         private static IEnumerable<Dictionary<string, object>> Maps(Dictionary<string, object> root, string key)

@@ -19,6 +19,7 @@ namespace DummyWarMod
         public static ConfigEntry<KeyCode> SquadCommandKey;
         public static ConfigEntry<KeyCode> DropWeaponKey;
         public static ConfigEntry<KeyCode> PickupWeaponKey;
+        public static ConfigEntry<KeyCode> XRayToggleKey;
         public static ConfigEntry<bool> EnableEnhancedLean;
         public static ConfigEntry<bool> LeanToggleMode;
         public static ConfigEntry<float> LeanSpeedMultiplier;
@@ -64,6 +65,7 @@ namespace DummyWarMod
         public static ConfigEntry<bool> EnableSideCamera;
         public static ConfigEntry<int> SideCameraSide; // 1 = Right, -1 = Left
         public static ConfigEntry<bool> SideCameraBodycamEffect;
+        public static ConfigEntry<bool> EnableRearViewCamera;
         public static ConfigEntry<bool> EnableWeaponDropPickup;
         public static ConfigEntry<bool> EnableContextualRadialMenu;
         public static ConfigEntry<bool> ShowRadialTargetHint;
@@ -133,7 +135,8 @@ namespace DummyWarMod
         public static ConfigEntry<int> PhysicsTickHz;          // 50 (Vanilla), 40, 33
         public static ConfigEntry<int> DistantAiThrottle;      // 0 = Vanilla, 1 = Balanced, 2 = Aggressive
         public static ConfigEntry<bool> FastCorpseCleanup;     // Aggressively freezes/statics corpses faster
-        public static ConfigEntry<float> CorpseTangibleDurationSec; // Seconds corpses remain tangible (with colliders) before becoming intangible static (default 180s = 3 min)
+        public static ConfigEntry<int> CorpseDurationMigrationVersion;
+        public static ConfigEntry<float> CorpseTangibleDurationSec; // Seconds corpses remain tangible (with colliders) before becoming intangible static (default 60s = 1 min)
         public static ConfigEntry<bool> ShowPerfHud;           // Compact live FPS/ms/Res HUD
 
         // --- Autopilot Bot ---
@@ -151,10 +154,12 @@ namespace DummyWarMod
 
         public static event Action OnOptimizationChanged;
         private static ConfigFile configFile;
+        private static bool configPersistenceEnabled = true;
 
-        public static void Init(ConfigFile cfg)
+        public static void Init(ConfigFile cfg, bool persist = true)
         {
             configFile = cfg;
+            configPersistenceEnabled = persist;
             bool prevSave = cfg.SaveOnConfigSet;
             cfg.SaveOnConfigSet = false;
             try
@@ -163,14 +168,14 @@ namespace DummyWarMod
             }
             finally
             {
-                cfg.SaveOnConfigSet = prevSave;
+                cfg.SaveOnConfigSet = configPersistenceEnabled && prevSave;
                 SafeSave(cfg);
             }
         }
 
         private static void SafeSave(ConfigFile cfg)
         {
-            if (cfg == null) return;
+            if (cfg == null || !configPersistenceEnabled) return;
             try { cfg.Save(); }
             catch (Exception ex) { Plugin.Log?.LogWarning($"[Config] Deferred save skipped (file busy): {ex.Message}"); }
         }
@@ -188,6 +193,7 @@ namespace DummyWarMod
             SquadCommandKey = cfg.Bind("Hotkeys", "SquadCommandKey", KeyCode.U, "Open player squad tactical command menu (U — free, no conflict with T SlowMotion)");
             DropWeaponKey = cfg.Bind("Hotkeys", "DropWeaponKey", KeyCode.M, "Drop / throw currently held weapon onto the ground (M)");
             PickupWeaponKey = cfg.Bind("Controls", "PickupWeaponKey", KeyCode.T, "Dedicated weapon/supply pickup key (default T; set None to follow game Use key unless conflicting with Lean Q/E)");
+            XRayToggleKey = cfg.Bind("Features", "XRayToggleKey", KeyCode.F11, "Toggle multi-target Anatomy X-Ray (nearest 8 living & dead soldiers within 25m)");
             EnableEnhancedLean = cfg.Bind("Controls", "EnableEnhancedLean", true, "Responsive, deeper tactical peeking/leaning (Q/E) in 1st & 3rd person with wall SphereCast safety and zero ADS optic parallax");
             LeanToggleMode = cfg.Bind("Controls", "LeanToggleMode", false, "Toggle Q/E lean mode instead of Hold (auto-resets on sprint/prone/vehicle)");
             LeanSpeedMultiplier = cfg.Bind("Controls", "LeanSpeedMultiplier", 1.0f, new ConfigDescription("Lean transition speed multiplier (0.5 = slower, 1.0 = ~0.13s crisp peek, 2.0 = ultra fast)", new AcceptableValueRange<float>(0.5f, 2.0f)));
@@ -246,6 +252,7 @@ namespace DummyWarMod
             EnableSideCamera = cfg.Bind("Features", "EnableSideCamera", true, "Add Side Shoulder Camera mode to the V camera cycle (Alt+V swaps Right/Left)");
             SideCameraSide = cfg.Bind("Features", "SideCameraSide", 1, new ConfigDescription("Side Shoulder Camera side: 1 = Right, -1 = Left", new AcceptableValueList<int>(-1, 1)));
             SideCameraBodycamEffect = cfg.Bind("Features", "SideCameraBodycamEffect", false, "Enable HelmetCam/Bodycam filter & REC overlay inside Side Camera (false = clean crisp image)");
+            EnableRearViewCamera = cfg.Bind("Features", "EnableRearViewCamera", true, "Hold C in 3rd-person view to look behind (short tap C still rests weapon)");
             EnableWeaponDropPickup = cfg.Bind("Features", "EnableWeaponDropPickup", true, "Drop current weapon (M) and pick up ANY dropped weapon on the ground (T / PickupWeaponKey, never conflicts with Lean E/Q)");
             EnableContextualRadialMenu = cfg.Bind("Features", "EnableContextualRadialMenu", true, "Contextual Radial Interaction Menu (Hold Y) for prisoners, enemies, allies, doors, vehicles, weapons & tactics");
             ShowRadialTargetHint = cfg.Bind("Features", "ShowRadialTargetHint", true, "Show compact [Y] contextual target hint below crosshair when aiming at enemies, vehicles, prisoners, allies, or doors");
@@ -313,7 +320,14 @@ namespace DummyWarMod
             PhysicsTickHz = cfg.Bind("CPU", "PhysicsTickHz", 50, new ConfigDescription("Physics tick rate Hz (50 = Vanilla, 40 = Lighter, 33 = Potato CPU)", new AcceptableValueRange<int>(30, 60)));
             DistantAiThrottle = cfg.Bind("CPU", "DistantAiThrottle", 1, new ConfigDescription("0 = Vanilla, 1 = Balanced distant AI throttle, 2 = Aggressive distant AI throttle", new AcceptableValueRange<int>(0, 2)));
             FastCorpseCleanup = cfg.Bind("CPU", "FastCorpseCleanup", false, "Freeze & convert dead bodies to static faster");
-            CorpseTangibleDurationSec = cfg.Bind("CPU", "CorpseTangibleDurationSec", 180f, new ConfigDescription("How long dead bodies remain tangible (with colliders) before becoming intangible (seconds; default 180 = 3 min)", new AcceptableValueRange<float>(10f, 900f)));
+            CorpseDurationMigrationVersion = cfg.Bind("CPU", "CorpseDurationMigrationVersion", 0, "Internal migration version for CorpseTangibleDurationSec (1 = 60s default)");
+            CorpseTangibleDurationSec = cfg.Bind("CPU", "CorpseTangibleDurationSec", 60f, new ConfigDescription("How long dead bodies remain tangible (with colliders) before becoming intangible (seconds; default 60 = 1 min)", new AcceptableValueRange<float>(10f, 900f)));
+            if (CorpseDurationMigrationVersion.Value < 1)
+            {
+                if (Mathf.Abs(CorpseTangibleDurationSec.Value - 30f) < 0.5f || Mathf.Abs(CorpseTangibleDurationSec.Value - 180f) < 0.5f)
+                    CorpseTangibleDurationSec.Value = 60f;
+                CorpseDurationMigrationVersion.Value = 1;
+            }
             ShowPerfHud = cfg.Bind("CPU", "ShowPerfHud", true, "Show compact FPS / FrameTime / 3D vs UI resolution HUD");
 
             BotSkillPreset = cfg.Bind("Autopilot", "SkillPreset", 1, new ConfigDescription("0 = Tactical, 1 = Pro (Recommended), 2 = Ace", new AcceptableValueRange<int>(0, 2)));
@@ -505,7 +519,7 @@ namespace DummyWarMod
             {
                 if (configFile != null)
                 {
-                    configFile.SaveOnConfigSet = prevSave;
+                    configFile.SaveOnConfigSet = configPersistenceEnabled && prevSave;
                     SafeSave(configFile);
                 }
             }

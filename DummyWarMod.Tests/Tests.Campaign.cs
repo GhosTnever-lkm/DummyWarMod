@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using DummyWarMod.Simulation;
 
 namespace DummyWarMod.Tests
@@ -174,6 +176,113 @@ namespace DummyWarMod.Tests
             }
             Assert(reliefs == CampaignModel.StartingReliefs, "Headquarters helps a limited number of times");
             Assert(r.Outcome == CampaignOutcome.Lost && r.Members.Count == 0 && r.Reserves == 0, "Without people the operation is lost");
+        }
+
+        private static void TestCampaignSaveResilience()
+        {
+            // Valid legacy objects remain readable, but an invalid root must trigger backup recovery.
+            foreach (string invalid in new[]
+            {
+                "null", "[]", "42", "{\"Members\":null}", "{\"Members\":{}}",
+                "{\"Outcome\":1}", "{\"Outcome\":1,\"Members\":[]}", "{\"Outcome\":1,\"Members\":[null]}",
+                "{\"Outcome\":1,\"Members\":[17]}",
+                "{\"Outcome\":1,\"Members\":[{\"Id\":1},null]}",
+                "{\"Outcome\":1,\"Members\":[{\"Alive\":false}]}"
+            })
+            {
+                bool rejected = false;
+                try { SquadCampaignModel.Deserialize(invalid); }
+                catch (FormatException) { rejected = true; }
+                Assert(rejected, "Invalid campaign save was silently reset: " + invalid);
+            }
+            Assert(SquadCampaignModel.Deserialize("{}").Outcome == CampaignOutcome.NotStarted, "Empty legacy object remains compatible");
+            Assert(SquadCampaignModel.Deserialize("{\"Outcome\":2,\"Members\":[]}").Outcome == CampaignOutcome.Won &&
+                SquadCampaignModel.Deserialize("{\"Outcome\":3,\"Members\":[]}").Outcome == CampaignOutcome.Lost,
+                "Completed campaigns may have an empty roster");
+
+            var r = SquadCampaignModel.Deserialize("{\"Outcome\":1,\"Day\":-4,\"Stage\":-2,\"CompletedMissions\":-1,\"TotalLosses\":-9,\"NextSoldierId\":2147483647,\"Members\":[{\"Id\":7,\"Deployed\":true},{\"Id\":7,\"WoundedDays\":2,\"Deployed\":true},{\"Id\":2147483647},{\"Id\":0,\"ExperienceXp\":-10,\"VeteranLevel\":99,\"Morale01\":5,\"Fatigue01\":-2}]}");
+            Assert(r.Day == 1 && r.Stage == 0 && r.CompletedMissions == 0 && r.TotalLosses == 0, "Negative progress is sanitized");
+            var ids = new HashSet<int>();
+            foreach (SquadMemberRecord m in r.Members) Assert(m.Id > 0 && ids.Add(m.Id), "Loaded soldier identities must be positive and unique");
+            Assert(!r.Members[1].Deployed && r.Members[1].WoundedDays == 2, "Loading cannot send a wounded soldier to battle");
+            SquadMemberRecord sanitized = r.Members[3];
+            Assert(sanitized.ExperienceXp == 0 && sanitized.VeteranLevel == SquadCampaignModel.MaxLevel && sanitized.Morale01 == 1f && sanitized.Fatigue01 == 0f, "Invalid experience and readiness are bounded");
+            SquadMemberRecord recruit = SquadCampaignModel.AddRecruit(r, SquadCampaignModel.RoleMedic);
+            Assert(recruit.Id > 0 && ids.Add(recruit.Id), "Recruit identity must remain unique after integer-boundary recovery");
+            var beyondEnd = SquadCampaignModel.Deserialize("{\"Outcome\":1,\"Stage\":9999,\"Members\":[{\"Id\":1}]}");
+            Assert(CampaignModel.CurrentStage(beyondEnd) != null, "Out-of-range running progress must not soft-lock the campaign");
+
+            var full = CampaignModel.StartNew(null);
+            foreach (SquadMemberRecord m in full.Members) m.Deployed = true;
+            full.Day = 6;
+            full.Stage = 2;
+            full.Alarm = CampaignModel.MinAlarm;
+            full.Intel = true;
+            full.EnemyCut = 2;
+            full.EnemyCutMissions = 3;
+            full.Members[0].ExperienceXp = 155;
+            full.Members[0].VeteranLevel = 3;
+            full.Members[0].Fatigue01 = 0.35f;
+            full.Journal.Add("День 6: проверка сохранения");
+            full.Fallen.Add(new FallenSoldierRecord { Callsign = "Память", Day = 5, Captured = true, Kills = 2 });
+            SquadCampaignRoster back = SquadCampaignModel.Deserialize(SquadCampaignModel.Serialize(full));
+            Assert(back.Outcome == CampaignOutcome.Running && back.Day == 6 && back.Stage == 2 && back.Alarm == CampaignModel.MinAlarm && back.Intel && back.EnemyCut == 2 && back.EnemyCutMissions == 3, "Campaign choices and next-battle bonuses survive a reload");
+            Assert(CampaignModel.DeployedCount(back) == CampaignModel.TeamSize, "Edited saves cannot exceed the deployed team limit");
+            Assert(back.Members[0].Id == full.Members[0].Id && back.Members[0].ExperienceXp == 155 && Math.Abs(back.Members[0].Fatigue01 - 0.35f) < 0.0001f, "Veteran identity, XP and fatigue survive a reload");
+            Assert(back.Journal[back.Journal.Count - 1] == "День 6: проверка сохранения" && back.Fallen.Count == 1 && back.Fallen[0].Captured && back.Fallen[0].Kills == 2, "Journal and memorial survive a reload");
+            CheckCampaignFileRecovery();
+        }
+
+        private static void CheckCampaignFileRecovery()
+        {
+            // Only generated dummy files; never refer to the player's config directory.
+            string dir = Path.Combine(Path.GetTempPath(), "DummyWar_CampaignFileTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string primary = Path.Combine(dir, "fixture.json");
+                string backup = primary + ".bak";
+                var healthy = SquadCampaignModel.Deserialize("{\"Outcome\":1,\"Day\":42,\"Members\":[{\"Id\":1}]}");
+                File.WriteAllText(backup, SquadCampaignModel.Serialize(healthy));
+                byte[] backupBefore = File.ReadAllBytes(backup);
+                File.WriteAllText(primary, "{\"Outcome\":1,\"Members\":[null]}");
+
+                int readFailures = 0;
+                var restored = CampaignSaveFiles.Load(primary, out bool recovered,
+                    (path, error) =>
+                    {
+                        Assert(path == primary && error is FormatException, "Malformed primary is rejected");
+                        readFailures++;
+                    });
+                Assert(recovered && readFailures == 1 && restored.Day == 42 && restored.Members.Count == 1,
+                    "Invalid active primary recovers from the healthy backup");
+                restored.Day = 43;
+                byte[] damagedPrimary = File.ReadAllBytes(primary);
+                Directory.CreateDirectory(primary + ".tmp");
+                Assert(!CampaignSaveFiles.TrySave(primary, restored, recovered, out Exception recoveryWriteError) && recoveryWriteError != null,
+                    "A failed recovery write can be retried without replacing the backup");
+                Assert(damagedPrimary.SequenceEqual(File.ReadAllBytes(primary)) && backupBefore.SequenceEqual(File.ReadAllBytes(backup)),
+                    "Failed recovery write leaves the original files unchanged");
+                Directory.Delete(primary + ".tmp");
+                Assert(CampaignSaveFiles.TrySave(primary, restored, recovered, out Exception saveError) && saveError == null,
+                    "Recovered campaign can be saved");
+                Assert(backupBefore.SequenceEqual(File.ReadAllBytes(backup)), "Recovery does not overwrite the healthy backup");
+                var reopened = CampaignSaveFiles.Load(primary, out bool recoveredAgain);
+                Assert(!recoveredAgain && reopened.Day == 43, "Primary contains the newly saved progress");
+
+                byte[] primaryBefore = File.ReadAllBytes(primary);
+                // A directory in place of the temporary output file forces a deterministic write failure.
+                Directory.CreateDirectory(primary + ".tmp");
+                reopened.Day = 44;
+                Assert(!CampaignSaveFiles.TrySave(primary, reopened, false, out Exception writeError) && writeError != null,
+                    "Failed write is reported to the caller");
+                Assert(primaryBefore.SequenceEqual(File.ReadAllBytes(primary)) && backupBefore.SequenceEqual(File.ReadAllBytes(backup)),
+                    "Failed write leaves both prior files intact");
+            }
+            finally
+            {
+                Directory.Delete(dir, recursive: true);
+            }
         }
 
         private static void TestCampaignRecordChangesBattle()

@@ -51,6 +51,7 @@ namespace DummyWarMod.TestLab
                 while (Time.unscaledTime < until)
                 {
                     if (TacticalReflectionCache.RifleHeatRef != null) TacticalReflectionCache.RifleHeatRef(rifle) = 0.72f;
+                    FirstPersonWeaponVisualsSystem.Instance?.SetAuditThermal(rifle, 0.72f, 0.78f);
                     yield return null;
                 }
                 yield return new WaitForEndOfFrame();
@@ -93,6 +94,7 @@ namespace DummyWarMod.TestLab
                 while (Time.unscaledTime < until)
                 {
                     if (TacticalReflectionCache.RifleHeatRef != null) TacticalReflectionCache.RifleHeatRef(rifle) = 0.72f;
+                    FirstPersonWeaponVisualsSystem.Instance?.SetAuditThermal(rifle, 0.72f, 0.78f);
                     yield return null;
                 }
                 yield return new WaitForEndOfFrame();

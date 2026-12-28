@@ -34,7 +34,7 @@ namespace DummyWarMod.Missions
         public MissionRuntimeState State { get; private set; }
         public SecondaryObjectiveState SecondaryState { get; private set; }
         public bool IsMissionActive => ActiveDef != null && State.Status != MissionStatus.NotStarted;
-        public bool IsAwaitingStart { get; private set; }
+        public bool IsAwaitingStart => placement.IsAwaitingStart;
         public bool IsResultCardVisible => IsMissionActive && !IsAwaitingStart && (State.Status == MissionStatus.Victory || State.Status == MissionStatus.Defeat) && !resultDismissed;
         public string InteractPromptText { get; private set; }
 
@@ -68,7 +68,7 @@ namespace DummyWarMod.Missions
 
         private Vector3 primaryZoneWorld;
         private Vector3 extractZoneWorld;
-        private int setupGeneration;
+        private readonly MissionPlacement placement = new MissionPlacement();
         private bool resultDismissed;
         private float nextTickAt;
         private float nextDomReinforceAt;
@@ -137,6 +137,7 @@ namespace DummyWarMod.Missions
 
         public static void StopActiveMission()
         {
+            customPendingDef = null;
             PendingMissionId = null;
             if (Instance != null) Instance.ResetMissionState();
         }
@@ -184,7 +185,7 @@ namespace DummyWarMod.Missions
 
         public void WinCampaignBattleForTestLab() => EndCampaignBattle(MissionStatus.Victory, "ЗАДАНИЕ ВЫПОЛНЕНО", "Проверка: победа.");
 
-        private bool CampaignBattleRunning => ActiveDef != null && ActiveDef.IsCampaign && !IsAwaitingStart && State.Status == MissionStatus.Active;
+        private bool CampaignBattleRunning => ActiveDef != null && ActiveDef.IsCampaign && placement.InCombat && State.Status == MissionStatus.Active;
 
         /// <summary>The player gives up a campaign battle: it is lost, the living come home.</summary>
         public void RetreatFromCampaign() => EndCampaignBattle(MissionStatus.Defeat, "ОТРЯД ОТСТУПИЛ", "Отряд отступил.");
@@ -203,9 +204,7 @@ namespace DummyWarMod.Missions
 
         public void BeginMissionCombat(bool possessLead)
         {
-            if (!IsMissionActive || ActiveDef == null) return;
-
-            IsAwaitingStart = false;
+            if (!IsMissionActive || !placement.TryStartCombat()) return;
             nextTickAt = Time.time + 0.25f;
             nextDomReinforceAt = Time.time + 22f;
 
@@ -257,30 +256,13 @@ namespace DummyWarMod.Missions
 
         public void ResetCurrentMissionToSetup()
         {
-            if (ActiveDef == null) return;
+            if (ActiveDef == null || placement.IsPreparing) return;
             if (ActiveDef.IsCampaign && !IsAwaitingStart)
             {
                 BattleDirector.Instance?.Notice?.Invoke($"Бой кампании нельзя переиграть. Отступить можно в меню [{ModConfig.MenuKey.Value}], раздел «Кампания».");
                 return;
             }
-            MissionDefinition def = ActiveDef;
-            int gen = ++setupGeneration;
-            StartCoroutine(QuickResetRoutine(def, gen));
-        }
-
-        private IEnumerator QuickResetRoutine(MissionDefinition def, int gen)
-        {
-            BattleDirector dir = BattleDirector.Instance;
-            if (dir != null && dir.Possessed != null)
-            {
-                try { dir.Release(); }
-                catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.ReleaseOnReset", ex); }
-            }
-
-            yield return ClearField(dir);
-            if (gen != setupGeneration) yield break;
-
-            yield return SetupMissionRoutine(def, startImmediately: false);
+            StartCoroutine(SetupMissionRoutine(ActiveDef, startImmediately: false, clearField: true));
         }
 
         /// <summary>Removes all soldiers living and dead, civilians, loose weapons, grenades, smoke and blood.</summary>
@@ -337,26 +319,32 @@ namespace DummyWarMod.Missions
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
-            if (scene.name != "CombatZone" && scene.name.IndexOf("Load", StringComparison.OrdinalIgnoreCase) < 0)
+            MissionSceneChange change = MissionPlacement.SceneChange(mode == LoadSceneMode.Single, scene.name);
+            if (change == MissionSceneChange.Ignore) return;
+            if (change == MissionSceneChange.ResetClearPending)
             {
+                customPendingDef = null;
                 PendingMissionId = null;
-                ResetMissionState();
             }
+            // The old field is gone, even when no new custom arena is being built.
+            // Preserve the queued mission through a loading/battle scene until HandleArenaReady.
+            ResetMissionState();
         }
 
         private void ResetMissionState()
         {
             // Leaving the map in the middle of a campaign battle is a retreat.
             if (CampaignBattleRunning) RetreatFromCampaign();
+            placement.Cancel();
             ActiveDef = null;
             State = default;
             SecondaryState = default;
-            IsAwaitingStart = false;
             InteractPromptText = null;
             resultDismissed = false;
             hvtBrain = null;
             nextTickAt = 0f;
             nextDomReinforceAt = 0f;
+            waveQuietSec = 0f;
             primaryBeaconObj = null;
             primaryBeaconRend = null;
             extractBeaconObj = null;
@@ -393,25 +381,40 @@ namespace DummyWarMod.Missions
             StartCoroutine(SetupMissionRoutine(def, startImmediately: startNow));
         }
 
-        private IEnumerator SetupMissionRoutine(MissionDefinition def, bool startImmediately)
+        // Not an iterator: acquire ownership synchronously, before StartCoroutine or any yield.
+        private IEnumerator SetupMissionRoutine(MissionDefinition def, bool startImmediately, bool clearField = false)
         {
             ResetMissionState();
-            EnsureBeaconMaterials();
-
+            int owner = placement.Begin();
             ActiveDef = def;
             State = MissionModel.CreateInitialState(def);
-            SecondaryObjectiveKind sk = MissionModel.SelectSecondaryObjective(def);
-            SecondaryState = sk != SecondaryObjectiveKind.None ? MissionModel.StepSecondaryObjective(new SecondaryObjectiveState { Kind = sk }, 0f, false, false, 10f) : default;
-            IsAwaitingStart = !startImmediately;
-            nextTickAt = Time.time + 0.35f;
-            nextDomReinforceAt = Time.time + 22f;
+            return placement.Guard(owner, PlaceMission(def, startImmediately, clearField, owner));
+        }
 
+        private IEnumerator PlaceMission(MissionDefinition def, bool startImmediately, bool clearField, int owner)
+        {
             BattleDirector dir = BattleDirector.Instance;
             if (dir == null)
             {
-                Plugin.Log?.LogWarning("[Mission] BattleDirector.Instance is null during SetupMissionRoutine.");
+                Plugin.Log?.LogWarning("[Mission] BattleDirector.Instance is null during placement.");
+                ResetMissionState();
                 yield break;
             }
+            if (clearField)
+            {
+                if (dir.Possessed != null)
+                {
+                    try { dir.Release(); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("MissionDirector.ReleaseOnReset", ex); }
+                }
+                yield return ClearField(dir);
+            }
+
+            EnsureBeaconMaterials();
+            SecondaryObjectiveKind sk = MissionModel.SelectSecondaryObjective(def);
+            SecondaryState = sk != SecondaryObjectiveKind.None ? MissionModel.StepSecondaryObjective(new SecondaryObjectiveState { Kind = sk }, 0f, false, false, 10f) : default;
+            nextTickAt = Time.time + 0.35f;
+            nextDomReinforceAt = Time.time + 22f;
 
             CivilianManager.Instance?.ClearAllCivilians();
             yield return null;
@@ -424,6 +427,7 @@ namespace DummyWarMod.Missions
             TacticalCombatManager.Instance?.RebuildSpatialGrids();
             yield return null;
 
+            placement.Ready(owner);
             if (startImmediately)
             {
                 bool possessNow = !TestLab.TestLabConfig.IsHeadless && def.ObjectiveKind == MissionObjectiveKind.EmptySandbox;
@@ -1079,7 +1083,7 @@ namespace DummyWarMod.Missions
 
         private void Update()
         {
-            if (!IsMissionActive) return;
+            if (!IsMissionActive || placement.IsPreparing) return;
 
             if (IsAwaitingStart)
             {
@@ -1382,8 +1386,14 @@ namespace DummyWarMod.Missions
                 float mom = IsFinite(rawMom) ? Mathf.Clamp01(rawMom) : 0.5f;
                 // Assault counterattacks use their own reserve, not a respawn of the whole garrison.
                 int waveSize = MissionModel.ComputeBalancedWaveSize(State.WaveSpawnSize, 1, 0, aliveAllies, Math.Max(1, ActiveDef.AllyCount), mom);
-                SpawnEnemyWave(dir, ActiveDef, waveSize, State.CurrentWave);
-                dir.Notice?.Invoke($"ВНИМАНИЕ: Волна #{State.CurrentWave} противника ({waveSize} бойцов) идёт в атаку!");
+                bool campaignDefense = ActiveDef.IsCampaign && ActiveDef.ObjectiveKind == MissionObjectiveKind.WaveDefense;
+                if (ActiveDef.ObjectiveKind == MissionObjectiveKind.WaveDefense) waveQuietSec = 0f;
+                if (campaignDefense) waveSize = MissionModel.CampaignDefenseReinforcements(waveSize, attackers);
+                if (waveSize > 0)
+                    SpawnEnemyWave(dir, ActiveDef, waveSize, State.CurrentWave);
+                dir.Notice?.Invoke(campaignDefense
+                    ? $"Волна #{State.CurrentWave}: пополнение противника +{waveSize}"
+                    : $"ВНИМАНИЕ: Волна #{State.CurrentWave} противника ({waveSize} бойцов) идёт в атаку!");
             }
 
             if (State.Status == MissionStatus.Active && State.Response != previousResponse && State.Response != MissionResponse.None)
@@ -1614,6 +1624,7 @@ namespace DummyWarMod.Missions
         {
             private static bool Prefix()
             {
+                if (Instance != null && Instance.placement.IsPreparing) return false;
                 if (Instance != null && Instance.IsMissionActive && !Instance.IsAwaitingStart)
                 {
                     Instance.ResetCurrentMissionToSetup();

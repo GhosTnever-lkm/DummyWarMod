@@ -105,14 +105,14 @@ namespace DummyWarMod.Simulation
             {
                 TitleRu = "Плацдарм",
                 EnemyEase = 5,
-                BriefRu = "Отряду нужна база. Особняк на въезде подходит, но он занят.",
+                BriefRu = "Операция «Рубеж» начинается с особняка: отряду нужна база на въезде.",
                 Options = new[] { new CampaignOption { MissionId = "m01_house_assault", Reserves = 3 } }
             },
             new CampaignStage
             {
                 TitleRu = "Первый выбор",
                 EnemyEase = 4,
-                BriefRu = "Сил хватит на одно дело: вывести заложников или оставить врага без боеприпасов.",
+                BriefRu = "Пока база держится, выберите: спасти заложников или ослабить врага ударом по складу.",
                 Options = new[]
                 {
                     new CampaignOption { MissionId = "m03_hostage_rescue", Reserves = 5 },
@@ -123,14 +123,14 @@ namespace DummyWarMod.Simulation
             {
                 TitleRu = "Контрудар",
                 EnemyEase = 2,
-                BriefRu = "Противник идёт отбивать особняк. Отступать некуда.",
+                BriefRu = "Противник вернулся за особняком. Отбивайте волны или удерживайте точку по таймеру.",
                 Options = new[] { new CampaignOption { MissionId = "m02_house_defense", Reserves = 3 } }
             },
             new CampaignStage
             {
                 TitleRu = "Ночь или офицер",
                 EnemyEase = 3,
-                BriefRu = "Можно взять блокпост и наконец выспаться под крышей либо убрать вражеского командира.",
+                BriefRu = "После обороны выберите: дать отряду передышку или ослабить врага перед следующим боем.",
                 Options = new[]
                 {
                     new CampaignOption { MissionId = "m04_night_checkpoint", Reserves = 2, RestDays = 1 },
@@ -141,14 +141,14 @@ namespace DummyWarMod.Simulation
             {
                 TitleRu = "Колонна",
                 EnemyEase = 4,
-                BriefRu = "Конвой с ранеными попал в засаду. Кто выживет, останется с отрядом.",
+                BriefRu = "Вызов по рации: конвой попал в засаду. Удержите периметр до эвакуации раненых.",
                 Options = new[] { new CampaignOption { MissionId = "m08_convoy_ambush", Reserves = 4 } }
             },
             new CampaignStage
             {
                 TitleRu = "Подступы",
                 EnemyEase = 2,
-                BriefRu = "К промзоне ведут два пути: через минное поле или через узел РЭБ ночью.",
+                BriefRu = "К промзоне два пути: взять редут ради пополнения или ночью вывести из строя узлы связи.",
                 Options = new[]
                 {
                     new CampaignOption { MissionId = "m12_minefield_clearance", Reserves = 4 },
@@ -159,14 +159,14 @@ namespace DummyWarMod.Simulation
             {
                 TitleRu = "Промзона",
                 EnemyEase = 2,
-                BriefRu = "Три сектора, встречный бой. Здесь решится, кто дойдёт до рубежа.",
+                BriefRu = "Три сектора промзоны закрывают путь к рубежу. Возьмите их и дайте отряду передышку.",
                 Options = new[] { new CampaignOption { MissionId = "m09_industrial_dom", Reserves = 2, RestDays = 1 } }
             },
             new CampaignStage
             {
                 TitleRu = "Рубеж",
                 EnemyEase = 2,
-                BriefRu = "Последняя линия обороны. Прорвите её, и операция закончена.",
+                BriefRu = "Весь путь от особняка вёл сюда. Захватите и удержите рубеж, чтобы завершить операцию.",
                 Options = new[] { new CampaignOption { MissionId = "m11_armor_breakthrough" } }
             }
         };
@@ -273,6 +273,8 @@ namespace DummyWarMod.Simulation
             MissionDefinition source = MissionCatalog.FindById(option.MissionId);
             MissionDefinition def = source.Clone();
             def.IsCampaign = true;
+            if (def.ObjectiveKind == MissionObjectiveKind.WaveDefense)
+                def.ObjectiveShortRu = "Отбить волны или удерживать позицию до окончания таймера";
 
             // Attached soldiers fill the places above the team; a place left empty by the squad stays empty.
             def.AllyCount = source.AllyCount - TeamSize + DeployedCount(r);

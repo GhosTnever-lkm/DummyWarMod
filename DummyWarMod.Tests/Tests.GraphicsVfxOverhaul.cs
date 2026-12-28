@@ -72,9 +72,9 @@ namespace DummyWarMod.Tests
             Assert(GraphicsVfxModel.EvaluateAtmosphericVisuals(2, WeatherMode.Rain, false, false).ConeDensity == 0.48f, "Night/rain density");
             Assert(GraphicsVfxModel.EvaluateAtmosphericVisuals(0, WeatherMode.Clear, false, true).ConeDensity == 0.72f, "Smoke density");
             Assert(GraphicsVfxModel.EvaluateAtmosphericVisuals(2, WeatherMode.Rain, false, true, false).DustCount == 0, "Disabled atmosphere");
-            Assert(GraphicsVfxModel.EvaluateWeaponHeatGlow(MuzzleDeviceClass.Suppressor, 0.30f).Intensity == 0f, "Suppressor threshold");
-            Assert(GraphicsVfxModel.EvaluateWeaponHeatGlow(MuzzleDeviceClass.MuzzleBrakeDtk, 0.38f).Intensity == 0f, "DTK threshold");
-            var cherry = GraphicsVfxModel.EvaluateWeaponHeatGlow(MuzzleDeviceClass.Suppressor, 0.5f);
+            Assert(GraphicsVfxModel.EvaluateWeaponHeatGlow(MuzzleDeviceClass.Suppressor, 0.42f).Intensity == 0f, "Suppressor threshold");
+            Assert(GraphicsVfxModel.EvaluateWeaponHeatGlow(MuzzleDeviceClass.MuzzleBrakeDtk, 0.48f).Intensity == 0f, "DTK threshold");
+            var cherry = GraphicsVfxModel.EvaluateWeaponHeatGlow(MuzzleDeviceClass.Suppressor, 0.62f);
             var orange = GraphicsVfxModel.EvaluateWeaponHeatGlow(MuzzleDeviceClass.Suppressor, 1f);
             Assert(cherry.Intensity > 0f && orange.Intensity > cherry.Intensity && orange.G > cherry.G, "Cherry to orange curve");
             var rain = GraphicsVfxModel.EvaluateVisorDroplets(0.5f, true, false, 0f, false, 1f);
@@ -124,7 +124,7 @@ namespace DummyWarMod.Tests
                 && weapon.Contains("!desired.Held") && weapon.Contains("new Material(original[m])"), "Player-held clone-only scope");
             Assert(weapon.Contains("microNormal.Apply(true, true)") && weapon.Contains("surface.Renderer.sharedMaterials = surface.Original")
                 && weapon.Contains("surface.Renderer.SetPropertyBlock(surface.OriginalProperties)"), "Texture upload and exact material/MPB restoration");
-            Assert(weapon.Contains("active.Heat") && weapon.Contains("ShotEffects.Instance.Wisp(active.EjectionPort"), "Actual rifle heat / ejection-port wisp");
+            Assert((weapon.Contains("active.Heat") || weapon.Contains("StepWeaponThermal")) && weapon.Contains("ShotEffects.Instance.Wisp(active.EjectionPort"), "Actual rifle heat / ejection-port wisp");
             string visor = File.ReadAllText(Path.Combine(dir, "Audio", "CombatImmersionSystem.cs"));
             Assert(visor.Contains("new VisorDrop[18]") && visor.Contains("ScopeSight.Current.Live")
                 && !visor.Contains("new Rect(0, 0, w, 18)"), "Peripheral pool replaces old rain stripe and hides in scopes");
@@ -192,11 +192,13 @@ namespace DummyWarMod.Tests
             var body = GraphicsVfxModel.EvaluatePostGrade(ColorGradingProfileId.ColdBodycam, 1.0f, 0, WeatherMode.Clear);
             var van = GraphicsVfxModel.EvaluatePostGrade(ColorGradingProfileId.Vanilla, 0.50f, 2, WeatherMode.Rain);
 
-            Assert(tac480p.GradeX_Contrast > tacNative.GradeX_Contrast + 0.05f && tac480p.UpscaleCrispBoost > 0.05f,
-                "Low 3D render scale must lift micro-contrast to counter bilinear softness");
-            Assert(body.GradeY_Saturation < cine.GradeY_Saturation && body.WbB > cine.WbB,
-                "ColdBodycam must be cooler & less saturated than CinematicContrast");
-            Assert(van.UpscaleCrispBoost == 0f && Math.Abs(van.GradeX_Contrast - 1.50f) < 0.001f,
+            Assert(tac480p.GradeY_Contrast > tacNative.GradeY_Contrast && tac480p.UpscaleCrispBoost > 0.05f,
+                "Low 3D render scale must lift true DXBC contrast (.y) to counter bilinear softness");
+            Assert(tacNative.GradeY_Contrast >= GraphicsVfxModel.ZeroBlackLiftContrast,
+                "TacticalRealism must keep contrast (.y) >= 1.042 to prevent milky black-floor lift");
+            Assert(body.GradeZ_Saturation < cine.GradeZ_Saturation && body.WbB > cine.WbB,
+                "ColdBodycam must be cooler & less saturated (.z) than CinematicContrast");
+            Assert(van.UpscaleCrispBoost == 0f && Math.Abs(van.GradeX_Exposure - 1.50f) < 0.001f,
                 "Vanilla color profile must preserve original grading vector");
 
             // 2. PBR surface rain wetness
@@ -242,7 +244,7 @@ namespace DummyWarMod.Tests
             var fuzzGas = GraphicsVfxModel.EvaluateMuzzleGas((MuzzleDeviceClass)(-1), float.PositiveInfinity, float.NaN, float.NegativeInfinity, false);
             var fuzzBlast = GraphicsVfxModel.EvaluateBlastVisual(float.NaN, float.PositiveInfinity);
             Assert(!float.IsNaN(fuzzBudget.MaxVfxDistanceM) && !float.IsInfinity(fuzzBudget.ParticleCountScale01), "Budget NaN/Inf guard failed");
-            Assert(!float.IsNaN(fuzzGrade.GradeX_Contrast) && !float.IsNaN(fuzzGrade.BloomIntensity), "PostGrade NaN/Inf guard failed");
+            Assert(!float.IsNaN(fuzzGrade.GradeX_Exposure) && !float.IsNaN(fuzzGrade.GradeY_Contrast) && !float.IsNaN(fuzzGrade.BloomIntensity), "PostGrade NaN/Inf guard failed");
             Assert(!float.IsNaN(fuzzWet.AlbedoDarkenMult) && !float.IsNaN(fuzzWet.WetGlossiness), "Wetness NaN/Inf guard failed");
             Assert(!float.IsNaN(fuzzGas.FlashScale) && !float.IsNaN(fuzzGas.HotBarrelWispRateHz), "MuzzleGas NaN/Inf guard failed");
             Assert(!float.IsNaN(fuzzBlast.ExplosionScale) && !float.IsNaN(fuzzBlast.ScorchDiameterM), "BlastVisual NaN/Inf guard failed");

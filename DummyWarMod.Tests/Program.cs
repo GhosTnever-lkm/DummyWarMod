@@ -28,6 +28,9 @@ namespace DummyWarMod.Tests
             Run("Reflex windows and attachment import", TestOpticWindows);
             Run("Optics: DWM1 calibration alignment & seating invariants", TestOpticCalibrationModelInvariants);
             Run("Controls: Lean Q/E never triggers weapon pickup", TestPickupKeybindSeparation);
+            Run("Campaign: invalid outcome and last-good backup", TestCampaignOutcomeRecovery);
+            Run("Mission placement: reset, stale frames and start", TestMissionPlacementLifecycle);
+            Run("Firing range: scene-scoped sandbox settings", TestFiringRangeLifecycle);
             Run("AI: WeaponPickupArbiter blocks drop-pickup-drop loops", TestWeaponPickupArbiterNoLoops);
             Run("Operator: 12-slot customization, gear weight & INI compat", TestOperator12SlotCustomizationAndWeight);
             Run("Arsenal: models and foreend", ArsenalPass);
@@ -53,6 +56,11 @@ namespace DummyWarMod.Tests
             Run("Vehicle models: steer extraction, hull kick and seamed wheels", TestVehicleSteerAndSeams);
             Run("World models: operator tactical gear", TestWorldModelsOperatorGear);
             Run("World models: map props and loose props", TestWorldModelsPropsAndVehicles);
+            Run("Loose decorative prop geometry", TestLooseDecorativePropGeometry);
+            Run("NPC visual presentation contracts", TestNpcVisualPresentationContracts);
+            Run("Visual capture manifest contracts", TestVisualCaptureManifestContracts);
+            Run("Generic WAV container bounds: synthetic silent metadata", TestGenericWavContainerBounds);
+            Run("TestLab explicit CLI configuration isolation", TestTestLabCliModeIsolation);
             Run("World models: air support, mines and field equipment", TestWorldModelsAirMinesAndEquip);
             Run("Native vehicles: steering never divides by zero, turrets reach the firing window", TestNativeVehicleDriveTuning);
             Run("Slope hold: a standing man does not creep downhill", TestSlopeHold);
@@ -258,6 +266,8 @@ namespace DummyWarMod.Tests
             Run("Defence: the zone always has guards, the nearest free man replaces a fallen one", TestZoneGarrison);
             Run("Campaign: squad, team choice, old saves join", TestCampaignStartAndTeam);
             Run("Campaign: each battle changes the next one", TestCampaignLinksBattles);
+            Run("Campaign: timed defence, contested zone and bounded wave budget", TestCampaignDefenseProgress);
+            Run("Campaign: resilient saves, unique identities and progress round-trip", TestCampaignSaveResilience);
             Run("Campaign: wounds, deaths, prisoners, recruits, end", TestCampaignSoldierFates);
             Run("Campaign: experience, fatigue and morale change a soldier in battle", TestCampaignRecordChangesBattle);
             Run("Graphics/VFX: Zero-Loss VFX governor, Micro-Bloom & crowd budgets", TestGraphicsVfxGovernorAndBudgets);
@@ -275,6 +285,11 @@ namespace DummyWarMod.Tests
             Run("Weapon models: DWL1 level file reader", TestWeaponLodFile);
             Run("Weapon models: generated levels and budgets", TestWeaponLodArt);
             Run("Weapon models: runtime swapper guards", TestWeaponLodRuntimeGuards);
+            Run("Shadows/HUD: shadow-off bloom, lighting balance, Mode 4 depth & HUD overlap guards", TestShadowOffVisualsAndHudContracts);
+            Run("Arsenal UI: scroll clamping, stat deltas, mod badges, weapon filters & wiring", TestArsenalUiModelContracts);
+            Run("Bot Locomotion: transient single-leg grace, damping, yaw limits, hysteresis & step catch", TestBotLocomotionStabilityModelContracts);
+            Run("Scope Polish: shader/renderer exclusions, eyepiece self-heal & stock sniper scopes", TestScopePolishExclusionAndRuntimeGuards);
+            Run("Six Upgrades: thermal, Hold-C rear-view, multi X-ray, honest anatomy, CQB & 60s corpse", TestSixSystemUpgradesContracts);
 
             totalSw.Stop();
             long ramMb = Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024);

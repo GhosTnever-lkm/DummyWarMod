@@ -32,7 +32,9 @@ namespace DummyWarMod.TestLab
             tired.Fatigue01 = 1f;
             r.Members[7].WoundedDays = 2;
             veteran.Deployed = tired.Deployed = true;
-            yield return CampaignShot("campaign_1_squad.png", openMenu: true);
+            yield return CampaignShot("campaign_1_orders.png", openMenu: true);
+            yield return CampaignShot("campaign_1_squad.png", openMenu: true, clickButton: "CampaignDesk_1");
+            yield return CampaignShot("campaign_1_journal.png", openMenu: true, clickButton: "CampaignDesk_2");
 
             CampaignOption option = CampaignModel.CurrentStage(r).Options[0];
             MissionDefinition def = campaign.PrepareBattle(option);
@@ -182,12 +184,45 @@ namespace DummyWarMod.TestLab
             string before = SquadCampaignModel.Serialize(campaign.Roster);
             campaign.Load();
             CampaignCheck(SquadCampaignModel.Serialize(campaign.Roster) == before, "the save file differs from the squad in memory");
+            CheckCampaignBackupRecovery(campaign, before);
 
             yield return CampaignShot("campaign_2_result.png", openMenu: false);
             md.DismissResultCard();
             yield return CampaignShot("campaign_3_after.png", openMenu: true);
             yield return CheckCampaignPlacementAndVictory(campaign, md);
             report.Screenshots.AddRange(campaignShots);
+        }
+
+        /// <summary>Exercise real save replacement and backup fallback only in the isolated test slot.</summary>
+        private static void CheckCampaignBackupRecovery(SquadCampaignSystem campaign, string expected)
+        {
+            if (!TestLabConfig.AutoRunEnabled) return;
+            string primary = Path.Combine(BepInEx.Paths.ConfigPath, "DummyWarMod_Squad.testlab.json");
+            // Two identical saves give us a known-good previous generation.
+            campaign.Save();
+            campaign.Save();
+            string backup = primary + ".bak";
+            bool haveBackup = File.Exists(primary) && File.Exists(backup);
+            CampaignCheck(haveBackup, "the campaign save did not create a backup");
+            if (!haveBackup) return;
+
+            string held = primary + ".qa-" + System.Guid.NewGuid().ToString("N");
+            File.Move(primary, held);
+            try
+            {
+                campaign.Load();
+                CampaignCheck(SquadCampaignModel.Serialize(campaign.Roster) == expected, "backup did not restore the campaign");
+                campaign.Save();
+                CampaignCheck(File.Exists(primary) && SquadCampaignModel.Serialize(SquadCampaignModel.Deserialize(File.ReadAllText(primary))) == expected,
+                    "recovered save did not restore the primary");
+            }
+            finally
+            {
+                // Preserve the original test save even if the recovery check fails.
+                if (File.Exists(primary)) File.Replace(held, primary, null);
+                else File.Move(held, primary);
+                campaign.Load();
+            }
         }
 
         /// <summary>Cancelling before START costs nothing; a victory opens a stage with a choice.</summary>
@@ -211,6 +246,8 @@ namespace DummyWarMod.TestLab
             }
             md.BeginMissionCombat(false);
             yield return CampaignShot("campaign_6_retreat.png", openMenu: true);
+            yield return CampaignShot("campaign_6_confirm.png", openMenu: true, clickButton: "Btn_Отступить", cancelButton: "Btn_Продолжить бой");
+            CampaignCheck(md.State.Status == MissionStatus.Active, "opening and cancelling retreat changed mission state");
             int stage = campaign.Roster.Stage;
             md.WinCampaignBattleForTestLab();
             CampaignCheck(campaign.LastReport.Victory && campaign.Roster.Stage == stage + 1, "victory did not open the next stage");
@@ -219,10 +256,28 @@ namespace DummyWarMod.TestLab
             yield return CampaignShot("campaign_8_choice.png", openMenu: true);
         }
 
-        private IEnumerator CampaignShot(string file, bool openMenu)
+        private static bool ClickCampaignButton(string objectName)
+        {
+            UI.ModUI ui = UI.ModUI.Instance;
+            if (ui == null) return false;
+            foreach (UnityEngine.UI.Button button in ui.GetComponentsInChildren<UnityEngine.UI.Button>(true))
+            {
+                if (button == null || !button.gameObject.activeInHierarchy || !button.interactable || button.gameObject.name != objectName) continue;
+                button.onClick.Invoke();
+                return true;
+            }
+            return false;
+        }
+
+        private IEnumerator CampaignShot(string file, bool openMenu, string clickButton = null, string cancelButton = null)
         {
             if (TestLabConfig.IsHeadless || !TestLabConfig.CaptureScreenshots || UI.ModUI.Instance == null) yield break;
             if (openMenu) UI.ModUI.Instance.OpenCampaign();
+            if (clickButton != null)
+            {
+                yield return null;
+                CampaignCheck(ClickCampaignButton(clickButton), "button unavailable: " + clickButton);
+            }
             float until = Time.realtimeSinceStartup + 1.2f;
             while (Time.realtimeSinceStartup < until) yield return null;
             yield return new WaitForEndOfFrame();
@@ -230,6 +285,8 @@ namespace DummyWarMod.TestLab
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, file);
             if (PngWriter.CaptureBackbufferToPng(path, out _, out _)) campaignShots.Add(path);
+            if (cancelButton != null)
+                CampaignCheck(ClickCampaignButton(cancelButton), "button unavailable: " + cancelButton);
             if (openMenu) UI.ModUI.Instance.CloseMenu();
         }
     }
