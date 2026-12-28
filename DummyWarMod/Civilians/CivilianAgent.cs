@@ -56,8 +56,28 @@ namespace DummyWarMod.Civilians
         private Transform browLeftTf;
         private Transform browRightTf;
         private Transform mouthTf;
-        private float browBaseY;
+        private Transform facialHeadTf;
+        private Vector3 browLeftRestPosition;
+        private Vector3 browRightRestPosition;
+        private Quaternion browLeftRestRotation;
+        private Quaternion browRightRestRotation;
         private float mouthBaseScaleY;
+        private float visibleBrowLift;
+        private float visibleMouthOpening = 1f;
+        private NeutralArrivalCue facialArrivalCue;
+        private int facialCosmeticSeed;
+        private int lastFacialFrame = -1;
+        private float lastFacialTime;
+        private float childBlinkElapsed;
+        private Transform[] childFaceLayers;
+        private Vector3[] childFaceRestScales;
+        private MeshRenderer[] childFaceRenderers;
+        private bool[] childFaceRestVisible;
+        private static readonly string[] childFaceLayerNames =
+        {
+            "ChildEye_-1", "ChildIris_-1", "ChildPupil_-1",
+            "ChildEye_1", "ChildIris_1", "ChildPupil_1"
+        };
 
         private static readonly List<CoverPoint> coverScratch = new List<CoverPoint>(32);
 
@@ -124,32 +144,146 @@ namespace DummyWarMod.Civilians
         {
             if (Ragdoll == null || Ragdoll.Head == null) return;
             Transform h = Ragdoll.Head.transform;
-            browLeftTf = h.Find("Brow left");
-            browRightTf = h.Find("Brow right");
-            mouthTf = h.Find("Mouth");
-            if (browLeftTf != null) browBaseY = browLeftTf.localPosition.y;
-            if (mouthTf != null) mouthBaseScaleY = mouthTf.localScale.y;
+            if (facialHeadTf != h)
+            {
+                // Restore the previous decorative layers before discarding a recached head.
+                if (childFaceLayers != null)
+                {
+                    for (int i = 0; i < childFaceLayers.Length; i++)
+                    {
+                        if (childFaceLayers[i] != null) childFaceLayers[i].localScale = childFaceRestScales[i];
+                        if (childFaceRenderers[i] != null) childFaceRenderers[i].enabled = childFaceRestVisible[i];
+                    }
+                }
+                facialHeadTf = h;
+                facialCosmeticSeed = GetInstanceID();
+                facialArrivalCue = default;
+                childBlinkElapsed = 0f;
+                visibleBrowLift = 0f;
+                visibleMouthOpening = 1f;
+                lastFacialFrame = -1;
+                lastFacialTime = Time.time;
+                browLeftTf = browRightTf = mouthTf = null;
+                childFaceLayers = null;
+                childFaceRestScales = null;
+                childFaceRenderers = null;
+                childFaceRestVisible = null;
+            }
+
+            // Native registration may recache adult faces; never rebase an already animated feature.
+            Transform left = h.Find("Brow left");
+            if (left != null && left != browLeftTf)
+            {
+                browLeftRestPosition = left.localPosition;
+                browLeftRestRotation = left.localRotation;
+            }
+            browLeftTf = left;
+            Transform right = h.Find("Brow right");
+            if (right != null && right != browRightTf)
+            {
+                browRightRestPosition = right.localPosition;
+                browRightRestRotation = right.localRotation;
+            }
+            browRightTf = right;
+            Transform mouth = h.Find("Mouth");
+            if (mouth != null && mouth != mouthTf) mouthBaseScaleY = mouth.localScale.y;
+            mouthTf = mouth;
+
+            if (!IsChildKinematics) return; // Native adult Eyes own their own animation.
+            if (childFaceLayers == null)
+            {
+                childFaceLayers = new Transform[childFaceLayerNames.Length];
+                childFaceRestScales = new Vector3[childFaceLayerNames.Length];
+                childFaceRenderers = new MeshRenderer[childFaceLayerNames.Length];
+                childFaceRestVisible = new bool[childFaceLayerNames.Length];
+            }
+            for (int i = 0; i < childFaceLayers.Length; i++)
+            {
+                Transform layer = h.Find(childFaceLayerNames[i]);
+                MeshRenderer renderer = layer != null ? layer.GetComponent<MeshRenderer>() : null;
+                if (layer != childFaceLayers[i] || renderer != childFaceRenderers[i])
+                {
+                    // A replaced or reparented child layer must not be left compressed or hidden.
+                    if (childFaceLayers[i] != null) childFaceLayers[i].localScale = childFaceRestScales[i];
+                    if (childFaceRenderers[i] != null) childFaceRenderers[i].enabled = childFaceRestVisible[i];
+                    if (layer != null) childFaceRestScales[i] = layer.localScale;
+                    childFaceRestVisible[i] = renderer != null && renderer.enabled;
+                }
+                childFaceLayers[i] = layer;
+                childFaceRenderers[i] = renderer;
+            }
         }
 
         private void AnimateFacialFear()
         {
-            if (Ragdoll == null || Ragdoll.Head == null) return;
-            float fear = Mathf.Clamp01(lastOut.Fear01);
-            if (browLeftTf != null && browRightTf != null && browBaseY > 0.0001f)
+            if (Ragdoll == null || Ragdoll.Head == null || GameMenu.Blocking || Time.timeScale <= 0f) return;
+            int frame = Time.frameCount;
+            if (frame == lastFacialFrame) return;
+            float now = Time.time;
+            // Scaled time, at most one sample per rendered frame. Do not catch up across a paused gap.
+            float dt = CivilianFacialPresentationModel.ValidDelta(
+                lastFacialFrame >= 0 && frame - lastFacialFrame == 1 ? now - lastFacialTime : Time.deltaTime);
+            lastFacialFrame = frame;
+            lastFacialTime = now;
+            if (dt <= 0f) return;
+
+            float fear = lastOut.Fear01;
+            visibleBrowLift = Mathf.MoveTowards(visibleBrowLift,
+                CivilianFacialPresentationModel.BrowLift01(fear), dt * 4.5f);
+            bool neutral = lastOut.State == CivilianAiState.CalmWander && fear >= 0f && fear <= 0.12f;
+            float arrival = NeutralArrivalCueModel.Step(ref facialArrivalCue, facialCosmeticSeed, neutral, dt);
+            float lift = visibleBrowLift * 0.0055f;
+            float tilt = visibleBrowLift * 14f;
+            if (browLeftTf != null)
             {
-                float lift = fear * 0.0055f;
-                float tilt = 5f + fear * 14f;
-                Vector3 lp = browLeftTf.localPosition; lp.y = browBaseY + lift; browLeftTf.localPosition = lp;
-                Vector3 rp = browRightTf.localPosition; rp.y = browBaseY + lift; browRightTf.localPosition = rp;
-                browLeftTf.localRotation = Quaternion.Euler(0f, 0f, tilt);
-                browRightTf.localRotation = Quaternion.Euler(0f, 0f, -tilt);
+                Vector3 pos = browLeftRestPosition;
+                pos.y += lift + arrival * 0.0012f;
+                browLeftTf.localPosition = pos;
+                browLeftTf.localRotation = browLeftRestRotation * Quaternion.Euler(0f, 0f, tilt);
+            }
+            if (browRightTf != null)
+            {
+                Vector3 pos = browRightRestPosition;
+                pos.y += lift + arrival * 0.0008f;
+                browRightTf.localPosition = pos;
+                browRightTf.localRotation = browRightRestRotation * Quaternion.Euler(0f, 0f, -tilt);
             }
             if (mouthTf != null && mouthBaseScaleY > 0.0001f)
             {
+                bool mayOpen = Anatomy == null || !Anatomy.MouthJawDamaged;
+                float opening = CivilianFacialPresentationModel.MouthOpeningMultiplier(fear, mayOpen);
+                visibleMouthOpening = mayOpen ? Mathf.MoveTowards(visibleMouthOpening, opening, dt * 8f) : 1f;
                 Vector3 ms = mouthTf.localScale;
-                bool open = fear > 0.55f && (Anatomy == null || !Anatomy.MouthJawDamaged);
-                ms.y = mouthBaseScaleY * (open ? (1f + fear * 1.45f) : 1f);
+                ms.y = mouthBaseScaleY * visibleMouthOpening;
                 mouthTf.localScale = ms;
+            }
+
+            if (!IsChildKinematics || childFaceLayers == null) return;
+            childBlinkElapsed += dt;
+            bool allLayers = true;
+            Transform currentHead = Ragdoll.Head.transform;
+            for (int i = 0; i < childFaceLayers.Length; i++)
+                if (childFaceLayers[i] == null || childFaceLayers[i].parent != currentHead ||
+                    childFaceRenderers[i] == null || childFaceRenderers[i].transform != childFaceLayers[i] ||
+                    !childFaceRestVisible[i]) allLayers = false;
+            // Only a complete original child-eye set animates; otherwise restore every surviving layer.
+            float blink = allLayers ? CivilianFacialPresentationModel.ChildBlinkScale(childBlinkElapsed, facialCosmeticSeed) : 1f;
+            for (int i = 0; i < childFaceLayers.Length; i++)
+            {
+                Transform layer = childFaceLayers[i];
+                if (layer == null) continue;
+                // Cached exact names are eye/iris/pupil for each side.
+                ChildBlinkLayerPose pose = CivilianFacialPresentationModel.ChildBlinkLayer(blink, i % 3 == 2);
+                Vector3 rest = childFaceRestScales[i];
+                rest.x *= pose.XMultiplier;
+                rest.y *= pose.YMultiplier;
+                layer.localScale = rest;
+                MeshRenderer renderer = childFaceRenderers[i];
+                if (renderer != null)
+                {
+                    bool visible = childFaceRestVisible[i] && pose.Visible;
+                    if (renderer.enabled != visible) renderer.enabled = visible;
+                }
             }
         }
 

@@ -183,6 +183,7 @@ namespace DummyWarMod.Civilians
                 ArenaTarget target = rag.gameObject.AddComponent<ArenaTarget>();
                 CivilianAgent agent = rag.gameObject.AddComponent<CivilianAgent>();
                 agent.Initialize(profile, rag, target, isChild);
+                CivilianClothIdleMotion.Attach(agent, seed);
                 if (!isChild)
                 {
                     target.Initialize(rag, at + Vector3.up * 0.03f);

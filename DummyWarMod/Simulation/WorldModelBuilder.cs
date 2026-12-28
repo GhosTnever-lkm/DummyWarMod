@@ -1009,29 +1009,52 @@ namespace DummyWarMod.Simulation
         public static ProceduralMeshData LooseCrate()
         {
             var b = new Builder();
-            b.Box(0f, 0f, 0f, 0.44f, 0.44f, 0.44f);
-            // Perimeter wooden framing battens
+            // Recessed wooden core shows through narrow seams between face boards.
+            b.Box(0f, 0f, 0f, 0.405f, 0.405f, 0.405f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int i = -1; i <= 1; i++)
+                {
+                    float u = i * 0.244f;
+                    float face = side * 0.421f;
+                    b.Box(u, 0f, face, 0.116f, 0.36f, 0.018f);
+                    b.Box(face, 0f, u, 0.018f, 0.36f, 0.116f);
+                    b.Box(u, face, 0f, 0.116f, 0.018f, 0.36f);
+                }
+            }
+
+            // Four continuous rails include the corners. The other rails
+            // terminate against their inner faces instead of overlapping.
             for (int sy = -1; sy <= 1; sy += 2)
                 for (int sz = -1; sz <= 1; sz += 2)
-                    b.Box(0f, sy * 0.44f, sz * 0.44f, 0.48f, 0.06f, 0.06f);
+                    b.Box(0f, sy * 0.44f, sz * 0.44f, 0.50f, 0.06f, 0.06f);
             for (int sx = -1; sx <= 1; sx += 2)
                 for (int sz = -1; sz <= 1; sz += 2)
-                    b.Box(sx * 0.44f, 0f, sz * 0.44f, 0.06f, 0.48f, 0.06f);
+                    b.Box(sx * 0.44f, 0f, sz * 0.44f, 0.06f, 0.38f, 0.06f);
             for (int sx = -1; sx <= 1; sx += 2)
                 for (int sy = -1; sy <= 1; sy += 2)
-                    b.Box(sx * 0.44f, sy * 0.44f, 0f, 0.06f, 0.06f, 0.48f);
+                    b.Box(sx * 0.44f, sy * 0.44f, 0f, 0.06f, 0.06f, 0.38f);
             return b.Build();
         }
 
         public static ProceduralMeshData LooseCanister()
         {
             var b = new Builder();
-            b.BevelBox(0f, -0.04f, 0f, 0.44f, 0.42f, 0.40f, 0.07f);
-            // Triple carry handle on top
-            b.Box(0f, 0.44f, 0.06f, 0.34f, 0.05f, 0.06f);
-            b.Box(-0.28f, 0.38f, 0.06f, 0.06f, 0.06f, 0.06f);
-            b.Box(0.28f, 0.38f, 0.06f, 0.06f, 0.06f, 0.06f);
-            // Angled pour spout
+            // Shallow cosmetic side relief retains the original +/-0.40 face envelope.
+            b.BevelBox(0f, -0.04f, 0f, 0.44f, 0.42f, 0.39f, 0.07f);
+            for (int side = -1; side <= 1; side += 2)
+                b.Box(0f, -0.065f, side * 0.394f, 0.29f, 0.25f, 0.006f);
+
+            // Three distinct carry-handle rails; narrower supports prevent
+            // coplanar side faces at the connections and expose clean silhouettes.
+            for (int i = -1; i <= 1; i++)
+            {
+                float z = 0.14f + i * 0.12f;
+                b.Box(0f, 0.447f, z, 0.34f, 0.043f, 0.042f);
+                b.Box(-0.28f, 0.38f, z, 0.048f, 0.04f, 0.034f);
+                b.Box(0.28f, 0.38f, z, 0.048f, 0.04f, 0.034f);
+            }
+            // Retain the existing spout artwork and silhouette.
             b.Cylinder('y', 0.22f, 0.42f, -0.18f, -0.06f, 0.12f, 0.10f, 8, 0f, -0.35f);
             return b.Build();
         }
@@ -1039,16 +1062,27 @@ namespace DummyWarMod.Simulation
         public static ProceduralMeshData LooseBarrel()
         {
             var b = new Builder();
-            // Steel 200L drum scaled to unit height [-1, +1] to match Unity Cylinder height=2 convention
-            b.Cylinder('y', 0f, 0f, 0f, -1.0f, 1.0f, 0.47f, 16);
-            // Twin rolling hoops & top/bottom chimes
-            b.Cylinder('y', 0f, 0f, 0f, -1.0f, -0.90f, 0.50f, 16);
-            b.Cylinder('y', 0f, 0f, 0f, 0.90f, 1.0f, 0.50f, 16);
-            b.Cylinder('y', 0f, 0f, 0f, -0.34f, -0.24f, 0.505f, 16);
-            b.Cylinder('y', 0f, 0f, 0f, 0.24f, 0.34f, 0.505f, 16);
-            // Top bung caps
-            b.Cylinder('y', -0.22f, 1.0f, 0f, 0f, 0.07f, 0.065f, 8);
-            b.Cylinder('y', 0.22f, 1.0f, 0f, 0f, 0.045f, 0.04f, 8);
+            // Continuous 24-sided exterior: rims and hoops are part of the
+            // profile instead of overlapping capped cylinders. Only the two
+            // outer end caps are drawn; sloping shoulders catch light cleanly.
+            var profile = new (float y, float radius)[]
+            {
+                (-1.00f, 0.50f), (-0.96f, 0.50f), (-0.90f, 0.47f),
+                (-0.34f, 0.47f), (-0.32f, 0.505f), (-0.26f, 0.505f), (-0.24f, 0.47f),
+                ( 0.24f, 0.47f), ( 0.26f, 0.505f), ( 0.32f, 0.505f), ( 0.34f, 0.47f),
+                ( 0.90f, 0.47f), ( 0.96f, 0.50f), ( 1.00f, 0.50f)
+            };
+            for (int i = 0; i < profile.Length - 1; i++)
+            {
+                b.Frustum('y', 0f, 0f, 0f, profile[i].y, profile[i + 1].y,
+                    profile[i].radius, profile[i + 1].radius, 24,
+                    capA: i == 0, capB: i == profile.Length - 2);
+            }
+
+            // Embed the existing decorative caps very slightly to avoid
+            // coplanar contact with the top disc; top extents stay unchanged.
+            b.Cylinder('y', -0.22f, 1.0f, 0f, -0.002f, 0.07f, 0.065f, 8);
+            b.Cylinder('y', 0.22f, 1.0f, 0f, -0.002f, 0.045f, 0.04f, 8);
             return b.Build();
         }
 

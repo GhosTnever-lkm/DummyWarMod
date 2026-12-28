@@ -76,6 +76,7 @@ namespace DummyWarMod.Maps
             Texture2D texPlank = BuildWoodPlankTex(out normPlank);
             Texture2D texRibbed = BuildRibbedMetalTex(out normRibbed);
             Texture2D texPlaster = BuildNoiseTex(0.92f, 1.0f, 73, out normPlaster, 1.15f);
+            Texture2D texFabric = BuildFabricTex(out Texture2D normFabric);
             Texture2D texDanger = BuildDangerStripeTex();
             Texture2D texRoof = BuildRoofShingleTex(out normRoof);
 
@@ -120,7 +121,7 @@ namespace DummyWarMod.Maps
             matGlassTint = Make("Map_GlassTint", DayGlassTintColor, null, null, 0f, 1f, 1f, 0.68f, 0.15f);
             matRoadMark = Make("Map_RoadMark", DayRoadMarkColor, texPlaster, normPlaster, 0.45f, 1f, 1f, 0.05f);
             matCurb = Make("Map_Curb", DayCurbColor, texPlaster, normConcrete, 0.70f, 2f, 1f, 0.09f);
-            matFabric = Make("Map_Fabric", DayFabricColor, texPlaster, normPlaster, 0.55f, 2f, 2f, 0.04f);
+            matFabric = Make("Map_Fabric", DayFabricColor, texFabric, normFabric, 0.55f, 2f, 2f, 0.04f);
             matDangerStripe = Make("Map_DangerStripe", DayDangerStripeColor, texDanger, normPlaster, 0.40f, 2f, 1f, 0.12f);
             matFoliage = Make("Map_Foliage", DayFoliageColor, texGrass, normGrass, 0.65f, 2f, 2f, 0.04f);
 
@@ -414,6 +415,23 @@ namespace DummyWarMod.Maps
             }
         }
 
+        // Periodic value noise on a lattice whose cells divide the texture size.
+        // Smooth interpolation removes the square blocks from the old coarse hashes.
+        private static float PeriodicNoise01(int x, int y, int size, int stepX, int stepY, int seed)
+        {
+            x = ((x % size) + size) % size;
+            y = ((y % size) + size) % size;
+            int cellsX = size / stepX, cellsY = size / stepY;
+            int x0 = x / stepX, y0 = y / stepY;
+            int x1 = (x0 + 1) % cellsX, y1 = (y0 + 1) % cellsY;
+            float u = (x % stepX) / (float)stepX, v = (y % stepY) / (float)stepY;
+            u = u * u * (3f - 2f * u);
+            v = v * v * (3f - 2f * v);
+            float a = Mathf.Lerp(Hash01(x0, y0, seed), Hash01(x1, y0, seed), u);
+            float b = Mathf.Lerp(Hash01(x0, y1, seed), Hash01(x1, y1, seed), u);
+            return Mathf.Lerp(a, b, v);
+        }
+
         private Texture2D BuildNoiseTex(float minV, float maxV, int seed, out Texture2D normalMap, float bumpStrength)
         {
             const int S = 128;
@@ -424,8 +442,8 @@ namespace DummyWarMod.Maps
                 for (int x = 0; x < S; x++)
                 {
                     float n = Hash01(x, y, seed) * 0.50f
-                        + Hash01(x >> 1, y >> 1, seed + 5) * 0.30f
-                        + Hash01(x >> 2, y >> 2, seed + 13) * 0.20f;
+                        + PeriodicNoise01(x, y, S, 4, 4, seed + 5) * 0.30f
+                        + PeriodicNoise01(x, y, S, 16, 16, seed + 13) * 0.20f;
                     h[y * S + x] = n;
                     byte v = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(minV, maxV, n) * 255f), 0, 255);
                     px[y * S + x] = new Color32(v, v, v, 255);
@@ -433,6 +451,35 @@ namespace DummyWarMod.Maps
             }
             normalMap = BuildNormalFromHeight("MapNorm_Noise_" + seed, h, S, bumpStrength);
             return FinalizeTex("MapTex_Noise_" + seed, px, S);
+        }
+
+        // A restrained interlaced weave for upholstery and blankets, not stone grit.
+        // A single shared pair is allocated with mipmaps and freed by extraTextures.
+        private Texture2D BuildFabricTex(out Texture2D normalMap)
+        {
+            const int S = 128;
+            const float ThreadAngle = 6.2831853f / 4f;
+            var px = new Color32[S * S];
+            var h = new float[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                float weft = 0.5f + 0.5f * Mathf.Cos(y * ThreadAngle);
+                float row = Mathf.Cos(y * ThreadAngle * 0.5f);
+                for (int x = 0; x < S; x++)
+                {
+                    float warp = 0.5f + 0.5f * Mathf.Cos(x * ThreadAngle);
+                    float crossing = 0.5f + 0.5f * Mathf.Cos(x * ThreadAngle * 0.5f) * row;
+                    float weave = Mathf.Lerp(weft, warp, crossing);
+                    float shade = PeriodicNoise01(x, y, S, 32, 32, 137) - 0.5f;
+                    float lint = Hash01(x, y, 151) - 0.5f;
+                    float value = Mathf.Clamp(0.925f + weave * 0.045f + shade * 0.025f + lint * 0.012f, 0.89f, 1.0f);
+                    h[y * S + x] = 0.50f + weave * 0.08f + (warp + weft) * 0.015f + lint * 0.008f;
+                    byte c = (byte)Mathf.RoundToInt(value * 255f);
+                    px[y * S + x] = new Color32(c, c, c, 255);
+                }
+            }
+            normalMap = BuildNormalFromHeight("MapNorm_Fabric", h, S, 1.4f);
+            return FinalizeTex("MapTex_Fabric", px, S);
         }
 
         private Texture2D BuildGrassTex(out Texture2D normalMap)
@@ -538,7 +585,11 @@ namespace DummyWarMod.Maps
                 for (int x = 0; x < S; x++)
                 {
                     bool seamV = (x == jointX || x == (jointX + 1) % S);
-                    float streak = Mathf.Sin((x * 0.11f + plank * 1.7f)) * 0.03f + (Hash01(x >> 2, y, 61) - 0.5f) * 0.07f;
+                    // Whole cycles per tile keep the grain continuous across the X wrap.
+                    float drift = PeriodicNoise01(x, y, S, 32, 4, 61) - 0.5f;
+                    float fibre = PeriodicNoise01(x, y, S, 16, 1, 67) - 0.5f;
+                    float phase = (x * (12.5663706f / S)) + plank * 1.7f + drift * 0.7f;
+                    float streak = Mathf.Sin(phase) * 0.03f + fibre * 0.07f;
                     float v = (seamH || seamV) ? 0.56f : Mathf.Clamp(plankTone + streak, 0.70f, 1.0f);
                     h[y * S + x] = (seamH || seamV) ? 0.10f : (0.80f + streak * 1.8f);
                     byte c = (byte)Mathf.RoundToInt(v * 255f);

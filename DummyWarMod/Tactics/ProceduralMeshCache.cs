@@ -19,12 +19,26 @@ namespace DummyWarMod.Tactics
             if (string.IsNullOrEmpty(key) || factory == null) return null;
             if (cache.TryGetValue(key, out Mesh existing) && existing != null) return existing;
             ProceduralMeshData data = factory();
-            Mesh mesh = ToUnityMesh(data, "DW_Proc_" + key);
+            Mesh mesh = ToUnityMesh(data, "DW_Proc_" + key, IsDecorativePbrKey(key));
             if (mesh != null) cache[key] = mesh;
             return mesh;
         }
 
+        // Keep the new shading stream confined to known decorative map meshes.
+        // Other callers and future cache keys retain the previous conversion.
+        private static bool IsDecorativePbrKey(string key)
+        {
+            return key == "MapStreetLampPole" || key == "MapStreetLampGlow"
+                || key == "MapTreeTrunk" || key == "MapTreeCanopy"
+                || key == "MapBushPrimary" || key == "MapBushAccent";
+        }
+
         public static Mesh ToUnityMesh(ProceduralMeshData m, string name)
+        {
+            return ToUnityMesh(m, name, false);
+        }
+
+        private static Mesh ToUnityMesh(ProceduralMeshData m, string name, bool addTangents)
         {
             if (m == null || m.TriangleCount == 0 || m.VertexCount == 0) return null;
             int vc = m.VertexCount;
@@ -43,8 +57,71 @@ namespace DummyWarMod.Tactics
             mesh.normals = norms;
             mesh.uv = uvs;
             mesh.triangles = m.Indices;
+            if (addTangents)
+                mesh.SetTangents(BuildDecorativeTangents(verts, norms, uvs, m.Indices));
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        private static bool HasDirection(Vector3 value)
+        {
+            float sqrLength = value.sqrMagnitude;
+            return IsFinite(sqrLength) && sqrLength > 1e-12f;
+        }
+
+        private static Vector3 NormalizeOr(Vector3 value, Vector3 fallback)
+        {
+            return HasDirection(value) ? value / Mathf.Sqrt(value.sqrMagnitude) : fallback;
+        }
+
+        // Once per cached mesh: accumulate tangent/bitangent directions from usable
+        // UV triangles, orthogonalize against the supplied normal, preserve handedness.
+        // Degenerate charts get a finite perpendicular basis without changing mesh data.
+        private static List<Vector4> BuildDecorativeTangents(
+            Vector3[] vertices, Vector3[] normals, Vector2[] uv, int[] indices)
+        {
+            int count = vertices.Length;
+            var tan = new Vector3[count];
+            var bitan = new Vector3[count];
+            for (int i = 0; i + 2 < indices.Length; i += 3)
+            {
+                int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                if ((uint)a >= (uint)count || (uint)b >= (uint)count || (uint)c >= (uint)count) continue;
+
+                Vector3 e1 = vertices[b] - vertices[a], e2 = vertices[c] - vertices[a];
+                if (!HasDirection(Vector3.Cross(e1, e2))) continue;
+                Vector2 d1 = uv[b] - uv[a], d2 = uv[c] - uv[a];
+                float determinant = d1.x * d2.y - d1.y * d2.x;
+                if (!IsFinite(determinant) || Mathf.Abs(determinant) <= 1e-10f) continue;
+
+                float inverse = 1f / determinant;
+                Vector3 t = (e1 * d2.y - e2 * d1.y) * inverse;
+                Vector3 bt = (e2 * d1.x - e1 * d2.x) * inverse;
+                if (!HasDirection(t) || !HasDirection(bt)) continue;
+
+                t = NormalizeOr(t, Vector3.zero);
+                bt = NormalizeOr(bt, Vector3.zero);
+                tan[a] += t; tan[b] += t; tan[c] += t;
+                bitan[a] += bt; bitan[b] += bt; bitan[c] += bt;
+            }
+
+            var tangents = new List<Vector4>(count);
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 n = NormalizeOr(normals[i], Vector3.up);
+                Vector3 axis = Mathf.Abs(n.y) < 0.9f ? Vector3.up : Vector3.right;
+                Vector3 fallback = NormalizeOr(Vector3.Cross(axis, n), Vector3.forward);
+                Vector3 t = NormalizeOr(tan[i] - n * Vector3.Dot(n, tan[i]), fallback);
+                float orientation = Vector3.Dot(Vector3.Cross(n, t), bitan[i]);
+                float w = IsFinite(orientation) && orientation < 0f ? -1f : 1f;
+                tangents.Add(new Vector4(t.x, t.y, t.z, w));
+            }
+            return tangents;
         }
 
         public static GameObject AddMeshObject(

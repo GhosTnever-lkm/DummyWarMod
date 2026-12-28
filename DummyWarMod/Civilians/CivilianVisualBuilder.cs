@@ -143,16 +143,62 @@ namespace DummyWarMod.Civilians
             {
                 name = "CivTex_" + name,
                 wrapMode = TextureWrapMode.Repeat,
-                filterMode = FilterMode.Bilinear,
+                filterMode = FilterMode.Trilinear,
                 hideFlags = HideFlags.HideAndDontSave
             };
             var cols = new Color32[S * S];
+
+            // The woven patterns repeat every 64 texels. Wrap the low-frequency
+            // variation too, so the same cloth does not acquire a tile border.
+            // Keep the original quilting and hair pixel recipes unchanged.
+            const int NoiseCells = 14; // 14 / 64 is close to the previous 0.22 frequency
+            float[] tileNoise = null;
+            if (pattern == 0 || pattern == 1 || pattern == 3)
+            {
+                tileNoise = new float[NoiseCells * NoiseCells];
+                float sum = 0f;
+                for (int i = 0; i < tileNoise.Length; i++)
+                {
+                    uint h;
+                    unchecked
+                    {
+                        h = (uint)(i + 1) + (uint)(pattern + 1) * 0x9E3779B9u;
+                        h = (h ^ (h >> 16)) * 0x7FEB352Du;
+                        h = (h ^ (h >> 15)) * 0x846CA68Bu;
+                        h ^= h >> 16;
+                    }
+                    tileNoise[i] = (h & 0x00FFFFFFu) * (1f / 16777215f);
+                    sum += tileNoise[i];
+                }
+
+                // Recenter each deterministic field without clipping or changing
+                // the weave's existing shade coefficients and material palette.
+                float mean = sum / tileNoise.Length;
+                float gain = 0.5f / Mathf.Max(mean, 1f - mean);
+                for (int i = 0; i < tileNoise.Length; i++)
+                    tileNoise[i] = 0.5f + (tileNoise[i] - mean) * gain;
+            }
             for (int y = 0; y < S; y++)
             {
                 for (int x = 0; x < S; x++)
                 {
                     float v = 0.92f;
-                    float n = Mathf.PerlinNoise(x * 0.22f + pattern * 7.1f, y * 0.22f + pattern * 3.3f);
+                    float n = 0.5f;
+                    if (tileNoise != null)
+                    {
+                        float u = (x + 0.5f) * (NoiseCells / (float)S);
+                        float w = (y + 0.5f) * (NoiseCells / (float)S);
+                        int ix = Mathf.FloorToInt(u);
+                        int iy = Mathf.FloorToInt(w);
+                        float fx = u - ix, fy = w - iy;
+                        fx = fx * fx * (3f - 2f * fx);
+                        fy = fy * fy * (3f - 2f * fy);
+                        int nx = (ix + 1) % NoiseCells;
+                        int ny = (iy + 1) % NoiseCells;
+                        float a = Mathf.Lerp(tileNoise[iy * NoiseCells + ix], tileNoise[iy * NoiseCells + nx], fx);
+                        float b0 = Mathf.Lerp(tileNoise[ny * NoiseCells + ix], tileNoise[ny * NoiseCells + nx], fx);
+                        n = Mathf.Lerp(a, b0, fy);
+                    }
                     if (pattern == 0) // Diagonal denim twill
                     {
                         int diag = (x + y * 2) & 3;
@@ -205,7 +251,8 @@ namespace DummyWarMod.Civilians
             if (fabric != null)
             {
                 m.mainTexture = fabric;
-                m.mainTextureScale = new Vector2(tile, tile);
+                // Integer circumference repeats keep both sides of a wrapped sleeve in phase.
+                m.mainTextureScale = new Vector2(Mathf.Max(1f, Mathf.Round(tile)), tile);
             }
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", gloss);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
@@ -213,7 +260,7 @@ namespace DummyWarMod.Civilians
             return m;
         }
 
-        private static void AssignUv(Mesh m, bool cylindrical)
+        private static void AssignUv(Mesh m, int capsuleSegments = 0)
         {
             if (m == null) return;
             Vector3[] verts = m.vertices;
@@ -222,9 +269,12 @@ namespace DummyWarMod.Civilians
             for (int i = 0; i < verts.Length; i++)
             {
                 Vector3 v = verts[i];
-                if (cylindrical)
+                if (capsuleSegments > 0)
                 {
-                    float u = Mathf.Atan2(v.x, v.z) * 0.15915494f + 0.5f;
+                    // FleshMeshes.Capsule emits each ring with segments + 1 vertices.
+                    // Its duplicate endpoints occupy U=0 and U=1; an angle-derived
+                    // wrap at a different edge would stretch the weave across one quad.
+                    float u = (i % (capsuleSegments + 1)) / (float)capsuleSegments;
                     uvs[i] = new Vector2(u, v.y * 0.5f + 0.5f);
                 }
                 else
@@ -245,7 +295,7 @@ namespace DummyWarMod.Civilians
             if (meshCache.TryGetValue(key, out Mesh m) && m != null) return m;
             float minDim = Mathf.Min(aspectSize.x, Mathf.Min(aspectSize.y, aspectSize.z));
             m = FleshMeshes.RoundedBox(aspectSize, minDim * bevelRatio, divs);
-            AssignUv(m, cylindrical: false);
+            AssignUv(m);
             m.name = key;
             m.hideFlags = HideFlags.HideAndDontSave;
             meshCache[key] = m;
@@ -257,9 +307,62 @@ namespace DummyWarMod.Civilians
             string key = $"Capsule_{Mathf.RoundToInt(flat * 100)}_{segs}";
             if (meshCache.TryGetValue(key, out Mesh m) && m != null) return m;
             m = FleshMeshes.Capsule(segs, 7, 6, flat);
-            AssignUv(m, cylindrical: true);
+            AssignUv(m, capsuleSegments: segs);
             m.name = key;
             m.hideFlags = HideFlags.HideAndDontSave;
+            meshCache[key] = m;
+            return m;
+        }
+
+        /// <summary>One shared, open oval wire frame; dimensions match the old four bars.</summary>
+        private static Mesh GetSpectacleRim()
+        {
+            const string key = "SpectacleRim";
+            if (meshCache.TryGetValue(key, out Mesh m) && m != null) return m;
+
+            const int around = 20;
+            const int tube = 8;
+            const int stride = tube + 1;
+            const float tau = 6.283185307f;
+            var vertices = new Vector3[(around + 1) * stride];
+            var normals = new Vector3[vertices.Length];
+            var indices = new int[around * tube * 6];
+
+            for (int i = 0; i <= around; i++)
+            {
+                float a = tau * i / around;
+                float c = Mathf.Cos(a), s = Mathf.Sin(a);
+                Vector3 center = new Vector3(c * 0.019f, s * 0.015f, 0f);
+                // Outward normal of the ellipse, rather than a stretched circular tube.
+                Vector3 radial = new Vector3(c / 0.019f, s / 0.015f, 0f).normalized;
+                for (int j = 0; j <= tube; j++)
+                {
+                    float b = tau * j / tube;
+                    float cb = Mathf.Cos(b), sb = Mathf.Sin(b);
+                    int k = i * stride + j;
+                    vertices[k] = center + radial * (0.002f * cb) + Vector3.forward * (0.0025f * sb);
+                    normals[k] = (radial * (cb / 0.002f) + Vector3.forward * (sb / 0.0025f)).normalized;
+                }
+            }
+
+            int t = 0;
+            for (int i = 0; i < around; i++)
+                for (int j = 0; j < tube; j++)
+                {
+                    int k = i * stride + j;
+                    indices[t++] = k;
+                    indices[t++] = k + stride;
+                    indices[t++] = k + 1;
+                    indices[t++] = k + 1;
+                    indices[t++] = k + stride;
+                    indices[t++] = k + stride + 1;
+                }
+
+            m = new Mesh { name = key, hideFlags = HideFlags.HideAndDontSave };
+            m.vertices = vertices;
+            m.normals = normals;
+            m.triangles = indices;
+            m.RecalculateBounds();
             meshCache[key] = m;
             return m;
         }
@@ -283,6 +386,79 @@ namespace DummyWarMod.Civilians
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = ShadowCastingMode.On;
             return go;
+        }
+
+        private static bool FiniteVisualPoint(Vector3 p)
+        {
+            return !float.IsNaN(p.x) && !float.IsInfinity(p.x)
+                && !float.IsNaN(p.y) && !float.IsInfinity(p.y)
+                && !float.IsNaN(p.z) && !float.IsInfinity(p.z);
+        }
+
+        // Measure only the already-built decorative render mesh in a common
+        // visual space. Its authored mesh may not have unit bounds.
+        private static bool TryGetVisualBounds(GameObject piece, Transform space, out Bounds bounds)
+        {
+            bounds = default;
+            if (piece == null || space == null || piece.GetComponent<MeshRenderer>() == null)
+                return false;
+            MeshFilter filter = piece.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null) return false;
+            Bounds meshBounds = filter.sharedMesh.bounds;
+            Vector3 lo = meshBounds.min, hi = meshBounds.max;
+            for (int k = 0; k < 8; k++)
+            {
+                Vector3 corner = new Vector3((k & 1) == 0 ? lo.x : hi.x,
+                    (k & 2) == 0 ? lo.y : hi.y, (k & 4) == 0 ? lo.z : hi.z);
+                Vector3 local = space.InverseTransformPoint(piece.transform.TransformPoint(corner));
+                if (!FiniteVisualPoint(local)) return false;
+                if (k == 0) bounds = new Bounds(local, Vector3.zero);
+                else bounds.Encapsulate(local);
+            }
+            return bounds.size.x > 0.0001f && bounds.size.y > 0.0001f && bounds.size.z > 0.0001f;
+        }
+
+        // A tiny decorative transition across a genuine positive gap. In each
+        // transverse axis it stays strictly inside both original bounds.
+        // Existing parts, their transforms and the source meshes never change.
+        private static void AddVisualSeam(Transform parent, string name, GameObject first,
+            GameObject second, Mesh seamMesh, Material material, int axis)
+        {
+            if (seamMesh == null || material == null || axis < 0 || axis > 2
+                || !TryGetVisualBounds(first, parent, out Bounds a)
+                || !TryGetVisualBounds(second, parent, out Bounds b)) return;
+            if (a.center[axis] > b.center[axis]) { Bounds swap = a; a = b; b = swap; }
+            float nearA = a.max[axis], nearB = b.min[axis];
+            float gap = nearB - nearA;
+            float smaller = Mathf.Min(a.size[axis], b.size[axis]);
+            if (gap <= 0.0001f || gap > smaller * 0.50f) return;
+
+            // Short overlap into both existing pieces to hide the join's edge.
+            float inset = Mathf.Min(smaller * 0.16f, Mathf.Max(gap * 0.75f, smaller * 0.06f));
+            Vector3 min = Vector3.Max(a.min, b.min), max = Vector3.Min(a.max, b.max);
+            min[axis] = nearA - inset;
+            max[axis] = nearB + inset;
+            for (int d = 0; d < 3; d++)
+            {
+                if (d == axis) continue;
+                float span = max[d] - min[d];
+                if (span <= 0.0001f) return;
+                // The shoulder yoke fills the upper overlap, not the lower
+                // armpit space. Keep all sides within the original envelope.
+                min[d] += span * (axis == 0 && d == 1 ? 0.24f : 0.08f);
+                max[d] -= span * 0.08f;
+            }
+            Vector3 size = max - min, center = (min + max) * 0.5f;
+            Bounds native = seamMesh.bounds;
+            Vector3 nativeSize = native.size;
+            if (!FiniteVisualPoint(size) || !FiniteVisualPoint(center)
+                || !FiniteVisualPoint(nativeSize) || !FiniteVisualPoint(native.center)
+                || size.x <= 0.0001f || size.y <= 0.0001f || size.z <= 0.0001f
+                || nativeSize.x <= 0.0001f || nativeSize.y <= 0.0001f || nativeSize.z <= 0.0001f) return;
+            Vector3 scale = new Vector3(size.x / nativeSize.x, size.y / nativeSize.y, size.z / nativeSize.z);
+            Vector3 position = center - Vector3.Scale(native.center, scale);
+            if (!FiniteVisualPoint(scale) || !FiniteVisualPoint(position)) return;
+            AddSculpted(parent, name, seamMesh, position, scale, material);
         }
 
         /// <summary>
@@ -447,6 +623,7 @@ namespace DummyWarMod.Civilians
             Mesh torsoMesh = GetRoundedBox(new Vector3(0.40f, 0.37f, 0.24f), 0.26f, 10);
             Mesh pelvisMesh = GetRoundedBox(new Vector3(0.35f, 0.24f, 0.24f), 0.28f, 9);
             Mesh softDetail = GetRoundedBox(Vector3.one, 0.24f, 6);
+            Mesh seamDetail = GetRoundedBox(Vector3.one, 0.18f, 3);
             Mesh limbCap = GetOrganicCapsule(1.0f, 22);
             Mesh headCap = GetOrganicCapsule(0.72f, 26);
 
@@ -457,13 +634,17 @@ namespace DummyWarMod.Civilians
             float chestD = isWoman ? 0.232f : 0.248f;
 
             // Clothed torso mesh (NOT named "Surface" so FleshDamage.Initialize preserves our woven fabric texture!)
-            AddSculpted(rag.Chest.transform, "JacketTorso", torsoMesh, Vector3.zero, new Vector3(chestW, 0.375f, chestD) * sc, topMat);
+            GameObject jacketTorso = AddSculpted(rag.Chest.transform, "JacketTorso", torsoMesh, Vector3.zero, new Vector3(chestW, 0.375f, chestD) * sc, topMat);
 
             // Organic sculpted neck ("Surface")
             AddSculpted(rag.Chest.transform, "Neck Surface", limbCap, new Vector3(0f, 0.205f, -0.005f) * sc, new Vector3(0.118f, 0.085f, 0.118f) * sc, skinMat);
 
             // Inner crew-neck shirt triangle at upper chest + open jacket lapels + center zipper/placket + side pockets!
             AddSculpted(rag.Chest.transform, "InnerShirtV", softDetail, new Vector3(0f, 0.115f, chestD * 0.485f) * sc, new Vector3(0.105f, 0.125f, 0.022f) * sc, innerShirtMat);
+            // The lower front placket continues below the inner shirt, within the existing coat silhouette.
+            AddSculpted(rag.Chest.transform, "JacketPlacket", seamDetail,
+                new Vector3(0f, -0.065f, chestD * 0.5f + 0.002f) * sc,
+                new Vector3(0.018f, 0.182f, 0.010f) * sc, topDarkMat);
             for (int s = -1; s <= 1; s += 2)
             {
                 AddSculpted(rag.Chest.transform, s < 0 ? "LapelL" : "LapelR", softDetail,
@@ -473,6 +654,9 @@ namespace DummyWarMod.Civilians
                 AddSculpted(rag.Chest.transform, s < 0 ? "PocketL" : "PocketR", softDetail,
                     new Vector3(s * chestW * 0.31f, -0.085f, chestD * 0.48f) * sc,
                     new Vector3(0.095f, 0.105f, 0.022f) * sc, topDarkMat, new Vector3(0f, 0f, s * 6f));
+                AddSculpted(rag.Chest.transform, s < 0 ? "PocketLipL" : "PocketLipR", seamDetail,
+                    new Vector3(s * (chestW * 0.31f - 0.0048f), -0.040f, chestD * 0.48f + 0.011f) * sc,
+                    new Vector3(0.082f, 0.012f, 0.009f) * sc, topMat, new Vector3(0f, 0f, s * 6f));
             }
             // Back collar roll / folded hood on hoodies & parkas!
             bool hasHood = isChild || (!isElderly && v % 2 == 0);
@@ -528,8 +712,10 @@ namespace DummyWarMod.Civilians
             for (int i = 0; i < 2; i++)
             {
                 float armD = isWoman ? 0.118f : 0.136f;
-                AddSculpted(rag.UpperArms[i].transform, "JacketUpperArm", limbCap, Vector3.zero,
+                GameObject jacketSleeve = AddSculpted(rag.UpperArms[i].transform, "JacketUpperArm", limbCap, Vector3.zero,
                     new Vector3(armD, 0.215f, armD) * sc, topMat);
+                if (isWoman || isElderly)
+                    AddVisualSeam(rag.Chest.transform, "JacketShoulderJoin" + i, jacketTorso, jacketSleeve, softDetail, topMat, 0);
                 AddSculpted(rag.Forearms[i].transform, "JacketForearm", limbCap, Vector3.zero,
                     new Vector3(armD * 0.86f, 0.195f, armD * 0.86f) * sc, topMat);
                 AddSculpted(rag.Forearms[i].transform, "SleeveCuff", limbCap, new Vector3(0f, -0.155f, 0f) * sc,
@@ -757,16 +943,15 @@ namespace DummyWarMod.Civilians
                         new Vector3(0.256f, 0.098f, 0.255f) * headSc, hairMat);
                 }
 
-                // Wire-rim spectacles with OPEN lens centers (4 thin rim bars per lens so real eyes are 100% visible!)
+                // Continuous wire-rim spectacles with open lens centers and unobstructed eyes.
                 Material wireMat = Mat("WireSpectacles", new Color(0.32f, 0.28f, 0.22f), 0.62f, null, 3f, 0.80f);
-                AddSculpted(headTf, "GlassesBridge", softDetail, new Vector3(0f, 0.022f, 0.131f) * headSc, new Vector3(0.024f, 0.004f, 0.005f) * headSc, wireMat);
+                AddSculpted(headTf, "GlassesBridge", seamDetail, new Vector3(0f, 0.022f, 0.131f) * headSc, new Vector3(0.048f, 0.004f, 0.005f) * headSc, wireMat);
+                Mesh frame = GetSpectacleRim();
                 for (int s = -1; s <= 1; s += 2)
                 {
                     float cx = s * 0.043f;
-                    AddSculpted(headTf, "RimTop_" + s, softDetail, new Vector3(cx, 0.036f, 0.130f) * headSc, new Vector3(0.040f, 0.004f, 0.005f) * headSc, wireMat);
-                    AddSculpted(headTf, "RimBot_" + s, softDetail, new Vector3(cx, 0.006f, 0.130f) * headSc, new Vector3(0.040f, 0.004f, 0.005f) * headSc, wireMat);
-                    AddSculpted(headTf, "RimIn_" + s, softDetail, new Vector3(cx - s * 0.019f, 0.021f, 0.130f) * headSc, new Vector3(0.004f, 0.030f, 0.005f) * headSc, wireMat);
-                    AddSculpted(headTf, "RimOut_" + s, softDetail, new Vector3(cx + s * 0.019f, 0.021f, 0.130f) * headSc, new Vector3(0.004f, 0.030f, 0.005f) * headSc, wireMat);
+                    AddSculpted(headTf, "Rim_" + s, frame,
+                        new Vector3(cx, 0.021f, 0.130f) * headSc, Vector3.one * headSc, wireMat);
                 }
 
                 // Classic polished wooden walking cane with curved ergonomic J-handle & rubber tip

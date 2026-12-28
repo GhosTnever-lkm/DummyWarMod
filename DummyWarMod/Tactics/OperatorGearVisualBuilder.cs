@@ -26,16 +26,22 @@ namespace DummyWarMod.Tactics
         {
             if (cachedCorduraBump != null) return cachedCorduraBump;
             const int S = 64;
+            const float yarnPhase = 1.570796327f;       // 4 texels
+            const float crossingPhase = 0.785398163f;  // 8 texels
+            const float slowPhase = 0.196349541f;      // 32 texels
             var h = new float[S * S];
             for (int y = 0; y < S; y++)
             {
                 for (int x = 0; x < S; x++)
                 {
-                    // Ripstop woven Cordura fabric grid
-                    float warp = Mathf.Sin(x * 1.570796f) * 0.25f;
-                    float weft = Mathf.Sin(y * 1.570796f) * 0.25f;
-                    float rip = (x % 8 == 0 || y % 8 == 0) ? 0.35f : 0f;
-                    h[y * S + x] = warp + weft + rip;
+                    // Smooth alternating yarns, with a slight weave variation.
+                    // Every period divides 64: repeat the tile without a discontinuity.
+                    float u = x + 0.5f, v = y + 0.5f;
+                    float warp = Mathf.Cos(u * yarnPhase + 0.22f * Mathf.Sin(v * slowPhase));
+                    float weft = Mathf.Cos(v * yarnPhase + 0.22f * Mathf.Sin(u * slowPhase + yarnPhase));
+                    float crossing = Mathf.Cos(u * crossingPhase) * Mathf.Cos(v * crossingPhase);
+                    h[y * S + x] = (0.10f + 0.022f * crossing) * warp
+                        + (0.085f - 0.020f * crossing) * weft;
                 }
             }
             var px = new Color32[S * S];
@@ -47,7 +53,7 @@ namespace DummyWarMod.Tactics
                 {
                     int xm = (x - 1 + S) & (S - 1);
                     int xp = (x + 1) & (S - 1);
-                    Vector3 n = new Vector3((h[y * S + xm] - h[y * S + xp]) * 1.8f, (h[ym * S + x] - h[yp * S + x]) * 1.8f, 1f).normalized;
+                    Vector3 n = new Vector3((h[y * S + xm] - h[y * S + xp]) * 1.2f, (h[ym * S + x] - h[yp * S + x]) * 1.2f, 1f).normalized;
                     px[y * S + x] = new Color32(
                         (byte)Mathf.Clamp(Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), 0, 255),
                         (byte)Mathf.Clamp(Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), 0, 255),
@@ -59,7 +65,7 @@ namespace DummyWarMod.Tactics
             {
                 name = "DW_CorduraMicroBump64",
                 wrapMode = TextureWrapMode.Repeat,
-                filterMode = FilterMode.Bilinear,
+                filterMode = FilterMode.Trilinear,
                 hideFlags = HideFlags.HideAndDontSave
             };
             cachedCorduraBump.SetPixels32(px);
@@ -108,15 +114,19 @@ namespace DummyWarMod.Tactics
             {
                 m.mainTexture = tex;
                 m.mainTextureScale = new Vector2(texScale, texScale);
+                // A neutral multiplier preserves the relative chosen tint and pattern,
+                // while keeping the brightly lit woven surface from looking washed out.
+                const float textileTint = 0.90f;
                 m.color = new Color(
-                    Mathf.Lerp(0.84f, col.r, 0.35f),
-                    Mathf.Lerp(0.84f, col.g, 0.35f),
-                    Mathf.Lerp(0.84f, col.b, 0.35f), 1f);
+                    Mathf.Lerp(0.84f, col.r, 0.35f) * textileTint,
+                    Mathf.Lerp(0.84f, col.g, 0.35f) * textileTint,
+                    Mathf.Lerp(0.84f, col.b, 0.35f) * textileTint, 1f);
                 if (m.HasProperty("_BumpMap") && metallic < 0.30f)
                 {
                     m.SetTexture("_BumpMap", EnsureCorduraBump());
-                    m.SetTextureScale("_BumpMap", new Vector2(texScale * 2f, texScale * 2f));
-                    if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 0.55f);
+                    float weaveScale = Mathf.Max(1f, Mathf.Round(texScale * 2f));
+                    m.SetTextureScale("_BumpMap", new Vector2(weaveScale, weaveScale));
+                    if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 0.45f);
                     m.EnableKeyword("_NORMALMAP");
                 }
             }
@@ -224,10 +234,10 @@ namespace DummyWarMod.Tactics
             Color screenCol = new Color(0.08f, 0.26f, 0.22f, 1f);
             string tag = isStudio ? "OpGear" : "DW_SharedOp";
 
-            Material matHelmet = ResolveMat(isStudio, $"{tag}_H_{p.HelmetColor}", hColor, 0.14f, 0.28f, ownedMaterials, hTex, 2.0f);
-            Material matVest = ResolveMat(isStudio, $"{tag}_V_{p.VestColor}", vColor, 0.10f, 0.24f, ownedMaterials, vTex, 2.2f);
+            Material matHelmet = ResolveMat(isStudio, $"{tag}_H_{p.HelmetColor}", hColor, 0.14f, 0.20f, ownedMaterials, hTex, 2.0f);
+            Material matVest = ResolveMat(isStudio, $"{tag}_V_{p.VestColor}", vColor, 0.03f, 0.14f, ownedMaterials, vTex, 2.2f);
             Material matDark = ResolveMat(isStudio, $"{tag}_Dark", darkTrim, 0.14f, 0.34f, ownedMaterials);
-            Material matPouch = ResolveMat(isStudio, $"{tag}_P_{p.VestColor}", Color.Lerp(vColor, coyote, 0.28f) * 0.72f, 0.08f, 0.22f, ownedMaterials);
+            Material matPouch = ResolveMat(isStudio, $"{tag}_P_{p.VestColor}", Color.Lerp(vColor, coyote, 0.28f) * 0.72f, 0.02f, 0.12f, ownedMaterials);
             Material matVisor = ResolveMat(isStudio, $"{tag}_Visor", new Color(0.08f, 0.12f, 0.16f, 1f), 0.14f, 0.85f, ownedMaterials);
             Material matIff = ResolveMat(isStudio, $"{tag}_IFF_{p.Team}", iffCol, 0.06f, 0.25f, ownedMaterials, emission: iffCol * 0.08f);
             Material matScreen = ResolveMat(isStudio, $"{tag}_Atak", screenCol, 0.12f, 0.72f, ownedMaterials, emission: screenCol * 0.22f);
@@ -445,10 +455,10 @@ namespace DummyWarMod.Tactics
             Color iffCol = p.Team == 0 ? new Color(0.16f, 0.56f, 0.96f, 1f) : new Color(0.92f, 0.24f, 0.20f, 1f);
             Color screenCol = new Color(0.08f, 0.26f, 0.22f, 1f);
 
-            Material matHelmet = MakeMat("Iso_Helmet", hColor, 0.16f, 0.28f, ownedMaterials, hTex, 2.0f);
-            Material matVest = MakeMat("Iso_Vest", vColor, 0.10f, 0.24f, ownedMaterials, vTex, 2.2f);
+            Material matHelmet = MakeMat("Iso_Helmet", hColor, 0.14f, 0.20f, ownedMaterials, hTex, 2.0f);
+            Material matVest = MakeMat("Iso_Vest", vColor, 0.03f, 0.14f, ownedMaterials, vTex, 2.2f);
             Material matDark = MakeMat("Iso_Dark", darkTrim, 0.20f, 0.34f, ownedMaterials);
-            Material matPouch = MakeMat("Iso_Pouch", Color.Lerp(vColor, coyote, 0.28f) * 0.72f, 0.08f, 0.22f, ownedMaterials);
+            Material matPouch = MakeMat("Iso_Pouch", Color.Lerp(vColor, coyote, 0.28f) * 0.72f, 0.02f, 0.12f, ownedMaterials);
             Material matVisor = MakeMat("Iso_Visor", new Color(0.08f, 0.12f, 0.16f, 1f), 0.35f, 0.85f, ownedMaterials);
             Material matIff = MakeMat("Iso_IFF", iffCol, 0.06f, 0.25f, ownedMaterials, emission: iffCol * 0.08f);
             Material matScreen = MakeMat("Iso_Atak", screenCol, 0.12f, 0.72f, ownedMaterials, emission: screenCol * 0.22f);
