@@ -213,72 +213,60 @@ namespace DummyWarMod.UI
                             columnBg.rectTransform.sizeDelta = new Vector2(colW + 40f, highestY - (sepY - 154f) + 40f);
                             for (int i = 0; i < columnButtons.Count; i++) columnButtons[i].SetAsLastSibling();
                         }
+                        // Three rows, a single visual hierarchy, and no duplicate labels/badges.
+                        // Keep the injected group's footprint inside the original column.
+                        bool en = Loc.English;
+                        Vector2 left = new Vector2(0f, 0.5f);
+                        Text group = TacticalTheme.CreateText(rootRt, en ? "OPERATIONS" : "ОПЕРАЦИИ", 11,
+                            TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, true);
+                        TacticalTheme.Place(group.rectTransform, left, new Vector2(colX, sepY), new Vector2(106f, 16f));
                         Image sep = TacticalTheme.CreateHairline(rootRt, "DW_MenuSep", TacticalTheme.BorderSubtle);
-                        sep.rectTransform.anchorMin = new Vector2(0f, 0.5f);
-                        sep.rectTransform.anchorMax = new Vector2(0f, 0.5f);
-                        sep.rectTransform.pivot = new Vector2(0f, 0.5f);
-                        sep.rectTransform.anchoredPosition = new Vector2(colX, sepY);
-                        sep.rectTransform.sizeDelta = new Vector2(colW, 1f);
+                        TacticalTheme.Place(sep.rectTransform, left, new Vector2(colX + 110f, sepY), new Vector2(Mathf.Max(0f, colW - 110f), 1f));
 
-                        Button qbBtn = TacticalTheme.CreateButton(
-                            rootRt,
-                            "   ▶  БЫСТРЫЙ БОЙ  ·  КОНСТРУКТОР",
-                            TacticalButtonStyle.PrimaryOrange,
-                            () => QuickBattleConstructorUI.Open(),
-                            16,
-                            bold: true,
-                            align: TextAnchor.MiddleLeft,
-                            objName: "DW_QuickBattleBtn");
-                        RectTransform qbRt = (RectTransform)qbBtn.transform;
-                        qbRt.anchorMin = new Vector2(0f, 0.5f);
-                        qbRt.anchorMax = new Vector2(0f, 0.5f);
-                        qbRt.pivot = new Vector2(0f, 0.5f);
-                        qbRt.anchoredPosition = new Vector2(colX, sepY - 30f);
-                        qbRt.sizeDelta = new Vector2(colW, 46f);
+                        Button campaign = TacticalTheme.CreateButton(rootRt, en ? "Rubezh campaign" : "Кампания «Рубеж»",
+                            TacticalButtonStyle.PrimaryOrange, () => ModUI.Instance?.OpenCampaign(), 20,
+                            bold: true, align: TextAnchor.MiddleLeft, objName: "DW_CampaignBtn");
+                        TacticalTheme.Place((RectTransform)campaign.transform, left, new Vector2(colX, sepY - 32f), new Vector2(colW, 40f));
+                        Button quick = TacticalTheme.CreateButton(rootRt, en ? "Quick battle" : "Быстрый бой",
+                            TacticalButtonStyle.Secondary, QuickBattleConstructorUI.Open, 15,
+                            align: TextAnchor.MiddleLeft, objName: "DW_QuickBattleBtn");
+                        TacticalTheme.Place((RectTransform)quick.transform, left, new Vector2(colX, sepY - 80f), new Vector2(colW, 40f));
 
-                        Button gunBtn = TacticalTheme.CreateButton(
-                            rootRt,
-                            "   ОРУЖЕЙНАЯ  ·  3D СБОРКА",
-                            TacticalButtonStyle.Selected,
-                            () => OperatorLoadoutUI.Open(2),
-                            16,
-                            bold: true,
-                            align: TextAnchor.MiddleLeft,
-                            objName: "DW_GunsmithBtn");
-                        RectTransform gRt = (RectTransform)gunBtn.transform;
-                        gRt.anchorMin = new Vector2(0f, 0.5f);
-                        gRt.anchorMax = new Vector2(0f, 0.5f);
-                        gRt.pivot = new Vector2(0f, 0.5f);
-                        gRt.anchoredPosition = new Vector2(colX, sepY - 82f);
-                        gRt.sizeDelta = new Vector2(colW, 46f);
+                        float half = (colW - 8f) * 0.5f;
+                        Button locker = TacticalTheme.CreateButton(rootRt, en ? "My loadout" : "Мой боец",
+                            TacticalButtonStyle.Secondary, () => OperatorLoadoutUI.Open(0), 14,
+                            align: TextAnchor.MiddleLeft, objName: "DW_OperatorBtn");
+                        TacticalTheme.Place((RectTransform)locker.transform, left, new Vector2(colX, sepY - 128f), new Vector2(half, 40f));
+                        Button workshop = TacticalTheme.CreateButton(rootRt, en ? "Workshop" : "Оружейная",
+                            TacticalButtonStyle.Secondary, () => OperatorLoadoutUI.Open(2), 14,
+                            align: TextAnchor.MiddleLeft, objName: "DW_GunsmithBtn");
+                        TacticalTheme.Place((RectTransform)workshop.transform, left, new Vector2(colX + half + 8f, sepY - 128f), new Vector2(half, 40f));
 
-                        Text gunBadge = TacticalTheme.CreateText(gunBtn.transform, "GUNSMITH", 11, TacticalTheme.AccentOrange, TextAnchor.MiddleRight, true);
-                        TacticalTheme.Place(gunBadge.rectTransform, new Vector2(1f, 0.5f), new Vector2(-14f, 0f), new Vector2(102f, 22f));
-
-                        Button opBtn = TacticalTheme.CreateButton(
-                            rootRt,
-                            "   МОЙ БОЕЦ  ·  СКЛАД И СНАРЯЖЕНИЕ",
-                            TacticalButtonStyle.Secondary,
-                            () => OperatorLoadoutUI.Open(0),
-                            14,
-                            bold: true,
-                            align: TextAnchor.MiddleLeft,
-                            objName: "DW_OperatorBtn");
-                        RectTransform oRt = (RectTransform)opBtn.transform;
-                        oRt.anchorMin = new Vector2(0f, 0.5f);
-                        oRt.anchorMax = new Vector2(0f, 0.5f);
-                        oRt.pivot = new Vector2(0f, 0.5f);
-                        oRt.anchoredPosition = new Vector2(colX, sepY - 132f);
-                        oRt.sizeDelta = new Vector2(colW, 44f);
-
-                        Image brassBar = TacticalTheme.CreateHairline(opBtn.transform, "BrassBar", TacticalTheme.AccentBrass);
-                        brassBar.rectTransform.anchorMin = new Vector2(0f, 0f);
-                        brassBar.rectTransform.anchorMax = new Vector2(0f, 1f);
-                        brassBar.rectTransform.pivot = new Vector2(0f, 0.5f);
-                        brassBar.rectTransform.anchoredPosition = Vector2.zero;
-                        brassBar.rectTransform.sizeDelta = new Vector2(3f, -16f);
-
-                        UIKit.ApplyFont(rootRt);
+                        // Full-size campaign entry in the original five-action main menu. Keep the fallback
+                        // layout above intact when a different vanilla menu structure is encountered.
+                        if (foundColumn && columnButtons.Count == 5)
+                        {
+                            columnButtons.Sort((a, b) => ((RectTransform)b).anchoredPosition.y.CompareTo(((RectTransform)a).anchoredPosition.y));
+                            const float gap = 7f;
+                            float rowH = Mathf.Clamp((highestY - (sepY - 154f) - 7f * gap) / 8f, 44f, 62f);
+                            float top = highestY - rowH * 0.5f;
+                            void Row(Transform tr, int row, float x, float w)
+                                => TacticalTheme.Place((RectTransform)tr, left, new Vector2(x, top - row * (rowH + gap)), new Vector2(w, rowH));
+                            group.gameObject.SetActive(false);
+                            sep.gameObject.SetActive(false);
+                            Button play = columnButtons[0].GetComponent<Button>();
+                            if (play != null) TacticalTheme.RestyleUIKitButton(play, TacticalButtonStyle.Secondary);
+                            Row(campaign.transform, 0, colX, colW);
+                            Row(columnButtons[0], 1, colX, colW);
+                            Row(columnButtons[1], 2, colX, colW);
+                            Row(quick.transform, 3, colX, colW);
+                            Row(columnButtons[2], 4, colX, colW);
+                            Row(locker.transform, 5, colX, half);
+                            Row(workshop.transform, 5, colX + half + 8f, half);
+                            Row(columnButtons[3], 6, colX, colW);
+                            Row(columnButtons[4], 7, colX, colW);
+                        }
+                        TacticalTheme.ApplyTypography(rootRt);
                     }
 
                     // 4. Attach lightweight watcher to restyle dynamic vanilla modals (Play/Maps, Teams, etc.)
@@ -398,13 +386,289 @@ namespace DummyWarMod.UI
                             TacticalTheme.Place((RectTransform)opBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, 76f), new Vector2(390f, 44f));
                         else
                             TacticalTheme.Place((RectTransform)opBtn.transform, new Vector2(0.5f, 0f), new Vector2(0f, -54f), new Vector2(390f, 44f));
-                        UIKit.ApplyFont(hostRt);
+                        TacticalTheme.ApplyTypography(hostRt);
                     }
+                    TryBuildNeutralPauseHelp(root, side);
                 }
                 catch (Exception ex)
                 {
                     ModDiagnostics.LogCaught("MainMenuCleanup.BuildPause", ex);
                 }
+            }
+        }
+
+        // A purely informational replacement for the native pause Controls card.
+        // Build the new card before hiding the old labels; no native buttons or bindings are touched.
+        private sealed class NeutralHelpArticle
+        {
+            internal readonly string RuTitle, EnTitle, RuBody, EnBody;
+            internal NeutralHelpArticle(string ruTitle, string enTitle, string ruBody, string enBody)
+            {
+                RuTitle = ruTitle; EnTitle = enTitle; RuBody = ruBody; EnBody = enBody;
+            }
+
+            internal bool Matches(string q) =>
+                RuTitle.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                EnTitle.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                RuBody.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                EnBody.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private sealed class NeutralHelpSection
+        {
+            internal RectTransform Root;
+            internal Text Header, Body;
+            internal NeutralHelpArticle Article;
+            internal bool Expanded;
+            internal bool SearchCollapsed;
+        }
+
+        private static readonly NeutralHelpArticle[] NeutralHelpArticles =
+        {
+            new NeutralHelpArticle("Начало и интерфейс", "Getting started & interface",
+                "Разделы меню открывают отдельные окна. На паузе справа остаются штатные действия. Справочник только объясняет интерфейс: он не запускает и не меняет игровой режим. Для закрытия паузы используйте привычную кнопку выхода.",
+                "Menu sections open their own windows. The existing pause actions remain on the right. This reference only explains the interface; it does not start or change a game mode. Use the usual pause close action to return."),
+            new NeutralHelpArticle("Камера и навигация", "Camera & navigation",
+                "В окнах просмотра и меню используйте существующие средства навигации, вкладки и прокрутку. Параметры отображения и чувствительности находятся в настройках. Справочник не меняет назначенные клавиши.",
+                "Use the existing navigation, tabs and scrolling in menus and preview windows. Display and sensitivity preferences live in Settings. The reference does not change assigned keys."),
+            new NeutralHelpArticle("Кампания и сохранения", "Campaign & saves",
+                "Кампания показывает текущий этап, состояние прохождения и журнал. Проверяйте вкладки и подтверждения самого меню. Перед началом новой кампании изучите сообщение о последствиях; сохранения и их статус остаются под управлением штатного интерфейса.",
+                "Campaign displays current progress, status and the log. Check the menu's own tabs and confirmation messages. Read the consequences before starting a new campaign; saves and status remain under the original interface."),
+            new NeutralHelpArticle("Графика, звук и HUD", "Graphics, audio & HUD",
+                "В настройках графики можно разделить разрешение интерфейса и 3D-сцены. Общие параметры звука и видимость подсказок находятся в соответствующих разделах. Значения в HUD отражают текущее состояние; оформление не меняет эти данные.",
+                "Graphics settings separate interface and scene resolution. Audio preferences and hint visibility are in their corresponding sections. HUD values show the current state; presentation does not change them."),
+            new NeutralHelpArticle("Настройки и доступность", "Settings & accessibility",
+                "Ищите нужную настройку по разделам. В этой справке можно выбрать тему, свернуть или раскрыть карточку, прокрутить текст и очистить поиск. Цветовые акценты дополнены подписями, а клавиши остаются назначенными в штатных настройках.",
+                "Find preferences by section. In this reference you can select a topic, collapse or expand a card, scroll the text and clear search. Color accents are accompanied by labels; key assignments remain in the original settings."),
+            new NeutralHelpArticle("Песочница и TestLab", "Sandbox & TestLab",
+                "Песочница и TestLab имеют отдельные интерфейсы. Визуальный отчёт TestLab содержит статус проверки, список созданных снимков и указанные ограничения. Наличие снимка само по себе не означает завершённую проверку; этот справочник не запускает тесты.",
+                "Sandbox and TestLab have separate interfaces. A TestLab visual report contains a result, generated captures and stated limitations. A captured file alone does not establish completed review; this reference does not run tests."),
+            new NeutralHelpArticle("Частые вопросы", "FAQ",
+                "Где искать нужную панель? Начните с меню паузы и настроек. Почему нет результата поиска? Уберите часть запроса или выберите «Все темы». Если текст не помещается, прокрутите правую область. Справочник не меняет сохранения или настройки.",
+                "Where is a panel? Start with pause and Settings. No search results? Shorten the query or choose All topics. If text does not fit, scroll the right column. The reference does not change saves or preferences.")
+        };
+
+        private static void NeutralHelpKeyboardFocus(Button b)
+        {
+            // Leave a visible focus tint even when navigation is by keyboard rather than pointer.
+            if (b == null) return;
+            b.targetGraphic = b.GetComponent<Image>();
+            b.transition = Selectable.Transition.ColorTint;
+            ColorBlock colors = b.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = Color.white;
+            colors.selectedColor = new Color(.68f, .86f, .96f, 1f);
+            colors.pressedColor = new Color(.82f, .82f, .82f, 1f);
+            b.colors = colors;
+        }
+
+        private static void TryBuildNeutralPauseHelp(Transform root, RectTransform actions)
+        {
+            RectTransform guide = root != null ? root.Find("Controls") as RectTransform : null;
+            RectTransform canvas = root as RectTransform;
+            if (guide == null || canvas == null || actions == null || actions.parent != root
+                || guide.Find("DW_NeutralPauseHelp") != null || guide.GetComponent<Image>() == null)
+                return;
+            // A Controls card is informational. Never hide a mod-added interactive control.
+            if (guide.GetComponentsInChildren<Button>(true).Length != 0
+                || guide.GetComponentsInChildren<InputField>(true).Length != 0
+                || actions.anchorMin.x < .99f || actions.anchorMax.x < .99f || actions.pivot.x < .99f)
+                return;
+
+            float actionWidth = actions.rect.width > 1f ? actions.rect.width : actions.sizeDelta.x;
+            float rightReserve = actionWidth + Mathf.Abs(actions.anchoredPosition.x) + 28f;
+            if (canvas.rect.width > 1f && canvas.rect.width - rightReserve - 36f < 740f) return;
+
+            Vector2 oldAnchorMin = guide.anchorMin, oldAnchorMax = guide.anchorMax, oldPivot = guide.pivot;
+            Vector2 oldOffsetMin = guide.offsetMin, oldOffsetMax = guide.offsetMax;
+            var originalChildren = new List<GameObject>(guide.childCount);
+            var originalVisible = new List<bool>(guide.childCount);
+            for (int i = 0; i < guide.childCount; i++)
+            {
+                GameObject child = guide.GetChild(i).gameObject;
+                originalChildren.Add(child);
+                originalVisible.Add(child.activeSelf);
+            }
+
+            Image view = null;
+            bool replaced = false;
+            try
+            {
+                bool en = Loc.English;
+                view = TacticalTheme.CreatePanel(guide, "DW_NeutralPauseHelp", TacticalTheme.BgPanelOpaque,
+                    TacticalTheme.BorderSubtle, raycast: true);
+                TacticalTheme.Fill(view.rectTransform);
+                view.gameObject.SetActive(false);
+                RectTransform viewRt = view.rectTransform;
+                TacticalTheme.Place(TacticalTheme.CreateText(viewRt, "FIELD OPS   /   " + (en ? "REFERENCE" : "СПРАВОЧНИК"),
+                    13, TacticalTheme.AccentGold, TextAnchor.MiddleLeft, true).rectTransform,
+                    new Vector2(0f, 1f), new Vector2(20f, -10f), new Vector2(400f, 22f));
+                TacticalTheme.Place(TacticalTheme.CreateText(viewRt, en ? "Player reference" : "Справочник игрока",
+                    25, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true).rectTransform,
+                    new Vector2(0f, 1f), new Vector2(20f, -34f), new Vector2(420f, 32f));
+
+                InputField search = TacticalTheme.CreateInputField(viewRt, "", en ? "Search all topics…" : "Поиск по всем темам…", 400f, 36f, 15);
+                RectTransform inputRt = (RectTransform)search.transform;
+                inputRt.anchorMin = new Vector2(0f, 1f); inputRt.anchorMax = new Vector2(1f, 1f);
+                inputRt.pivot = new Vector2(0f, 1f);
+                inputRt.offsetMin = new Vector2(20f, -110f); inputRt.offsetMax = new Vector2(-120f, -74f);
+                search.characterLimit = 100;
+                Button clear = TacticalTheme.CreateButton(viewRt, en ? "Clear" : "Очистить", TacticalButtonStyle.Secondary, () => search.text = "", 14);
+                NeutralHelpKeyboardFocus(clear);
+                TacticalTheme.Place((RectTransform)clear.transform, new Vector2(1f, 1f), new Vector2(-20f, -74f), new Vector2(90f, 36f));
+
+                RectTransform rail = UIKit.Node(viewRt, "DW_HelpTopics");
+                rail.anchorMin = Vector2.zero; rail.anchorMax = new Vector2(0f, 1f); rail.pivot = new Vector2(0f, 1f);
+                rail.offsetMin = new Vector2(18f, 18f); rail.offsetMax = new Vector2(234f, -124f);
+                RectTransform reading = UIKit.Node(viewRt, "DW_HelpReading");
+                TacticalTheme.Fill(reading, 250f, 18f, 18f, 124f);
+
+                RectTransform viewport = UIKit.Node(reading, "DW_HelpViewport");
+                TacticalTheme.Fill(viewport, 0f, 0f, 10f, 0f);
+                viewport.gameObject.AddComponent<RectMask2D>();
+                Image inputSurface = viewport.gameObject.AddComponent<Image>();
+                inputSurface.color = Color.clear;
+                inputSurface.raycastTarget = true;
+
+                RectTransform content = UIKit.Node(viewport, "DW_HelpContent");
+                content.anchorMin = new Vector2(0f, 1f); content.anchorMax = new Vector2(1f, 1f);
+                content.pivot = new Vector2(.5f, 1f); content.anchoredPosition = Vector2.zero; content.sizeDelta = Vector2.zero;
+                VerticalLayoutGroup layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+                layout.spacing = 8f; layout.childControlWidth = true; layout.childControlHeight = true;
+                layout.childForceExpandWidth = true; layout.childForceExpandHeight = false;
+                ContentSizeFitter fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+                fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+                ScrollRect scroll = reading.gameObject.AddComponent<ScrollRect>();
+                scroll.content = content; scroll.viewport = viewport; scroll.horizontal = false;
+                scroll.vertical = true; scroll.movementType = ScrollRect.MovementType.Clamped; scroll.scrollSensitivity = 44f;
+                TacticalTheme.AttachVerticalScrollbar(scroll, reading);
+
+                var sections = new NeutralHelpSection[NeutralHelpArticles.Length];
+                var markers = new Image[sections.Length + 1];
+                int selected = -1;
+                bool searchActive = false;
+                Action refresh = null;
+                for (int i = 0; i < sections.Length; i++)
+                {
+                    NeutralHelpArticle article = NeutralHelpArticles[i];
+                    Image section = TacticalTheme.CreatePanel(content, "DW_HelpSection_" + i, TacticalTheme.BgCard, null, raycast: false);
+                    VerticalLayoutGroup sectionLayout = section.gameObject.AddComponent<VerticalLayoutGroup>();
+                    // Keep default padding: stripped Unity RectOffset has no writable offsets.
+                    sectionLayout.spacing = 5f;
+                    sectionLayout.childControlWidth = true; sectionLayout.childControlHeight = true;
+                    sectionLayout.childForceExpandWidth = true; sectionLayout.childForceExpandHeight = false;
+                    var item = new NeutralHelpSection { Root = section.rectTransform, Article = article, Expanded = i == 0 };
+                    Button header = TacticalTheme.CreateButton(section.transform, "", TacticalButtonStyle.Secondary, () =>
+                    {
+                        if (string.IsNullOrWhiteSpace(search.text))
+                            item.Expanded = !item.Expanded;
+                        else
+                            item.SearchCollapsed = !item.SearchCollapsed;
+                        refresh?.Invoke();
+                    });
+                    NeutralHelpKeyboardFocus(header);
+                    header.gameObject.AddComponent<LayoutElement>().preferredHeight = 44f;
+                    item.Header = TacticalTheme.CreateText(header.transform, "", 16, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true, wrap: true);
+                    TacticalTheme.Fill(item.Header.rectTransform, 10f, 3f, 8f, 3f);
+                    item.Body = TacticalTheme.CreateText(section.transform, en ? article.EnBody : article.RuBody,
+                        16, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, wrap: true);
+                    item.Body.verticalOverflow = VerticalWrapMode.Overflow;
+                    item.Body.supportRichText = false;
+                    item.Body.lineSpacing = 1.12f;
+                    sections[i] = item;
+                }
+
+                Text empty = TacticalTheme.CreateText(content, en ? "No matching topics. Change or clear the search." :
+                    "Темы не найдены. Измените запрос или очистите поиск.", 16, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, wrap: true);
+                empty.verticalOverflow = VerticalWrapMode.Overflow;
+                empty.gameObject.SetActive(false);
+                for (int i = 0; i < markers.Length; i++)
+                {
+                    int category = i - 1;
+                    string title = category < 0 ? (en ? "All topics" : "Все темы") :
+                        (en ? sections[category].Article.EnTitle : sections[category].Article.RuTitle);
+                    Button tab = TacticalTheme.CreateButton(rail, title, TacticalButtonStyle.Secondary, () =>
+                    {
+                        selected = category;
+                        if (category >= 0) sections[category].Expanded = true;
+                        if (!string.IsNullOrEmpty(search.text)) search.text = "";
+                        refresh?.Invoke();
+                        scroll.verticalNormalizedPosition = 1f;
+                    }, 14, bold: true, align: TextAnchor.MiddleLeft);
+                    NeutralHelpKeyboardFocus(tab);
+                    TacticalTheme.Place((RectTransform)tab.transform, new Vector2(0f, 1f),
+                        new Vector2(0f, -i * 52f), new Vector2(216f, 46f));
+                    Image marker = TacticalTheme.CreateHairline(tab.transform, "ActiveTopic", TacticalTheme.AccentGold);
+                    marker.rectTransform.anchorMin = Vector2.zero;
+                    marker.rectTransform.anchorMax = new Vector2(0f, 1f);
+                    marker.rectTransform.offsetMin = new Vector2(0f, 3f);
+                    marker.rectTransform.offsetMax = new Vector2(4f, -3f);
+                    markers[i] = marker;
+                }
+
+                refresh = () =>
+                {
+                    string q = (search.text ?? "").Trim();
+                    int shown = 0;
+                    for (int i = 0; i < sections.Length; i++)
+                    {
+                        NeutralHelpSection item = sections[i];
+                        bool visible = q.Length > 0 ? item.Article.Matches(q) : selected < 0 || selected == i;
+                        if (item.Root.gameObject.activeSelf != visible) item.Root.gameObject.SetActive(visible);
+                        if (!visible) continue;
+                        shown++;
+                        string title = en ? item.Article.EnTitle : item.Article.RuTitle;
+                        bool expanded = q.Length > 0 ? !item.SearchCollapsed : item.Expanded;
+                        item.Header.text = (expanded ? "▾  " : "▸  ") + title;
+                        if (item.Body.gameObject.activeSelf != expanded)
+                            item.Body.gameObject.SetActive(expanded);
+                    }
+                    for (int i = 0; i < markers.Length; i++)
+                        markers[i].gameObject.SetActive(q.Length == 0 && i - 1 == selected);
+                    empty.gameObject.SetActive(shown == 0);
+                };
+                search.onValueChanged.AddListener(q =>
+                {
+                    bool active = !string.IsNullOrWhiteSpace(q);
+                    if (active != searchActive)
+                    {
+                        for (int i = 0; i < sections.Length; i++)
+                            sections[i].SearchCollapsed = false;
+                        searchActive = active;
+                    }
+                    refresh();
+                    scroll.velocity = Vector2.zero;
+                    scroll.verticalNormalizedPosition = 1f;
+                });
+                refresh();
+                TacticalTheme.ApplyTypography(viewRt);
+
+                // Commit the presentation only after the replacement is complete and use
+                // anchors to keep clear of the pause action column on resize.
+                replaced = true;
+                guide.anchorMin = Vector2.zero; guide.anchorMax = Vector2.one;
+                guide.pivot = new Vector2(.5f, .5f);
+                guide.offsetMin = new Vector2(36f, 64f);
+                guide.offsetMax = new Vector2(-rightReserve, -64f);
+                for (int i = 0; i < originalChildren.Count; i++)
+                    if (originalChildren[i] != null) originalChildren[i].SetActive(false);
+                view.gameObject.SetActive(true);
+            }
+            catch (Exception ex)
+            {
+                if (view != null)
+                {
+                    view.gameObject.SetActive(false);
+                    UnityEngine.Object.Destroy(view.gameObject);
+                }
+                if (replaced)
+                {
+                    guide.anchorMin = oldAnchorMin; guide.anchorMax = oldAnchorMax; guide.pivot = oldPivot;
+                    guide.offsetMin = oldOffsetMin; guide.offsetMax = oldOffsetMax;
+                    for (int i = 0; i < originalChildren.Count; i++)
+                        if (originalChildren[i] != null) originalChildren[i].SetActive(originalVisible[i]);
+                }
+                ModDiagnostics.LogCaught("MainMenuCleanup.NeutralPauseHelp", ex);
             }
         }
 
@@ -454,7 +718,7 @@ namespace DummyWarMod.UI
             RectTransform canvasRt = (RectTransform)menuCanvas.transform;
 
             // Full-screen dimmed modal backdrop so Missions modal centers cleanly without slicing the logo or 3D soldier
-            Image scrimImg = TacticalTheme.CreatePanel(canvasRt, "Missions", new Color(0.038f, 0.047f, 0.055f, 0.82f), null, raycast: true);
+            Image scrimImg = TacticalTheme.CreatePanel(canvasRt, "Missions", new Color(0.038f, 0.047f, 0.055f, 1f), null, raycast: true);
             TacticalTheme.Fill(scrimImg.rectTransform);
             scrimImg.gameObject.AddComponent<TacticalCanvasFade>();
             MissionsPanelField.SetValue(menu, scrimImg.rectTransform);
@@ -488,14 +752,14 @@ namespace DummyWarMod.UI
             topAccent.rectTransform.pivot = new Vector2(0.5f, 1f);
             topAccent.rectTransform.sizeDelta = new Vector2(-28f, 2f);
 
-            Text hdr = TacticalTheme.CreateText(panel, $"ОПЕРАЦИИ И МИССИИ ({totalCount})", 18, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+            Text hdr = TacticalTheme.CreateText(panel, "Выбор операции", 22, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
             TacticalTheme.Place(hdr.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -14f), new Vector2(460f, 28f));
 
-            Text subHdr = TacticalTheme.CreateText(panel, "КОЛЕСО МЫШИ ИЛИ ПОЛОСА СПРАВА ДЛЯ ПРОКРУТКИ", 12, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, false);
+            Text subHdr = TacticalTheme.CreateText(panel, $"Кампания «Рубеж»    /    Отдельные миссии: {totalCount}", 13, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, false);
             TacticalTheme.Place(subHdr.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -40f), new Vector2(520f, 18f));
 
-            Button closeBtn = TacticalTheme.CreateButton(panel, "✕", TacticalButtonStyle.Ghost, ClosePanel, 15, bold: true);
-            TacticalTheme.Place((RectTransform)closeBtn.transform, new Vector2(1f, 1f), new Vector2(-16f, -14f), new Vector2(36f, 34f));
+            Button closeBtn = TacticalTheme.CreateButton(panel, "Закрыть", TacticalButtonStyle.Secondary, ClosePanel, 15, bold: true);
+            TacticalTheme.Place((RectTransform)closeBtn.transform, new Vector2(1f, 1f), new Vector2(-16f, -14f), new Vector2(88f, 34f));
 
             Image hdrSep = TacticalTheme.CreateHairline(panel, "HdrSep", TacticalTheme.BorderHairline);
             TacticalTheme.Place(hdrSep.rectTransform, new Vector2(0f, 1f), new Vector2(18f, -64f), new Vector2(816f, 1f));
@@ -515,7 +779,7 @@ namespace DummyWarMod.UI
                 content,
                 y,
                 "ModCampaign",
-                TacticalTheme.AccentPositive,
+                TacticalTheme.AccentBrass,
                 "Кампания «Рубеж»",
                 $"Этапов: {CampaignModel.Stages.Length}   ·   свой отряд из {CampaignModel.SquadSize} бойцов",
                 "Связанные бои: бойцы набирают опыт, раненые лечатся, погибшие не возвращаются.",
@@ -595,7 +859,7 @@ namespace DummyWarMod.UI
             }
 
             content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 16f);
-            UIKit.ApplyFont(panel);
+            TacticalTheme.ApplyTypography(panel);
         }
 
         private static float AddMissionCard(
@@ -632,7 +896,7 @@ namespace DummyWarMod.UI
 
             Button playBtn = TacticalTheme.CreateButton(
                 card.transform,
-                "ИГРАТЬ",
+                isPrimary ? "К кампании" : "Начать",
                 isPrimary ? TacticalButtonStyle.PrimaryOrange : TacticalButtonStyle.Secondary,
                 onPlay,
                 14,
@@ -661,7 +925,7 @@ namespace DummyWarMod.UI
                         if (innerTxt != null && !string.IsNullOrWhiteSpace(innerTxt.text))
                         {
                             img.sprite = TacticalTheme.WhiteSprite;
-                            img.color = new Color(0.132f, 0.159f, 0.188f, 0.96f);
+                            img.color = TacticalTheme.BgCard;
                             if (img.transform.Find("Border") == null)
                                 TacticalTheme.AddBorder(img.transform, TacticalTheme.BorderFocus);
                             innerTxt.color = TacticalTheme.TextPrimary;

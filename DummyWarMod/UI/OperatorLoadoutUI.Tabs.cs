@@ -29,8 +29,10 @@ namespace DummyWarMod.UI
             sRt.anchorMin = new Vector2(0f, 0f);
             sRt.anchorMax = new Vector2(0f, 1f);
             sRt.pivot = new Vector2(0f, 0.5f);
-            sRt.offsetMin = new Vector2(0f, DockH);
-            sRt.offsetMax = new Vector2(LeftPanelW, 0f);
+            float sidebarWidth = SidebarLayoutWidth;
+            bool readableCatalog = UseCompactCatalog;
+            sRt.offsetMin = new Vector2(0f, DockLayoutHeight);
+            sRt.offsetMax = new Vector2(sidebarWidth, 0f);
 
             Image rightRule = TacticalTheme.CreateHairline(sidebar.transform, "SidebarRightBorder", TacticalTheme.BorderSubtle);
             RectTransform rrt = rightRule.rectTransform;
@@ -39,27 +41,40 @@ namespace DummyWarMod.UI
             rrt.pivot = new Vector2(1f, 0.5f);
             rrt.sizeDelta = new Vector2(1f, 0f);
 
-            // Header inside sidebar
-            string secTitle = activeTab == 0 ? "БОЕЦ И ВНЕШНОСТЬ"
-                : (activeTab == 1 ? "СКЛАД И АРСЕНАЛ"
-                : (activeTab == 3 ? "ТАКТИЧЕСКОЕ СНАРЯЖЕНИЕ" : "ПРОФИЛИ И СБОРКИ"));
-            string secSub = activeTab == 0 ? "Позывной · Подразделение · Камуфляж · Броня"
-                : (activeTab == 1 ? "Выбор основного и вторичного оружия (39 моделей)"
-                : (activeTab == 3 ? "Боекомплект и спецоборудование на 3D-бойце" : "5 слотов оперативника и экспорт кодов сборок"));
-
-            Text hLbl = TacticalTheme.CreateText(sidebar.transform, secTitle, 20, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
-            TacticalTheme.Place(hLbl.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -20f), new Vector2(LeftPanelW - 44f, 28f));
-
-            Text subLbl = TacticalTheme.CreateText(sidebar.transform, secSub, 11, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, false);
-            TacticalTheme.Place(subLbl.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -48f), new Vector2(LeftPanelW - 44f, 18f));
-
+            // Equipment index: section, page title, then a single useful instruction.
+            string secTitle = activeTab == 0 ? "Личное дело"
+                : activeTab == 1 ? "Склад оружия"
+                : activeTab == 3 ? "Снаряжение" : "Профили и сборки";
+            string secSub = activeTab == 0 ? "Позывной, роль и форма бойца"
+                : activeTab == 1 ? "Выберите образец в списке для экипировки."
+                : activeTab == 3 ? "Боекомплект и оснащение выбранного бойца."
+                : "Сохранённые комплекты и коды сборок.";
+            Text section = TacticalTheme.CreateText(sidebar.transform, "СНАРЯЖЕНИЕ  /  " + p.Callsign, CatalogFont(11, 12f), TacticalTheme.AccentGold, TextAnchor.MiddleLeft, true, wrap: readableCatalog);
+            Text hLbl = TacticalTheme.CreateText(sidebar.transform, secTitle, CatalogFont(23, 15f), TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true, wrap: readableCatalog);
+            Text subLbl = TacticalTheme.CreateText(sidebar.transform, secSub, CatalogFont(12, 12f), TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false, wrap: readableCatalog);
+            float headerWidth = sidebarWidth - 40f;
+            float headerRuleY = -88f;
+            if (readableCatalog)
+            {
+                float yHeader = -12f;
+                yHeader -= PlaceCatalogText(section, 20f, yHeader, headerWidth, section.fontSize * 1.3f) + 4f;
+                yHeader -= PlaceCatalogText(hLbl, 20f, yHeader, headerWidth, hLbl.fontSize * 1.3f) + 4f;
+                yHeader -= PlaceCatalogText(subLbl, 20f, yHeader, headerWidth, subLbl.fontSize * 1.3f) + 8f;
+                headerRuleY = yHeader;
+            }
+            else
+            {
+                TacticalTheme.Place(section.rectTransform, new Vector2(0f, 1f), new Vector2(20f, -12f), new Vector2(headerWidth, 16f));
+                TacticalTheme.Place(hLbl.rectTransform, new Vector2(0f, 1f), new Vector2(20f, -30f), new Vector2(headerWidth, 30f));
+                TacticalTheme.Place(subLbl.rectTransform, new Vector2(0f, 1f), new Vector2(20f, -62f), new Vector2(headerWidth, 20f));
+            }
             Image hSep = TacticalTheme.CreateHairline(sidebar.transform, "HdrSep", TacticalTheme.BorderHairline);
-            TacticalTheme.Place(hSep.rectTransform, new Vector2(0f, 1f), new Vector2(22f, -72f), new Vector2(LeftPanelW - 44f, 1f));
+            TacticalTheme.Place(hSep.rectTransform, new Vector2(0f, 1f), new Vector2(20f, headerRuleY), new Vector2(headerWidth, 1f));
 
             // Scrollable sidebar body with sleek 4px vertical scrollbar
             RectTransform scrollHost = UIKit.Node(sidebar.transform, "SidebarScrollContainer");
             float scrollBottom = Screen.height <= 640 ? 22f : 14f;
-            TacticalTheme.Fill(scrollHost, 12f, scrollBottom, 6f, 80f);
+            TacticalTheme.Fill(scrollHost, 12f, scrollBottom, 6f, -headerRuleY + 8f);
 
             RectTransform scrollVp = UIKit.Node(scrollHost, "SidebarScrollHost");
             TacticalTheme.Fill(scrollVp, 0f, 0f, 8f, 0f);
@@ -83,7 +98,7 @@ namespace DummyWarMod.UI
             sr.inertia = true;
             TacticalTheme.AttachVerticalScrollbar(sr, scrollHost);
 
-            float innerW = LeftPanelW - 44f;
+            float innerW = sidebarWidth - 44f;
             float contentH = 0f;
             switch (activeTab)
             {
@@ -92,7 +107,7 @@ namespace DummyWarMod.UI
                 case 3: contentH = BuildTabGearBody(content, innerW, p, sys); break;
                 case 4: contentH = BuildTabProfilesBody(content, innerW, p, store, sys); break;
             }
-            content.sizeDelta = new Vector2(0f, Mathf.Max(820f, contentH + 32f));
+            content.sizeDelta = new Vector2(0f, contentH + 24f);
 
             // Right viewport floating showcase overlays (Top-left subject info + Bottom-right quick stats/actions)
             BuildSplitViewportShowcaseHUD(viewportRt, p, sys, wDef, inBattle);
@@ -353,12 +368,46 @@ namespace DummyWarMod.UI
         // =========================================================================
         // TAB 1: STORAGE / WEAPONS CATALOG
         // =========================================================================
+        // Measure text after assigning its width, never shrink compact catalog labels down to tiny glyphs.
+        private static float PlaceCatalogText(Text text, float x, float y, float width, float minimumHeight)
+        {
+            text.resizeTextForBestFit = false;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            TacticalTheme.Place(text.rectTransform, new Vector2(0f, 1f), new Vector2(x, y), new Vector2(width, minimumHeight));
+            float height = Mathf.Max(minimumHeight, Mathf.Ceil(text.preferredHeight) + 4f);
+            text.rectTransform.sizeDelta = new Vector2(width, height);
+            return height;
+        }
+
+        private float CatalogSectionHeader(Transform parent, float y, float width, string title)
+        {
+            if (!UseCompactCatalog) return TacticalTheme.CreateSectionHeader(parent, y, width, title, 8f);
+            Text label = TacticalTheme.CreateText(parent, title, CatalogFont(13, 12f),
+                TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true, wrap: true);
+            float height = PlaceCatalogText(label, 8f, y, width, label.fontSize * 1.3f);
+            Image line = TacticalTheme.CreateHairline(parent, "SecLine", TacticalTheme.BorderHairline);
+            TacticalTheme.Place(line.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y - height - 2f), new Vector2(width, 1f));
+            return y - height - 10f;
+        }
+
+        private static float CatalogButtonPreferredHeight(Button button, float minimumHeight)
+        {
+            Text label = button.GetComponentInChildren<Text>();
+            return label != null ? Mathf.Max(minimumHeight, Mathf.Ceil(label.preferredHeight) + 10f) : minimumHeight;
+        }
+
         private float BuildTabStorageWeaponsBody(RectTransform parent, float w, OperatorProfile p, OperatorLoadoutSystem sys)
         {
             float y = -6f;
-            float pillW = (w - (WeaponFilterLabels.Length - 1) * 4f) / WeaponFilterLabels.Length;
+            bool readableCatalog = UseCompactCatalog;
+            int filterColumns = readableCatalog ? Mathf.Min(3, WeaponFilterLabels.Length) : WeaponFilterLabels.Length;
+            int filterFont = CatalogFont(10, 12f);
+            float pillHeight = readableCatalog ? Mathf.Max(54f, filterFont * 2.4f + 10f) : 28f;
+            float pillW = (w - (filterColumns - 1) * 4f) / filterColumns;
+            RectTransform[] filterRects = readableCatalog ? new RectTransform[WeaponFilterLabels.Length] : null;
 
-            y = TacticalTheme.CreateSectionHeader(parent, y, w, "КЛАССЫ ОРУЖИЯ", 8f);
+            y = CatalogSectionHeader(parent, y, w, "КЛАССЫ ОРУЖИЯ");
             for (int f = 0; f < WeaponFilterLabels.Length; f++)
             {
                 int idx = f;
@@ -368,12 +417,22 @@ namespace DummyWarMod.UI
                 {
                     weaponFilter = idx;
                     RebuildContent();
-                }, 10);
-                TacticalTheme.Place((RectTransform)fb.transform, new Vector2(0f, 1f), new Vector2(8f + f * (pillW + 4f), y), new Vector2(pillW, 28f));
+                }, filterFont);
+                TacticalTheme.Place((RectTransform)fb.transform, new Vector2(0f, 1f),
+                    new Vector2(8f + (f % filterColumns) * (pillW + 4f), y - (f / filterColumns) * (pillHeight + 6f)), new Vector2(pillW, pillHeight));
+                if (filterRects != null)
+                {
+                    filterRects[f] = (RectTransform)fb.transform;
+                    pillHeight = CatalogButtonPreferredHeight(fb, pillHeight);
+                }
             }
-            y -= 38f;
+            if (filterRects != null)
+                for (int f = 0; f < filterRects.Length; f++)
+                    TacticalTheme.Place(filterRects[f], new Vector2(0f, 1f),
+                        new Vector2(8f + (f % filterColumns) * (pillW + 4f), y - (f / filterColumns) * (pillHeight + 6f)), new Vector2(pillW, pillHeight));
+            y -= Mathf.CeilToInt((float)WeaponFilterLabels.Length / filterColumns) * (pillHeight + 6f) + 4f;
 
-            y = TacticalTheme.CreateSectionHeader(parent, y, w, "ОСНОВНОЕ ВООРУЖЕНИЕ", 8f);
+            y = CatalogSectionHeader(parent, y, w, "ОСНОВНОЕ ВООРУЖЕНИЕ");
             WeaponDef[] all = WeaponCatalog.All ?? Array.Empty<WeaponDef>();
             for (int i = 0; i < all.Length; i++)
             {
@@ -384,45 +443,79 @@ namespace DummyWarMod.UI
                 string wid = wd.Id;
                 bool sel = string.Equals(p.PrimaryWeaponId, wid, StringComparison.OrdinalIgnoreCase);
 
-                Image card = TacticalTheme.CreatePanel(parent, "Wpn_" + wid, sel ? TacticalTheme.BgSelected : TacticalTheme.BgCard, sel ? TacticalTheme.AccentOrange : TacticalTheme.BorderSubtle, raycast: true);
-                TacticalTheme.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(w, 58f));
-
-                if (sel)
+                // One accessible target per item; equipped state remains legible without color.
+                Image card = TacticalTheme.CreatePanel(parent, "Wpn_" + wid, Color.white,
+                    sel ? TacticalTheme.BorderFocus : (Color?)null, raycast: true);
+                TacticalTheme.Place(card.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(w, 56f));
+                Button pickBtn = card.gameObject.AddComponent<Button>();
+                pickBtn.targetGraphic = card;
+                ColorBlock tones = pickBtn.colors;
+                tones.normalColor = sel ? TacticalTheme.BgSelected : TacticalTheme.BgCard;
+                tones.highlightedColor = TacticalTheme.BgHover;
+                tones.pressedColor = TacticalTheme.BgSelected;
+                tones.selectedColor = TacticalTheme.BgHover;
+                tones.fadeDuration = 0.07f;
+                pickBtn.colors = tones;
+                pickBtn.onClick.AddListener(() =>
                 {
-                    Image bar = TacticalTheme.CreateHairline(card.transform, "SelBar", TacticalTheme.AccentOrange);
-                    TacticalTheme.Place(bar.rectTransform, new Vector2(0f, 0.5f), Vector2.zero, new Vector2(3f, 58f));
-                }
-
-                Text nameT = TacticalTheme.CreateText(card.transform, wd.Name, 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true, wrap: true);
-                nameT.resizeTextForBestFit = true;
-                nameT.resizeTextMinSize = 9;
-                nameT.resizeTextMaxSize = 13;
-                TacticalTheme.Place(nameT.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(w - 118f, 22f));
-
-                int cardMag = sel ? ComputeEffectiveMagCapacity(wd, p) : wd.Magazine;
-                float cardMass = sel ? currentStats.TotalMassKg : wd.Mass;
-                Text metaT = TacticalTheme.CreateText(card.transform, $"{wd.Caliber}  ·  {wd.Rpm:0} в/м  ·  {cardMag} патр.  ·  {cardMass:0.00} кг", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false, wrap: true);
-                metaT.resizeTextForBestFit = true;
-                metaT.resizeTextMinSize = 8;
-                metaT.resizeTextMaxSize = 11;
-                TacticalTheme.Place(metaT.rectTransform, new Vector2(0f, 0f), new Vector2(12f, 8f), new Vector2(w - 118f, 18f));
-
-                Button pickBtn = TacticalTheme.CreateButton(card.transform, sel ? "АКТИВНО" : "ВЫБРАТЬ",
-                    sel ? TacticalButtonStyle.PrimaryOrange : TacticalButtonStyle.Secondary, () =>
-                {
+                    try { UISound.Click(); } catch (Exception ex) { Diagnostics.ModDiagnostics.LogCaught("Loadout.SelectItem", ex); }
                     p.PrimaryWeaponId = wid;
                     sys.Save();
                     studio.SetMode(StudioPreviewMode.Weapon, resetCamera: false);
                     RebuildContent();
-                }, 10, bold: sel);
-                TacticalTheme.Place((RectTransform)pickBtn.transform, new Vector2(1f, 0.5f), new Vector2(-10f, 0f), new Vector2(86f, 30f));
+                });
 
-                y -= 64f;
+                Image selectedBar = null;
+                Text state = null;
+                if (sel)
+                {
+                    selectedBar = TacticalTheme.CreateHairline(card.transform, "SelBar", TacticalTheme.AccentGold);
+                    TacticalTheme.Place(selectedBar.rectTransform, new Vector2(0f, 0.5f), Vector2.zero, new Vector2(3f, 56f));
+                    state = TacticalTheme.CreateText(card.transform, "В КОМПЛЕКТЕ", CatalogFont(10, 12f), TacticalTheme.AccentGold, TextAnchor.MiddleRight, true, wrap: readableCatalog);
+                    if (!readableCatalog)
+                        TacticalTheme.Place(state.rectTransform, new Vector2(1f, 1f), new Vector2(-12f, -8f), new Vector2(82f, 18f));
+                }
+                Text nameT = TacticalTheme.CreateText(card.transform, wd.Name, CatalogFont(15, 14f), TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true, wrap: readableCatalog);
+                if (!readableCatalog)
+                {
+                    nameT.resizeTextForBestFit = true;
+                    nameT.resizeTextMinSize = 12;
+                    nameT.resizeTextMaxSize = 15;
+                    TacticalTheme.Place(nameT.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(w - (sel ? 116f : 24f), 22f));
+                }
+                int cardMag = sel ? ComputeEffectiveMagCapacity(wd, p) : wd.Magazine;
+                float cardMass = sel ? currentStats.TotalMassKg : wd.Mass;
+                Text metaT = TacticalTheme.CreateText(card.transform, $"{wd.Caliber}   /   {wd.Rpm:0} в/м   /   {cardMag} патр.   /   {cardMass:0.00} кг",
+                    CatalogFont(12, 12f), TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false, wrap: readableCatalog);
+                if (readableCatalog)
+                {
+                    // Reserve the same status column on every card, avoiding selection-dependent text width.
+                    float badgeWidth = Mathf.Min(w * .40f, Mathf.Max(132f, CatalogFont(10, 12f) * 8f));
+                    float titleWidth = w - 32f - badgeWidth;
+                    float headerMinimum = Mathf.Max(nameT.fontSize * 1.5f, CatalogFont(10, 12f) * 2.4f + 4f);
+                    float headerHeight = PlaceCatalogText(nameT, 12f, -8f, titleWidth, headerMinimum);
+                    if (state != null)
+                        headerHeight = Mathf.Max(headerHeight, PlaceCatalogText(state, w - 12f - badgeWidth, -8f, badgeWidth, headerMinimum));
+                    float lowerY = -8f - headerHeight - 5f;
+                    float metaHeight = PlaceCatalogText(metaT, 12f, lowerY, w - 24f, metaT.fontSize * 1.4f);
+                    float cardHeight = -lowerY + metaHeight + 8f;
+                    card.rectTransform.sizeDelta = new Vector2(w, cardHeight);
+                    if (selectedBar != null) selectedBar.rectTransform.sizeDelta = new Vector2(3f, cardHeight);
+                    y -= cardHeight + 6f;
+                }
+                else
+                {
+                    TacticalTheme.Place(metaT.rectTransform, new Vector2(0f, 0f), new Vector2(12f, 6f), new Vector2(w - 24f, 18f));
+                    y -= 60f;
+                }
             }
 
             y -= 8f;
-            y = TacticalTheme.CreateSectionHeader(parent, y, w, "ВТОРИЧНОЕ ОРУЖИЕ (ПИСТОЛЕТ)", 8f);
+            y = CatalogSectionHeader(parent, y, w, "ВТОРИЧНОЕ ОРУЖИЕ (ПИСТОЛЕТ)");
             float halfW = (w - 8f) * 0.5f;
+            int sideFont = CatalogFont(11, 12f);
+            float sideHeight = readableCatalog ? Mathf.Max(54f, sideFont * 2.4f + 10f) : 32f;
+            RectTransform[] sideRects = readableCatalog ? new RectTransform[OperatorLoadoutModel.SidearmIds.Length] : null;
             for (int i = 0; i < OperatorLoadoutModel.SidearmIds.Length; i++)
             {
                 string sid = OperatorLoadoutModel.SidearmIds[i];
@@ -435,10 +528,19 @@ namespace DummyWarMod.UI
                     p.SidearmWeaponId = sid;
                     sys.Save();
                     RebuildContent();
-                }, 11, align: TextAnchor.MiddleLeft);
-                TacticalTheme.Place((RectTransform)sb.transform, new Vector2(0f, 1f), new Vector2(8f + col * (halfW + 8f), y - row * 38f), new Vector2(halfW, 32f));
+                }, sideFont, align: TextAnchor.MiddleLeft);
+                TacticalTheme.Place((RectTransform)sb.transform, new Vector2(0f, 1f), new Vector2(8f + col * (halfW + 8f), y - row * (sideHeight + 6f)), new Vector2(halfW, sideHeight));
+                if (sideRects != null)
+                {
+                    sideRects[i] = (RectTransform)sb.transform;
+                    sideHeight = CatalogButtonPreferredHeight(sb, sideHeight);
+                }
             }
-            y -= ((OperatorLoadoutModel.SidearmIds.Length + 1) / 2) * 38f + 12f;
+            if (sideRects != null)
+                for (int i = 0; i < sideRects.Length; i++)
+                    TacticalTheme.Place(sideRects[i], new Vector2(0f, 1f),
+                        new Vector2(8f + (i % 2) * (halfW + 8f), y - (i / 2) * (sideHeight + 6f)), new Vector2(halfW, sideHeight));
+            y -= ((OperatorLoadoutModel.SidearmIds.Length + 1) / 2) * (sideHeight + 6f) + 12f;
 
             return Mathf.Abs(y);
         }

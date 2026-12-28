@@ -31,6 +31,22 @@ namespace DummyWarMod.UI
         internal const float LeftPanelW = 420f;
         internal const float Rad2Deg = 57.2957795f;
 
+        // Catalog-specific presentation scale: the native CanvasScaler blends width/height equally.
+        // Leave every other tab and the full-resolution catalog on the original geometry.
+        private static float CatalogCanvasScale => Mathf.Sqrt(
+            Mathf.Max(1f, Screen.width) / RefW * (Mathf.Max(1f, Screen.height) / RefH));
+        private bool UseCompactCatalog => activeTab == 1 && CatalogCanvasScale < .85f;
+        private int CatalogFont(int standardSize, float minScreenPixels) => UseCompactCatalog
+            ? Mathf.Max(standardSize, Mathf.CeilToInt(minScreenPixels / Mathf.Max(.35f, CatalogCanvasScale)))
+            : standardSize;
+        private float SidebarLayoutWidth => UseCompactCatalog
+            ? Mathf.Min(Mathf.Clamp(320f / Mathf.Max(.35f, CatalogCanvasScale), 480f, 640f),
+                Mathf.Max(LeftPanelW, Screen.width * .44f / Mathf.Max(.35f, CatalogCanvasScale)))
+            : LeftPanelW;
+        private float DockLayoutHeight => UseCompactCatalog
+            ? Mathf.Max(DockH, 42f / Mathf.Max(.35f, CatalogCanvasScale))
+            : DockH;
+
         internal static readonly string[] CallsignPresets =
         {
             "ПРИЗРАК-01", "ТЕНЬ-02", "СОКОЛ-03", "МОЛОТ-04", "БАСТИОН-05",
@@ -129,6 +145,10 @@ namespace DummyWarMod.UI
         private bool hideUiOverlay = false;
         private string statusToast = "";
         private float statusToastUntil;
+        private readonly Dictionary<string, float> savedScrollOffsets = new Dictionary<string, float>(12);
+        // A layout can outlive the tab/filter that requested it. Remember each rendered scroll
+        // identity independently of the mutable destination state.
+        private readonly Dictionary<ScrollRect, string> renderedScrollKeys = new Dictionary<ScrollRect, string>(12);
 
         private bool IsFullScreenGunsmith => activeTab == 2;
         private bool IsFullScreenOperatorStudio => activeTab == 0;
@@ -443,9 +463,29 @@ namespace DummyWarMod.UI
             rootCanvas.gameObject.SetActive(false);
         }
 
+        private string GetScrollKeyFor(string scrollObjName)
+        {
+            int slotId = openPopoverSlot.HasValue ? (int)openPopoverSlot.Value : -1;
+            return $"{activeTab}:{weaponFilter}:{slotId}:{scrollObjName}";
+        }
+
         internal void RebuildContent()
         {
             if (contentRoot == null || OperatorLoadoutSystem.Instance == null) return;
+
+            ScrollRect[] existingScrolls = contentRoot.GetComponentsInChildren<ScrollRect>(true);
+            var outgoingScrolls = new HashSet<ScrollRect>();
+            for (int i = 0; i < existingScrolls.Length; i++)
+            {
+                ScrollRect sr = existingScrolls[i];
+                if (sr == null) continue;
+                outgoingScrolls.Add(sr);
+                if (sr.content == null || !renderedScrollKeys.TryGetValue(sr, out string renderedKey)) continue;
+                float sy = sr.content.anchoredPosition.y;
+                if (!float.IsNaN(sy) && !float.IsInfinity(sy))
+                    savedScrollOffsets[renderedKey] = Mathf.Max(0f, sy);
+            }
+            renderedScrollKeys.Clear();
 
             EnsureStudio();
             hasHoverStats = false;
@@ -510,7 +550,21 @@ namespace DummyWarMod.UI
                 TacticalTheme.Fill(ht.rectTransform);
             }
 
-            UIKit.ApplyFont(contentRoot);
+            TacticalTheme.ApplyTypography(contentRoot);
+            ScrollRect[] newScrolls = contentRoot.GetComponentsInChildren<ScrollRect>(true);
+            for (int i = 0; i < newScrolls.Length; i++)
+            {
+                ScrollRect sr = newScrolls[i];
+                // Destroy is deferred, so this enumeration can also contain the old page.
+                // Never restore or bind those outgoing scroll views to the destination key.
+                if (sr == null || sr.content == null || outgoingScrolls.Contains(sr)) continue;
+                string renderedKey = GetScrollKeyFor(sr.gameObject.name);
+                if (savedScrollOffsets.TryGetValue(renderedKey, out float sy) && sy > 0.5f)
+                {
+                    TacticalTheme.RestoreScrollY(sr.content, sy);
+                }
+                renderedScrollKeys[sr] = renderedKey;
+            }
             UpdateFloatingCallouts();
         }
 
@@ -520,19 +574,18 @@ namespace DummyWarMod.UI
             vpGo.transform.SetParent(parent, false);
             viewportRt = (RectTransform)vpGo.transform;
 
-            if (IsFullScreenGunsmith || IsFullScreenOperatorStudio || hideUiOverlay)
-            {
-                TacticalTheme.Fill(viewportRt, 0f, (hideUiOverlay || IsFullScreenOperatorStudio) ? 0f : DockH, 0f, 0f);
-            }
-            else
-            {
-                // Split tabs: 3D studio occupies right ~75% of screen cleanly beside left drawer
-                TacticalTheme.Fill(viewportRt, LeftPanelW, DockH, 0f, 0f);
-            }
+            // Use the same actual canvas-unit insets for both the visual viewport and its
+            // physical pixel aspect. Fixed fractions of RefW/RefH distort non-16:9 layouts.
+            bool fullWidth = IsFullScreenGunsmith || IsFullScreenOperatorStudio || hideUiOverlay;
+            float leftInset = fullWidth ? 0f : SidebarLayoutWidth;
+            float bottomInset = hideUiOverlay || IsFullScreenOperatorStudio ? 0f : (fullWidth ? DockH : DockLayoutHeight);
+            TacticalTheme.Fill(viewportRt, leftInset, bottomInset, 0f, 0f);
 
-            float vpW = Mathf.Max(320f, Screen.width * ((IsFullScreenGunsmith || IsFullScreenOperatorStudio || hideUiOverlay) ? 1f : (1f - LeftPanelW / RefW)));
-            float vpH = Mathf.Max(200f, Screen.height * (1f - ((hideUiOverlay || IsFullScreenOperatorStudio) ? 0f : DockH / RefH)));
-            studio.SetViewportAspect(vpW / vpH);
+            float canvasScale = CatalogCanvasScale; // same 0.5 blended scale as the canvas
+            float vpW = Screen.width - leftInset * canvasScale;
+            float vpH = Screen.height - bottomInset * canvasScale;
+            if (vpW > 0f && vpH > 0f)
+                studio.SetViewportAspect(vpW / vpH);
 
             GameObject rawGo = new GameObject("StudioRawImage", typeof(RectTransform), typeof(RawImage), typeof(StudioViewportInput));
             rawGo.transform.SetParent(viewportRt, false);
@@ -589,7 +642,8 @@ namespace DummyWarMod.UI
             drt.anchorMax = new Vector2(1f, 0f);
             drt.pivot = new Vector2(0.5f, 0f);
             drt.anchoredPosition = Vector2.zero;
-            drt.sizeDelta = new Vector2(0f, DockH);
+            float dockHeight = DockLayoutHeight;
+            drt.sizeDelta = new Vector2(0f, dockHeight);
 
             Image topRule = TacticalTheme.CreateHairline(dock.transform, "DockTopBorder", TacticalTheme.BorderSubtle);
             RectTransform trt = topRule.rectTransform;
@@ -598,65 +652,73 @@ namespace DummyWarMod.UI
             trt.pivot = new Vector2(0.5f, 1f);
             trt.sizeDelta = new Vector2(0f, 1f);
 
-            // Left: Back (<) + Home buttons
-            Button backBtn = TacticalTheme.CreateButton(dock.transform, "‹  НАЗАД", TacticalButtonStyle.Tab, HideInternal, 13, bold: true);
-            TacticalTheme.Place((RectTransform)backBtn.transform, new Vector2(0f, 0.5f), new Vector2(16f, 0f), new Vector2(104f, 40f));
+            // Reserve real columns instead of centering a fixed strip over the status area.
+            float canvasW = UseCompactCatalog ? Screen.width / Mathf.Max(.35f, CatalogCanvasScale)
+                : (parent.rect.width > 1f ? parent.rect.width : RefW);
+            bool compact = canvasW < 1500f || UseCompactCatalog;
+            float gutter = compact ? 8f : 16f;
+            float backW = UseCompactCatalog ? Mathf.Max(100f, CatalogFont(12, 12f) * 5.5f) : (compact ? 76f : 96f);
+            float cfgW = UseCompactCatalog ? Mathf.Max(130f, CatalogFont(11, 12f) * 7.3f) : (compact ? 82f : 104f);
+            float navX = gutter + backW + 12f;
+            float usable = Mathf.Max(5f, canvasW - navX - cfgW - 2f * gutter);
+            const int count = 5;
+            float statusW = usable >= 920f ? Mathf.Clamp(usable * 0.22f, 152f, 288f) : 0f;
+            float tabW = Mathf.Max(1f, (usable - statusW - (statusW > 0f ? 12f : 0f)) / count);
 
+            Button backBtn = TacticalTheme.CreateButton(dock.transform, "НАЗАД", TacticalButtonStyle.Tab, HideInternal, CatalogFont(12, 12f), bold: true);
+            TacticalTheme.Place((RectTransform)backBtn.transform, new Vector2(0f, 0.5f), new Vector2(gutter, 0f), new Vector2(backW, UseCompactCatalog ? dockHeight - 12f : 36f));
             Image vSep = TacticalTheme.CreateHairline(dock.transform, "DockSepL", TacticalTheme.BorderHairline);
-            TacticalTheme.Place(vSep.rectTransform, new Vector2(0f, 0.5f), new Vector2(130f, 0f), new Vector2(1f, 28f));
+            TacticalTheme.Place(vSep.rectTransform, new Vector2(0f, 0.5f), new Vector2(navX - 6f, 0f), new Vector2(1f, 24f));
 
-            // Center navigation tabs (exact Arena Breakout / Tarkov dock structure)
             (int idx, string label, StudioPreviewMode previewMode)[] navTabs =
             {
-                (1, "СКЛАД / ОРУЖИЕ", StudioPreviewMode.Weapon),
+                (1, "СКЛАД", StudioPreviewMode.Weapon),
                 (2, "ОРУЖЕЙНАЯ", StudioPreviewMode.Weapon),
                 (0, "БОЕЦ", StudioPreviewMode.Operator),
                 (3, "СНАРЯЖЕНИЕ", StudioPreviewMode.Operator),
-                (4, "ПРОФИЛИ И СБОРКИ", StudioPreviewMode.Weapon)
+                (4, "ПРОФИЛИ", StudioPreviewMode.Weapon)
             };
-
-            float tabW = 192f;
-            float totalW = navTabs.Length * tabW;
-            float startX = -totalW * 0.5f;
 
             for (int i = 0; i < navTabs.Length; i++)
             {
                 int tabIdx = navTabs[i].idx;
                 StudioPreviewMode mode = navTabs[i].previewMode;
                 bool isSel = activeTab == tabIdx;
-                Button tb = TacticalTheme.CreateButton(
-                    dock.transform,
-                    navTabs[i].label,
-                    isSel ? TacticalButtonStyle.TabActive : TacticalButtonStyle.Tab,
-                    () =>
+                Button tb = TacticalTheme.CreateButton(dock.transform, navTabs[i].label,
+                    isSel ? TacticalButtonStyle.TabActive : TacticalButtonStyle.Tab, () =>
                     {
                         activeTab = tabIdx;
                         openPopoverSlot = null;
                         showBuildsDropdown = false;
                         studio.SetMode(mode, resetCamera: true);
                         RebuildContent();
-                    },
-                    13,
-                    bold: isSel);
-                TacticalTheme.Place((RectTransform)tb.transform, new Vector2(0.5f, 0.5f), new Vector2(startX + i * tabW + tabW * 0.5f, 0f), new Vector2(tabW - 2f, DockH - 2f));
+                    }, CatalogFont(compact ? 11 : 13, 12f), bold: isSel);
+                TacticalTheme.Place((RectTransform)tb.transform, new Vector2(0f, 0.5f), new Vector2(navX + i * tabW, 0f), new Vector2(Mathf.Max(1f, tabW - 2f), dockHeight - 8f));
             }
 
-            // Right side: active slot indicator + quick settings/mod menu shortcut
-            string toastOrInfo = (!string.IsNullOrEmpty(statusToast) && Time.unscaledTime < statusToastUntil)
-                ? statusToast
-                : $"СЛОТ {sys.Store.ActiveSlot + 1} · {p.Callsign} · {currentStats.EffectiveMaxHp:0} HP";
-            Color infoCol = (!string.IsNullOrEmpty(statusToast) && Time.unscaledTime < statusToastUntil)
-                ? TacticalTheme.AccentPositive
-                : TacticalTheme.TextSecondary;
-            Text statusLbl = TacticalTheme.CreateText(dock.transform, toastOrInfo, 12, infoCol, TextAnchor.MiddleRight, false);
-            TacticalTheme.Place(statusLbl.rectTransform, new Vector2(1f, 0.5f), new Vector2(-132f, 0f), new Vector2(360f, 34f));
-
+            bool hasToast = !string.IsNullOrEmpty(statusToast) && Time.unscaledTime < statusToastUntil;
+            string toastOrInfo = hasToast ? statusToast : $"{p.Callsign}   /   Слот {sys.Store.ActiveSlot + 1}   /   {currentStats.EffectiveMaxHp:0} HP";
+            if (statusW > 0f)
+            {
+                Text statusLbl = TacticalTheme.CreateText(dock.transform, toastOrInfo, CatalogFont(12, 12f),
+                    hasToast ? TacticalTheme.TextPrimary : TacticalTheme.TextSecondary, TextAnchor.MiddleRight, false, wrap: true);
+                TacticalTheme.Place(statusLbl.rectTransform, new Vector2(1f, 0.5f), new Vector2(-cfgW - 2f * gutter, 0f), new Vector2(statusW, dockHeight - 6f));
+            }
+            else if (hasToast)
+            {
+                float toastW = Mathf.Min(384f, canvasW - 2f * gutter);
+                Image notice = TacticalTheme.CreatePanel(dock.transform, "DockNotice", TacticalTheme.BgPanelOpaque, TacticalTheme.BorderSubtle, raycast: false);
+                float noticeHeight = UseCompactCatalog ? Mathf.Max(40f, CatalogFont(12, 12f) * 2.4f + 12f) : 40f;
+                TacticalTheme.Place(notice.rectTransform, new Vector2(1f, 1f), new Vector2(-gutter, noticeHeight + 8f), new Vector2(toastW, noticeHeight));
+                Text label = TacticalTheme.CreateText(notice.transform, statusToast, CatalogFont(12, 12f), TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, false, wrap: true);
+                TacticalTheme.Fill(label.rectTransform, 10f, 2f, 10f, 2f);
+            }
             Button cfgBtn = TacticalTheme.CreateButton(dock.transform, "НАСТРОЙКИ", TacticalButtonStyle.Ghost, () =>
             {
                 HideInternal();
                 ModUI.Instance?.OpenModMenuDirect();
-            }, 11);
-            TacticalTheme.Place((RectTransform)cfgBtn.transform, new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(104f, 34f));
+            }, CatalogFont(11, 12f));
+            TacticalTheme.Place((RectTransform)cfgBtn.transform, new Vector2(1f, 0.5f), new Vector2(-gutter, 0f), new Vector2(cfgW, UseCompactCatalog ? dockHeight - 12f : 34f));
         }
 
         internal static OperatorProfile CreateStockWeaponClone(OperatorProfile p)

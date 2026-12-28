@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using CombatSandbox.Demo;
 using DummyWarMod.Autopilot;
 using DummyWarMod.CameraFx;
@@ -58,11 +59,12 @@ namespace DummyWarMod.UI
         private Text physHudText;
         private RectTransform xrayPanel;
         internal bool XrayPanelVisible => xrayPanel != null && xrayPanel.gameObject.activeInHierarchy;
+        private Text xrayTitleText;
         private Text xraySubject;
         private readonly Text[] xrayKeys = new Text[4];
         private readonly Text[] xrayValues = new Text[4];
         private AnatomyModel shownAnatomy;
-        private int shownNumber, shownHits;
+        private int shownNumber, shownHits, shownRigCount = -1;
         private string shownEffect;
         private GameObject missionHudObj;
         private Text missionHudTitle;
@@ -82,6 +84,11 @@ namespace DummyWarMod.UI
         private int menuTab;      // 0 = Optimization, 1 = Combat/TestLab, 2 = Missions, 3 = Campaign, 4 = Autopilot, 5 = Keys
         private int arsenalTab;   // 0 = Weapons/Grenades, 1 = Attachments/Mods, 2 = Player/Cheats/Spawn
         private int vehicleSpawnMode; // 0 = Free (Player), 1 = Alpha AI, 2 = Bravo AI
+        private readonly Dictionary<string, float> savedScrollY = new Dictionary<string, float>(20);
+        private string lastMenuScrollKey;
+        private string lastWorkbenchScrollKey;
+        private ArsenalModCategory activeModCategory = ArsenalModCategory.All;
+        private ArsenalWeaponFilter activeWeaponFilter = ArsenalWeaponFilter.All;
 
         private bool cursorOverridden;
         private float nextHudRefresh;
@@ -132,14 +139,14 @@ namespace DummyWarMod.UI
 
         private static Image CreateHudBox(Transform parent, string name, Vector2 anchor, Vector2 pos, Vector2 size, Color leftStripe)
         {
-            Image box = TacticalTheme.CreatePanel(parent, name, TacticalTheme.BgPanelSoft, TacticalTheme.BorderHairline, raycast: false);
+            Image box = TacticalTheme.CreatePanel(parent, name, TacticalTheme.BgPanel, TacticalTheme.BorderHairline, raycast: false);
             Place(box.rectTransform, anchor, pos, size);
             Image bar = TacticalTheme.CreateHairline(box.transform, "Stripe", leftStripe);
             bar.rectTransform.anchorMin = new Vector2(0f, 0f);
             bar.rectTransform.anchorMax = new Vector2(0f, 1f);
             bar.rectTransform.pivot = new Vector2(0f, 0.5f);
             bar.rectTransform.anchoredPosition = Vector2.zero;
-            bar.rectTransform.sizeDelta = new Vector2(3f, -16f);
+            bar.rectTransform.sizeDelta = new Vector2(2f, -4f);
             return box;
         }
 
@@ -214,11 +221,11 @@ namespace DummyWarMod.UI
             gunCamHudObj.SetActive(false);
 
             // 6. Tactical Mission Objective HUD (Top-Left, below GunCam bar)
-            Image misBox = CreateHudBox(root, "MissionHud", new Vector2(0f, 1f), new Vector2(16f, -108f), new Vector2(560f, 62f), TacticalTheme.AccentOrange);
-            missionHudTitle = TacticalTheme.CreateText(misBox.transform, "", 14, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, true);
-            Place(missionHudTitle.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -6f), new Vector2(534f, 22f));
-            missionHudBody = TacticalTheme.CreateText(misBox.transform, "", 12, TacticalTheme.TextPrimary, TextAnchor.UpperLeft, false, wrap: true);
-            Place(missionHudBody.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -29f), new Vector2(534f, 28f));
+            Image misBox = CreateHudBox(root, "MissionHud", new Vector2(0f, 1f), new Vector2(16f, -108f), new Vector2(610f, 68f), TacticalTheme.AccentOrange);
+            missionHudTitle = TacticalTheme.CreateText(misBox.transform, "", 16, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, true);
+            Place(missionHudTitle.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -6f), new Vector2(584f, 24f));
+            missionHudBody = TacticalTheme.CreateText(misBox.transform, "", 14, TacticalTheme.TextPrimary, TextAnchor.UpperLeft, false, wrap: true);
+            Place(missionHudBody.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -31f), new Vector2(584f, 35f));
             missionHudObj = misBox.gameObject;
             missionHudObj.SetActive(false);
 
@@ -233,7 +240,7 @@ namespace DummyWarMod.UI
             flashOverlayImg.transform.SetAsFirstSibling();
             flashOverlayImg.gameObject.SetActive(false);
 
-            UIKit.ApplyFont(root);
+            TacticalTheme.ApplyTypography(root);
         }
 
         private void Update()
@@ -473,9 +480,10 @@ namespace DummyWarMod.UI
             var corner = new Vector2(0f, 1f);
             xrayPanel = TacticalTheme.CreatePanel(root, "XRayHud", TacticalTheme.BgPanelOpaque, TacticalTheme.BorderSubtle, false).rectTransform;
             var title = TacticalTheme.CreateText(xrayPanel, "РЕНТГЕН", 13, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, true);
-            Place(title.rectTransform, corner, new Vector2(12f, -9f), new Vector2(84f, 20f));
+            xrayTitleText = title;
+            Place(title.rectTransform, corner, new Vector2(12f, -9f), new Vector2(120f, 20f));
             xraySubject = TacticalTheme.CreateText(xrayPanel, "", 14, TacticalTheme.TextPrimary, TextAnchor.MiddleRight);
-            Place(xraySubject.rectTransform, corner, new Vector2(96f, -9f), new Vector2(180f, 20f));
+            Place(xraySubject.rectTransform, corner, new Vector2(132f, -9f), new Vector2(144f, 20f));
             var line = TacticalTheme.CreateHairline(xrayPanel, "Divider", TacticalTheme.BorderSubtle);
             Place(line.rectTransform, corner, new Vector2(1f, -38f), new Vector2(286f, 1f));
             string[] labels = { "Кость", "Орган", "Путь", "Эффект" };
@@ -496,6 +504,16 @@ namespace DummyWarMod.UI
             if (!show) { shownAnatomy = null; return; }
 
             float top = missionHudObj.activeSelf ? 180f : gunCamHudObj.activeSelf ? 112f : 20f;
+            if (ModConfig.ShowFormationWindHud != null && ModConfig.ShowFormationWindHud.Value)
+            {
+                bool perfHudOn = PerformanceGovernorSystem.Instance != null && PerformanceGovernorSystem.Instance.ShowPerfHud;
+                float chipBottomScreenPx = (perfHudOn ? 88f : 58f) + 22f;
+                float canvasScale = (canvas != null && canvas.scaleFactor > 0.01f)
+                    ? canvas.scaleFactor
+                    : (Screen.height > 0 ? Screen.height / 1080f : 1f);
+                float minTopBelowChip = Mathf.Ceil(chipBottomScreenPx / Mathf.Max(0.25f, canvasScale)) + 10f;
+                if (top < minTopBelowChip) top = minTopBelowChip;
+            }
             var target = view.SelectedTarget;
             int number = target != null ? view.SelectedNumber : 0;
             var model = ModConfig.EnableDeepAnatomy.Value ? TacticalCombatManager.Instance?.InspectAnatomy(target) : null;
@@ -509,12 +527,15 @@ namespace DummyWarMod.UI
                 else if (vital.LimbBleedMlPerSec + vital.TorsoBleedMlPerSec > 0.1f)
                     effect = hits == 0 || effect == "Без ограничений" ? "Кровопотеря" : effect;
             }
+            int activeRigs = view.ActiveRigCount;
             if (wasVisible && model == shownAnatomy && number == shownNumber && hits == shownHits && effect == shownEffect
-                && xrayPanel.anchoredPosition.y == -top) return;
+                && activeRigs == shownRigCount && Mathf.Abs(xrayPanel.anchoredPosition.y + top) < 0.5f) return;
             shownAnatomy = model;
             shownHits = hits;
             shownNumber = number;
             shownEffect = effect;
+            shownRigCount = activeRigs;
+            if (xrayTitleText != null) xrayTitleText.text = $"РЕНТГЕН ({activeRigs}/8)";
             xraySubject.text = number == 0 ? "Цель не выбрана" : $"Боец № {number:00}";
             var corner = new Vector2(0f, 1f);
             if (number == 0)
@@ -523,6 +544,19 @@ namespace DummyWarMod.UI
                 Place(xrayPanel, corner, new Vector2(20f, -top), new Vector2(288f, 39f));
                 return;
             }
+
+            string lifeStatus = target == null || target.Body == null ? "—"
+                : (target.Body.Dead ? "Убит"
+                : (target.Vitals != null && target.Vitals.Consciousness < 0.30f ? "Без сознания" : "Жив"));
+            if (target != null && target.Vitals != null && !target.Body.Dead)
+            {
+                float bloodLeft = Mathf.Max(0f, 5000f - target.Vitals.BloodLost);
+                lifeStatus += $" · {bloodLeft:0} мл · SpO2 {target.Vitals.Oxygen * 100f:0}%";
+            }
+            if (effect == "Нет данных" || effect == "Ранений нет" || effect == "Без ограничений")
+                effect = lifeStatus;
+            else
+                effect = lifeStatus + " — " + effect;
 
             AnatomyPath path = model?.LastPath ?? default;
             string bone = FlagName((int)path.FirstBone, BoneLabels);
@@ -688,7 +722,7 @@ namespace DummyWarMod.UI
             }, 12);
             Place((RectTransform)resetBtn.transform, new Vector2(1f, 0f), new Vector2(-16f, 12f), new Vector2(182f, 38f));
 
-            UIKit.ApplyFont(bar.transform);
+            TacticalTheme.ApplyTypography(bar.transform);
         }
 
         private void DestroyMissionResultCard()
@@ -760,7 +794,7 @@ namespace DummyWarMod.UI
             }, 14);
             Place((RectTransform)closeBtn.transform, new Vector2(1f, 0f), new Vector2(-22f, 20f), new Vector2(142f, 42f));
 
-            UIKit.ApplyFont(card.transform);
+            TacticalTheme.ApplyTypography(card.transform);
         }
 
         private void SetWindows(bool menu, bool workbench)
@@ -818,12 +852,30 @@ namespace DummyWarMod.UI
         // =========================================================================
         //  [P] QUICK MOD & OPTIMIZATION MENU (Unified TacticalTheme)
         // =========================================================================
+        // Preserve the logical row width while fitting a more readable physical window on short displays.
+        private void FitFieldWindow(float width, float preferredHeight, float minHeight, out float scale, out float height)
+        {
+            float availableW = root != null ? root.rect.width - 36f : width;
+            float availableH = root != null ? root.rect.height - 36f : preferredHeight;
+            if (availableW < 50f || availableH < 50f) { scale = 1f; height = preferredHeight; return; }
+            float preferredScale = Mathf.Clamp(800f / Mathf.Max(1f, Screen.height), 1f, 1.38f);
+            scale = Mathf.Max(0.45f, Mathf.Min(preferredScale, Mathf.Min(availableW / width, availableH / minHeight)));
+            height = Mathf.Min(preferredHeight, availableH / scale);
+        }
+
         private void RebuildMenu()
         {
-            if (menuPanelObj != null) Destroy(menuPanelObj);
+            if (menuPanelObj != null)
+            {
+                if (!string.IsNullOrEmpty(lastMenuScrollKey))
+                    savedScrollY[lastMenuScrollKey] = TacticalTheme.CaptureScrollY(menuPanelObj.transform, "ScrollFrame");
+                Destroy(menuPanelObj);
+            }
+            string menuScrollKey = $"menu_{menuTab}";
+            lastMenuScrollKey = menuScrollKey;
 
             // Dimmed backdrop, then one centred window with the section list on the left
-            Image scrim = TacticalTheme.CreatePanel(root, "ModMenuPanel", new Color(0.02f, 0.03f, 0.045f, 0.62f), null, raycast: true);
+            Image scrim = TacticalTheme.CreatePanel(root, "ModMenuPanel", new Color(0.035f, 0.041f, 0.032f, 0.72f), null, raycast: true);
             scrim.sprite = TacticalTheme.WhiteSprite;
             TacticalTheme.Fill(scrim.rectTransform);
             menuPanelObj = scrim.gameObject;
@@ -837,11 +889,14 @@ namespace DummyWarMod.UI
                 new TacticalTheme.NavItem { Title = "Автопилот", Hint = $"Бот вместо игрока [{ModConfig.AutopilotKey.Value}]" },
                 new TacticalTheme.NavItem { Title = "Управление", Hint = "Все клавиши" }
             };
+            float menuWidth = TacticalTheme.NavWidth + 768f;
+            FitFieldWindow(menuWidth, 860f, 552f, out float menuScale, out float menuHeight);
             Image panel = TacticalTheme.CreateNavWindow(scrim.transform, "ModMenuWindow", "НАСТРОЙКИ МОДА", nav, menuTab,
                 t => { menuTab = t; confirmNewCampaign = false; RebuildMenu(); }, () => SetWindows(false, false), ModConfig.MenuKey.Value.ToString(),
-                new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(TacticalTheme.NavWidth + 768f, 860f));
+                new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(menuWidth, menuHeight));
+            panel.rectTransform.localScale = new Vector3(menuScale, menuScale, 1f);
 
-            RectTransform content = CreateScrollArea(panel.transform, new Vector2(TacticalTheme.NavWidth + 20f, -84f), new Vector2(728f, 758f));
+            RectTransform content = CreateScrollArea(panel.transform, new Vector2(TacticalTheme.NavWidth + 20f, -84f), new Vector2(728f, Mathf.Max(120f, menuHeight - 102f)));
             float y = -8f;
 
             if (menuTab == 0)
@@ -870,7 +925,11 @@ namespace DummyWarMod.UI
             }
 
             content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 24f);
-            UIKit.ApplyFont(panel.transform);
+            TacticalTheme.ApplyTypography(panel.transform);
+            if (savedScrollY.TryGetValue(menuScrollKey, out float savedMenuY) && savedMenuY > 0.5f)
+            {
+                TacticalTheme.RestoreScrollY(content, savedMenuY);
+            }
         }
 
         private float BuildOptimizationMenuContent(RectTransform content, float y)
@@ -931,6 +990,10 @@ namespace DummyWarMod.UI
 
             y = AddSwitchRow(content, y, "Быстрая заморозка и очистка трупов", ModConfig.FastCorpseCleanup.Value,
                 b => { ModConfig.FastCorpseCleanup.Value = b; ModConfig.NotifyOptimizationChanged(); });
+
+            y = AddSliderRow(content, y, "Неосязаемость трупов через", 10f, 300f, Mathf.Clamp(ModConfig.CorpseTangibleDurationSec.Value, 10f, 300f),
+                f => Mathf.RoundToInt(Mathf.Round(f / 10f) * 10f) + " с",
+                f => { ModConfig.CorpseTangibleDurationSec.Value = Mathf.Round(f / 10f) * 10f; ModConfig.NotifyOptimizationChanged(); });
 
             y = AddSwitchRow(content, y, "PhysX/AI LOD и контроль лимита физ. объектов (50v50/100v100)", ModConfig.EnablePhysicsAiLod.Value,
                 b => { ModConfig.EnablePhysicsAiLod.Value = b; ModConfig.NotifyOptimizationChanged(); });
@@ -1419,9 +1482,23 @@ namespace DummyWarMod.UI
         // =========================================================================
         //  [O] FIELD ARSENAL, QUICK MODS & SANDBOX MENU (Unified TacticalTheme)
         // =========================================================================
+        private string GetWorkbenchScrollKey()
+        {
+            if (arsenalTab == 0) return $"wb_0_{(int)activeWeaponFilter}";
+            if (arsenalTab == 1) return $"wb_1_{(int)activeModCategory}";
+            return "wb_2";
+        }
+
         private void RebuildWorkbench()
         {
-            if (workbenchPanelObj != null) Destroy(workbenchPanelObj);
+            if (workbenchPanelObj != null)
+            {
+                if (!string.IsNullOrEmpty(lastWorkbenchScrollKey))
+                    savedScrollY[lastWorkbenchScrollKey] = TacticalTheme.CaptureScrollY(workbenchPanelObj.transform, "ScrollFrame");
+                Destroy(workbenchPanelObj);
+            }
+            string wbScrollKey = GetWorkbenchScrollKey();
+            lastWorkbenchScrollKey = wbScrollKey;
             string kWb = ModConfig.WorkbenchKey.Value.ToString();
 
             TacticalTheme.NavItem[] nav =
@@ -1430,12 +1507,31 @@ namespace DummyWarMod.UI
                 new TacticalTheme.NavItem { Title = "Обвесы", Hint = "Прицелы, глушители, цевьё" },
                 new TacticalTheme.NavItem { Title = "Песочница", Hint = "Боец, спавн, техника" }
             };
+            float workWidth = TacticalTheme.NavWidth + 652f;
+            FitFieldWindow(workWidth, 800f, 610f, out float workScale, out float workHeight);
+            // Workbench is top-right anchored with a taller reserved margin.
+            workHeight = Mathf.Min(workHeight, Mathf.Max(540f, (root.rect.height - 66f) / workScale));
             Image panel = TacticalTheme.CreateNavWindow(root, "ModWorkbenchPanel", "ПОЛЕВОЙ АРСЕНАЛ", nav, arsenalTab,
                 t => { arsenalTab = t; RebuildWorkbench(); }, () => SetWindows(false, false), kWb,
-                new Vector2(1f, 1f), new Vector2(-24f, -42f), new Vector2(TacticalTheme.NavWidth + 652f, 800f));
+                new Vector2(1f, 1f), new Vector2(-24f, -42f), new Vector2(workWidth, workHeight));
+            panel.rectTransform.localScale = new Vector3(workScale, workScale, 1f);
             workbenchPanelObj = panel.gameObject;
 
-            RectTransform content = CreateScrollArea(panel.transform, new Vector2(TacticalTheme.NavWidth + 20f, -84f), new Vector2(612f, 632f));
+            CarriedRifle modRifle = arsenalTab == 1 ? GetPlayerRifle() : null;
+            bool hasStickyModHeader = arsenalTab == 1 && modRifle != null && !modRifle.Launcher && WeaponModSystem.Instance != null;
+            if (hasStickyModHeader)
+            {
+                BuildStickyModsHeader(panel.transform, modRifle);
+            }
+
+            Vector2 scrollPos = hasStickyModHeader
+                ? new Vector2(TacticalTheme.NavWidth + 20f, -242f)
+                : new Vector2(TacticalTheme.NavWidth + 20f, -84f);
+            Vector2 scrollSize = hasStickyModHeader
+                ? new Vector2(612f, Mathf.Max(100f, workHeight - 326f))
+                : new Vector2(612f, Mathf.Max(100f, workHeight - 168f));
+
+            RectTransform content = CreateScrollArea(panel.transform, scrollPos, scrollSize);
             float y = -6f;
 
             if (arsenalTab == 0)
@@ -1444,7 +1540,7 @@ namespace DummyWarMod.UI
             }
             else if (arsenalTab == 1)
             {
-                y = BuildWeaponModsTab(content, y);
+                y = BuildWeaponModsTab(content, y, hasStickyModHeader);
             }
             else
             {
@@ -1478,7 +1574,11 @@ namespace DummyWarMod.UI
             Button doneBtn = TacticalTheme.CreateButton(panel.transform, $"ГОТОВО ({kWb})", TacticalButtonStyle.PrimaryOrange, () => SetWindows(false, false), 13, bold: true);
             Place((RectTransform)doneBtn.transform, new Vector2(1f, 0f), new Vector2(-20f, 14f), new Vector2(182f, 40f));
 
-            UIKit.ApplyFont(panel.transform);
+            TacticalTheme.ApplyTypography(panel.transform);
+            if (savedScrollY.TryGetValue(wbScrollKey, out float savedWbY) && savedWbY > 0.5f)
+            {
+                TacticalTheme.RestoreScrollY(content, savedWbY);
+            }
         }
 
         private float BuildArsenalWeaponsTab(RectTransform content, float y)
@@ -1590,35 +1690,72 @@ namespace DummyWarMod.UI
             Place((RectTransform)fbBtn.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(584f, 34f));
             y -= 44f;
 
-            // All weapons from WeaponCatalog.All
+            // All weapons from WeaponCatalog.All with class filter pills
             WeaponDef[] all = WeaponCatalog.All;
-            y = AddSection(content, y, $"ВЫБОР ЛЮБОГО ИЗ {all.Length} ОРУЖИЙ (1 КЛИК — СРАЗУ В РУКИ)");
+            y = AddSection(content, y, $"ВЫБОР ОРУЖИЯ ({all.Length} ШТ. · 1 КЛИК — В РУКИ)");
+
+            ArsenalWeaponFilter[] wFilters =
+            {
+                ArsenalWeaponFilter.All, ArsenalWeaponFilter.Assault, ArsenalWeaponFilter.Smg, ArsenalWeaponFilter.Marksman,
+                ArsenalWeaponFilter.MachineGun, ArsenalWeaponFilter.Shotgun, ArsenalWeaponFilter.Pistol, ArsenalWeaponFilter.Launcher
+            };
+            string[] wFilterNames = { "Все", "Автоматы", "ПП", "Снайп.", "Пулем.", "Дроб.", "Пист.", "РПГ" };
+            for (int fi = 0; fi < wFilters.Length; fi++)
+            {
+                ArsenalWeaponFilter wf = wFilters[fi];
+                int cnt = 0;
+                for (int wi = 0; wi < all.Length; wi++)
+                {
+                    WeaponDef wd = all[wi];
+                    if (ArsenalUiModel.MatchesWeaponFilter(wf, wd.Id, wd.Class == WeaponClass.Launcher, wd.Class == WeaponClass.MachineGun,
+                        wd.Class == WeaponClass.Marksman, wd.Class == WeaponClass.Shotgun, wd.Pistol))
+                    {
+                        cnt++;
+                    }
+                }
+                int fCol = fi % 4;
+                int fRow = fi / 4;
+                bool fSel = activeWeaponFilter == wf;
+                Button fb = TacticalTheme.CreateButton(content, $"{wFilterNames[fi]} ({cnt})", fSel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                {
+                    activeWeaponFilter = wf;
+                    RebuildWorkbench();
+                }, 11, bold: fSel);
+                Place((RectTransform)fb.transform, new Vector2(0f, 1f), new Vector2(8f + fCol * 147f, y - fRow * 32f), new Vector2(142f, 28f));
+            }
+            y -= 68f;
+
             string currentId = (player != null && player.Body != null && player.Body.Rifle != null && player.Body.Rifle.Def != null)
                 ? player.Body.Rifle.Def.Id : "";
 
-            for (int i = 0; i < all.Length; i += 2)
+            int wCol = 0;
+            for (int i = 0; i < all.Length; i++)
             {
-                for (int k = 0; k < 2 && i + k < all.Length; k++)
+                WeaponDef w = all[i];
+                bool isSmg = ArsenalUiModel.IsSmgWeaponId(w.Id);
+                if (!ArsenalUiModel.MatchesWeaponFilter(activeWeaponFilter, w.Id, w.Class == WeaponClass.Launcher, w.Class == WeaponClass.MachineGun,
+                    w.Class == WeaponClass.Marksman, w.Class == WeaponClass.Shotgun, w.Pistol))
                 {
-                    WeaponDef w = all[i + k];
-                    string wid = w.Id;
-                    bool equipped = currentId == wid;
-                    bool isSmg = wid == "mp5sd" || wid == "vityaz" || wid == "vector";
-                    string tag = w.Class == WeaponClass.Launcher ? " [РПГ]"
-                        : (w.Class == WeaponClass.MachineGun ? " [ПУЛ]"
-                        : (w.Class == WeaponClass.Marksman ? " [СНАЙП]"
-                        : (w.Class == WeaponClass.Shotgun ? " [ДРОБ]"
-                        : (w.Pistol ? " [ПИСТ]"
-                        : (isSmg ? " [ПП]" : "")))));
-                    Button wb = TacticalTheme.CreateButton(content, $"{w.Name}{tag}", equipped ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
-                    {
-                        PlayerSandboxController.GiveWeaponToPlayer(wid);
-                        RebuildWorkbench();
-                    }, 12, bold: equipped, align: TextAnchor.MiddleLeft);
-                    Place((RectTransform)wb.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 34f));
+                    continue;
                 }
-                y -= 40f;
+                string wid = w.Id;
+                bool equipped = currentId == wid;
+                string tag = w.Class == WeaponClass.Launcher ? " [РПГ]"
+                    : (w.Class == WeaponClass.MachineGun ? " [ПУЛ]"
+                    : (w.Class == WeaponClass.Marksman ? " [СНАЙП]"
+                    : (w.Class == WeaponClass.Shotgun ? " [ДРОБ]"
+                    : (w.Pistol ? " [ПИСТ]"
+                    : (isSmg ? " [ПП]" : "")))));
+                Button wb = TacticalTheme.CreateButton(content, $"{w.Name}{tag}", equipped ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                {
+                    PlayerSandboxController.GiveWeaponToPlayer(wid);
+                    RebuildWorkbench();
+                }, 12, bold: equipped, align: TextAnchor.MiddleLeft);
+                Place((RectTransform)wb.transform, new Vector2(0f, 1f), new Vector2(8f + wCol * 294f, y), new Vector2(288f, 34f));
+                wCol++;
+                if (wCol >= 2) { wCol = 0; y -= 40f; }
             }
+            if (wCol != 0) y -= 40f;
 
             return y;
         }
@@ -1676,11 +1813,12 @@ namespace DummyWarMod.UI
             }, 584f);
 
             bool xrayEnabled = DeepAnatomyVisualSystem.Instance != null && DeepAnatomyVisualSystem.Instance.XRayEnabled;
-            y = AddSwitchRow(content, y, "РЕНТГЕН — боец в центре обзора (до 32 м)", xrayEnabled, b =>
+            y = AddSwitchRow(content, y, $"РЕНТГЕН АНАТОМИИ [{ModConfig.XRayToggleKey.Value}] — ближайшие бойцы (до 25 м)", xrayEnabled, b =>
             {
                 DeepAnatomyVisualSystem.Instance?.SetXRayEnabled(b);
+                int cnt = DeepAnatomyVisualSystem.Instance != null ? DeepAnatomyVisualSystem.Instance.ActiveRigCount : 0;
                 BattleDirector.Instance?.Notice?.Invoke(b
-                    ? (DeepAnatomyVisualSystem.Instance?.SelectedTarget != null ? "Рентген: цель выбрана" : "Цель не выбрана. Наведите на бойца и включите рентген заново")
+                    ? (cnt > 0 ? $"Рентген включён: бойцов {cnt}/8 [{ModConfig.XRayToggleKey.Value}]" : $"Рентген включён: нет бойцов в радиусе 25 м [{ModConfig.XRayToggleKey.Value}]")
                     : "Рентген анатомии выключен");
                 RebuildWorkbench();
             }, 584f);
@@ -2110,16 +2248,127 @@ namespace DummyWarMod.UI
             return y;
         }
 
-        private float BuildWeaponModsTab(RectTransform content, float y)
+        private static string FormatDeltaRich(string label, string curText, StatDeltaResult delta)
         {
-            // Direct 1-click launch into full-screen 3D Tarkov/ABI Gunsmith!
-            Button open3dBtn = TacticalTheme.CreateButton(content, "ОТКРЫТЬ 3D ОРУЖЕЙНУЮ (GUNSMITH — 3D ПРЕВЬЮ И ХАРАКТЕРИСТИКИ)", TacticalButtonStyle.PrimaryOrange, () =>
+            if (string.IsNullOrEmpty(delta.Text))
+                return $"{label}: <color=#E4E9EE>{curText}</color>";
+            string hex = delta.Sentiment > 0 ? "#46B87A" : "#E86320";
+            return $"{label}: <color=#E4E9EE>{curText}</color> <color={hex}>({delta.Text})</color>";
+        }
+
+        private void BuildStickyModsHeader(Transform panelParent, CarriedRifle rifle)
+        {
+            WeaponDef orig = WeaponModSystem.Instance.GetOriginalDef(rifle);
+            WeaponDef cur = rifle.Def;
+            WeaponAttachmentConfig cfg = WeaponModSystem.Instance.GetConfig(rifle);
+            int installed = ArsenalUiModel.CountInstalledMods(
+                cfg.Optic, cfg.Muzzle, cfg.Barrel, cfg.Stock, cfg.Handguard, cfg.Grip,
+                cfg.Laser, cfg.Flashlight, cfg.MagAmmo, cfg.Accessory);
+
+            Image hdr = TacticalTheme.CreatePanel(panelParent, "StickyModsHeader", TacticalTheme.BgCard, TacticalTheme.BorderHairline, raycast: true);
+            Place(hdr.rectTransform, new Vector2(0f, 1f), new Vector2(TacticalTheme.NavWidth + 20f, -84f), new Vector2(612f, 152f));
+
+            // Row 1: Weapon Name + Caliber + [3D Оружейная] + [Сток (N)]
+            Text titleTxt = TacticalTheme.CreateText(hdr.transform, $"{orig.Name}   ·   {orig.Caliber}", 15, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+            Place(titleTxt.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -8f), new Vector2(336f, 28f));
+
+            Button open3dBtn = TacticalTheme.CreateButton(hdr.transform, "3D ОРУЖЕЙНАЯ", TacticalButtonStyle.PrimaryOrange, () =>
             {
                 SetWindows(false, false);
                 OperatorLoadoutUI.Open(2);
-            }, 13, bold: true);
-            Place((RectTransform)open3dBtn.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(584f, 40f));
-            y -= 50f;
+            }, 11, bold: true);
+            Place((RectTransform)open3dBtn.transform, new Vector2(1f, 1f), new Vector2(-118f, -7f), new Vector2(138f, 30f));
+
+            Button resetTopBtn = TacticalTheme.CreateButton(hdr.transform,
+                installed > 0 ? $"Сток ({installed})" : "Сток",
+                installed > 0 ? TacticalButtonStyle.Danger : TacticalButtonStyle.Ghost, () =>
+            {
+                WeaponModSystem.Instance.ApplyAttachments(rifle, new WeaponAttachmentConfig { WeaponId = orig.Id }, savePreset: true);
+                RebuildWorkbench();
+            }, 11, bold: installed > 0);
+            Place((RectTransform)resetTopBtn.transform, new Vector2(1f, 1f), new Vector2(-10f, -7f), new Vector2(102f, 30f));
+
+            // Row 2: Color-coded live stat delta strip
+            StatDeltaResult dRec = ArsenalUiModel.FormatStatDelta(cur.Recoil, orig.Recoil, lowerIsBetter: true, asPercent: true);
+            StatDeltaResult dDisp = ArsenalUiModel.FormatStatDelta(cur.Dispersion, orig.Dispersion, lowerIsBetter: true, asPercent: true);
+            StatDeltaResult dMag = ArsenalUiModel.FormatStatDelta(cur.Magazine, orig.Magazine, lowerIsBetter: false, asPercent: false);
+            StatDeltaResult dLoud = ArsenalUiModel.FormatStatDelta(cur.Loudness, orig.Loudness, lowerIsBetter: true, asPercent: true);
+
+            string statsLine = string.Join("   |   ", new[]
+            {
+                FormatDeltaRich("Отдача", $"{cur.Recoil:0.00}", dRec),
+                FormatDeltaRich("Кучность", $"{cur.Dispersion:0.0} MOA", dDisp),
+                FormatDeltaRich("Маг.", $"{cur.Magazine}", dMag),
+                FormatDeltaRich("Шум", $"{Mathf.RoundToInt(cur.Loudness * 100f)}%", dLoud)
+            });
+            Text statsTxt = TacticalTheme.CreateText(hdr.transform, statsLine, 11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false);
+            statsTxt.supportRichText = true;
+            Place(statsTxt.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -43f), new Vector2(588f, 22f));
+
+            Image sep = TacticalTheme.CreateHairline(hdr.transform, "StickyHdrSep", TacticalTheme.BorderHairline);
+            Place(sep.rectTransform, new Vector2(0f, 1f), new Vector2(12f, -69f), new Vector2(588f, 1f));
+
+            // Rows 3-4: 2 rows x 5 compact category filter pills with active-mod dot badge
+            ArsenalModCategory[] cats =
+            {
+                ArsenalModCategory.All, ArsenalModCategory.Optic, ArsenalModCategory.Muzzle, ArsenalModCategory.Barrel, ArsenalModCategory.Stock,
+                ArsenalModCategory.Handguard, ArsenalModCategory.Grip, ArsenalModCategory.Tactical, ArsenalModCategory.MagAmmo, ArsenalModCategory.Accessory
+            };
+            string[] catNames =
+            {
+                "Все", "Прицел", "Дуло", "Ствол", "Приклад",
+                "Цевьё", "Рукоятка", "ЛЦУ/Фон.", "Маг.", "Доп."
+            };
+
+            bool isPistol = orig.Pistol;
+            bool hasAccSlot = AttachmentCatalog.IsAccessoryCompatible(orig, AccessoryType.Rangefinder);
+            if (isPistol && (activeModCategory == ArsenalModCategory.Stock || activeModCategory == ArsenalModCategory.Handguard || activeModCategory == ArsenalModCategory.Grip))
+            {
+                activeModCategory = ArsenalModCategory.All;
+            }
+            if (!hasAccSlot && activeModCategory == ArsenalModCategory.Accessory)
+            {
+                activeModCategory = ArsenalModCategory.All;
+            }
+
+            for (int i = 0; i < cats.Length; i++)
+            {
+                ArsenalModCategory c = cats[i];
+                bool disabled = (isPistol && (c == ArsenalModCategory.Stock || c == ArsenalModCategory.Handguard || c == ArsenalModCategory.Grip))
+                    || (c == ArsenalModCategory.Accessory && !hasAccSlot);
+                bool sel = activeModCategory == c;
+                bool modded = c != ArsenalModCategory.All && ArsenalUiModel.IsCategoryModded(
+                    c, cfg.Optic, cfg.Muzzle, cfg.Barrel, cfg.Stock, cfg.Handguard, cfg.Grip,
+                    cfg.Laser, cfg.Flashlight, cfg.MagAmmo, cfg.Accessory);
+                string lbl = modded ? $"● {catNames[i]}" : catNames[i];
+                TacticalButtonStyle st = sel ? TacticalButtonStyle.Selected : (disabled ? TacticalButtonStyle.Ghost : TacticalButtonStyle.Secondary);
+                Color? dotCol = !sel && modded ? TacticalTheme.AccentPositive : (disabled ? TacticalTheme.TextMuted : (Color?)null);
+                Button cb = TacticalTheme.CreateButton(hdr.transform, lbl, st, () =>
+                {
+                    if (disabled) return;
+                    activeModCategory = c;
+                    RebuildWorkbench();
+                }, 11, bold: sel || modded, customTextColor: dotCol);
+                if (disabled) cb.interactable = false;
+                int row = i / 5;
+                int col = i % 5;
+                Place((RectTransform)cb.transform, new Vector2(0f, 1f), new Vector2(12f + col * 118f, -77f - row * 34f), new Vector2(113f, 29f));
+            }
+        }
+
+        private float BuildWeaponModsTab(RectTransform content, float y, bool hasStickyModHeader)
+        {
+            if (!hasStickyModHeader)
+            {
+                // Direct 1-click launch into full-screen 3D Tarkov/ABI Gunsmith!
+                Button open3dBtn = TacticalTheme.CreateButton(content, "ОТКРЫТЬ 3D ОРУЖЕЙНУЮ (GUNSMITH — 3D ПРЕВЬЮ И ХАРАКТЕРИСТИКИ)", TacticalButtonStyle.PrimaryOrange, () =>
+                {
+                    SetWindows(false, false);
+                    OperatorLoadoutUI.Open(2);
+                }, 13, bold: true);
+                Place((RectTransform)open3dBtn.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(584f, 40f));
+                y -= 50f;
+            }
 
             CarriedRifle rifle = GetPlayerRifle();
             if (rifle == null || rifle.Launcher || WeaponModSystem.Instance == null)
@@ -2130,18 +2379,7 @@ namespace DummyWarMod.UI
             }
 
             WeaponDef orig = WeaponModSystem.Instance.GetOriginalDef(rifle);
-            WeaponDef cur = rifle.Def;
             WeaponAttachmentConfig cfg = WeaponModSystem.Instance.GetConfig(rifle);
-
-            Image hdrCard = TacticalTheme.CreatePanel(content, "WpnModHeader", TacticalTheme.BgCard, TacticalTheme.BorderHairline, raycast: false);
-            Place(hdrCard.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(584f, 52f));
-            Place(TacticalTheme.CreateText(hdrCard.transform, $"{orig.Name}   ·   {orig.Caliber}", 16, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0f, 1f), new Vector2(12f, -6f), new Vector2(560f, 22f));
-            Place(TacticalTheme.CreateText(hdrCard.transform,
-                $"Отдача: {cur.Recoil:0.00} (сток {orig.Recoil:0.00})  |  Кучность: {cur.Dispersion:0.0} MOA  |  Маг.: {cur.Magazine}  |  Шум: {Mathf.RoundToInt(cur.Loudness * 100f)}%",
-                11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft).rectTransform,
-                new Vector2(0f, 1f), new Vector2(12f, -29f), new Vector2(560f, 18f));
-            y -= 60f;
 
             void ApplyCfg(WeaponAttachmentConfig next)
             {
@@ -2149,221 +2387,254 @@ namespace DummyWarMod.UI
                 RebuildWorkbench();
             }
 
-            // 1. OPTICS (compatibility-filtered)
-            y = AddSection(content, y, "ПРИЦЕЛ / КОЛЛИМАТОР / ОПТИКА / ТЕПЛОВИЗОР / ПНВ");
-            int optCol = 0;
-            for (int i = 0; i < AttachmentCatalog.Optics.Length; i++)
-            {
-                int idx = i;
-                OpticSpec spec = AttachmentCatalog.Optics[idx];
-                if (!AttachmentCatalog.IsOpticCompatible(orig, spec.Type)) continue;
-                bool sel = cfg.Optic == idx;
-                Color? specialCol = !sel && spec.IsThermal ? TacticalTheme.AccentBrass : (!sel && spec.IsNvg ? TacticalTheme.AccentPositive : (Color?)null);
-                Button b = TacticalTheme.CreateButton(content, spec.NameRu, sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
-                {
-                    var c = cfg.Clone();
-                    c.Optic = idx;
-                    ApplyCfg(c);
-                }, 12, bold: sel, align: TextAnchor.MiddleLeft, customTextColor: specialCol);
-                Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + optCol * 294f, y), new Vector2(288f, 34f));
-                optCol++;
-                if (optCol >= 2) { optCol = 0; y -= 39f; }
-            }
-            if (optCol != 0) y -= 39f;
+            bool ShowCat(ArsenalModCategory cat) => activeModCategory == ArsenalModCategory.All || activeModCategory == cat;
 
-            if (AttachmentCatalog.GetOptic(cfg.OpticEnum).IsThermal)
+            // 1. OPTICS (compatibility-filtered)
+            if (ShowCat(ArsenalModCategory.Optic))
             {
-                y = AddSection(content, y, $"ПАЛИТРА ТЕПЛОВИЗОРА (КЛАВИША {ModConfig.ThermalModeKey.Value})");
-                string[] pals = { "Белый горячий", "Чёрный горячий", "Янтарный (Iron)" };
-                for (int i = 0; i < 3; i++)
+                string curOptName = AttachmentCatalog.GetOptic(cfg.OpticEnum).NameRu;
+                y = AddSection(content, y, $"ПРИЦЕЛ / ОПТИКА · {curOptName}");
+                int optCol = 0;
+                for (int i = 0; i < AttachmentCatalog.Optics.Length; i++)
                 {
                     int idx = i;
-                    bool sel = cfg.ThermalPalette == i;
-                    Button b = TacticalTheme.CreateButton(content, pals[i], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                    OpticSpec spec = AttachmentCatalog.Optics[idx];
+                    if (!AttachmentCatalog.IsOpticCompatible(orig, spec.Type)) continue;
+                    bool sel = cfg.Optic == idx;
+                    Color? specialCol = !sel && spec.IsThermal ? TacticalTheme.AccentBrass : (!sel && spec.IsNvg ? TacticalTheme.AccentPositive : (Color?)null);
+                    Button b = TacticalTheme.CreateButton(content, spec.NameRu, sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
                     {
                         var c = cfg.Clone();
-                        c.ThermalPalette = idx;
+                        c.Optic = idx;
                         ApplyCfg(c);
-                    }, 12, bold: sel);
-                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + i * 196f, y), new Vector2(190f, 32f));
+                    }, 12, bold: sel, align: TextAnchor.MiddleLeft, customTextColor: specialCol);
+                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + optCol * 294f, y), new Vector2(288f, 34f));
+                    optCol++;
+                    if (optCol >= 2) { optCol = 0; y -= 39f; }
                 }
-                y -= 39f;
+                if (optCol != 0) y -= 39f;
+
+                if (AttachmentCatalog.GetOptic(cfg.OpticEnum).IsThermal)
+                {
+                    y = AddSection(content, y, $"ПАЛИТРА ТЕПЛОВИЗОРА (КЛАВИША {ModConfig.ThermalModeKey.Value})");
+                    string[] pals = { "Белый горячий", "Чёрный горячий", "Янтарный (Iron)" };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int idx = i;
+                        bool sel = cfg.ThermalPalette == i;
+                        Button b = TacticalTheme.CreateButton(content, pals[i], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                        {
+                            var c = cfg.Clone();
+                            c.ThermalPalette = idx;
+                            ApplyCfg(c);
+                        }, 12, bold: sel);
+                        Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + i * 196f, y), new Vector2(190f, 32f));
+                    }
+                    y -= 39f;
+                }
             }
 
             // 2. MUZZLE (compatibility-filtered)
-            y = AddSection(content, y, "ДУЛЬНОЕ УСТРОЙСТВО / ГЛУШИТЕЛЬ / ДТК");
-            int muzCol = 0;
-            for (int i = 0; i < AttachmentCatalog.MuzzleNamesRu.Length; i++)
+            if (ShowCat(ArsenalModCategory.Muzzle))
             {
-                int idx = i;
-                if (!AttachmentCatalog.IsMuzzleCompatible(orig, (MuzzleType)idx)) continue;
-                bool sel = cfg.Muzzle == idx;
-                Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.MuzzleNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                string curMuz = cfg.Muzzle >= 0 && cfg.Muzzle < AttachmentCatalog.MuzzleNamesRu.Length ? AttachmentCatalog.MuzzleNamesRu[cfg.Muzzle] : "";
+                y = AddSection(content, y, $"ДУЛЬНОЕ УСТРОЙСТВО · {curMuz}");
+                int muzCol = 0;
+                for (int i = 0; i < AttachmentCatalog.MuzzleNamesRu.Length; i++)
                 {
-                    var c = cfg.Clone();
-                    c.Muzzle = idx;
-                    ApplyCfg(c);
-                }, 12, bold: sel, align: TextAnchor.MiddleLeft);
-                Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + muzCol * 294f, y), new Vector2(288f, 32f));
-                muzCol++;
-                if (muzCol >= 2) { muzCol = 0; y -= 37f; }
-            }
-            if (muzCol != 0) y -= 37f;
-
-            // 3. BARREL (compatibility-filtered)
-            y = AddSection(content, y, "СТВОЛ");
-            int barCol = 0;
-            for (int i = 0; i < AttachmentCatalog.BarrelNamesRu.Length; i++)
-            {
-                int idx = i;
-                if (!AttachmentCatalog.IsBarrelCompatible(orig, (BarrelType)idx)) continue;
-                bool sel = cfg.Barrel == idx;
-                Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.BarrelNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
-                {
-                    var c = cfg.Clone();
-                    c.Barrel = idx;
-                    ApplyCfg(c);
-                }, 12, bold: sel, align: TextAnchor.MiddleLeft);
-                Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + barCol * 294f, y), new Vector2(288f, 32f));
-                barCol++;
-                if (barCol >= 2) { barCol = 0; y -= 37f; }
-            }
-            if (barCol != 0) y -= 37f;
-
-            // 4. STOCK (rifles/non-pistols)
-            if (!orig.Pistol)
-            {
-                y = AddSection(content, y, "ПРИКЛАД");
-                for (int i = 0; i < AttachmentCatalog.StockNamesRu.Length; i += 2)
-                {
-                    for (int k = 0; k < 2 && i + k < AttachmentCatalog.StockNamesRu.Length; k++)
-                    {
-                        int idx = i + k;
-                        bool sel = cfg.Stock == idx;
-                        Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.StockNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
-                        {
-                            var c = cfg.Clone();
-                            c.Stock = idx;
-                            ApplyCfg(c);
-                        }, 12, bold: sel, align: TextAnchor.MiddleLeft);
-                        Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
-                    }
-                    y -= 37f;
-                }
-
-                // 5. HANDGUARD
-                y = AddSection(content, y, "ЦЕВЬЁ И НАПРАВЛЯЮЩИЕ");
-                for (int i = 0; i < AttachmentCatalog.HandguardNamesRu.Length; i += 2)
-                {
-                    for (int k = 0; k < 2 && i + k < AttachmentCatalog.HandguardNamesRu.Length; k++)
-                    {
-                        int idx = i + k;
-                        bool sel = cfg.Handguard == idx;
-                        Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.HandguardNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
-                        {
-                            var c = cfg.Clone();
-                            c.Handguard = idx;
-                            ApplyCfg(c);
-                        }, 12, bold: sel, align: TextAnchor.MiddleLeft);
-                        Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
-                    }
-                    y -= 37f;
-                }
-
-                // 6. GRIP / BIPOD
-                y = AddSection(content, y, "РУКОЯТКА / СОШКИ");
-                for (int i = 0; i < AttachmentCatalog.GripNamesRu.Length; i += 2)
-                {
-                    for (int k = 0; k < 2 && i + k < AttachmentCatalog.GripNamesRu.Length; k++)
-                    {
-                        int idx = i + k;
-                        bool sel = cfg.Grip == idx;
-                        Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.GripNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
-                        {
-                            var c = cfg.Clone();
-                            c.Grip = idx;
-                            ApplyCfg(c);
-                        }, 12, bold: sel, align: TextAnchor.MiddleLeft);
-                        Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
-                    }
-                    y -= 37f;
-                }
-            }
-
-            // 7. LASER
-            y = AddSection(content, y, $"ЛАЗЕРНЫЙ ЦЕЛЕУКАЗАТЕЛЬ — ЛЦУ (КЛАВИША {ModConfig.LaserKey.Value})");
-            for (int i = 0; i < AttachmentCatalog.LaserNamesRu.Length; i += 2)
-            {
-                for (int k = 0; k < 2 && i + k < AttachmentCatalog.LaserNamesRu.Length; k++)
-                {
-                    int idx = i + k;
-                    bool sel = cfg.Laser == idx;
-                    Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.LaserNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                    int idx = i;
+                    if (!AttachmentCatalog.IsMuzzleCompatible(orig, (MuzzleType)idx)) continue;
+                    bool sel = cfg.Muzzle == idx;
+                    Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.MuzzleNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
                     {
                         var c = cfg.Clone();
-                        c.Laser = idx;
-                        if (idx != 0) c.LaserOn = true;
+                        c.Muzzle = idx;
                         ApplyCfg(c);
                     }, 12, bold: sel, align: TextAnchor.MiddleLeft);
-                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
+                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + muzCol * 294f, y), new Vector2(288f, 32f));
+                    muzCol++;
+                    if (muzCol >= 2) { muzCol = 0; y -= 37f; }
                 }
-                y -= 37f;
-            }
-            if (cfg.Laser != 0)
-            {
-                y = AddSwitchRow(content, y, "Лазер сейчас включён (ЛЦУ)", cfg.LaserOn, b =>
-                {
-                    var c = cfg.Clone(); c.LaserOn = b; ApplyCfg(c);
-                }, 584f);
+                if (muzCol != 0) y -= 37f;
             }
 
-            // 8. FLASHLIGHT
-            y = AddSection(content, y, $"ТАКТИЧЕСКИЙ ФОНАРИК (КЛАВИША {ModConfig.FlashlightKey.Value})");
-            for (int i = 0; i < AttachmentCatalog.FlashlightNamesRu.Length; i++)
+            // 3. BARREL (compatibility-filtered)
+            if (ShowCat(ArsenalModCategory.Barrel))
             {
-                int idx = i;
-                bool sel = cfg.Flashlight == i;
-                Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.FlashlightNamesRu[i], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                string curBar = cfg.Barrel >= 0 && cfg.Barrel < AttachmentCatalog.BarrelNamesRu.Length ? AttachmentCatalog.BarrelNamesRu[cfg.Barrel] : "";
+                y = AddSection(content, y, $"СТВОЛ · {curBar}");
+                int barCol = 0;
+                for (int i = 0; i < AttachmentCatalog.BarrelNamesRu.Length; i++)
                 {
-                    var c = cfg.Clone();
-                    c.Flashlight = idx;
-                    if (idx != 0) c.FlashlightOn = true;
-                    ApplyCfg(c);
-                }, 12, bold: sel);
-                Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + (i % 3) * 196f, y - (i / 3) * 37f), new Vector2(190f, 32f));
+                    int idx = i;
+                    if (!AttachmentCatalog.IsBarrelCompatible(orig, (BarrelType)idx)) continue;
+                    bool sel = cfg.Barrel == idx;
+                    Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.BarrelNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.Barrel = idx;
+                        ApplyCfg(c);
+                    }, 12, bold: sel, align: TextAnchor.MiddleLeft);
+                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + barCol * 294f, y), new Vector2(288f, 32f));
+                    barCol++;
+                    if (barCol >= 2) { barCol = 0; y -= 37f; }
+                }
+                if (barCol != 0) y -= 37f;
             }
-            y -= 2f + 37f * ((AttachmentCatalog.FlashlightNamesRu.Length + 2) / 3);
-            if (cfg.Flashlight != 0)
+
+            // 4-6. STOCK, HANDGUARD, GRIP (rifles/non-pistols)
+            if (!orig.Pistol)
             {
-                y = AddSwitchRow(content, y, "Фонарик сейчас включён", cfg.FlashlightOn, b =>
+                if (ShowCat(ArsenalModCategory.Stock))
                 {
-                    var c = cfg.Clone(); c.FlashlightOn = b; ApplyCfg(c);
-                }, 584f);
+                    string curStk = cfg.Stock >= 0 && cfg.Stock < AttachmentCatalog.StockNamesRu.Length ? AttachmentCatalog.StockNamesRu[cfg.Stock] : "";
+                    y = AddSection(content, y, $"ПРИКЛАД · {curStk}");
+                    for (int i = 0; i < AttachmentCatalog.StockNamesRu.Length; i += 2)
+                    {
+                        for (int k = 0; k < 2 && i + k < AttachmentCatalog.StockNamesRu.Length; k++)
+                        {
+                            int idx = i + k;
+                            bool sel = cfg.Stock == idx;
+                            Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.StockNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                            {
+                                var c = cfg.Clone();
+                                c.Stock = idx;
+                                ApplyCfg(c);
+                            }, 12, bold: sel, align: TextAnchor.MiddleLeft);
+                            Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
+                        }
+                        y -= 37f;
+                    }
+                }
+
+                if (ShowCat(ArsenalModCategory.Handguard))
+                {
+                    string curHg = cfg.Handguard >= 0 && cfg.Handguard < AttachmentCatalog.HandguardNamesRu.Length ? AttachmentCatalog.HandguardNamesRu[cfg.Handguard] : "";
+                    y = AddSection(content, y, $"ЦЕВЬЁ И НАПРАВЛЯЮЩИЕ · {curHg}");
+                    for (int i = 0; i < AttachmentCatalog.HandguardNamesRu.Length; i += 2)
+                    {
+                        for (int k = 0; k < 2 && i + k < AttachmentCatalog.HandguardNamesRu.Length; k++)
+                        {
+                            int idx = i + k;
+                            bool sel = cfg.Handguard == idx;
+                            Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.HandguardNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                            {
+                                var c = cfg.Clone();
+                                c.Handguard = idx;
+                                ApplyCfg(c);
+                            }, 12, bold: sel, align: TextAnchor.MiddleLeft);
+                            Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
+                        }
+                        y -= 37f;
+                    }
+                }
+
+                if (ShowCat(ArsenalModCategory.Grip))
+                {
+                    string curGr = cfg.Grip >= 0 && cfg.Grip < AttachmentCatalog.GripNamesRu.Length ? AttachmentCatalog.GripNamesRu[cfg.Grip] : "";
+                    y = AddSection(content, y, $"РУКОЯТКА / СОШКИ · {curGr}");
+                    for (int i = 0; i < AttachmentCatalog.GripNamesRu.Length; i += 2)
+                    {
+                        for (int k = 0; k < 2 && i + k < AttachmentCatalog.GripNamesRu.Length; k++)
+                        {
+                            int idx = i + k;
+                            bool sel = cfg.Grip == idx;
+                            Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.GripNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                            {
+                                var c = cfg.Clone();
+                                c.Grip = idx;
+                                ApplyCfg(c);
+                            }, 12, bold: sel, align: TextAnchor.MiddleLeft);
+                            Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
+                        }
+                        y -= 37f;
+                    }
+                }
+            }
+
+            // 7-8. LASER & FLASHLIGHT
+            if (ShowCat(ArsenalModCategory.Tactical))
+            {
+                string curLas = cfg.Laser >= 0 && cfg.Laser < AttachmentCatalog.LaserNamesRu.Length ? AttachmentCatalog.LaserNamesRu[cfg.Laser] : "";
+                y = AddSection(content, y, $"ЛЦУ ({ModConfig.LaserKey.Value}) · {curLas}");
+                for (int i = 0; i < AttachmentCatalog.LaserNamesRu.Length; i += 2)
+                {
+                    for (int k = 0; k < 2 && i + k < AttachmentCatalog.LaserNamesRu.Length; k++)
+                    {
+                        int idx = i + k;
+                        bool sel = cfg.Laser == idx;
+                        Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.LaserNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                        {
+                            var c = cfg.Clone();
+                            c.Laser = idx;
+                            if (idx != 0) c.LaserOn = true;
+                            ApplyCfg(c);
+                        }, 12, bold: sel, align: TextAnchor.MiddleLeft);
+                        Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
+                    }
+                    y -= 37f;
+                }
+                if (cfg.Laser != 0)
+                {
+                    y = AddSwitchRow(content, y, "Лазер сейчас включён (ЛЦУ)", cfg.LaserOn, b =>
+                    {
+                        var c = cfg.Clone(); c.LaserOn = b; ApplyCfg(c);
+                    }, 584f);
+                }
+
+                string curFl = cfg.Flashlight >= 0 && cfg.Flashlight < AttachmentCatalog.FlashlightNamesRu.Length ? AttachmentCatalog.FlashlightNamesRu[cfg.Flashlight] : "";
+                y = AddSection(content, y, $"ТАКТИЧЕСКИЙ ФОНАРИК ({ModConfig.FlashlightKey.Value}) · {curFl}");
+                for (int i = 0; i < AttachmentCatalog.FlashlightNamesRu.Length; i++)
+                {
+                    int idx = i;
+                    bool sel = cfg.Flashlight == i;
+                    Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.FlashlightNamesRu[i], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                    {
+                        var c = cfg.Clone();
+                        c.Flashlight = idx;
+                        if (idx != 0) c.FlashlightOn = true;
+                        ApplyCfg(c);
+                    }, 12, bold: sel);
+                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + (i % 3) * 196f, y - (i / 3) * 37f), new Vector2(190f, 32f));
+                }
+                y -= 2f + 37f * ((AttachmentCatalog.FlashlightNamesRu.Length + 2) / 3);
+                if (cfg.Flashlight != 0)
+                {
+                    y = AddSwitchRow(content, y, "Фонарик сейчас включён", cfg.FlashlightOn, b =>
+                    {
+                        var c = cfg.Clone(); c.FlashlightOn = b; ApplyCfg(c);
+                    }, 584f);
+                }
             }
 
             // 9. MAG & AMMO
-            y = AddSection(content, y, "МАГАЗИН И БОЕПРИПАСЫ");
-            for (int i = 0; i < AttachmentCatalog.MagAmmoNamesRu.Length; i += 2)
+            if (ShowCat(ArsenalModCategory.MagAmmo))
             {
-                for (int k = 0; k < 2 && i + k < AttachmentCatalog.MagAmmoNamesRu.Length; k++)
+                string curMag = cfg.MagAmmo >= 0 && cfg.MagAmmo < AttachmentCatalog.MagAmmoNamesRu.Length ? AttachmentCatalog.MagAmmoNamesRu[cfg.MagAmmo] : "";
+                y = AddSection(content, y, $"МАГАЗИН И БОЕПРИПАСЫ · {curMag}");
+                for (int i = 0; i < AttachmentCatalog.MagAmmoNamesRu.Length; i += 2)
                 {
-                    int idx = i + k;
-                    bool sel = cfg.MagAmmo == idx;
-                    Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.MagAmmoNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                    for (int k = 0; k < 2 && i + k < AttachmentCatalog.MagAmmoNamesRu.Length; k++)
                     {
-                        var c = cfg.Clone();
-                        c.MagAmmo = idx;
-                        ApplyCfg(c);
-                    }, 12, bold: sel, align: TextAnchor.MiddleLeft);
-                    Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
+                        int idx = i + k;
+                        bool sel = cfg.MagAmmo == idx;
+                        Button b = TacticalTheme.CreateButton(content, AttachmentCatalog.MagAmmoNamesRu[idx], sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+                        {
+                            var c = cfg.Clone();
+                            c.MagAmmo = idx;
+                            ApplyCfg(c);
+                        }, 12, bold: sel, align: TextAnchor.MiddleLeft);
+                        Place((RectTransform)b.transform, new Vector2(0f, 1f), new Vector2(8f + k * 294f, y), new Vector2(288f, 32f));
+                    }
+                    y -= 37f;
                 }
-                y -= 37f;
             }
 
             // 10. ACCESSORY
-            if (AttachmentCatalog.IsAccessoryCompatible(orig, AccessoryType.Rangefinder))
+            if (ShowCat(ArsenalModCategory.Accessory) && AttachmentCatalog.IsAccessoryCompatible(orig, AccessoryType.Rangefinder))
             {
-                y = AddSection(content, y, "АКСЕССУАР");
+                string curAcc = cfg.Accessory >= 0 && cfg.Accessory < AttachmentCatalog.AccessoryNamesRu.Length ? AttachmentCatalog.AccessoryNamesRu[cfg.Accessory] : "";
+                y = AddSection(content, y, $"АКСЕССУАР · {curAcc}");
                 for (int i = 0; i < AttachmentCatalog.AccessoryNamesRu.Length; i++)
                 {
                     int idx = i;
@@ -2380,13 +2651,16 @@ namespace DummyWarMod.UI
                 if (AttachmentCatalog.AccessoryNamesRu.Length % 2 == 1) y -= 37f;
             }
 
-            y -= 8f;
-            Button resetBtn = TacticalTheme.CreateButton(content, "Сбросить обвесы оружия в сток", TacticalButtonStyle.Danger, () =>
+            if (activeModCategory == ArsenalModCategory.All)
             {
-                ApplyCfg(new WeaponAttachmentConfig { WeaponId = orig.Id });
-            }, 13, bold: true);
-            Place((RectTransform)resetBtn.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(288f, 36f));
-            y -= 44f;
+                y -= 8f;
+                Button resetBtn = TacticalTheme.CreateButton(content, "Сбросить обвесы оружия в сток", TacticalButtonStyle.Danger, () =>
+                {
+                    ApplyCfg(new WeaponAttachmentConfig { WeaponId = orig.Id });
+                }, 13, bold: true);
+                Place((RectTransform)resetBtn.transform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(288f, 36f));
+                y -= 44f;
+            }
 
             return y;
         }
@@ -2402,7 +2676,7 @@ namespace DummyWarMod.UI
                 new Vector2(0f, 1f),
                 pos,
                 size,
-                new Color(0.047f, 0.057f, 0.067f, 0.65f));
+                TacticalTheme.BgPanelOpaque);
         }
 
         private static float AddSection(RectTransform parent, float y, string title)

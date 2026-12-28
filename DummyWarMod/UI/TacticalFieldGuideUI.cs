@@ -217,11 +217,17 @@ namespace DummyWarMod.UI
             RefreshBannerVisibility();
         }
 
+        private void LateUpdate()
+        {
+            if (!DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled)
+                RefreshBannerVisibility();
+        }
+
         private void RefreshBannerVisibility()
         {
             if (bannerRoot == null) return;
             bool show = (onboardingBannerActive || drillStep != RadialDrillStep.Inactive)
-                && !guideOpen && !OperatorLoadoutUI.IsOpen;
+                && !guideOpen && !OperatorLoadoutUI.IsOpen && !GameMenu.Blocking;
             if (bannerRoot.gameObject.activeSelf != show)
                 bannerRoot.gameObject.SetActive(show);
         }
@@ -377,36 +383,45 @@ namespace DummyWarMod.UI
             CanvasScaler scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
+            // Keep available UI space at least 1920x1080, including ultrawide viewports.
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             canvasGo.AddComponent<GraphicRaycaster>();
 
             // Compact non-blocking top-right onboarding / training drill banner
             Image bannerImg = TacticalTheme.CreatePanel(
                 (RectTransform)hudCanvas.transform,
                 "DW_OnboardingBanner",
-                new Color(0.060f, 0.073f, 0.086f, 0.92f),
-                TacticalTheme.AccentBrass,
+                TacticalTheme.BgPanelOpaque,
+                TacticalTheme.BorderSubtle,
                 raycast: false);
             bannerRoot = bannerImg.rectTransform;
-            bannerRoot.anchorMin = new Vector2(1f, 1f);
-            bannerRoot.anchorMax = new Vector2(1f, 1f);
-            bannerRoot.pivot = new Vector2(1f, 1f);
-            bannerRoot.anchoredPosition = new Vector2(-22f, -54f);
-            bannerRoot.sizeDelta = new Vector2(540f, 92f);
+            bannerRoot.anchorMin = new Vector2(0.5f, 1f);
+            bannerRoot.anchorMax = new Vector2(0.5f, 1f);
+            bannerRoot.pivot = new Vector2(0.5f, 1f);
+            bannerRoot.anchoredPosition = new Vector2(0f, -76f);
+            bannerRoot.sizeDelta = new Vector2(680f, 148f);
 
-            bannerTitleText = TacticalTheme.CreateText(bannerRoot, "", 13, TacticalTheme.AccentBrass, TextAnchor.UpperLeft, bold: true, wrap: true);
+            Image indicator = TacticalTheme.CreateHairline(bannerRoot, "GuideBannerIndicator", TacticalTheme.AccentGold);
+            indicator.rectTransform.anchorMin = new Vector2(0f, 0f);
+            indicator.rectTransform.anchorMax = new Vector2(0f, 1f);
+            indicator.rectTransform.offsetMin = Vector2.zero;
+            indicator.rectTransform.offsetMax = new Vector2(3f, 0f);
+
+            bannerTitleText = TacticalTheme.CreateText(bannerRoot, "", 18, TacticalTheme.AccentGold, TextAnchor.UpperLeft, bold: true, wrap: true);
             bannerTitleText.rectTransform.anchorMin = new Vector2(0f, 1f);
             bannerTitleText.rectTransform.anchorMax = new Vector2(1f, 1f);
             bannerTitleText.rectTransform.pivot = new Vector2(0f, 1f);
-            bannerTitleText.rectTransform.anchoredPosition = new Vector2(14f, -10f);
-            bannerTitleText.rectTransform.sizeDelta = new Vector2(-28f, 22f);
+            bannerTitleText.rectTransform.anchoredPosition = new Vector2(18f, -14f);
+            bannerTitleText.rectTransform.sizeDelta = new Vector2(-36f, 28f);
 
-            bannerBodyText = TacticalTheme.CreateText(bannerRoot, "", 12, TacticalTheme.TextPrimary, TextAnchor.UpperLeft, bold: false, wrap: true);
+            bannerBodyText = TacticalTheme.CreateText(bannerRoot, "", 18, TacticalTheme.TextPrimary, TextAnchor.UpperLeft, bold: false, wrap: true);
+            bannerBodyText.lineSpacing = 1.12f;
             bannerBodyText.rectTransform.anchorMin = new Vector2(0f, 0f);
             bannerBodyText.rectTransform.anchorMax = new Vector2(1f, 1f);
-            bannerBodyText.rectTransform.offsetMin = new Vector2(14f, 10f);
-            bannerBodyText.rectTransform.offsetMax = new Vector2(-14f, -34f);
+            bannerBodyText.rectTransform.offsetMin = new Vector2(18f, 14f);
+            bannerBodyText.rectTransform.offsetMax = new Vector2(-18f, -46f);
 
+            TacticalTheme.ApplyTypography(bannerRoot);
             bannerRoot.gameObject.SetActive(false);
         }
 
@@ -421,7 +436,7 @@ namespace DummyWarMod.UI
             Image scrim = TacticalTheme.CreatePanel(
                 (RectTransform)hudCanvas.transform,
                 "DW_FieldGuideModal",
-                new Color(0.034f, 0.041f, 0.048f, 0.88f),
+                new Color(TacticalTheme.BgVoid.r, TacticalTheme.BgVoid.g, TacticalTheme.BgVoid.b, 0.88f),
                 null,
                 raycast: true);
             TacticalTheme.Fill(scrim.rectTransform);
@@ -432,42 +447,49 @@ namespace DummyWarMod.UI
                 guideBackdrop,
                 "Card",
                 TacticalTheme.BgPanelOpaque,
-                TacticalTheme.BorderFocus,
+                TacticalTheme.BorderSubtle,
                 raycast: true);
             RectTransform cardRt = card.rectTransform;
             cardRt.anchorMin = new Vector2(0.5f, 0.5f);
             cardRt.anchorMax = new Vector2(0.5f, 0.5f);
             cardRt.pivot = new Vector2(0.5f, 0.5f);
             cardRt.anchoredPosition = Vector2.zero;
-            cardRt.sizeDelta = new Vector2(1020f, 650f);
+            cardRt.sizeDelta = new Vector2(1400f, 850f);
 
-            // Header bar
+            // Restrained document header: small section label, readable title, single divider.
+            Text eyebrow = TacticalTheme.CreateText(cardRt, Loc("СПРАВОЧНИК ИГРОКА", "PLAYER FIELD GUIDE"),
+                16, TacticalTheme.AccentGold, TextAnchor.MiddleLeft, bold: true);
+            TacticalTheme.Place(eyebrow.rectTransform, new Vector2(0f, 1f), new Vector2(24f, -12f), new Vector2(480f, 24f));
+
             Text header = TacticalTheme.CreateText(
                 cardRt,
-                Loc("ПАМЯТКА ОПЕРАТИВНИКА · КОЛЕСО ВЗАИМОДЕЙСТВИЯ [Y] И ТАКТИКА", "OPERATOR FIELD GUIDE · RADIAL WHEEL [Y] & TACTICS"),
-                18, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: true, wrap: false);
+                Loc("Колесо взаимодействия [Y] и тактика", "Radial wheel [Y] & tactics"),
+                30, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: true, wrap: true);
             header.rectTransform.anchorMin = new Vector2(0f, 1f);
             header.rectTransform.anchorMax = new Vector2(1f, 1f);
             header.rectTransform.pivot = new Vector2(0f, 1f);
-            header.rectTransform.anchoredPosition = new Vector2(26f, -18f);
-            header.rectTransform.sizeDelta = new Vector2(-140f, 32f);
+            header.rectTransform.anchoredPosition = new Vector2(24f, -38f);
+            header.rectTransform.sizeDelta = new Vector2(-120f, 38f);
+
+            TacticalTheme.Place(TacticalTheme.CreateHairline(cardRt, "GuideHeaderRule", TacticalTheme.BorderSubtle).rectTransform,
+                new Vector2(0f, 1f), new Vector2(24f, -88f), new Vector2(1352f, 1f));
 
             Button closeTop = TacticalTheme.CreateButton(
-                cardRt, "✕", TacticalButtonStyle.Secondary, CloseGuideInternal, 15, bold: true, objName: "DW_GuideCloseTop");
+                cardRt, "✕", TacticalButtonStyle.Secondary, CloseGuideInternal, 20, bold: true, objName: "DW_GuideCloseTop");
             closeTop.transform.SetParent(cardRt, false);
             RectTransform closeTopRt = (RectTransform)closeTop.transform;
             closeTopRt.anchorMin = new Vector2(1f, 1f);
             closeTopRt.anchorMax = new Vector2(1f, 1f);
             closeTopRt.pivot = new Vector2(1f, 1f);
-            closeTopRt.anchoredPosition = new Vector2(-20f, -16f);
-            closeTopRt.sizeDelta = new Vector2(40f, 34f);
+            closeTopRt.anchoredPosition = new Vector2(-24f, -24f);
+            closeTopRt.sizeDelta = new Vector2(48f, 44f);
 
             // Left column panel
-            Image colLeft = TacticalTheme.CreatePanel(cardRt, "ColLeft", TacticalTheme.BgCard, TacticalTheme.BorderSubtle, raycast: false);
+            Image colLeft = TacticalTheme.CreatePanel(cardRt, "ColLeft", TacticalTheme.BgPanelSoft, null, raycast: false);
             colLeft.rectTransform.anchorMin = new Vector2(0f, 0f);
             colLeft.rectTransform.anchorMax = new Vector2(0.5f, 1f);
-            colLeft.rectTransform.offsetMin = new Vector2(24f, 82f);
-            colLeft.rectTransform.offsetMax = new Vector2(-10f, -64f);
+            colLeft.rectTransform.offsetMin = new Vector2(24f, 84f);
+            colLeft.rectTransform.offsetMax = new Vector2(-8f, -100f);
 
             string leftContent = Loc(
                 "1. БЫСТРОЕ УПРАВЛЕНИЕ КОЛЕСОМ [Y]\n" +
@@ -491,19 +513,14 @@ namespace DummyWarMod.UI
                 "• Aim at any door (<= 3.2m) + [Y]: Open/Close, Kick Breach, Check/Listen behind door, Squad Breach, or Flash Room (pinned left [6]).\n" +
                 "• 'Ping' places a 3D tactical world marker.");
 
-            Text leftTxt = TacticalTheme.CreateText(colLeft.rectTransform, leftContent, 13, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, bold: false, wrap: true);
-            leftTxt.lineSpacing = 1.15f;
-            leftTxt.rectTransform.anchorMin = Vector2.zero;
-            leftTxt.rectTransform.anchorMax = Vector2.one;
-            leftTxt.rectTransform.offsetMin = new Vector2(16f, 14f);
-            leftTxt.rectTransform.offsetMax = new Vector2(-16f, -14f);
+            CreateGuideReader(colLeft.rectTransform, leftContent);
 
             // Right column panel
-            Image colRight = TacticalTheme.CreatePanel(cardRt, "ColRight", TacticalTheme.BgCard, TacticalTheme.BorderSubtle, raycast: false);
+            Image colRight = TacticalTheme.CreatePanel(cardRt, "ColRight", TacticalTheme.BgPanelSoft, null, raycast: false);
             colRight.rectTransform.anchorMin = new Vector2(0.5f, 0f);
             colRight.rectTransform.anchorMax = new Vector2(1f, 1f);
-            colRight.rectTransform.offsetMin = new Vector2(10f, 82f);
-            colRight.rectTransform.offsetMax = new Vector2(-24f, -64f);
+            colRight.rectTransform.offsetMin = new Vector2(8f, 84f);
+            colRight.rectTransform.offsetMax = new Vector2(-24f, -100f);
 
             string rightContent = Loc(
                 "3. ДИАЛОГ СДАЧИ В ПЛЕН ([Y] НА ВРАГЕ -> [1])\n" +
@@ -527,41 +544,89 @@ namespace DummyWarMod.UI
                 "• Prisoner Page 2 [Tab]: 'All: Follow', 'All: Kneel', 'Release' (hold 0.85s).\n" +
                 "• On Ally Page 1: direct order to THIS soldier ('You: Hold / Follow' + radio ack); Page 2 [Tab]: whole squad.");
 
-            Text rightTxt = TacticalTheme.CreateText(colRight.rectTransform, rightContent, 13, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, bold: false, wrap: true);
-            rightTxt.lineSpacing = 1.15f;
-            rightTxt.rectTransform.anchorMin = Vector2.zero;
-            rightTxt.rectTransform.anchorMax = Vector2.one;
-            rightTxt.rectTransform.offsetMin = new Vector2(16f, 14f);
-            rightTxt.rectTransform.offsetMax = new Vector2(-16f, -14f);
+            CreateGuideReader(colRight.rectTransform, rightContent);
+
+            TacticalTheme.Place(TacticalTheme.CreateHairline(cardRt, "GuideFooterRule", TacticalTheme.BorderSubtle).rectTransform,
+                new Vector2(0f, 0f), new Vector2(24f, 76f), new Vector2(1352f, 1f));
 
             // Footer buttons: Launch Interactive CQB Drill + Close
             Button drillBtn = TacticalTheme.CreateButton(
                 cardRt,
-                Loc("▶  Пройти интерактивную тренировку [Y] в «Комнате CQB» (4 шага)", "▶  Start Interactive [Y] Drill in 'CQB Room' (4 steps)"),
+                Loc("Пройти интерактивную тренировку [Y] в «Комнате CQB» (4 шага)", "Start Interactive [Y] Drill in 'CQB Room' (4 steps)"),
                 TacticalButtonStyle.PrimaryOrange,
                 StartCqbTrainingDrill,
-                14, bold: true, objName: "DW_StartRadialDrillBtn");
+                18, bold: true, objName: "DW_StartRadialDrillBtn");
             RectTransform drillRt = (RectTransform)drillBtn.transform;
             drillRt.anchorMin = new Vector2(0f, 0f);
             drillRt.anchorMax = new Vector2(0f, 0f);
             drillRt.pivot = new Vector2(0f, 0f);
-            drillRt.anchoredPosition = new Vector2(24f, 20f);
-            drillRt.sizeDelta = new Vector2(580f, 44f);
+            drillRt.anchoredPosition = new Vector2(24f, 16f);
+            drillRt.sizeDelta = new Vector2(820f, 48f);
 
             Button closeBtn = TacticalTheme.CreateButton(
                 cardRt,
                 Loc("Понятно · Закрыть [Esc]", "Got it · Close [Esc]"),
                 TacticalButtonStyle.Secondary,
                 CloseGuideInternal,
-                14, bold: true, objName: "DW_CloseFieldGuideBtn");
+                18, bold: true, objName: "DW_CloseFieldGuideBtn");
             RectTransform closeRt = (RectTransform)closeBtn.transform;
             closeRt.anchorMin = new Vector2(1f, 0f);
             closeRt.anchorMax = new Vector2(1f, 0f);
             closeRt.pivot = new Vector2(1f, 0f);
-            closeRt.anchoredPosition = new Vector2(-24f, 20f);
-            closeRt.sizeDelta = new Vector2(240f, 44f);
+            closeRt.anchoredPosition = new Vector2(-24f, 16f);
+            closeRt.sizeDelta = new Vector2(260f, 48f);
 
-            UIKit.ApplyFont(cardRt);
+            TacticalTheme.ApplyTypography(cardRt);
+        }
+
+        // Keep the localized reference copy intact while giving each section a clear heading
+        // and a scrollable body; even unusually long translations cannot escape the columns.
+        private static void CreateGuideReader(RectTransform column, string copy)
+        {
+            RectTransform viewport = UIKit.Node(column, "GuideViewport");
+            TacticalTheme.Fill(viewport, 20f, 18f, 28f, 18f);
+            viewport.gameObject.AddComponent<RectMask2D>();
+            Image inputSurface = viewport.gameObject.AddComponent<Image>();
+            inputSurface.color = Color.clear;
+            inputSurface.raycastTarget = true;
+
+            RectTransform content = UIKit.Node(viewport, "GuideContent");
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+            content.sizeDelta = Vector2.zero;
+            VerticalLayoutGroup layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            layout.spacing = 12f;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+
+            foreach (string section in copy.Split(new[] { "\n\n" }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int lineEnd = section.IndexOf('\n');
+                string title = lineEnd < 0 ? section : section.Substring(0, lineEnd);
+                Text heading = TacticalTheme.CreateText(content, title, 20, TacticalTheme.AccentGold, TextAnchor.UpperLeft, bold: true, wrap: true);
+                heading.supportRichText = false;
+                heading.verticalOverflow = VerticalWrapMode.Overflow;
+                if (lineEnd < 0) continue;
+                Text body = TacticalTheme.CreateText(content, section.Substring(lineEnd + 1), 20, TacticalTheme.TextPrimary, TextAnchor.UpperLeft, wrap: true);
+                body.supportRichText = false;
+                body.verticalOverflow = VerticalWrapMode.Overflow;
+                body.lineSpacing = 1.12f;
+            }
+
+            ContentSizeFitter fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            ScrollRect scroll = column.gameObject.AddComponent<ScrollRect>();
+            scroll.content = content;
+            scroll.viewport = viewport;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 46f;
+            TacticalTheme.AttachVerticalScrollbar(scroll, column);
         }
 
         private void CloseGuideInternal()

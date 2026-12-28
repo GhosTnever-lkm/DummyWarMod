@@ -55,13 +55,20 @@ namespace DummyWarMod.UI
                 float centre = HitDirectionModel.ScreenAngleDeg(marks[i].Travel.x, marks[i].Travel.z, yaw);
                 for (int k = -9; k <= 9; k++)
                 {
+                    if (Mathf.Abs(k) == 4 || Mathf.Abs(k) == 7) continue;
                     float a = (centre + k * 1.6f) * 0.0174532925f;
                     float edge = 1f - Mathf.Abs(k) / 11f;
                     float size = dot * (0.45f + 0.75f * edge);
                     Color c = TacticalTheme.AccentNegative;
                     c.a = alpha * edge * 0.95f;
+                    Rect markRect = new Rect(cx + Mathf.Sin(a) * radius - size * 0.5f, cy - Mathf.Cos(a) * radius - size * 0.5f, size, size);
+                    // One-pixel keyline keeps the damage signal readable over snow or sky.
+                    Color keyline = TacticalTheme.BgVoid;
+                    keyline.a = c.a * 0.80f;
+                    GUI.color = keyline;
+                    GUI.DrawTexture(new Rect(markRect.x - 1f, markRect.y - 1f, markRect.width + 2f, markRect.height + 2f), px);
                     GUI.color = c;
-                    GUI.DrawTexture(new Rect(cx + Mathf.Sin(a) * radius - size * 0.5f, cy - Mathf.Cos(a) * radius - size * 0.5f, size, size), px);
+                    GUI.DrawTexture(markRect, px);
                 }
             }
             GUI.color = prev;

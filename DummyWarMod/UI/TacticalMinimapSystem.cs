@@ -317,6 +317,8 @@ namespace DummyWarMod.UI
             if (cam == null) return;
 
             Texture2D p = TacticalTheme.ImGuiPixel;
+            if (p == null) return;
+            Color previousInk = GUI.color;
 
             float size = DisplayMode == MinimapDisplayMode.Expanded ? 300f : 184f;
             float rangeM = TacticalMinimapModel.GetRangeMeters(DisplayMode);
@@ -327,13 +329,18 @@ namespace DummyWarMod.UI
             float cy = y + size * 0.5f;
             float half = size * 0.45f;
 
-            // Unified TacticalTheme matte graphite ATAK tablet bezel
-            TacticalTheme.DrawHudPanel(new Rect(x, y, size, size), TacticalTheme.AccentOrange, 0.86f);
-
-            // Subtle technical crosshair hairlines
-            GUI.color = new Color(0.28f, 0.32f, 0.38f, 0.38f);
-            GUI.DrawTexture(new Rect(x + 4f, cy, size - 8f, 1f), p);
-            GUI.DrawTexture(new Rect(cx, y + 4f, 1f, size - 8f), p);
+            // Inset field grid, with quiet quarter divisions and stronger central axes.
+            TacticalTheme.DrawHudPanel(new Rect(x, y, size, size), null, 0.88f);
+            float left = cx - half, top = cy - half;
+            for (int grid = 0; grid <= 4; grid++)
+            {
+                Color line = grid == 2 ? TacticalTheme.TextSecondary : TacticalTheme.TextMuted;
+                line.a = grid == 2 ? 0.30f : 0.19f;
+                GUI.color = line;
+                float offset = grid * half * 0.5f;
+                GUI.DrawTexture(new Rect(left + offset, top, 1f, half * 2f), p);
+                GUI.DrawTexture(new Rect(left, top + offset, half * 2f, 1f), p);
+            }
 
             Vector3 pPos = cam.transform.position;
             float yaw = cam.transform.eulerAngles.y;
@@ -350,7 +357,7 @@ namespace DummyWarMod.UI
                 switch (b.Kind)
                 {
                     case BlipKind.Friendly:
-                        GUI.color = new Color(TacticalTheme.AccentSteel.r, TacticalTheme.AccentSteel.g, TacticalTheme.AccentSteel.b, proj.ClampedToEdge ? 0.55f : 0.95f);
+                        GUI.color = new Color(TacticalTheme.AccentPositive.r, TacticalTheme.AccentPositive.g, TacticalTheme.AccentPositive.b, proj.ClampedToEdge ? 0.55f : 0.95f);
                         dot = 5f;
                         break;
                     case BlipKind.Enemy:
@@ -362,7 +369,7 @@ namespace DummyWarMod.UI
                         dot = 8f;
                         break;
                     case BlipKind.VehicleEnemy:
-                        GUI.color = TacticalTheme.AccentOrange;
+                        GUI.color = TacticalTheme.AccentNegative;
                         dot = 8f;
                         break;
                     case BlipKind.Ping:
@@ -372,16 +379,35 @@ namespace DummyWarMod.UI
                     case BlipKind.IntelEnemy:
                     {
                         float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * 6.5f);
-                        GUI.color = new Color(1.0f, 0.25f, 0.20f, pulse);
+                        Color warning = TacticalTheme.AccentNegative;
+                        warning.a = pulse;
+                        GUI.color = warning;
                         dot = 8f;
                         break;
                     }
                     default:
-                        GUI.color = TacticalTheme.AccentPositive;
+                        GUI.color = TacticalTheme.TextPrimary;
                         dot = 7f;
                         break;
                 }
-                GUI.DrawTexture(new Rect(bx - dot * 0.5f, by - dot * 0.5f, dot, dot), p);
+                // A distinct vehicle silhouette, a plus for pings and a hollow supply crate:
+                // gameplay categories remain legible even without relying on colour.
+                if (b.Kind == BlipKind.Ping)
+                {
+                    GUI.DrawTexture(new Rect(bx - 1f, by - dot * 0.5f, 2f, dot), p);
+                    GUI.DrawTexture(new Rect(bx - dot * 0.5f, by - 1f, dot, 2f), p);
+                }
+                else if (b.Kind == BlipKind.VehicleFriendly || b.Kind == BlipKind.VehicleEnemy)
+                    GUI.DrawTexture(new Rect(bx - 5f, by - 2.5f, 10f, 5f), p);
+                else
+                {
+                    GUI.DrawTexture(new Rect(bx - dot * 0.5f, by - dot * 0.5f, dot, dot), p);
+                    if (b.Kind == BlipKind.Airdrop)
+                    {
+                        GUI.color = TacticalTheme.BgPanelOpaque;
+                        GUI.DrawTexture(new Rect(bx - 1.5f, by - 1.5f, 3f, 3f), p);
+                    }
+                }
             }
 
             // Player center marker
@@ -395,9 +421,11 @@ namespace DummyWarMod.UI
             if (rangeInt != cachedRangeHeaderInt)
             {
                 cachedRangeHeaderInt = rangeInt;
-                cachedRangeHeader = $"ATAK [{rangeInt}м] · [F6]";
+                cachedRangeHeader = $"КАРТА   /   {rangeInt} м";
             }
-            TacticalTheme.DrawHudChip(new Rect(x, y - 22f, size, 20f), cachedRangeHeader, TacticalTheme.TextPrimary, TacticalTheme.AccentOrange, TextAnchor.MiddleCenter, 10);
+            TacticalTheme.DrawHudChip(new Rect(x, y - 24f, size - 36f, 22f), cachedRangeHeader, TacticalTheme.TextPrimary, TacticalTheme.AccentGold, TextAnchor.MiddleLeft, 11);
+            TacticalTheme.DrawHudChip(new Rect(x + size - 34f, y - 24f, 34f, 22f), "F6", TacticalTheme.TextSecondary, null, TextAnchor.MiddleCenter, 10);
+            GUI.color = previousInk;
         }
 
         private int cachedRangeHeaderInt = -1;

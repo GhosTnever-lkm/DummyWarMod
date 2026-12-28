@@ -31,6 +31,7 @@ namespace DummyWarMod.Optimization
         private static readonly int[] PhysicsHzList = { 33, 40, 50 };
         private static readonly int[] MsaaList = { 0, 2, 4 };
         private static readonly int[] CascadeList = { -1, 0, 2, 4 };
+        private static float savedOptScrollY;
 
         private static void Postfix(GameMenu __instance)
         {
@@ -135,30 +136,32 @@ namespace DummyWarMod.Optimization
                 pages.Add(page);
 
                 Text title = TacticalTheme.CreateText(page,
-                    ru ? "РАСШИРЕННАЯ ОПТИМИЗАЦИЯ И РЕНДЕР 3D (ЧЁТКИЙ UI)" : "ADVANCED OPTIMIZATION & 3D RENDER SCALE (CRISP UI)",
+                    ru ? "Производительность" : "Performance",
                     20, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
                 PlaceDirect(title.rectTransform, new Vector2(0f, 1f), new Vector2(4f, 0f), new Vector2(960f, 28f));
 
                 Text blurb = TacticalTheme.CreateText(page,
-                    ru ? $"Масштабирует ТОЛЬКО 3D-картинку (например 480p), оставляя весь текст и интерфейс кристально чёткими. Быстрое меню в бою: {ModConfig.MenuKey.Value}"
-                       : $"Scales ONLY the 3D scene (e.g. 480p) while keeping all text and UI at full native resolution. In-game quick menu: {ModConfig.MenuKey.Value}",
+                    ru ? $"Разрешение 3D-сцены не влияет на чёткость интерфейса. Быстрое меню: {ModConfig.MenuKey.Value}"
+                       : $"3D render scale does not affect the interface resolution. Quick menu: {ModConfig.MenuKey.Value}",
                     13, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false);
                 PlaceDirect(blurb.rectTransform, new Vector2(0f, 1f), new Vector2(4f, -29f), new Vector2(1120f, 20f));
 
                 // 1-Click Preset bar (matte tactical buttons)
                 float px = 4f;
                 string[] presetNames = ru
-                    ? new[] { "Ваниль", "Баланс (Красиво+FPS)", "480p Чёткий UI", "Ультра FPS" }
-                    : new[] { "Vanilla", "Balanced (Nice+FPS)", "480p Crisp UI", "Ultra FPS" };
+                    ? new[] { "Исходный профиль", "Баланс", "Сцена 480p", "Максимум FPS" }
+                    : new[] { "Original", "Balanced", "480p scene", "Maximum FPS" };
                 for (int p = 0; p < 4; p++)
                 {
                     int idx = p;
-                    TacticalButtonStyle st = p == 2 ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary;
+                    // These buttons apply configurations; none is a live indicator of the current profile.
+                    TacticalButtonStyle st = TacticalButtonStyle.Secondary;
                     Button pb = TacticalTheme.CreateButton(page, presetNames[p], st, () =>
                     {
+                        savedOptScrollY = TacticalTheme.CaptureScrollY(page, "OptScrollFrame");
                         ModConfig.ApplyPreset(idx);
                         miRebuild?.Invoke(__instance, null);
-                    }, 14, bold: p == 2);
+                    }, 14, bold: false);
                     PlaceDirect((RectTransform)pb.transform, new Vector2(0f, 1f), new Vector2(px, -56f), new Vector2(272f, 36f));
                     px += 284f;
                 }
@@ -170,18 +173,24 @@ namespace DummyWarMod.Optimization
                     new Vector2(0f, 1f),
                     new Vector2(0f, -102f),
                     new Vector2(1150f, 558f),
-                    new Color(0.047f, 0.055f, 0.067f, 0.65f));
+                    TacticalTheme.BgPanelOpaque);
 
                 float y = -8f;
                 const float rowH = 54f;
                 const float rowStep = 58f;
 
+                void AddGroup(string name)
+                {
+                    y -= 8f;
+                    y = TacticalTheme.CreateSectionHeader(content, y, 1106f, name, 16f);
+                }
+
                 RectTransform MakeRow(string label, string desc)
                 {
-                    Image r = TacticalTheme.CreatePanel(content, "Row_" + label, TacticalTheme.BgCard, TacticalTheme.BorderHairline, raycast: false);
+                    Image r = TacticalTheme.CreatePanel(content, "Row_" + label, TacticalTheme.BgCard, null, raycast: false);
                     PlaceDirect(r.rectTransform, new Vector2(0f, 1f), new Vector2(8f, y), new Vector2(1130f, rowH));
                     PlaceDirect(TacticalTheme.CreateText(r.transform, label, 15, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true).rectTransform, new Vector2(0f, 1f), new Vector2(16f, -5f), new Vector2(680f, 22f));
-                    PlaceDirect(TacticalTheme.CreateText(r.transform, desc, 12, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false).rectTransform, new Vector2(0f, 0f), new Vector2(16f, 5f), new Vector2(720f, 18f));
+                    PlaceDirect(TacticalTheme.CreateText(r.transform, desc, 12, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, false).rectTransform, new Vector2(0f, 0f), new Vector2(16f, 5f), new Vector2(678f, 18f));
                     y -= rowStep;
                     return r.rectTransform;
                 }
@@ -227,8 +236,9 @@ namespace DummyWarMod.Optimization
                 }
 
                 // === RENDER SCALE (SHARP UI) ===
+                AddGroup(ru ? "Разрешение и частота кадров" : "Resolution and frame rate");
                 AddSelect(
-                    ru ? "3D Разрешение (Текст не мутнеет!)" : "3D Resolution Preset (UI Stays Crisp!)",
+                    ru ? "Разрешение 3D-сцены" : "3D scene resolution",
                     ru ? "Снижает разрешение ТОЛЬКО 3D-мира (например 480p). Меню, HUD и текст остаются в родном разрешении." : "Scales ONLY 3D rendering (e.g. 480p). All text and UI remain native resolution.",
                     TargetHeightLabels,
                     Mathf.Max(0, Array.IndexOf(TargetHeights, ModConfig.RenderTargetHeight.Value)),
@@ -250,6 +260,7 @@ namespace DummyWarMod.Optimization
                     i => ModConfig.UpscaleFilter.Value = i);
 
                 // === SCOPES & POST ===
+                AddGroup(ru ? "Оптика и обработка изображения" : "Optics and image processing");
                 AddSelect(
                     ru ? "Разрешение оптики (PiP прицелы)" : "PiP Scope Resolution",
                     ru ? "Оптические прицелы рендерят сцену второй раз. 384-512px даёт большой прирост FPS в прицеле." : "Scopes render a 2nd camera. 384-512px gives huge FPS boost when scoped.",
@@ -310,6 +321,7 @@ namespace DummyWarMod.Optimization
                     b => { if (ModConfig.EnablePersistentBattleScars != null) ModConfig.EnablePersistentBattleScars.Value = b; });
 
                 // === SHADOWS & LIGHTING ===
+                AddGroup(ru ? "Освещение и тени" : "Lighting and shadows");
                 AddSelect(
                     ru ? "Режим теней" : "Shadow Mode",
                     ru ? "Hard тени почти вдвое быстрее Soft и выглядят чётко; Off даёт максимум FPS." : "Hard shadows are much faster than Soft; Off gives maximum GPU FPS.",
@@ -361,6 +373,7 @@ namespace DummyWarMod.Optimization
                     i => { if (ModConfig.LightingMode != null) ModConfig.LightingMode.Value = i; });
 
                 // === RENDERING & GEOMETRY ===
+                AddGroup(ru ? "Детализация сцены" : "Scene detail");
                 AddSelect(
                     ru ? "Сглаживание камеры (MSAA)" : "Camera MSAA",
                     ru ? "Off рекомендуется для максимального FPS." : "Off is recommended for best FPS.",
@@ -399,6 +412,7 @@ namespace DummyWarMod.Optimization
                     b => ModConfig.HideGrassAndWeeds.Value = b);
 
                 // === CPU: RAGDOLLS, PHYSICS & AI ===
+                AddGroup(ru ? "Физика и симуляция" : "Physics and simulation");
                 AddSelect(
                     ru ? "Оптимизация физики рэгдоллов (CPU!)" : "Dynamic Ragdoll Physics Solver (CPU!)",
                     ru ? "В оригинале у всех 48 итераций! Динамически снижает итерации у дальних/мёртвых бойцов." : "Vanilla runs 48 iterations on every limb! Dynamically scales solver by distance.",
@@ -426,7 +440,16 @@ namespace DummyWarMod.Optimization
                     ModConfig.FastCorpseCleanup.Value,
                     b => ModConfig.FastCorpseCleanup.Value = b);
 
+                AddSlider(
+                    ru ? "Неосязаемость трупов через" : "Corpse Intangible After",
+                    ru ? "Сколько секунд умерший остаётся осязаемым перед отключением коллизий (по умолчанию 60 с)." : "Seconds dead bodies stay solid before colliders disable (default 60s).",
+                    10f, 300f, Mathf.Clamp(ModConfig.CorpseTangibleDurationSec.Value, 10f, 300f),
+                    f => Mathf.Round(f / 10f) * 10f,
+                    f => Mathf.RoundToInt(f) + (ru ? " с" : " s"),
+                    f => ModConfig.CorpseTangibleDurationSec.Value = f);
+
                 // === BLOOD & VFX ===
+                AddGroup(ru ? "Эффекты" : "Effects");
                 AddSelect(
                     ru ? "Атлас луж крови (VRAM, след. карта)" : "Blood Field GPU Atlas (Next Map)",
                     ru ? "Оригинал выделяет 4096×4096 (128 МБ RGBA16F). 1024-2048 экономит GPU." : "Vanilla allocates 4096x4096 RGBA16F. 1024-2048 saves massive VRAM/GPU.",
@@ -476,6 +499,7 @@ namespace DummyWarMod.Optimization
                     ModConfig.ShowPerfHud.Value,
                     b => ModConfig.ShowPerfHud.Value = b);
 
+                AddGroup(ru ? "Управление" : "Controls");
                 KeyCode[] pickKeyOpts = { KeyCode.T, KeyCode.F, KeyCode.G, KeyCode.None };
                 int curPickIdx = Math.Max(0, Array.IndexOf(pickKeyOpts, ModConfig.PickupWeaponKey.Value));
                 AddSelect(
@@ -487,13 +511,46 @@ namespace DummyWarMod.Optimization
                     i => ModConfig.PickupWeaponKey.Value = pickKeyOpts[i]);
 
                 content.sizeDelta = new Vector2(0f, Mathf.Abs(y) + 16f);
-                UIKit.ApplyFont(page);
+                if (savedOptScrollY > 0.5f)
+                {
+                    TacticalTheme.RestoreScrollY(content, savedOptScrollY);
+                }
+                TacticalTheme.ApplyTypography(page);
                 page.gameObject.SetActive(false);
+                int selectedTab = pages.FindIndex(p => p != null && p.gameObject.activeSelf);
+                ApplySidebarPalette(tabBtns, selectedTab);
+                TacticalTheme.ApplyTypography(panel);
                 Plugin.Log?.LogInfo($"[SettingsTab] Injected unified TacticalTheme Optimization+ tab (#{tabIndex + 1}) into GameMenu");
             }
             catch (Exception ex)
             {
                 ModDiagnostics.LogCaught("SettingsTabInjector.BuildSettings", ex);
+            }
+        }
+
+        private static void ApplySidebarPalette(List<UIKit.ButtonParts> tabs, int selected)
+        {
+            if (tabs == null) return;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                Button b = tabs[i].Button;
+                if (b == null) continue;
+                TacticalTheme.RestyleUIKitButton(b, i == selected ? TacticalButtonStyle.TabActive : TacticalButtonStyle.Secondary);
+            }
+        }
+
+        // The vanilla tab switch recolors its buttons; reapply only the presentation after it has switched pages.
+        [HarmonyPatch(typeof(GameMenu), "ShowSettingsTab", new[] { typeof(int), typeof(bool) })]
+        private static class Patch_FieldOpsSettingsTab
+        {
+            private static void Postfix(GameMenu __instance, int __0)
+            {
+                try
+                {
+                    var tabs = fiTabBtns?.GetValue(__instance) as List<UIKit.ButtonParts>;
+                    ApplySidebarPalette(tabs, __0);
+                }
+                catch (Exception ex) { ModDiagnostics.LogCaught("SettingsTabInjector.FieldOpsTab", ex); }
             }
         }
 

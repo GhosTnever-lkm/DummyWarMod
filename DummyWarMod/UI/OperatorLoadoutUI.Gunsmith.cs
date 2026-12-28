@@ -336,7 +336,7 @@ namespace DummyWarMod.UI
             // In ADS preview, give stats a dark translucent backing so values never lose contrast against bright metallic scope rims.
             if (studio.AdsPreview)
             {
-                Image adsStatsBg = TacticalTheme.CreatePanel(rt, "AdsStatsScrim", new Color(0.035f, 0.042f, 0.050f, 0.80f), TacticalTheme.BorderHairline, raycast: false);
+                Image adsStatsBg = TacticalTheme.CreatePanel(rt, "AdsStatsScrim", TacticalTheme.BgPanelSoft, TacticalTheme.BorderHairline, raycast: false);
                 TacticalTheme.Fill(adsStatsBg.rectTransform, -10f, -8f, -10f, -10f);
             }
 
@@ -573,8 +573,8 @@ namespace DummyWarMod.UI
                 bool isSel = openPopoverSlot.HasValue && openPopoverSlot.Value == slot;
 
                 Color lineCol = isSel
-                    ? new Color(0.365f, 0.818f, 0.961f, 0.94f)
-                    : (isEquipped ? new Color(0.333f, 0.745f, 0.875f, 0.50f) : new Color(0.52f, 0.57f, 0.60f, 0.34f));
+                    ? TacticalTheme.AccentGold
+                    : (isEquipped ? TacticalTheme.TextMuted : TacticalTheme.BorderSubtle);
 
                 // Crisp 1.3px leader line BEHIND tiles
                 Image line = TacticalTheme.CreateHairline(linesLayer, "Line_" + slot, lineCol);
@@ -601,7 +601,7 @@ namespace DummyWarMod.UI
                 tileBg.sprite = TacticalTheme.WhiteSprite;
                 tileBg.color = isSel ? TacticalTheme.BgSelected : TacticalTheme.BgCardTranslucent;
 
-                Color bCol = isSel ? TacticalTheme.AccentOrange : (isEquipped ? TacticalTheme.BorderFocus : TacticalTheme.BorderSubtle);
+                Color bCol = isSel ? TacticalTheme.AccentOrange : (isEquipped ? TacticalTheme.BorderSubtle : TacticalTheme.BorderHairline);
                 Image borderImg = TacticalTheme.AddBorder(tileRt, bCol);
 
                 // Subtle slate inner well behind 3D icon so dark-metal attachments stay razor-clear
@@ -616,7 +616,7 @@ namespace DummyWarMod.UI
                     tGo.transform.SetParent(thumbWell.transform, false);
                     RawImage rImg = tGo.GetComponent<RawImage>();
                     rImg.texture = thumbTex;
-                    rImg.color = isEquipped ? Color.white : new Color(0.74f, 0.78f, 0.84f, 0.72f);
+                    rImg.color = isEquipped ? Color.white : TacticalTheme.TextSecondary;
                     rImg.raycastTarget = false;
                     TacticalTheme.Place(rImg.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(54f, 44f));
                 }
@@ -683,7 +683,7 @@ namespace DummyWarMod.UI
                 {
                     tileBg.color = TacticalTheme.BgHover;
                     borderImg.color = TacticalTheme.AccentGold;
-                    line.color = new Color(0.365f, 0.818f, 0.961f, 0.92f);
+                    line.color = TacticalTheme.AccentGoldHot;
                     ShowSlotTooltip(tipTitle, tipBody, tileRt.anchoredPosition);
                 };
                 hRelay.OnExit = () =>

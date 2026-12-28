@@ -32,7 +32,7 @@ namespace DummyWarMod.UI
             float inv = 1f - openAnim;
             float eased = 1f - inv * inv * inv;
             group.alpha = eased;
-            float s = 0.86f + 0.14f * eased;
+            float s = 0.96f + 0.04f * eased;
             wheelContainer.localScale = new Vector3(s, s, 1f);
 
             if (cursorDotImage != null)
@@ -40,7 +40,7 @@ namespace DummyWarMod.UI
                 cursorDotImage.rectTransform.anchoredPosition = virtualCursor;
                 cursorDotImage.color = hoveredIndex >= 0 && hoveredIndex < activeSectors.Count
                     ? AccentColor(activeSectors[hoveredIndex].Accent)
-                    : new Color(0.85f, 0.90f, 0.96f, 0.72f);
+                    : TacticalTheme.TextSecondary;
             }
 
             if (pointerImage != null)
@@ -56,7 +56,7 @@ namespace DummyWarMod.UI
                     pointerImage.rectTransform.anchoredPosition = dir * 94f;
                     pointerImage.color = hoveredIndex >= 0 && hoveredIndex < activeSectors.Count
                         ? AccentColor(activeSectors[hoveredIndex].Accent)
-                        : new Color(0.75f, 0.82f, 0.90f, 0.65f);
+                        : TacticalTheme.TextMuted;
                 }
             }
 
@@ -65,7 +65,7 @@ namespace DummyWarMod.UI
             {
                 SectorSlotView view = slotViews[i];
                 bool hot = i == hoveredIndex && activeSectors[i].Enabled;
-                float wantScale = hot ? 1.09f : 1.0f;
+                float wantScale = hot ? 1.025f : 1.0f;
                 view.CurrentScale = Mathf.Lerp(view.CurrentScale, wantScale, Mathf.Clamp01(dt * 18f));
                 view.Root.localScale = new Vector3(view.CurrentScale, view.CurrentScale, 1f);
 
@@ -311,7 +311,7 @@ namespace DummyWarMod.UI
                 rt.sizeDelta = new Vector2(182f, 64f);
 
                 // Hold-confirm progress fill overlay
-                Image holdFill = TacticalTheme.CreateHairline(bg.transform, "HoldFill", new Color(0.855f, 0.314f, 0.290f, 0.34f));
+                Image holdFill = TacticalTheme.CreateHairline(bg.transform, "HoldFill", TacticalTheme.AccentNegDim);
                 holdFill.type = Image.Type.Filled;
                 holdFill.fillMethod = Image.FillMethod.Horizontal;
                 holdFill.fillAmount = 0f;
@@ -325,21 +325,27 @@ namespace DummyWarMod.UI
                 barRt.anchorMax = new Vector2(0f, 1f);
                 barRt.pivot = new Vector2(0f, 0.5f);
                 barRt.anchoredPosition = Vector2.zero;
-                barRt.sizeDelta = new Vector2(3f, -16f);
+                barRt.sizeDelta = new Vector2(2f, -16f);
 
-                Text keyBadge = TacticalTheme.CreateText(bg.transform, (i + 1).ToString(), 10, TacticalTheme.TextMuted, TextAnchor.UpperRight, true);
+                Image rule = TacticalTheme.CreateHairline(bg.transform, "IndexRule", TacticalTheme.BorderSubtle);
+                RectTransform ruleRt = rule.rectTransform;
+                ruleRt.anchorMin = ruleRt.anchorMax = new Vector2(0f, 0.5f);
+                ruleRt.pivot = new Vector2(0f, 0.5f);
+                ruleRt.anchoredPosition = new Vector2(34f, 0f);
+                ruleRt.sizeDelta = new Vector2(1f, 48f);
+
+                Text keyBadge = TacticalTheme.CreateText(bg.transform, (i + 1).ToString(), 11, TacticalTheme.TextSecondary, TextAnchor.MiddleCenter, true);
                 RectTransform kbRt = keyBadge.rectTransform;
-                kbRt.anchorMin = kbRt.anchorMax = new Vector2(1f, 1f);
-                kbRt.pivot = new Vector2(1f, 1f);
-                kbRt.anchoredPosition = new Vector2(-6f, -4f);
-                kbRt.sizeDelta = new Vector2(18f, 16f);
+                kbRt.anchorMin = kbRt.anchorMax = kbRt.pivot = new Vector2(0f, 1f);
+                kbRt.anchoredPosition = new Vector2(3f, -6f);
+                kbRt.sizeDelta = new Vector2(30f, 16f);
 
                 Text icon = TacticalTheme.CreateText(bg.transform, ">", 15, TacticalTheme.AccentOrange, TextAnchor.MiddleCenter, true);
                 RectTransform iconRt = icon.rectTransform;
                 iconRt.anchorMin = iconRt.anchorMax = new Vector2(0f, 0.5f);
                 iconRt.pivot = new Vector2(0f, 0.5f);
-                iconRt.anchoredPosition = new Vector2(7f, 0f);
-                iconRt.sizeDelta = new Vector2(28f, 44f);
+                iconRt.anchoredPosition = new Vector2(3f, -9f);
+                iconRt.sizeDelta = new Vector2(30f, 24f);
 
                 Text lbl = TacticalTheme.CreateText(bg.transform, "Действие", 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
                 lbl.resizeTextForBestFit = true;
@@ -348,15 +354,15 @@ namespace DummyWarMod.UI
                 RectTransform lblRt = lbl.rectTransform;
                 lblRt.anchorMin = lblRt.anchorMax = new Vector2(0f, 1f);
                 lblRt.pivot = new Vector2(0f, 1f);
-                lblRt.anchoredPosition = new Vector2(38f, -6f);
-                lblRt.sizeDelta = new Vector2(124f, 22f);
+                lblRt.anchoredPosition = new Vector2(42f, -6f);
+                lblRt.sizeDelta = new Vector2(134f, 22f);
 
                 Text hnt = TacticalTheme.CreateText(bg.transform, "", 10, TacticalTheme.TextSecondary, TextAnchor.UpperLeft, false, wrap: true);
                 RectTransform hntRt = hnt.rectTransform;
                 hntRt.anchorMin = hntRt.anchorMax = new Vector2(0f, 1f);
                 hntRt.pivot = new Vector2(0f, 1f);
-                hntRt.anchoredPosition = new Vector2(38f, -28f);
-                hntRt.sizeDelta = new Vector2(136f, 30f);
+                hntRt.anchoredPosition = new Vector2(42f, -28f);
+                hntRt.sizeDelta = new Vector2(134f, 32f);
 
                 slotViews[i] = new SectorSlotView
                 {
@@ -379,9 +385,9 @@ namespace DummyWarMod.UI
             cursorDotImage.raycastTarget = false;
             RectTransform dotRt = cursorDotImage.rectTransform;
             dotRt.anchorMin = dotRt.anchorMax = dotRt.pivot = new Vector2(0.5f, 0.5f);
-            dotRt.sizeDelta = new Vector2(14f, 14f);
+            dotRt.sizeDelta = new Vector2(11f, 11f);
 
-            UIKit.ApplyFont(wheelContainer);
+            TacticalTheme.ApplyTypography(wheelContainer);
             wheelContainer.gameObject.SetActive(false);
         }
 
@@ -429,8 +435,10 @@ namespace DummyWarMod.UI
             Color32[] px = new Color32[size * size];
             float half = size * 0.5f;
             float outerR = half - 2f;
-            float borderInner = outerR - 3.2f;
-            float deadzoneR = half * 0.28f;
+            float registerRadius = outerR - 9f;
+            Color field = TacticalTheme.BgPanelOpaque;
+            Color rail = TacticalTheme.BorderSubtle;
+            Color ink = TacticalTheme.AccentGold;
 
             for (int y = 0; y < size; y++)
             {
@@ -444,20 +452,11 @@ namespace DummyWarMod.UI
                     if (r <= outerR + 1f)
                     {
                         float edgeAlpha = Mathf.Clamp01(outerR + 0.8f - r);
-                        if (r >= borderInner)
-                        {
-                            bool outerThread = r >= outerR - 1.1f;
-                            c = outerThread
-                                ? new Color(0.91f, 0.39f, 0.13f, 0.68f * edgeAlpha)
-                                : new Color(0.224f, 0.271f, 0.320f, 0.82f * edgeAlpha);
-                        }
-                        else
-                        {
-                            float vignette = Mathf.Lerp(0.92f, 0.82f, r / outerR);
-                            c = new Color(0.052f, 0.064f, 0.075f, vignette * edgeAlpha);
-                            if (Mathf.Abs(r - deadzoneR) < 1.0f)
-                                c = Color.Lerp(c, new Color(0.32f, 0.36f, 0.42f, 0.55f), 0.55f);
-                        }
+                        // Matte hub: one perimeter rule and four short index marks.
+                        bool outerRule = r >= outerR - 1.25f;
+                        bool indexMark = r >= registerRadius && (Mathf.Abs(dx) < 1.0f || Mathf.Abs(dy) < 1.0f);
+                        c = indexMark ? ink : (outerRule ? rail : field);
+                        c.a = edgeAlpha * (indexMark ? 0.85f : 0.93f);
                     }
                     px[y * size + x] = c;
                 }

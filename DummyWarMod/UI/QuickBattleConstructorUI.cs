@@ -40,6 +40,8 @@ namespace DummyWarMod.UI
         private Canvas canvas;
         private GameObject panelRoot;
         private RectTransform bodyRoot;
+        private RectTransform modalFrame;
+        private Vector2 lastFitBounds;
         private Text statusToastText;
 
         private QuickBattleConfig current = QuickBattleCatalog.CreateDefault();
@@ -158,6 +160,7 @@ namespace DummyWarMod.UI
             mRt.pivot = new Vector2(0.5f, 0.5f);
             mRt.anchoredPosition = Vector2.zero;
             mRt.sizeDelta = new Vector2(ModalW, ModalH);
+            modalFrame = mRt;
 
             // Top Header (56 px)
             Image header = TacticalTheme.CreatePanel(mRt, "Header", TacticalTheme.BgDock, null, raycast: false);
@@ -174,13 +177,13 @@ namespace DummyWarMod.UI
             hAccent.rectTransform.anchoredPosition = Vector2.zero;
             hAccent.rectTransform.sizeDelta = new Vector2(3.5f, 0f);
 
-            Text title = TacticalTheme.CreateText(header.transform, "КОНСТРУКТОР БЫСТРОГО БОЯ", 20, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: true);
+            Text title = TacticalTheme.CreateText(header.transform, "Быстрый бой", 20, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: true);
             TacticalTheme.Place(title.rectTransform, new Vector2(0f, 0.5f), new Vector2(20f, 8f), new Vector2(460f, 26f));
 
-            Text sub = TacticalTheme.CreateText(header.transform, "Карта  ·  Погода и время суток  ·  Силы сторон  ·  Пользовательские пресеты", 12, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft);
+            Text sub = TacticalTheme.CreateText(header.transform, "Подготовка сценария", 12, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft);
             TacticalTheme.Place(sub.rectTransform, new Vector2(0f, 0.5f), new Vector2(20f, -13f), new Vector2(640f, 18f));
 
-            Button closeBtn = TacticalTheme.CreateButton(header.transform, "✕  ЗАКРЫТЬ  [ESC]", TacticalButtonStyle.Secondary, HideInternal, 13, bold: true, objName: "DW_QB_Close");
+            Button closeBtn = TacticalTheme.CreateButton(header.transform, "Закрыть  [Esc]", TacticalButtonStyle.Secondary, HideInternal, 13, bold: true, objName: "DW_QB_Close");
             TacticalTheme.Place((RectTransform)closeBtn.transform, new Vector2(1f, 0.5f), new Vector2(-16f, 0f), new Vector2(168f, 34f));
 
             Image hSep = TacticalTheme.CreateHairline(mRt, "HeaderSep", TacticalTheme.BorderSubtle);
@@ -214,7 +217,7 @@ namespace DummyWarMod.UI
             statusToastText = TacticalTheme.CreateText(footer.transform, statusMessage, 13, TacticalTheme.AccentBrass, TextAnchor.MiddleLeft);
             TacticalTheme.Place(statusToastText.rectTransform, new Vector2(0f, 0.5f), new Vector2(18f, 0f), new Vector2(640f, 28f));
 
-            Button resetBtn = TacticalTheme.CreateButton(footer.transform, "СБРОС", TacticalButtonStyle.Secondary, () =>
+            Button resetBtn = TacticalTheme.CreateButton(footer.transform, "Сбросить", TacticalButtonStyle.Secondary, () =>
             {
                 current = QuickBattleCatalog.CreateDefault();
                 SetStatus("Параметры сброшены к стандарту (CQB Штурм 8v8)");
@@ -222,10 +225,10 @@ namespace DummyWarMod.UI
             }, 13, bold: true, objName: "DW_QB_Reset");
             TacticalTheme.Place((RectTransform)resetBtn.transform, new Vector2(1f, 0.5f), new Vector2(-288f, 0f), new Vector2(118f, 40f));
 
-            Button launchBtn = TacticalTheme.CreateButton(footer.transform, "▶  ЗАПУСТИТЬ БОЙ", TacticalButtonStyle.PrimaryOrange, OnClickLaunchBattle, 15, bold: true, objName: "DW_QB_Launch");
+            Button launchBtn = TacticalTheme.CreateButton(footer.transform, "Начать бой", TacticalButtonStyle.PrimaryOrange, OnClickLaunchBattle, 15, bold: true, objName: "DW_QB_Launch");
             TacticalTheme.Place((RectTransform)launchBtn.transform, new Vector2(1f, 0.5f), new Vector2(-18f, 0f), new Vector2(256f, 42f));
 
-            UIKit.ApplyFont(root);
+            TacticalTheme.ApplyTypography(root);
             panelRoot.SetActive(false);
         }
 
@@ -240,6 +243,7 @@ namespace DummyWarMod.UI
             }
             current.Sanitize();
             panelRoot.SetActive(true);
+            FitQuickBattleFrame();
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             RebuildBody();
@@ -266,9 +270,20 @@ namespace DummyWarMod.UI
             if (statusToastText != null) statusToastText.text = statusMessage;
         }
 
+        private void FitQuickBattleFrame()
+        {
+            if (canvas == null || modalFrame == null) return;
+            Vector2 bounds = ((RectTransform)canvas.transform).rect.size;
+            if (bounds.x <= 32f || bounds.y <= 32f || (lastFitBounds - bounds).sqrMagnitude < 0.25f) return;
+            lastFitBounds = bounds;
+            float scale = Mathf.Min(1f, Mathf.Min((bounds.x - 24f) / ModalW, (bounds.y - 24f) / ModalH));
+            modalFrame.localScale = Vector3.one * scale;
+        }
+
         private void Update()
         {
             if (!IsOpen) return;
+            FitQuickBattleFrame();
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 ModUI.ConsumeEscapeThisFrame();
@@ -296,13 +311,13 @@ namespace DummyWarMod.UI
             BuildRightColumn(rightCol.rectTransform, colW);
 
             if (statusToastText != null) statusToastText.text = statusMessage;
-            UIKit.ApplyFont(bodyRoot);
+            TacticalTheme.ApplyTypography(bodyRoot);
         }
 
         private static void AddSectionHeader(RectTransform parent, string title, float topY, float width)
         {
-            Text lbl = TacticalTheme.CreateText(parent, title, 12, TacticalTheme.AccentBrass, TextAnchor.MiddleLeft, bold: true);
-            TacticalTheme.Place(lbl.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -topY), new Vector2(width - 28f, 18f));
+            Text lbl = TacticalTheme.CreateText(parent, title, 15, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: true);
+            TacticalTheme.Place(lbl.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -topY), new Vector2(width - 28f, 20f));
             Image line = TacticalTheme.CreateHairline(parent, "Sep_" + title, TacticalTheme.BorderHairline);
             TacticalTheme.Place(line.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -(topY + 20f)), new Vector2(width - 28f, 1f));
         }
@@ -310,7 +325,7 @@ namespace DummyWarMod.UI
         private void BuildLeftColumn(RectTransform col, float colW)
         {
             // 1. MAP SELECTOR (3x3 grid of 9 arenas)
-            AddSectionHeader(col, "1. КАРТА БОЯ (9 АРЕН)", 12f, colW);
+            AddSectionHeader(col, "Карта", 12f, colW);
 
             float startX = 14f;
             float startY = 40f;
@@ -339,7 +354,7 @@ namespace DummyWarMod.UI
 
                 Text nameTxt = TacticalTheme.CreateText(b.transform, QuickBattleCatalog.MapNameRu(mapId), 13, sel ? TacticalTheme.TextPrimary : TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, bold: sel);
                 nameTxt.resizeTextForBestFit = true;
-                nameTxt.resizeTextMinSize = 10;
+                nameTxt.resizeTextMinSize = 11;
                 nameTxt.resizeTextMaxSize = 13;
                 TacticalTheme.Place(nameTxt.rectTransform, new Vector2(0f, 1f), new Vector2(10f, -10f), new Vector2(cardW - 18f, 20f));
 
@@ -349,7 +364,7 @@ namespace DummyWarMod.UI
 
             // 2. TIME OF DAY & WEATHER
             float envTop = 246f;
-            AddSectionHeader(col, "2. ВРЕМЯ СУТОК И ПОГОДА", envTop, colW);
+            AddSectionHeader(col, "Условия", envTop, colW);
 
             float lightY = envTop + 28f;
             float lightW = (colW - 28f - 16f) / 3f;
@@ -357,7 +372,7 @@ namespace DummyWarMod.UI
             {
                 int mode = m;
                 bool sel = current.LightingMode == mode;
-                string label = mode == 0 ? "☀  ДЕНЬ" : (mode == 1 ? "◐  СУМЕРКИ" : "☾  НОЧЬ");
+                string label = mode == 0 ? "День" : (mode == 1 ? "Сумерки" : "Ночь");
                 Button b = TacticalTheme.CreateButton(col, label, sel ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
                 {
                     current.LightingMode = mode;
@@ -382,7 +397,7 @@ namespace DummyWarMod.UI
 
             // 3. PRESETS (4 built-in + user saved)
             float preTop = 374f;
-            AddSectionHeader(col, "3. ПРЕСЕТЫ СЦЕНАРИЕВ", preTop, colW);
+            AddSectionHeader(col, "Сценарии", preTop, colW);
 
             float py = preTop + 28f;
             float pw = (colW - 28f - 8f) / 2f;
@@ -404,10 +419,10 @@ namespace DummyWarMod.UI
 
             // Save current preset button
             float userHeaderY = py + 78f;
-            Text uLbl = TacticalTheme.CreateText(col, $"СОХРАНЁННЫЕ ПОЛЬЗОВАТЕЛЕМ ({userPresets.Count}/{QuickBattleCatalog.MaxUserPresets})", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, bold: true);
+            Text uLbl = TacticalTheme.CreateText(col, $"Мои сценарии ({userPresets.Count}/{QuickBattleCatalog.MaxUserPresets})", 11, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, bold: true);
             TacticalTheme.Place(uLbl.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -userHeaderY), new Vector2(320f, 22f));
 
-            Button saveBtn = TacticalTheme.CreateButton(col, "+ СОХРАНИТЬ ТЕКУЩИЙ", TacticalButtonStyle.Selected, () =>
+            Button saveBtn = TacticalTheme.CreateButton(col, "Сохранить сценарий", TacticalButtonStyle.Secondary, () =>
             {
                 QuickBattleConfig copy = current;
                 copy.PresetName = $"{QuickBattleCatalog.MapNameRu(copy.Map)} {copy.AlphaCount}v{copy.BravoCount}";
@@ -416,7 +431,7 @@ namespace DummyWarMod.UI
                     userPresets.RemoveAt(0);
                 userPresets.Add(copy);
                 SaveUserPresets();
-                SetStatus($"Пресет «{copy.PresetName}» сохранён в config");
+                SetStatus($"Сценарий «{copy.PresetName}» сохранён");
                 RebuildBody();
             }, 11, bold: true);
             TacticalTheme.Place((RectTransform)saveBtn.transform, new Vector2(1f, 1f), new Vector2(-14f, -userHeaderY), new Vector2(182f, 24f));
@@ -424,7 +439,7 @@ namespace DummyWarMod.UI
             float uListY = userHeaderY + 30f;
             if (userPresets.Count == 0)
             {
-                Text emptyTxt = TacticalTheme.CreateText(col, "Нет сохранённых пресетов. Настройте бой и нажмите «+ Сохранить текущий».", 12, TacticalTheme.TextMuted, TextAnchor.MiddleLeft);
+                Text emptyTxt = TacticalTheme.CreateText(col, "Сохраните настройки, чтобы вернуться к ним в следующем бою.", 12, TacticalTheme.TextMuted, TextAnchor.MiddleLeft);
                 TacticalTheme.Place(emptyTxt.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -uListY), new Vector2(colW - 28f, 26f));
             }
             else
@@ -464,7 +479,7 @@ namespace DummyWarMod.UI
         private void BuildRightColumn(RectTransform col, float colW)
         {
             // 4. FORCE COMPOSITION
-            AddSectionHeader(col, "4. СОСТАВ СИЛ И МАСШТАБ БОЯ", 12f, colW);
+            AddSectionHeader(col, "Состав сторон", 12f, colW);
 
             // Quick scale chips
             int[] quickSizes = { 6, 10, 16, 25, 40 };
@@ -496,7 +511,7 @@ namespace DummyWarMod.UI
 
             // 5. COMBAT SYSTEMS & ENVIRONMENT TOGGLES
             float sysTop = 180f;
-            AddSectionHeader(col, "5. ОБСТАНОВКА, ТЕХНИКА И РЕАЛИЗМ", sysTop, colW);
+            AddSectionHeader(col, "Параметры боя", sysTop, colW);
 
             float ty = sysTop + 30f;
             BuildToggleRow(col, "Гражданские на карте", current.EnableCivilians ? $"ВКЛ · {current.CivilianCount} чел." : "ВЫКЛ", current.EnableCivilians, ty, colW, () =>
@@ -543,14 +558,14 @@ namespace DummyWarMod.UI
             // Player role toggle
             float roleY = ty + 216f;
             float halfW = (colW - 28f - 8f) / 2f;
-            Button joinBtn = TacticalTheme.CreateButton(col, "▶  ВСТУПИТЬ В БОЙ (АЛЬФА)", current.JoinAsPlayer ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+            Button joinBtn = TacticalTheme.CreateButton(col, "Играть за «Альфу»", current.JoinAsPlayer ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
             {
                 current.JoinAsPlayer = true;
                 RebuildBody();
             }, 12, bold: current.JoinAsPlayer);
             TacticalTheme.Place((RectTransform)joinBtn.transform, new Vector2(0f, 1f), new Vector2(14f, -roleY), new Vector2(halfW, 38f));
 
-            Button specBtn = TacticalTheme.CreateButton(col, "◉  СВОБОДНАЯ КАМЕРА / НАБЛЮДАТЕЛЬ", !current.JoinAsPlayer ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
+            Button specBtn = TacticalTheme.CreateButton(col, "Наблюдать", !current.JoinAsPlayer ? TacticalButtonStyle.Selected : TacticalButtonStyle.Secondary, () =>
             {
                 current.JoinAsPlayer = false;
                 RebuildBody();
@@ -569,7 +584,7 @@ namespace DummyWarMod.UI
             stripe.rectTransform.anchoredPosition = Vector2.zero;
             stripe.rectTransform.sizeDelta = new Vector2(3f, 0f);
 
-            Text sHead = TacticalTheme.CreateText(card.transform, "СВОДКА СЦЕНАРИЯ", 11, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, bold: true);
+            Text sHead = TacticalTheme.CreateText(card.transform, "Итоговая конфигурация", 11, TacticalTheme.AccentOrange, TextAnchor.MiddleLeft, bold: true);
             TacticalTheme.Place(sHead.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -10f), new Vector2(300f, 18f));
 
             Text sBody = TacticalTheme.CreateText(card.transform, QuickBattleCatalog.BuildSummaryRu(in current), 13, TacticalTheme.TextPrimary, TextAnchor.UpperLeft, wrap: true);
@@ -577,10 +592,10 @@ namespace DummyWarMod.UI
 
             int totalBots = current.AlphaCount + current.BravoCount;
             string perfHint = totalBots <= 24
-                ? "Нагрузка Intel UHD / 8 ГБ: НИЗКАЯ (плавный FPS + предпрогрев пулов)"
+                ? "Расчётная нагрузка: низкая"
                 : (totalBots <= 50
-                    ? "Нагрузка Intel UHD / 8 ГБ: СРЕДНЯЯ (поэтапный спавн без микрофризов)"
-                    : "Нагрузка Intel UHD / 8 ГБ: ВЫСОКАЯ (рекомендуется Render Scale 65-75%)");
+                    ? "Расчётная нагрузка: средняя"
+                    : "Расчётная нагрузка: высокая");
             Color perfCol = totalBots <= 24 ? TacticalTheme.AccentPositive : (totalBots <= 50 ? TacticalTheme.AccentBrass : TacticalTheme.AccentNegative);
             Text sPerf = TacticalTheme.CreateText(card.transform, perfHint, 11, perfCol, TextAnchor.MiddleLeft);
             TacticalTheme.Place(sPerf.rectTransform, new Vector2(0f, 0f), new Vector2(14f, 12f), new Vector2(colW - 56f, 20f));
@@ -632,7 +647,7 @@ namespace DummyWarMod.UI
             TacticalTheme.Place(row.rectTransform, new Vector2(0f, 1f), new Vector2(14f, -topY), new Vector2(colW - 28f, 36f));
 
             Text lbl = TacticalTheme.CreateText(row.transform, label, 12, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft);
-            TacticalTheme.Place(lbl.rectTransform, new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(310f, 24f));
+            TacticalTheme.Place(lbl.rectTransform, new Vector2(0f, 0.5f), new Vector2(12f, 0f), new Vector2(colW - (onAuxClick != null ? 302f : 234f), 24f));
 
             if (onAuxClick != null && !string.IsNullOrEmpty(auxLabel))
             {
@@ -647,7 +662,7 @@ namespace DummyWarMod.UI
                 onToggle,
                 11,
                 bold: isOn,
-                customTextColor: isOn ? TacticalTheme.AccentPositive : TacticalTheme.TextMuted);
+                customTextColor: isOn ? TacticalTheme.TextPrimary : TacticalTheme.TextSecondary);
             TacticalTheme.Place((RectTransform)btn.transform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(162f, 26f));
         }
 

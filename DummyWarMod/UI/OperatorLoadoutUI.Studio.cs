@@ -46,6 +46,30 @@ namespace DummyWarMod.UI
             RebuildContent();
         }
 
+        // TestLab-only neutral category drawer lookup. No option selection or save.
+        internal static bool TryOpenNeutralAuditDrawer(string code)
+        {
+            if (!DummyWarMod.TestLab.TestLabConfig.AutoRunEnabled || Instance == null || !IsOpen) return false;
+            if (code != "FCE" && code != "EYE" && code != "GLV" && code != "PNT" && code != "HLM") return false;
+
+            var slots = OperatorLoadoutModel.SlotCatalog;
+            if (slots == null) return false;
+            OperatorSlotId? targetSlot = null;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                OperatorSlotMeta meta = slots[i];
+                if (!string.Equals(meta.Code, code, StringComparison.Ordinal)) continue;
+                if (targetSlot.HasValue) return false; // ambiguous display metadata: fail closed
+                targetSlot = meta.Id;
+            }
+            if (!targetSlot.HasValue) return false;
+
+            SetOperatorAuditState(null, targetSlot.Value, false, false, false);
+            return Instance != null && IsOpen && Instance.activeTab == 0
+                && Instance.openOpDrawerSlot == targetSlot && !Instance.opSubCustomizeOpen
+                && !Instance.opIsolatedMode && !Instance.hideUiOverlay;
+        }
+
         public static void SetOperatorAuditState(
             OperatorSlotId? hoveredSlot,
             OperatorSlotId? drawerSlot,
@@ -101,7 +125,7 @@ namespace DummyWarMod.UI
             srt.sizeDelta = new Vector2(420f, 0f);
 
             // --- 1. TOP FRAMELESS BAR ---
-            Text crumb = TacticalTheme.CreateText(vp, "ОПЕРАТИВНИК", 11, TacticalTheme.AccentGold, TextAnchor.MiddleLeft, bold: true);
+            Text crumb = TacticalTheme.CreateText(vp, "КАРТОЧКА ОПЕРАТИВНИКА", 11, TacticalTheme.AccentGold, TextAnchor.MiddleLeft, bold: true);
             TacticalTheme.Place(crumb.rectTransform, new Vector2(0f, 1f), new Vector2(36f, -18f), new Vector2(180f, 16f));
 
             Text csTitle = TacticalTheme.CreateText(vp, p.Callsign, 28, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: true);
@@ -119,7 +143,7 @@ namespace DummyWarMod.UI
                 }, 10, bold: true, customTextColor: p.Team == 0 ? TacticalTheme.AccentEyeBlue : TacticalTheme.AccentWarning);
             TacticalTheme.Place((RectTransform)teamBtn.transform, new Vector2(0f, 1f), new Vector2(36f, -74f), new Vector2(132f, 24f));
 
-            Button csCycleBtn = TacticalTheme.CreateButton(vp, "ПОЗЫВНОЙ ↻", TacticalButtonStyle.Ghost, () =>
+            Button csCycleBtn = TacticalTheme.CreateButton(vp, "СМЕНИТЬ ПОЗЫВНОЙ", TacticalButtonStyle.Ghost, () =>
             {
                 PushOperatorUndo(p);
                 int idx = Array.FindIndex(CallsignPresets, x => string.Equals(x, p.Callsign, StringComparison.OrdinalIgnoreCase));
@@ -127,7 +151,7 @@ namespace DummyWarMod.UI
                 sys.Save();
                 RebuildContent();
             }, 10);
-            TacticalTheme.Place((RectTransform)csCycleBtn.transform, new Vector2(0f, 1f), new Vector2(174f, -74f), new Vector2(104f, 24f));
+            TacticalTheme.Place((RectTransform)csCycleBtn.transform, new Vector2(0f, 1f), new Vector2(174f, -74f), new Vector2(138f, 24f));
 
             // Top-right action strip matching OPERATOR reference ("Inventory | Presets | Weapon Bench | Done | Photo")
             float rx = -32f;
@@ -210,7 +234,11 @@ namespace DummyWarMod.UI
         private void BuildOperatorLeftSlotList(RectTransform vp, OperatorProfile p, OperatorLoadoutSystem sys, WeaponDef wDef)
         {
             const float listW = 348f;
-            float topY = -114f;
+            float topY = -136f;
+            Text slotHeading = TacticalTheme.CreateText(vp, "ЯЧЕЙКА", 10, TacticalTheme.TextSecondary, TextAnchor.MiddleLeft, true);
+            TacticalTheme.Place(slotHeading.rectTransform, new Vector2(0f, 1f), new Vector2(40f, -112f), new Vector2(136f, 16f));
+            Text valueHeading = TacticalTheme.CreateText(vp, "СНАРЯЖЕНО", 10, TacticalTheme.TextSecondary, TextAnchor.MiddleRight, true);
+            TacticalTheme.Place(valueHeading.rectTransform, new Vector2(0f, 1f), new Vector2(212f, -112f), new Vector2(160f, 16f));
             float rowH = Screen.height <= 640 ? 33f : 38f;
             float stepY = rowH + 2f;
 
@@ -228,7 +256,7 @@ namespace DummyWarMod.UI
 
                 Image bg = rowGo.GetComponent<Image>();
                 bg.sprite = TacticalTheme.WhiteSprite;
-                bg.color = isHov ? TacticalTheme.BgHover : new Color(0.038f, 0.047f, 0.055f, 0.34f);
+                bg.color = isHov ? TacticalTheme.BgHover : TacticalTheme.BgCardTranslucent;
 
                 // Ultra-thin bottom hairline divider (frameless OPERATOR feel!)
                 Image under = TacticalTheme.CreateHairline(rt, "Rule", isHov ? TacticalTheme.AccentGold : TacticalTheme.BorderHairline);
@@ -237,17 +265,15 @@ namespace DummyWarMod.UI
                 under.rectTransform.pivot = new Vector2(0.5f, 0f);
                 under.rectTransform.sizeDelta = new Vector2(0f, isHov ? 1.5f : 1f);
 
-                Text idxTxt = TacticalTheme.CreateText(rt, meta.IndexLabel, 11, isHov ? TacticalTheme.AccentGoldHot : TacticalTheme.TextMuted, TextAnchor.MiddleLeft, bold: true);
-                TacticalTheme.Place(idxTxt.rectTransform, new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(24f, rowH));
-
-                Text codeTxt = TacticalTheme.CreateText(rt, meta.Code, 9, TacticalTheme.AccentBrass, TextAnchor.MiddleCenter, bold: true);
-                TacticalTheme.Place(codeTxt.rectTransform, new Vector2(0f, 0.5f), new Vector2(32f, 0f), new Vector2(32f, rowH));
-
-                Text nameTxt = TacticalTheme.CreateText(rt, meta.NameRu.ToUpperInvariant(), 11, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: true);
-                TacticalTheme.Place(nameTxt.rectTransform, new Vector2(0f, 0.5f), new Vector2(70f, 0f), new Vector2(114f, rowH));
-
-                Text valTxt = TacticalTheme.CreateText(rt, Truncate(curVal, 23), 11, isHov ? TacticalTheme.AccentGoldHot : TacticalTheme.TextSecondary, TextAnchor.MiddleRight, bold: false);
-                TacticalTheme.Place(valTxt.rectTransform, new Vector2(1f, 0.5f), new Vector2(-10f, 0f), new Vector2(164f, rowH));
+                Text codeTxt = TacticalTheme.CreateText(rt, meta.Code, 10, TacticalTheme.TextMuted, TextAnchor.MiddleLeft, true);
+                TacticalTheme.Place(codeTxt.rectTransform, new Vector2(0f, 0.5f), new Vector2(8f, 0f), new Vector2(36f, rowH));
+                Text nameTxt = TacticalTheme.CreateText(rt, meta.NameRu, 13, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, true);
+                nameTxt.resizeTextForBestFit = true;
+                nameTxt.resizeTextMinSize = 11;
+                nameTxt.resizeTextMaxSize = 13;
+                TacticalTheme.Place(nameTxt.rectTransform, new Vector2(0f, 0.5f), new Vector2(48f, 0f), new Vector2(124f, rowH));
+                Text valTxt = TacticalTheme.CreateText(rt, Truncate(curVal, 23), 12, TacticalTheme.TextSecondary, TextAnchor.MiddleRight, false);
+                TacticalTheme.Place(valTxt.rectTransform, new Vector2(1f, 0.5f), new Vector2(-8f, 0f), new Vector2(160f, rowH));
 
                 OperatorSlotId captured = meta.Id;
                 Button btn = rowGo.GetComponent<Button>();
@@ -275,7 +301,7 @@ namespace DummyWarMod.UI
                 hr.OnExit = () =>
                 {
                     if (hoveredOpSlot.HasValue && hoveredOpSlot.Value == captured) hoveredOpSlot = null;
-                    bg.color = new Color(0.038f, 0.047f, 0.055f, 0.34f);
+                    bg.color = TacticalTheme.BgCardTranslucent;
                     under.color = TacticalTheme.BorderHairline;
                     under.rectTransform.sizeDelta = new Vector2(0f, 1f);
                     UpdateOperatorZoneHighlight();
@@ -471,10 +497,19 @@ namespace DummyWarMod.UI
                 wellRule.rectTransform.anchorMax = new Vector2(1f, 1f);
                 wellRule.rectTransform.pivot = new Vector2(0.5f, 1f);
                 wellRule.rectTransform.sizeDelta = new Vector2(-28f, 2f);
-                Text wSub = TacticalTheme.CreateText(well.transform, meta.NameRu.ToUpperInvariant(), 9, TacticalTheme.TextMuted, TextAnchor.MiddleCenter, bold: true);
-                TacticalTheme.Place(wSub.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 12f), new Vector2(cardW - 32f, 16f));
-                Text wCode = TacticalTheme.CreateText(well.transform, meta.Code + " #" + (i + 1), 17, sel ? TacticalTheme.AccentGoldHot : TacticalTheme.TextPrimary, TextAnchor.MiddleCenter, bold: true);
-                TacticalTheme.Place(wCode.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -10f), new Vector2(cardW - 32f, 24f));
+                Color glyphColor = sel ? TacticalTheme.AccentGoldHot : TacticalTheme.TextPrimary;
+                if (TryBuildCosmeticCategoryGlyph(well.transform, meta.Code, glyphColor))
+                {
+                    Text category = TacticalTheme.CreateText(well.transform, "СХЕМА КАТЕГОРИИ · #" + (i + 1), 10, TacticalTheme.TextSecondary, TextAnchor.MiddleCenter, bold: true);
+                    TacticalTheme.Place(category.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -26f), new Vector2(cardW - 32f, 16f));
+                }
+                else
+                {
+                    Text wSub = TacticalTheme.CreateText(well.transform, meta.NameRu.ToUpperInvariant(), 9, TacticalTheme.TextMuted, TextAnchor.MiddleCenter, bold: true);
+                    TacticalTheme.Place(wSub.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, 12f), new Vector2(cardW - 32f, 16f));
+                    Text wCode = TacticalTheme.CreateText(well.transform, meta.Code + " #" + (i + 1), 17, sel ? TacticalTheme.AccentGoldHot : TacticalTheme.TextPrimary, TextAnchor.MiddleCenter, bold: true);
+                    TacticalTheme.Place(wCode.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0f, -10f), new Vector2(cardW - 32f, 24f));
+                }
 
                 Text nm = TacticalTheme.CreateText(crt, optName, 12, TacticalTheme.TextPrimary, TextAnchor.MiddleLeft, bold: sel, wrap: true);
                 TacticalTheme.Place(nm.rectTransform, new Vector2(0f, 0f), new Vector2(12f, 32f), new Vector2(cardW - 24f, 32f));
@@ -573,6 +608,55 @@ namespace DummyWarMod.UI
                     mrt.sizeDelta = new Vector2(rightColW - 44f, 38f);
                 }
             }
+        }
+
+        // Category pictograms only: no simulated option thumbnail or preview/profile mutation.
+        // Fixed masks share the existing white UI sprite; every generated rectangle is non-raycast.
+        private static bool TryBuildCosmeticCategoryGlyph(Transform parent, string code, Color color)
+        {
+            string[] rows;
+            switch (code)
+            {
+                case "FCE": rows = new[] { "....####....", "...######...", "..########..", "..##.##.##..", "..########..", "...##..##...", "...######...", "....####....", "..########..", ".##########." }; break;
+                case "EYE": rows = new[] { "............", "............", "#####..#####", "#...#..#...#", "#...####...#", "#...####...#", "#...#..#...#", "#####..#####", "............", "............" }; break;
+                case "GLV": rows = new[] { "...#........", ".#.#.#.#....", ".#######....", ".########.#.", ".##########.", "..########..", "...######...", "...######...", "...######...", "...######..." }; break;
+                case "PNT": rows = new[] { "..########..", "..########..", "..###..###..", "..###..###..", "..###..###..", "..###..###..", "..###..###..", "..###..###..", ".####..####.", ".####..####." }; break;
+                case "HLM": rows = new[] { "....####....", "...######...", "..########..", ".##########.", ".##########.", ".##########.", "############", "............", "............", "............" }; break;
+                default: return false;
+            }
+
+            const float cell = 4f;
+            const float centerY = 8f;
+            for (int y = 0; y < rows.Length; y++)
+            {
+                string row = rows[y];
+                int x = 0;
+                while (x < row.Length)
+                {
+                    if (row[x] != '#') { x++; continue; }
+                    int start = x;
+                    while (x < row.Length && row[x] == '#') x++;
+                    // Merge identical vertical runs into one rectangle to reduce UI objects.
+                    if (y > 0 && CosmeticGlyphHasRun(rows[y - 1], start, x)) continue;
+                    int height = 1;
+                    while (y + height < rows.Length && CosmeticGlyphHasRun(rows[y + height], start, x)) height++;
+                    float width = x - start;
+                    Image bar = TacticalTheme.CreateHairline(parent, "CategoryGlyph_" + y + "_" + start, color);
+                    TacticalTheme.Place(bar.rectTransform, new Vector2(0.5f, 0.5f),
+                        new Vector2((start + width * 0.5f - row.Length * 0.5f) * cell,
+                            centerY + (rows.Length * 0.5f - y - height * 0.5f) * cell),
+                        new Vector2(width * cell, height * cell));
+                }
+            }
+            return true;
+        }
+
+        private static bool CosmeticGlyphHasRun(string row, int start, int end)
+        {
+            if ((start > 0 && row[start - 1] == '#') || (end < row.Length && row[end] == '#')) return false;
+            for (int x = start; x < end; x++)
+                if (row[x] != '#') return false;
+            return true;
         }
 
         private void BuildOperatorLevel3SubCustomize(Transform parent, OperatorSlotId slot, OperatorProfile p, OperatorLoadoutSystem sys, float availH)
