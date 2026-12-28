@@ -1624,7 +1624,7 @@ namespace DummyWarMod.Autopilot
                         Vector3 move = right * h + fwd * v;
                         if (move.sqrMagnitude > 1f) move.Normalize();
                         neutral.Move = move;
-                        neutral.Crouch = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C);
+                        neutral.Crouch = Keys.Held(Keys.Act.Crouch) || Input.GetKey(KeyCode.LeftControl);
                         __instance.Possessed.Input = neutral;
                     }
                     return false;

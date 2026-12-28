@@ -223,12 +223,15 @@ namespace DummyWarMod.Tactics
                 cachedCompassLine = $"{heading}Строй: {GetFormationLabelRu(ActiveFormation)}{windTxt}";
             }
 
+            bool perfHudOn = Optimization.PerformanceGovernorSystem.Instance != null && Optimization.PerformanceGovernorSystem.Instance.ShowPerfHud;
+            float chipY = perfHudOn ? 88f : 58f;
+            float chipW = Mathf.Clamp(cachedCompassLine.Length * 7.2f + 26f, 230f, 420f);
             if (showStrip) UI.TacticalTheme.DrawHudChip(
-                new Rect(Screen.width * 0.5f - 220f, 6f, 440f, 22f),
+                new Rect(16f, chipY, chipW, 22f),
                 cachedCompassLine,
                 UI.TacticalTheme.TextPrimary,
                 UI.TacticalTheme.AccentOrange,
-                TextAnchor.MiddleCenter,
+                TextAnchor.MiddleLeft,
                 11);
 
             if (!string.IsNullOrEmpty(lootPromptText))

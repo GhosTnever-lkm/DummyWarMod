@@ -113,4 +113,133 @@ namespace DummyWarMod.Simulation
             };
         }
     }
+
+    public struct RearViewHoldState
+    {
+        public bool KeyPending;
+        public float HeldSec;
+        public bool Active;
+        public float Blend01;
+    }
+
+    public struct RearViewInput
+    {
+        public bool Enabled;
+        public bool IsThirdPersonAllowed;
+        public bool MenuOrUiBlocking;
+        public bool AltHeld;
+        public bool KeyDown;
+        public bool KeyHeld;
+        public bool AimOrFirePressed;
+        public bool ViewSwitchPressed;
+        public float DeltaSec;
+    }
+
+    public struct RearViewStepOutput
+    {
+        public bool Active;
+        public float Blend01;
+        public bool SuppressVanillaRestDown;
+        public bool EmitShortTapRest;
+    }
+
+    public struct RearViewPose
+    {
+        public float RearYawDeg;
+        public float RearPitchDeg;
+        public float RightOffsetM;
+        public float UpOffsetM;
+        public float BackDistanceM;
+    }
+
+    /// <summary>
+    /// Pure-logic state machine for Hold-C 3rd-person Rear-View ("rear-view mirror").
+    /// Short tap C (&lt;0.20s) preserves vanilla weapon rest; hold C (&gt;=0.20s) looks 180 deg behind
+    /// while WASD continues moving forward and mouse still steers movement heading.
+    /// Aim/Fire/V/UI immediately snaps back forward. Zero UnityEngine dependencies.
+    /// </summary>
+    public static class RearViewCameraModel
+    {
+        public const float HoldThresholdSec = 0.20f;
+        public const float BlendInSpeed = 10.0f;
+        public const float BlendOutSpeed = 14.0f;
+
+        public static RearViewStepOutput Step(ref RearViewHoldState state, in RearViewInput input)
+        {
+            float dt = SimMath.Clamp(SimMath.Sanitize(input.DeltaSec), 0f, 0.25f);
+            state.HeldSec = SimMath.Clamp(SimMath.Sanitize(state.HeldSec), 0f, 10f);
+            state.Blend01 = SimMath.Clamp01(SimMath.Sanitize(state.Blend01));
+
+            if (!input.Enabled || input.AltHeld || !input.IsThirdPersonAllowed || input.MenuOrUiBlocking)
+            {
+                state = default;
+                return default;
+            }
+
+            if (input.AimOrFirePressed || input.ViewSwitchPressed)
+            {
+                state = default;
+                return default;
+            }
+
+            bool suppressRest = false;
+            bool emitShortTap = false;
+
+            if (input.KeyDown)
+            {
+                state.KeyPending = true;
+                state.HeldSec = 0f;
+                suppressRest = true;
+            }
+
+            if (state.KeyPending && input.KeyHeld)
+            {
+                state.HeldSec = SimMath.Min(10f, state.HeldSec + dt);
+                suppressRest = true;
+                if (state.HeldSec >= HoldThresholdSec)
+                {
+                    state.Active = true;
+                }
+            }
+            else if (!input.KeyHeld)
+            {
+                if (state.KeyPending && !state.Active && state.HeldSec < HoldThresholdSec)
+                {
+                    emitShortTap = true;
+                }
+                state.KeyPending = false;
+                state.HeldSec = 0f;
+                state.Active = false;
+            }
+
+            float target = state.Active ? 1f : 0f;
+            float speed = state.Active ? BlendInSpeed : BlendOutSpeed;
+            if (state.Blend01 < target)
+                state.Blend01 = SimMath.Min(target, state.Blend01 + speed * dt);
+            else if (state.Blend01 > target)
+                state.Blend01 = SimMath.Max(target, state.Blend01 - speed * dt);
+
+            return new RearViewStepOutput
+            {
+                Active = state.Active,
+                Blend01 = state.Blend01,
+                SuppressVanillaRestDown = suppressRest,
+                EmitShortTapRest = emitShortTap
+            };
+        }
+
+        public static RearViewPose ComputeRearPose(float camYawDeg, float camPitchDeg, bool inVehicle)
+        {
+            float yaw = SimMath.Sanitize(camYawDeg);
+            float pitch = SimMath.Sanitize(camPitchDeg);
+            return new RearViewPose
+            {
+                RearYawDeg = yaw + 180f,
+                RearPitchDeg = SimMath.Clamp(pitch * 0.45f + 6f, -15f, 28f),
+                RightOffsetM = inVehicle ? 0f : -0.36f,
+                UpOffsetM = inVehicle ? 0.8f : 0.42f,
+                BackDistanceM = inVehicle ? 4.2f : 2.25f
+            };
+        }
+    }
 }

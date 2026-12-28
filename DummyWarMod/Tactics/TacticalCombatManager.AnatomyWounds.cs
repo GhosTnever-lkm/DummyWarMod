@@ -112,6 +112,11 @@ namespace DummyWarMod.Tactics
         /// </summary>
         public void ProcessAnatomicalHit(ArenaTarget target, HitZone zone, Vector3 worldPoint, Vector3 outwardNormal, Vector3 shotDir, float energy, bool helmetStopped)
         {
+            ProcessAnatomicalHit(target, zone, worldPoint, outwardNormal, shotDir, energy, helmetStopped, hasPrecomputedPath: false, precomputedPath: default);
+        }
+
+        public void ProcessAnatomicalHit(ArenaTarget target, HitZone zone, Vector3 worldPoint, Vector3 outwardNormal, Vector3 shotDir, float energy, bool helmetStopped, bool hasPrecomputedPath, in AnatomyPath precomputedPath)
+        {
             if (target == null || target.Body == null || zone == null) return;
             if (PlayerSandboxController.IsProtectedPlayer(target)) return;
             if (float.IsNaN(worldPoint.x) || float.IsInfinity(worldPoint.x)
@@ -129,10 +134,13 @@ namespace DummyWarMod.Tactics
             // Compute exact side index for bilateral limbs (0 = Left, 1 = Right)
             int side = GetLimbSide(rag, zone);
 
-            // Resolve this hit synchronously. The round postfix fills its telemetry only
-            // after this callback, so the previous round's handoff is not a safe wound source.
+            // Reuse precomputed path from Patch_ArenaTarget_Hit.Prefix when available (single trace per hit!)
             AnatomyPath path = default;
-            if (!helmetStopped && validDir && energy > 0f && ModConfig.EnableDeepAnatomy.Value)
+            if (hasPrecomputedPath)
+            {
+                path = precomputedPath;
+            }
+            else if (!helmetStopped && validDir && energy > 0f && ModConfig.EnableDeepAnatomy.Value)
             {
                 BallisticPenetrationPipeline.ComputeBackfaceFreeExitPoint(zone, worldPoint, dir, out Vector3 exit, out _, out _);
                 path = AnatomyTissueModel.TracePath(BodyDeformationSystem.MapRegion(zone.Region),
@@ -197,7 +205,24 @@ namespace DummyWarMod.Tactics
             {
                 if (organs != AnatomicalOrgan.None) TacticalTelemetry.OrganHitsRecorded++;
 
-                // Brain instant kill -> immediately silence any mid-sentence voice!
+                // Sync cardiovascular failure (Heart / Aorta / VenaCava) directly into vanilla heartFailsAt & heartTarget
+                if (outcome.IsCriticalCardiovascular && !rag.Dead)
+                {
+                    if (TacticalReflectionCache.TargetHeartFailsAtRef != null && outcome.HeartFailDelaySec > 0f)
+                    {
+                        float targetFail = Time.time + outcome.HeartFailDelaySec;
+                        float curFail = TacticalReflectionCache.TargetHeartFailsAtRef(target);
+                        if (curFail < 0f || targetFail < curFail)
+                            TacticalReflectionCache.TargetHeartFailsAtRef(target) = targetFail;
+                    }
+                    if (target.Vitals != null && TacticalReflectionCache.PhysiologyHeartTargetRef != null)
+                    {
+                        float curHt = TacticalReflectionCache.PhysiologyHeartTargetRef(target.Vitals);
+                        TacticalReflectionCache.PhysiologyHeartTargetRef(target.Vitals) = Mathf.Min(curHt, 0.12f);
+                    }
+                }
+
+                // Brain / catastrophic heart instant kill -> immediately silence any mid-sentence voice!
                 if (outcome.InstantFatal)
                 {
                     VoiceSoundManager.Instance?.InterruptSpeaker(target.Brain.GetInstanceID());

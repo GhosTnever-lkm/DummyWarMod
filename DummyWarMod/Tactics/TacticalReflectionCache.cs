@@ -35,6 +35,8 @@ namespace DummyWarMod.Tactics
         public delegate void TargetActionFn(ArenaTarget instance);
         public delegate void TargetPhaseFn(ArenaTarget instance, ActiveRagdollPhase phase);
         public delegate void TargetDieFn(ArenaTarget instance, DeathCause cause);
+        public delegate void TargetFootSlipFn(ArenaTarget instance, int side, bool slip);
+        public delegate float TargetGroundAtFn(ArenaTarget instance, Vector3 position);
 
         public delegate void DirectorShowHeadFn(BattleDirector instance, bool show, bool rightArm);
         public delegate Vector3 DirectorPocketFn(RagdollBody body, Vector3 flatLook, bool prone);
@@ -149,6 +151,24 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<ArenaTarget, int> TargetTwitchesRef;
         public static AccessTools.FieldRef<ArenaTarget, float> TargetNextTwitchRef;
         public static AccessTools.FieldRef<ArenaTarget, float> TargetResidualRef;
+        public static AccessTools.FieldRef<ArenaTarget, Quaternion> TargetHeadingRef;
+        public static AccessTools.FieldRef<ArenaTarget, Vector3> TargetSmoothVelRef;
+        public static AccessTools.FieldRef<ArenaTarget, Vector3> TargetRequestedVelRef;
+        public static AccessTools.FieldRef<ArenaTarget, bool[]> TargetFootContactRef;
+        public static AccessTools.FieldRef<ArenaTarget, Vector3[]> TargetFootGoalsRef;
+        public static AccessTools.FieldRef<ArenaTarget, Vector3[]> TargetPlantedRef;
+        public static AccessTools.FieldRef<ArenaTarget, int> TargetSwingFootRef;
+        public static AccessTools.FieldRef<ArenaTarget, int> TargetNextFootRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetStepTimeRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetStepDurationRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetNextStepRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetGroundHeightRef;
+        public static AccessTools.FieldRef<ArenaTarget, ConfigurableJoint> TargetBalanceJointRef;
+        public static AccessTools.FieldRef<ArenaTarget, Quaternion> TargetBalanceRestRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetAgeRef;
+        public static AccessTools.FieldRef<ArenaTarget, float> TargetLastCatchRef;
+        public static TargetFootSlipFn TargetFootSlip;
+        public static TargetGroundAtFn TargetGroundAt;
 
         // FleshDamage.Skin & FleshDamage.Wound inner reflection (zero-alloc hot-path FieldRefs)
         public static readonly Type FleshSkinType = SafeInnerType(typeof(FleshDamage), "Skin");
@@ -181,6 +201,7 @@ namespace DummyWarMod.Tactics
         public static AtmosphereActionFn AtmosphereBuildSky;
         public static AccessTools.FieldRef<NearLamp, Light> NearLampLightRef;
         public static AccessTools.FieldRef<ScopeSight, Material> ScopeSightMatRef;
+        public static AccessTools.FieldRef<ScopeSight, MeshRenderer> ScopeSightEyepieceRef;
         public static AccessTools.FieldRef<RenderTexture> ScopeSightImageStaticRef;
         public static AccessTools.FieldRef<Camera> ScopeSightViewStaticRef;
 
@@ -212,6 +233,13 @@ namespace DummyWarMod.Tactics
         public static AccessTools.FieldRef<BattleDirector, Vector3> DirectorPunchRef;
         public static AccessTools.FieldRef<BattleDirector, bool> DirectorRunOnRef;
         public static AccessTools.FieldRef<BattleDirector, bool> DirectorProneOnRef;
+        public static AccessTools.FieldRef<BattleDirector, float> DirectorRestPressedAtRef;
+        public static AccessTools.FieldRef<BattleDirector, Vector3> DirectorShoulderRef;
+        public static AccessTools.FieldRef<BattleDirector, bool> DirectorShoulderSetRef;
+        public static AccessTools.FieldRef<BattleDirector, Vector3> DirectorRideCentreRef;
+        public static AccessTools.FieldRef<BattleDirector, float> DirectorRideZoomRef;
+        public static AccessTools.FieldRef<CarriedRifle, float> RifleWallPushRef;
+        public static AccessTools.FieldRef<Physiology, float> PhysiologyHeartTargetRef;
         public static AccessTools.FieldRef<ArenaTarget, float> TargetLeanNowRef;
         public static AccessTools.FieldRef<BattleDirector, Vector3[]> DirectorPrisonPointRef;
         public static Func<BattleDirector, int, Vector3> DirectorFindPrison;
@@ -291,6 +319,7 @@ namespace DummyWarMod.Tactics
             AtmosphereBuildSky = SafeDelegate<AtmosphereActionFn>(typeof(Atmosphere), "BuildSky", Type.EmptyTypes);
             NearLampLightRef = SafeFieldRef<NearLamp, Light>("lamp");
             ScopeSightMatRef = SafeFieldRef<ScopeSight, Material>("material");
+            ScopeSightEyepieceRef = SafeFieldRef<ScopeSight, MeshRenderer>("eyepiece");
             ScopeSightImageStaticRef = SafeStaticFieldRef<RenderTexture>(typeof(ScopeSight), "image");
             ScopeSightViewStaticRef = SafeStaticFieldRef<Camera>(typeof(ScopeSight), "view");
             LightingRefsReady = AtmosphereApplySky != null && AtmosphereProbeRef != null
@@ -371,6 +400,24 @@ namespace DummyWarMod.Tactics
             TargetTwitchesRef = SafeFieldRef<ArenaTarget, int>("twitches");
             TargetNextTwitchRef = SafeFieldRef<ArenaTarget, float>("nextTwitch");
             TargetResidualRef = SafeFieldRef<ArenaTarget, float>("ResidualReflexSeconds");
+            TargetHeadingRef = SafeFieldRef<ArenaTarget, Quaternion>("heading");
+            TargetSmoothVelRef = SafeFieldRef<ArenaTarget, Vector3>("smoothVelocity");
+            TargetRequestedVelRef = SafeFieldRef<ArenaTarget, Vector3>("requestedVelocity");
+            TargetFootContactRef = SafeFieldRef<ArenaTarget, bool[]>("footContact");
+            TargetFootGoalsRef = SafeFieldRef<ArenaTarget, Vector3[]>("footGoals");
+            TargetPlantedRef = SafeFieldRef<ArenaTarget, Vector3[]>("planted");
+            TargetSwingFootRef = SafeFieldRef<ArenaTarget, int>("swingFoot");
+            TargetNextFootRef = SafeFieldRef<ArenaTarget, int>("nextFoot");
+            TargetStepTimeRef = SafeFieldRef<ArenaTarget, float>("stepTime");
+            TargetStepDurationRef = SafeFieldRef<ArenaTarget, float>("stepDuration");
+            TargetNextStepRef = SafeFieldRef<ArenaTarget, float>("nextStep");
+            TargetGroundHeightRef = SafeFieldRef<ArenaTarget, float>("groundHeight");
+            TargetBalanceJointRef = SafeFieldRef<ArenaTarget, ConfigurableJoint>("balanceJoint");
+            TargetBalanceRestRef = SafeFieldRef<ArenaTarget, Quaternion>("balanceRest");
+            TargetAgeRef = SafeFieldRef<ArenaTarget, float>("age");
+            TargetLastCatchRef = SafeFieldRef<ArenaTarget, float>("lastCatch");
+            TargetFootSlip = SafeDelegate<TargetFootSlipFn>(typeof(ArenaTarget), "FootSlip", new[] { typeof(int), typeof(bool) });
+            TargetGroundAt = SafeDelegate<TargetGroundAtFn>(typeof(ArenaTarget), "GroundAt", new[] { typeof(Vector3) });
 
             TargetLookArmour = SafeDelegate<TargetActionFn>(typeof(ArenaTarget), "LookArmour", Type.EmptyTypes);
             TargetUpdateHealth = SafeDelegate<TargetActionFn>(typeof(ArenaTarget), "UpdateHealth", Type.EmptyTypes);
@@ -399,6 +446,13 @@ namespace DummyWarMod.Tactics
             DirectorPunchRef = SafeFieldRef<BattleDirector, Vector3>("punch");
             DirectorRunOnRef = SafeFieldRef<BattleDirector, bool>("runOn");
             DirectorProneOnRef = SafeFieldRef<BattleDirector, bool>("proneOn");
+            DirectorRestPressedAtRef = SafeFieldRef<BattleDirector, float>("restPressedAt");
+            DirectorShoulderRef = SafeFieldRef<BattleDirector, Vector3>("shoulder");
+            DirectorShoulderSetRef = SafeFieldRef<BattleDirector, bool>("shoulderSet");
+            DirectorRideCentreRef = SafeFieldRef<BattleDirector, Vector3>("rideCentre");
+            DirectorRideZoomRef = SafeFieldRef<BattleDirector, float>("rideZoom");
+            RifleWallPushRef = SafeFieldRef<CarriedRifle, float>("wallPush");
+            PhysiologyHeartTargetRef = SafeFieldRef<Physiology, float>("heartTarget");
             TargetLeanNowRef = SafeFieldRef<ArenaTarget, float>("leanNow");
             DirectorPrisonPointRef = SafeFieldRef<BattleDirector, Vector3[]>("prisonPoint");
             DirectorFindPrison = SafeDelegate<Func<BattleDirector, int, Vector3>>(typeof(BattleDirector), "FindPrison", new[] { typeof(int) });

@@ -77,9 +77,15 @@ namespace DummyWarMod.Simulation
                 AnatomicalOrgan.ThoracicSpine | AnatomicalOrgan.LumbarSpine | AnatomicalOrgan.PelvisBone |
                 AnatomicalOrgan.FemurOrKnee | AnatomicalOrgan.ArmShoulderBone;
 
+            // Heavy calibers (.338 / .50 BMG / high-velocity 7.62x54R close) generate temporary cavitation
+            // that honestly damages adjacent internal organs rather than using artificial HP bars.
+            float cavRadius = (remaining >= 3.0f && (region == AnatomicalRegion.Head || region == AnatomicalRegion.Chest || region == AnatomicalRegion.Pelvis))
+                ? SimMath.Clamp((remaining - 2.8f) * 0.012f, 0f, 0.048f)
+                : 0f;
+
             // A miss or soft graze needs only one geometry query, not a scan of every slice.
             var possibleBones = AnatomyModel.TraceBones(region, entry, exit, side, 1f);
-            var possibleOrgans = AnatomyModel.TraceOrgans(region, entry, exit, side) & ~skeleton;
+            var possibleOrgans = AnatomyModel.TraceOrgans(region, entry, exit, side, cavRadius) & ~skeleton;
             for (int i = 1; i <= slices; i++)
             {
                 SimVec3 start = path.End;
@@ -102,7 +108,7 @@ namespace DummyWarMod.Simulation
                 var bones = (possibleBones & ~path.Contacts) == 0 ? BoneFractureFlags.None
                     : AnatomyModel.TraceBones(region, start, path.End, side, 1f) & ~path.Contacts;
                 var organs = (possibleOrgans & ~path.Organs) == 0 ? AnatomicalOrgan.None
-                    : AnatomyModel.TraceOrgans(region, start, path.End, side) & possibleOrgans & ~path.Organs;
+                    : AnatomyModel.TraceOrgans(region, start, path.End, side, cavRadius) & possibleOrgans & ~path.Organs;
                 while (bones != 0)
                 {
                     var bone = (BoneFractureFlags)((int)bones & -(int)bones);

@@ -386,7 +386,8 @@ namespace DummyWarMod.Simulation
                     ExtraTrauma = extraTrauma,
                     ExtraBloodLossMl = extraBleed,
                     ForceCollapse = true,
-                    InstantLethal = projected >= 165f || (isChest && hitVitalOrgan && energy >= 2.75f)
+                    // Honest lethality: non-vital flesh misses incapacitate via shock/bleed rather than instant HP death.
+                    InstantLethal = (isChest && hitVitalOrgan && energy >= 2.75f) || projected >= 185f
                 };
             }
 
@@ -406,7 +407,7 @@ namespace DummyWarMod.Simulation
                     ExtraTrauma = extraTrauma,
                     ExtraBloodLossMl = extraBleed,
                     ForceCollapse = projected >= 92f || hitVitalOrgan,
-                    InstantLethal = projected >= 172f
+                    InstantLethal = hitVitalOrgan && projected >= 172f
                 };
             }
 
@@ -420,7 +421,7 @@ namespace DummyWarMod.Simulation
                 ExtraTrauma = pTrauma,
                 ExtraBloodLossMl = pBleed,
                 ForceCollapse = safeTrauma + pTrauma >= 105f,
-                InstantLethal = safeTrauma + pTrauma >= 175f
+                InstantLethal = false
             };
         }
 

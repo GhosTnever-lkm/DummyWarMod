@@ -278,7 +278,7 @@ namespace DummyWarMod.Weapons
                 }
                 lastObservedRounds = roundsNow;
                 bool mountedNow = currentMount.Kind != WeaponMountKind.None;
-                bool crouchingOrProne = Input.GetKey(KeyCode.C) || Input.GetKey(KeyCode.LeftControl);
+                bool crouchingOrProne = Keys.Held(Keys.Act.Crouch) || Input.GetKey(KeyCode.LeftControl);
                 float stamina01 = CombatStaminaSystem.Instance != null ? CombatStaminaSystem.Instance.State.Stamina01 : 1f;
                 if (float.IsNaN(stamina01) || float.IsInfinity(stamina01)) stamina01 = 1f;
                 currentBurstRecoilMult = SanitizePositive(
@@ -390,6 +390,18 @@ namespace DummyWarMod.Weapons
                 float swayMult = currentMount.Kind != WeaponMountKind.None ? SanitizePositive(currentMount.SwayMultiplier, 1f) : 1f;
                 if (CombatStaminaSystem.Instance != null)
                     swayMult *= SanitizePositive(CombatStaminaSystem.Instance.CurrentSwayMultiplier, 1f);
+                // Symmetric anatomical player injury tremor (arm fracture / blood loss / pain shock)
+                float injuryTremor = 0f;
+                if (dir != null && dir.Possessed != null && dir.Possessed.Body != null)
+                {
+                    var pAnat = TacticalCombatManager.Instance?.InspectAnatomy(dir.Possessed.Body);
+                    if (pAnat != null) swayMult *= Mathf.Clamp(pAnat.GetSnapshot().AimSwayMult, 1f, 3.2f);
+                    if (DeepPhysiologyRuntime.Instance != null
+                        && DeepPhysiologyRuntime.Instance.TryGetPlayerState(out _, out PhysiologyOutput pOut))
+                    {
+                        injuryTremor = Mathf.Clamp(pOut.AimTremorDeg, 0f, 3.5f);
+                    }
+                }
                 swayMult *= SanitizePositive(currentBurstRecoilMult, 1f);
                 swayMult *= Mathf.Lerp(1f, 0.28f, adsBlend) * adsAxisLock;
 
@@ -401,9 +413,11 @@ namespace DummyWarMod.Weapons
 
                 float walkAmt = Mathf.Clamp01((speed - 0.4f) / 3.8f) * swayMult;
                 float idleAmt = (1f - walkAmt * 0.7f) * swayMult;
+                float tremorX = injuryTremor > 0.05f ? Mathf.Sin(now * 9.3f) * injuryTremor * 0.0016f * adsAxisLock : 0f;
+                float tremorY = injuryTremor > 0.05f ? Mathf.Cos(now * 11.7f) * injuryTremor * 0.0014f * adsAxisLock : 0f;
 
-                float bobX = Mathf.Sin(bobPhase) * (0.0085f * walkAmt + 0.0014f * idleAmt);
-                float bobY = Mathf.Abs(Mathf.Cos(bobPhase)) * (-0.0075f * walkAmt) + Mathf.Sin(bobPhase * 0.5f) * (0.0022f * idleAmt);
+                float bobX = Mathf.Sin(bobPhase) * (0.0085f * walkAmt + 0.0014f * idleAmt) + tremorX;
+                float bobY = Mathf.Abs(Mathf.Cos(bobPhase)) * (-0.0075f * walkAmt) + Mathf.Sin(bobPhase * 0.5f) * (0.0022f * idleAmt) + tremorY;
                 float walkRoll = Mathf.Sin(bobPhase) * (-1.9f * walkAmt);
 
                 float sprintPitch = sprintBlend * 9.5f * adsAxisLock;

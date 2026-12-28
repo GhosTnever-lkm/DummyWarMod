@@ -83,7 +83,8 @@ namespace DummyWarMod.Optimization
 
                 if (!TestLabConfig.IsHeadless)
                 {
-                    QualitySettings.shadowDistance = CurrentDecision.ShadowDistanceMeters;
+                    bool shadowsOff = ModConfig.ShadowMode != null && ModConfig.ShadowMode.Value == 0;
+                    QualitySettings.shadowDistance = shadowsOff ? 0f : CurrentDecision.ShadowDistanceMeters;
                 }
 
                 if (CurrentDecision.TriggerRamCleanup)

@@ -115,6 +115,10 @@ namespace DummyWarMod.Maps
 
             LoadedMapInfo info = null;
             Dictionary<string, Texture2D> texCache = null;
+            // This transaction owns only objects and assets allocated below.
+            // A caller-provided root or its pre-existing children are never destroyed.
+            var importObjects = new List<GameObject>(24);
+            bool committed = false;
             try
             {
                 byte[] bytes = File.ReadAllBytes(fullPath);
@@ -141,7 +145,7 @@ namespace DummyWarMod.Maps
                         info.LocalBounds = new Bounds(Vector3.zero, Vector3.one);
 
                     uint chunkCount = br.ReadUInt32();
-                    if (chunkCount == 0 || chunkCount > 256) { Dispose(info); return null; }
+                    if (chunkCount == 0 || chunkCount > 256) return null;
                     int sanVerts = 0, sanNorms = 0, sanUvs = 0;
 
                     for (int c = 0; c < chunkCount; c++)
@@ -198,11 +202,10 @@ namespace DummyWarMod.Maps
                         var tris = new int[vCount];
                         for (int i = 0; i < vCount; i++) tris[i] = i;
 
-                        var mesh = new Mesh
-                        {
-                            name = $"{dwmapFileName}_Chunk{c}",
-                            hideFlags = HideFlags.HideAndDontSave
-                        };
+                        var mesh = new Mesh();
+                        info.Meshes.Add(mesh);
+                        mesh.name = $"{dwmapFileName}_Chunk{c}";
+                        mesh.hideFlags = HideFlags.HideAndDontSave;
                         mesh.vertices = verts;
                         mesh.normals = norms;
                         mesh.uv = uvs;
@@ -210,7 +213,6 @@ namespace DummyWarMod.Maps
                         if (chunkSanNorms > vCount / 4)
                             mesh.RecalculateNormals();
                         mesh.RecalculateBounds();
-                        info.Meshes.Add(mesh);
 
                         float safeR = r, safeG = g, safeB = b;
                         if (!string.IsNullOrEmpty(texName) && Mathf.Max(safeR, Mathf.Max(safeG, safeB)) < 0.02f)
@@ -221,13 +223,12 @@ namespace DummyWarMod.Maps
                         float maxGloss = (a > 0.95f && safeMetal < 0.35f) ? 0.55f : 0.75f;
                         float safeGloss = Mathf.Clamp(gloss, 0.04f, maxGloss);
 
-                        Material mat = new Material(std)
-                        {
-                            name = $"{dwmapFileName}_Mat{c}",
-                            color = new Color(Mathf.Clamp01(safeR), Mathf.Clamp01(safeG), Mathf.Clamp01(safeB), Mathf.Clamp01(a)),
-                            enableInstancing = true,
-                            hideFlags = HideFlags.HideAndDontSave
-                        };
+                        Material mat = new Material(std);
+                        info.Materials.Add(mat);
+                        mat.name = $"{dwmapFileName}_Mat{c}";
+                        mat.color = new Color(Mathf.Clamp01(safeR), Mathf.Clamp01(safeG), Mathf.Clamp01(safeB), Mathf.Clamp01(a));
+                        mat.enableInstancing = true;
+                        mat.hideFlags = HideFlags.HideAndDontSave;
                         if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", safeMetal);
                         if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", safeGloss);
 
@@ -236,8 +237,8 @@ namespace DummyWarMod.Maps
                             if (!texCache.TryGetValue(texName, out Texture2D tex))
                             {
                                 tex = LoadMapTexture(texName, pointFilterTextures);
-                                texCache[texName] = tex;
                                 if (tex != null) info.Textures.Add(tex);
+                                texCache[texName] = tex;
                             }
                             if (tex != null && mat.HasProperty("_MainTex"))
                             {
@@ -253,9 +254,8 @@ namespace DummyWarMod.Maps
                                 mat.mainTextureScale = new Vector2(18f, 18f);
                             }
                         }
-                        info.Materials.Add(mat);
-
                         var go = new GameObject($"ExtMapChunk_{c}");
+                        importObjects.Add(go);
                         go.layer = 0; // Default layer for bullets, physics, ragdolls & NavMesh
                         go.transform.SetParent(root, false);
 
@@ -271,11 +271,17 @@ namespace DummyWarMod.Maps
                         info.ChunkCount++;
                         info.TotalTris += (int)(vCount / 3);
                     }
+                    if ((uint)info.ChunkCount != chunkCount)
+                    {
+                        Plugin.Log?.LogWarning($"[ExternalMap] Incomplete import of '{dwmapFileName}': {info.ChunkCount}/{chunkCount} chunks.");
+                        return null;
+                    }
                     if (sanVerts > 0 || sanNorms > 0 || sanUvs > 0) Plugin.Log?.LogWarning($"[ExternalMap] Sanitized non-finite data in '{dwmapFileName}': verts={sanVerts}, norms={sanNorms}, uvs={sanUvs}");
                 }
 
                 // Add invisible safety catch-floor below lowest map geometry so no ragdoll or soldier falls into void
                 var catchFloor = new GameObject("ExtMap_SafetyFloor");
+                importObjects.Add(catchFloor);
                 catchFloor.layer = 0;
                 catchFloor.transform.SetParent(root, false);
                 catchFloor.transform.localPosition = new Vector3(
@@ -286,15 +292,41 @@ namespace DummyWarMod.Maps
                 bc.size = new Vector3(info.LocalBounds.size.x + 12f, 1.0f, info.LocalBounds.size.z + 12f);
 
                 Plugin.Log?.LogInfo($"[ExternalMap] Loaded '{dwmapFileName}': {info.ChunkCount} chunks, {info.TotalTris} tris, bounds={info.LocalBounds.size}");
+                committed = true;
                 return info;
             }
             catch (Exception ex)
             {
-                Dispose(info);
                 ModDiagnostics.LogCaught("ExternalMapLoader.BuildMapIntoRoot", ex);
                 return null;
             }
-            finally { texCache?.Clear(); }
+            finally
+            {
+                texCache?.Clear();
+                if (!committed)
+                {
+                    // Remove only children allocated by this failed attempt;
+                    // hide them immediately while Unity's Destroy is deferred.
+                    try
+                    {
+                        for (int i = importObjects.Count - 1; i >= 0; i--)
+                        {
+                            GameObject owned = importObjects[i];
+                            if (owned == null) continue;
+                            try
+                            {
+                                try { owned.SetActive(false); }
+                                finally { UnityEngine.Object.Destroy(owned); }
+                            }
+                            catch (Exception ex)
+                            {
+                                ModDiagnostics.LogCaught("ExternalMapLoader.DiscardObject", ex);
+                            }
+                        }
+                    }
+                    finally { Dispose(info); }
+                }
+            }
         }
 
         private static System.Reflection.MethodInfo miLoadImage;
@@ -302,6 +334,7 @@ namespace DummyWarMod.Maps
         private static Texture2D LoadMapTexture(string texName, bool pointFilter)
         {
             if (!TryResolveSafeMapPath(texName, out string texPath) || !File.Exists(texPath)) return null;
+            Texture2D candidate = null;
             try
             {
                 if (miLoadImage == null)
@@ -313,25 +346,25 @@ namespace DummyWarMod.Maps
                 if (miLoadImage == null) return null;
 
                 byte[] png = File.ReadAllBytes(texPath);
-                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true)
-                {
-                    name = "DW_MapTex_" + texName,
-                    wrapMode = TextureWrapMode.Repeat,
-                    filterMode = pointFilter ? FilterMode.Point : FilterMode.Bilinear,
-                    hideFlags = HideFlags.HideAndDontSave
-                };
-                bool ok = (bool)miLoadImage.Invoke(null, new object[] { tex, png, false });
-                if (!ok)
-                {
-                    UnityEngine.Object.Destroy(tex);
-                    return null;
-                }
-                return tex;
+                candidate = new Texture2D(2, 2, TextureFormat.RGBA32, true);
+                candidate.name = "DW_MapTex_" + texName;
+                candidate.wrapMode = TextureWrapMode.Repeat;
+                candidate.filterMode = pointFilter ? FilterMode.Point : FilterMode.Bilinear;
+                candidate.hideFlags = HideFlags.HideAndDontSave;
+                bool ok = (bool)miLoadImage.Invoke(null, new object[] { candidate, png, false });
+                if (!ok) return null;
+                Texture2D loaded = candidate;
+                candidate = null; // transfer ownership to the import
+                return loaded;
             }
             catch (Exception ex)
             {
                 ModDiagnostics.LogCaught("ExternalMapLoader.LoadMapTexture", ex);
                 return null;
+            }
+            finally
+            {
+                if (candidate != null) UnityEngine.Object.Destroy(candidate);
             }
         }
 

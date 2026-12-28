@@ -60,7 +60,7 @@ namespace DummyWarMod.Simulation
             int maxDynCorpses = preset == 0 ? 14 : (preset == 1 ? 8 : (preset == 2 ? 5 : 3));
             int maxTotalCorpses = preset == 0 ? 28 : (preset == 1 ? 16 : (preset == 2 ? 10 : 6));
             float freezeAfter = preset == 0 ? 30f : (preset == 1 ? 12f : (preset == 2 ? 6f : 3f));
-            float staticAfter = preset == 0 ? 45f : (preset == 1 ? 16f : (preset == 2 ? 8f : 4f));
+            float staticAfter = 60f;
 
             // Scale down under high soldier count (50v50 / 100v100) or high RAM pressure
             if (alive >= 120 || pressure > 0.78f)
@@ -69,7 +69,6 @@ namespace DummyWarMod.Simulation
                 maxDynCorpses = Math.Min(maxDynCorpses, 3);
                 maxTotalCorpses = Math.Min(maxTotalCorpses, 8);
                 freezeAfter = Math.Min(freezeAfter, 4f);
-                staticAfter = Math.Min(staticAfter, 6f);
             }
             else if (alive >= 60 || pressure > 0.55f)
             {
@@ -77,7 +76,6 @@ namespace DummyWarMod.Simulation
                 maxDynCorpses = Math.Min(maxDynCorpses, 5);
                 maxTotalCorpses = Math.Min(maxTotalCorpses, 12);
                 freezeAfter = Math.Min(freezeAfter, 8f);
-                staticAfter = Math.Min(staticAfter, 11f);
             }
 
             // Dynamic pathfinding budget: vanilla was hardcoded to 2 paths/frame which starves 200 bots,
@@ -204,8 +202,9 @@ namespace DummyWarMod.Simulation
                     };
                 }
 
-                // Keep settled corpses tangible for 180 seconds (3 minutes) before allowing collider-less StaticCorpse!
-                if (deadSeconds >= Math.Max(180.0f, budget.CorpseStaticAfterSec) && distanceToCamera >= 8f)
+                // Keep settled corpses tangible for CorpseStaticAfterSec (default 60s = 1 min) everywhere, including near the player.
+                float staticThreshold = budget.CorpseStaticAfterSec > 0f ? budget.CorpseStaticAfterSec : 60f;
+                if (deadSeconds >= staticThreshold)
                 {
                     return new LodAssignment
                     {

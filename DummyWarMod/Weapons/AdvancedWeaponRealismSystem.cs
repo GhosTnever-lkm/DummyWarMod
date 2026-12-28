@@ -134,7 +134,7 @@ namespace DummyWarMod.Weapons
             float now = Time.time;
             ConsecutiveShots = (now - lastShotTime <= 0.45f) ? ConsecutiveShots + 1 : 1;
             lastShotTime = now;
-            BarrelHeat01 = Sanitize01(Sanitize01(BarrelHeat01) + 0.048f);
+            BarrelHeat01 = Sanitize01(Sanitize01(BarrelHeat01) + 0.012f);
             ThermalMirage01 = Sanitize01(WeaponReliabilityModel.ComputeThermalMirage01(BarrelHeat01));
             BurstThermalStress01 = Sanitize01(WeaponReliabilityModel.ComputeBurstThermalStress01(BarrelHeat01, ConsecutiveShots, isMachineGun));
             SuppressorState = AdvancedBallisticsModel.StepSuppressorHeat(Sanitize01(SuppressorState.Heat01), true, 0.02f);
@@ -164,7 +164,7 @@ namespace DummyWarMod.Weapons
                 weather = (int)DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather;
 
             CurrentWind = AdvancedBallisticsModel.StepWind(Time.time, weather);
-            BarrelHeat01 = Sanitize01(Sanitize01(BarrelHeat01) - 0.045f * dt);
+            BarrelHeat01 = Sanitize01(Sanitize01(BarrelHeat01) - 0.016f * dt);
             if (ConsecutiveShots > 0 && Time.time - lastShotTime > 0.65f) ConsecutiveShots = 0;
             ThermalMirage01 = Sanitize01(WeaponReliabilityModel.ComputeThermalMirage01(BarrelHeat01));
             BurstThermalStress01 = Sanitize01(WeaponReliabilityModel.ComputeBurstThermalStress01(BarrelHeat01, ConsecutiveShots, false));

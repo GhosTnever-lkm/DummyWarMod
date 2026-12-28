@@ -613,12 +613,42 @@ namespace DummyWarMod.Tactics
             }
         }
 
+        // Scoped honest-lethality guard active ONLY during ArenaTarget.Hit execution (cleared in Finalizer!)
+        private static int activeHitTargetId;
+        private static bool suppressVanillaBrainDie;
+        private static bool suppressVanillaTraumaDie;
+
+        [HarmonyPatch(typeof(ArenaTarget), "Die", new[] { typeof(DeathCause) })]
+        private static class Patch_ArenaTarget_Die_HonestAnatomy
+        {
+            private static bool Prefix(ArenaTarget __instance, DeathCause cause)
+            {
+                if (__instance == null || activeHitTargetId == 0) return true;
+                if (__instance.GetInstanceID() != activeHitTargetId) return true;
+                if (cause == DeathCause.Brain && suppressVanillaBrainDie) return false;
+                if (cause == DeathCause.Trauma && suppressVanillaTraumaDie) return false;
+                return true;
+            }
+        }
+
         [HarmonyPatch(typeof(ArenaTarget), nameof(ArenaTarget.Hit))]
         private static class Patch_ArenaTarget_Hit
         {
-            private static bool Prefix(ArenaTarget __instance, HitZone zone, Vector3 point, Vector3 direction, Vector3 normal, ref float energy, out bool __state)
+            private struct HitState
             {
-                __state = false;
+                public bool IsNeckHit;
+                public bool HasPrecomputedPath;
+                public AnatomyPath PrecomputedPath;
+                public AnatomicalDeathDecision DeathDecision;
+                public float PreTrauma;
+            }
+
+            private static bool Prefix(ArenaTarget __instance, HitZone zone, Vector3 point, Vector3 direction, Vector3 normal, ref float energy, out HitState __state)
+            {
+                __state = default;
+                activeHitTargetId = 0;
+                suppressVanillaBrainDie = false;
+                suppressVanillaTraumaDie = false;
                 if (PlayerSandboxController.IsProtectedPlayer(__instance))
                 {
                     return false;
@@ -637,42 +667,92 @@ namespace DummyWarMod.Tactics
                         stArmor.PendingArmorResidualEnergy = -1f;
                     }
                 }
-                if (!ModConfig.EnableMedicalOverhaul.Value || __instance == null || __instance.Body == null || __instance.Body.Dead || zone == null)
+                if (__instance == null || __instance.Body == null || __instance.Body.Dead || zone == null)
                     return true;
 
-                bool isHead = zone.Region == BodyRegion.Head && __instance.Body.Head != null;
-                bool isChest = zone.Region == BodyRegion.Chest && __instance.Body.Chest != null;
-                Vector3 localHead = isHead ? __instance.Body.Head.transform.InverseTransformPoint(point) : Vector3.zero;
-                float headY = localHead.y;
-                float chestY = isChest ? __instance.Body.Chest.transform.InverseTransformPoint(point).y : 0f;
+                __state.PreTrauma = TacticalReflectionCache.TargetTraumaRef != null ? TacticalReflectionCache.TargetTraumaRef(__instance) : 0f;
 
-                // Anterior mouth / mandible hits (z >= 0.046, y > -0.085) are Jaw/Mouth wounds, NOT throat/neck wounds!
-                bool isAnteriorMouthJaw = isHead && localHead.z >= 0.046f && headY > -0.085f;
-                if (!isAnteriorMouthJaw && NeckWoundModel.IsNeckHit(isHead, headY, isChest, chestY))
+                if (ModConfig.EnableMedicalOverhaul.Value)
                 {
-                    __state = true;
-                    if (isHead && energy >= 2.4f)
+                    bool isHead = zone.Region == BodyRegion.Head && __instance.Body.Head != null;
+                    bool isChest = zone.Region == BodyRegion.Chest && __instance.Body.Chest != null;
+                    Vector3 localHead = isHead ? __instance.Body.Head.transform.InverseTransformPoint(point) : Vector3.zero;
+                    float headY = localHead.y;
+                    float chestY = isChest ? __instance.Body.Chest.transform.InverseTransformPoint(point).y : 0f;
+
+                    // Anterior mouth / mandible hits (z >= 0.046, y > -0.085) are Jaw/Mouth wounds, NOT throat/neck wounds!
+                    bool isAnteriorMouthJaw = isHead && localHead.z >= 0.046f && headY > -0.085f;
+                    if (!isAnteriorMouthJaw && NeckWoundModel.IsNeckHit(isHead, headY, isChest, chestY))
                     {
-                        energy = 1.85f;
+                        __state.IsNeckHit = true;
+                        if (isHead && energy >= 2.4f)
+                        {
+                            energy = 1.85f;
+                        }
                     }
+                }
+
+                // Single synchronous AnatomyPath trace + honest anatomical death guard BEFORE vanilla Hit runs!
+                if (ModConfig.EnableDeepAnatomy.Value && energy > 0f
+                    && !float.IsNaN(direction.x) && !float.IsInfinity(direction.x) && direction.sqrMagnitude > 1e-6f)
+                {
+                    Vector3 dirNorm = direction.normalized;
+                    int side = TacticalCombatManager.GetLimbSide(__instance.Body, zone);
+                    AnatomicalRegion reg = BodyDeformationSystem.MapRegion(zone.Region);
+                    BallisticPenetrationPipeline.ComputeBackfaceFreeExitPoint(zone, point, dirNorm, out Vector3 exitPt, out _, out _);
+                    AnatomyPath path = AnatomyTissueModel.TracePath(
+                        reg,
+                        TacticalCombatManager.ToSim(zone.transform.InverseTransformPoint(point)),
+                        TacticalCombatManager.ToSim(zone.transform.InverseTransformPoint(exitPt)),
+                        side,
+                        energy);
+                    __state.HasPrecomputedPath = true;
+                    __state.PrecomputedPath = path;
+                    __state.DeathDecision = AnatomyModel.EvaluateAnatomicalDeathRules(reg, path.Organs, path.Fractures, energy);
+
+                    activeHitTargetId = __instance.GetInstanceID();
+                    suppressVanillaBrainDie = __state.DeathDecision.SuppressVanillaBrainDeath;
+                    suppressVanillaTraumaDie = __state.DeathDecision.SuppressVanillaTraumaDeath;
                 }
                 return true;
             }
 
-            private static void Postfix(ArenaTarget __instance, HitZone zone, Vector3 point, Vector3 direction, Vector3 normal, float energy, bool __state)
+            private static Exception Finalizer(Exception __exception)
             {
+                activeHitTargetId = 0;
+                suppressVanillaBrainDie = false;
+                suppressVanillaTraumaDie = false;
+                return __exception;
+            }
+
+            private static void Postfix(ArenaTarget __instance, HitZone zone, Vector3 point, Vector3 direction, Vector3 normal, float energy, HitState __state)
+            {
+                // Release scoped guard before our own anatomical deaths run below.
+                activeHitTargetId = 0;
+                suppressVanillaBrainDie = false;
+                suppressVanillaTraumaDie = false;
+
                 if (__instance == null || __instance.Body == null) return;
                 if (PlayerSandboxController.IsProtectedPlayer(__instance)) return;
 
                 // Distinct flesh ballistic impact thud
                 TacticalAcousticsEngine.Instance?.PlayMaterialImpact(point, ImpactSurfaceKind.Flesh, energy);
 
-                // 1. Realistic torso lethality (fixes SVD 7.62x54R taking 4-5 shots!)
+                // Clamp limb trauma so shots to foot/hand/arm/leg NEVER cause abstract HP-bar trauma death!
+                if (__state.DeathDecision.ClampLimbTrauma && !__instance.Body.Dead && TacticalReflectionCache.TargetTraumaRef != null)
+                {
+                    float curT = TacticalReflectionCache.TargetTraumaRef(__instance);
+                    float maxAllowed = Mathf.Max(__state.PreTrauma, 75f);
+                    if (curT > maxAllowed) TacticalReflectionCache.TargetTraumaRef(__instance) = maxAllowed;
+                }
+
+                // 1. Realistic torso lethality (fixes SVD 7.62x54R taking 4-5 shots while keeping soft-tissue misses non-instant!)
                 if (ModConfig.EnableRealisticLethality.Value && !__instance.Body.Dead && zone != null
                     && (zone.Region == BodyRegion.Chest || zone.Region == BodyRegion.Pelvis))
                 {
                     float curTrauma = TacticalReflectionCache.TargetTraumaRef != null ? TacticalReflectionCache.TargetTraumaRef(__instance) : 0f;
-                    bool vital = (__instance.LastOrgans & (Organ.Heart | Organ.Aorta | Organ.LeftLung | Organ.RightLung | Organ.Liver | Organ.ThoracicSpine | Organ.LumbarSpine)) != 0;
+                    bool vital = (__instance.LastOrgans & (Organ.Heart | Organ.Aorta | Organ.LeftLung | Organ.RightLung | Organ.Liver | Organ.ThoracicSpine | Organ.LumbarSpine)) != 0
+                        || (__state.HasPrecomputedPath && (__state.PrecomputedPath.Organs & (AnatomicalOrgan.Heart | AnatomicalOrgan.Aorta | AnatomicalOrgan.VenaCava | AnatomicalOrgan.LeftLung | AnatomicalOrgan.RightLung | AnatomicalOrgan.Liver | AnatomicalOrgan.Spleen | AnatomicalOrgan.ThoracicSpine | AnatomicalOrgan.LumbarSpine)) != 0);
                     bool isCiv = __instance.Brain == null;
                     var lethal = LethalityModel.EvaluatePenetratingTorsoHit(
                         zone.Region == BodyRegion.Chest,
@@ -702,8 +782,13 @@ namespace DummyWarMod.Tactics
 
                 if (__instance.Body.Dead)
                 {
-                    // Still deform mesh even on lethal finishing shot, and immediately cut off voice!
+                    // Still deform mesh & record anatomy trace even on lethal finishing shot, and immediately cut off voice!
                     BodyDeformationSystem.Instance?.DeformAtImpact(__instance, zone, point, direction, energy, isBluntArmorDent: false, boneFractured: false);
+                    if (__state.HasPrecomputedPath && __instance.Brain != null && TacticalCombatManager.Instance != null)
+                    {
+                        SoldierTacticalState stDead = TacticalCombatManager.Instance.GetState(__instance.Brain);
+                        stDead?.Anatomy.ApplyPath(in __state.PrecomputedPath, energy);
+                    }
                     if (__instance.Brain != null) VoiceSoundManager.Instance?.InterruptSpeaker(__instance.Brain.GetInstanceID());
                     return;
                 }
@@ -712,7 +797,7 @@ namespace DummyWarMod.Tactics
                 if (mgr == null) return;
 
                 // 2. Deep 20-organ Anatomy + Localized Body Mesh Deformation + Neck/Spinal/Organ Wound Animations + Voices!
-                if (__state)
+                if (__state.IsNeckHit)
                 {
                     BodyDeformationSystem.Instance?.DeformAtImpact(__instance, zone, point, direction, energy, isBluntArmorDent: false, boneFractured: false);
                     if (__instance.Brain != null) VoiceSoundManager.Instance?.InterruptSpeaker(__instance.Brain.GetInstanceID());
@@ -721,7 +806,8 @@ namespace DummyWarMod.Tactics
                 }
                 else
                 {
-                    mgr.ProcessAnatomicalHit(__instance, zone, point, normal, direction, energy, helmetStopped: false);
+                    mgr.ProcessAnatomicalHit(__instance, zone, point, normal, direction, energy, helmetStopped: false,
+                        hasPrecomputedPath: __state.HasPrecomputedPath, precomputedPath: in __state.PrecomputedPath);
                 }
 
                 // 3. Individual personality-driven hit reaction (or notify CivilianAgent if civilian!)

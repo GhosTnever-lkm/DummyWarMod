@@ -430,6 +430,7 @@ namespace DummyWarMod.Diagnostics
 
             Method(typeof(Physiology), "Wound", new[] { typeof(Organ), typeof(float) }, critical: true);
             Method(typeof(Physiology), "Bleed", new[] { typeof(float) }, critical: true);
+            Field(typeof(Physiology), "heartTarget", typeof(float), critical: false);
 
             // =====================================================================
             // 3. CombatBrain (Tactical AI, Pathfinding, Cover, Suppression, CASEVAC, Prisoners, Self-Aid)
@@ -578,6 +579,7 @@ namespace DummyWarMod.Diagnostics
             Field(typeof(ScopeSight), "image", typeof(RenderTexture), critical: false);
             Field(typeof(ScopeSight), "view", typeof(Camera), critical: false);
             Field(typeof(ScopeSight), "material", typeof(Material), critical: false);
+            Field(typeof(ScopeSight), "eyepiece", typeof(MeshRenderer), critical: false);
             Method(typeof(ScopeSight), "LateUpdate", Type.EmptyTypes, critical: false);
 
             Field(typeof(UltraLook), "m", typeof(Material), critical: false);
@@ -675,6 +677,7 @@ namespace DummyWarMod.Diagnostics
             Field(typeof(CarriedRifle), "kit", typeof(RifleKit), critical: true);
             Field(typeof(CarriedRifle), "shapeKnown", typeof(bool), critical: true);
             Field(typeof(CarriedRifle), "drive", typeof(float), critical: true);
+            Field(typeof(CarriedRifle), "wallPush", typeof(float), critical: false);
             Field(typeof(CarriedRifle), "<Heat>k__BackingField", typeof(float), critical: false);
             Method(typeof(CarriedRifle), "Drop", new[] { typeof(Vector3), typeof(bool?) }, critical: true);
             Method(typeof(CarriedRifle), "Restore", new[] { typeof(bool) }, critical: true);
@@ -837,6 +840,7 @@ namespace DummyWarMod.Diagnostics
             Check("TacticalReflectionCache.AtmosphereBuildSky", TacticalReflectionCache.AtmosphereBuildSky, critical: false);
             Check("TacticalReflectionCache.NearLampLightRef", TacticalReflectionCache.NearLampLightRef, critical: false);
             Check("TacticalReflectionCache.ScopeSightMatRef", TacticalReflectionCache.ScopeSightMatRef, critical: false);
+            Check("TacticalReflectionCache.ScopeSightEyepieceRef", TacticalReflectionCache.ScopeSightEyepieceRef, critical: false);
             Check("TacticalReflectionCache.ScopeSightImageStaticRef", TacticalReflectionCache.ScopeSightImageStaticRef, critical: false);
             Check("TacticalReflectionCache.ScopeSightViewStaticRef", TacticalReflectionCache.ScopeSightViewStaticRef, critical: false);
             Check("TacticalReflectionCache.CaptureStuckRef", TacticalReflectionCache.CaptureStuckRef, critical: true);
@@ -859,6 +863,13 @@ namespace DummyWarMod.Diagnostics
             Check("TacticalReflectionCache.DirectorPunchRef", TacticalReflectionCache.DirectorPunchRef, critical: false);
             Check("TacticalReflectionCache.DirectorRunOnRef", TacticalReflectionCache.DirectorRunOnRef, critical: false);
             Check("TacticalReflectionCache.DirectorProneOnRef", TacticalReflectionCache.DirectorProneOnRef, critical: false);
+            Check("TacticalReflectionCache.DirectorRestPressedAtRef", TacticalReflectionCache.DirectorRestPressedAtRef, critical: false);
+            Check("TacticalReflectionCache.DirectorShoulderRef", TacticalReflectionCache.DirectorShoulderRef, critical: false);
+            Check("TacticalReflectionCache.DirectorShoulderSetRef", TacticalReflectionCache.DirectorShoulderSetRef, critical: false);
+            Check("TacticalReflectionCache.DirectorRideCentreRef", TacticalReflectionCache.DirectorRideCentreRef, critical: false);
+            Check("TacticalReflectionCache.DirectorRideZoomRef", TacticalReflectionCache.DirectorRideZoomRef, critical: false);
+            Check("TacticalReflectionCache.RifleWallPushRef", TacticalReflectionCache.RifleWallPushRef, critical: false);
+            Check("TacticalReflectionCache.PhysiologyHeartTargetRef", TacticalReflectionCache.PhysiologyHeartTargetRef, critical: false);
             Check("TacticalReflectionCache.TargetLeanNowRef", TacticalReflectionCache.TargetLeanNowRef, critical: false);
             Check("TacticalReflectionCache.DirectorPrisonPointRef", TacticalReflectionCache.DirectorPrisonPointRef, critical: false);
             Check("TacticalReflectionCache.DirectorFindPrison", TacticalReflectionCache.DirectorFindPrison, critical: false);

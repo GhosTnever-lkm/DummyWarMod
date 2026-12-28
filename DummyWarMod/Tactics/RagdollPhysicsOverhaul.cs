@@ -83,6 +83,11 @@ namespace DummyWarMod.Tactics
             lastImpactTimes[target.GetInstanceID()] = now;
         }
 
+        public static float GetSecondsSinceImpact(ArenaTarget target, float now)
+        {
+            return target != null ? GetSecondsSinceImpact(target.GetInstanceID(), now) : 999f;
+        }
+
         private static float GetSecondsSinceImpact(int targetId, float now)
         {
             if (lastImpactTimes.TryGetValue(targetId, out float t))

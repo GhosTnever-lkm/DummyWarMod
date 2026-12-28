@@ -88,14 +88,16 @@ namespace DummyWarMod.Tactics
             }
             if (now >= listenUntil) return;
 
-            // Halt, crouch a little, sweep the flanks with eyes and muzzle, move on.
+            // Halt gently, crouch a little, glance within natural head/neck limits (<= 22 deg, below StepFeet 28 deg foot-pivot threshold!)
             Vector3 here = TacticalCombatManager.SafePos(b);
             Vector3 ahead = orders.MoveTo - here;
             ahead.y = 0f;
             if (ahead.sqrMagnitude < 0.04f) return;
-            float sweep = Mathf.Sin((listenUntil - now) / Mathf.Max(0.3f, Style.ListenForSec) * 4.712389f) * Style.GlanceDeg * glanceSide;
+            float safeGlance = Mathf.Min(Style.GlanceDeg, 22f);
+            float t01 = Mathf.Clamp01(1f - (listenUntil - now) / Mathf.Max(0.4f, Style.ListenForSec));
+            float sweep = Mathf.Sin(t01 * 3.1415927f) * safeGlance * glanceSide;
             orders.Move = false;
-            orders.Crouch = Mathf.Max(orders.Crouch, 0.35f + Mathf.Max(0f, Style.Stoop));
+            orders.Crouch = Mathf.Max(orders.Crouch, 0.30f + Mathf.Max(0f, Style.Stoop));
             orders.Face = true;
             orders.FaceTo = here + Quaternion.Euler(0f, sweep, 0f) * ahead.normalized * 8f;
         }

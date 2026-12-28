@@ -65,6 +65,8 @@ namespace DummyWarMod.Optimization
         private int rtMsaa;
         private FilterMode rtFilterMode = FilterMode.Bilinear;
         private float rtUnusedSince = -1f;
+        private int failedRtWidth, failedRtHeight, failedRtMsaa;
+        private float retryRtAfter = -1f;
 
         private float nextUiGuardSweep;
         private float nextNativeCheck;
@@ -313,7 +315,15 @@ namespace DummyWarMod.Optimization
             int sh = Mathf.Max(1, Screen.height);
 
             int fixedH = ModConfig.RenderTargetHeight.Value;
-            if (fixedH > 0 && fixedH < sh)
+            // A fixed target at or above the current display uses native size.
+            // Do not inherit the stale percentage from the other render mode.
+            if (fixedH > 0 && fixedH >= sh)
+            {
+                w = sw;
+                h = sh;
+                return;
+            }
+            if (fixedH > 0)
             {
                 h = Mathf.Clamp(fixedH, 180, sh);
                 w = Mathf.Clamp(Mathf.RoundToInt((float)h * sw / sh), 320, sw);
@@ -453,7 +463,15 @@ namespace DummyWarMod.Optimization
             if (wantMsaa != 1 && wantMsaa != 2 && wantMsaa != 4) wantMsaa = 1;
             if (activeCam.allowHDR) wantMsaa = 1;
 
-            EnsureRT(targetW, targetH, wantMsaa);
+            if (!EnsureRT(targetW, targetH, wantMsaa))
+            {
+                // Never present a mismatched or uncreated texture. Keep the
+                // ordinary native output until a valid target is available.
+                Current3DWidth = sw;
+                Current3DHeight = sh;
+                DisableScalingState();
+                return;
+            }
 
             FilterMode wantFilter = ModConfig.UpscaleFilter.Value == 1 ? FilterMode.Point : FilterMode.Bilinear;
             if (lowResRT != null && rtFilterMode != wantFilter)
@@ -496,42 +514,79 @@ namespace DummyWarMod.Optimization
             if (displayImage != null && displayImage.texture != null) displayImage.texture = null;
         }
 
-        private void EnsureRT(int w, int h, int msaa)
+        private bool EnsureRT(int w, int h, int msaa)
         {
+            // The tracked reference and dimensions are published only after a successful Create.
             if (lowResRT != null && rtWidth == w && rtHeight == h && rtMsaa == msaa)
             {
-                return;
+                retryRtAfter = -1f;
+                return true;
             }
 
-            ReleaseRT();
+            float now = Time.unscaledTime;
+            if (now < retryRtAfter && w == failedRtWidth && h == failedRtHeight && msaa == failedRtMsaa)
+                return false;
 
-            // Always use ARGB32 (standard display-referred sRGB) for final 3D output RT so RawImage displays
-            // exact native gamma/brightness matching screen output (while Unity internally uses HDR temp buffer
-            // if MainCam.allowHDR is enabled!).
-            FilterMode initialFilter = ModConfig.UpscaleFilter.Value == 1 ? FilterMode.Point : FilterMode.Bilinear;
-            lowResRT = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32)
+            RenderTexture candidate = null;
+            try
             {
-                name = "DummyWarMod_3DRenderTarget",
-                antiAliasing = msaa,
-                filterMode = initialFilter,
-                useMipMap = false,
-                autoGenerateMips = false,
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            lowResRT.Create();
-            rtWidth = w;
-            rtHeight = h;
-            rtMsaa = msaa;
-            rtFilterMode = initialFilter;
-            loggedActualPixelSize = false;
-            loggedPresenterOnce = false;
+                // Prepare independently. The previous valid target is not
+                // released until the replacement has actually been created.
+                FilterMode initialFilter = ModConfig.UpscaleFilter.Value == 1 ? FilterMode.Point : FilterMode.Bilinear;
+                candidate = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32);
+                candidate.name = "DummyWarMod_3DRenderTarget";
+                candidate.antiAliasing = msaa;
+                candidate.filterMode = initialFilter;
+                candidate.useMipMap = false;
+                candidate.autoGenerateMips = false;
+                candidate.hideFlags = HideFlags.HideAndDontSave;
+                if (!candidate.Create())
+                {
+                    MarkRTFailure(w, h, msaa, now);
+                    Plugin.Log?.LogWarning($"[RenderScale] Could not create {w}x{h} render target (MSAA={msaa}); using native output.");
+                    return false;
+                }
 
-            if (displayImage != null)
-            {
-                displayImage.texture = lowResRT;
+                ReleaseRT();
+                lowResRT = candidate;
+                candidate = null; // ownership transferred
+                rtWidth = w;
+                rtHeight = h;
+                rtMsaa = msaa;
+                rtFilterMode = initialFilter;
+                loggedActualPixelSize = false;
+                loggedPresenterOnce = false;
+                retryRtAfter = -1f;
+
+                if (displayImage != null)
+                    displayImage.texture = lowResRT;
+
+                Plugin.Log?.LogInfo($"[RenderScale] Active: 3D={w}x{h} (ARGB32 sRGB, MSAA={msaa}) -> Crisp Native UI={Screen.width}x{Screen.height}");
+                return true;
             }
+            catch (Exception ex)
+            {
+                MarkRTFailure(w, h, msaa, now);
+                ModDiagnostics.LogCaught("RenderScale.EnsureRT", ex);
+                return false;
+            }
+            finally
+            {
+                if (candidate != null)
+                {
+                    try { candidate.Release(); }
+                    catch (Exception ex) { ModDiagnostics.LogCaught("RenderScale.DiscardRT", ex); }
+                    finally { Destroy(candidate); }
+                }
+            }
+        }
 
-            Plugin.Log?.LogInfo($"[RenderScale] Active: 3D={w}x{h} (ARGB32 sRGB, MSAA={msaa}) -> Crisp Native UI={Screen.width}x{Screen.height}");
+        private void MarkRTFailure(int w, int h, int msaa, float now)
+        {
+            failedRtWidth = w;
+            failedRtHeight = h;
+            failedRtMsaa = msaa;
+            retryRtAfter = now + 1.0f;
         }
 
         private void ReleaseRT()

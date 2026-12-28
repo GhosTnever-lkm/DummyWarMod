@@ -66,8 +66,8 @@ namespace DummyWarMod.Simulation
         public const float HitYieldWindowSec = 0.65f;
         public const float CorpseFreeFallWindowSec = 1.35f;
         public const float CorpseFullSettleWindowSec = 5.5f;
-        public const int MinLivingSolverIterations = 14;
-        public const int MinLivingSolverVelocityIterations = 4;
+        public const int MinLivingSolverIterations = 20;
+        public const int MinLivingSolverVelocityIterations = 5;
 
         public static SegmentPhysicsSpec GetSegmentSpec(RagdollSegmentKind kind)
         {
@@ -276,21 +276,22 @@ namespace DummyWarMod.Simulation
             if (!float.IsNaN(staggerMagnitude) && staggerMagnitude > 0.35f)
                 return default;
 
-            if (!float.IsNaN(balanceError) && balanceError > 0.42f)
+            if (!float.IsNaN(balanceError) && balanceError > 0.62f)
                 return default;
 
             float safeSpeed = (float.IsNaN(requestedHorizSpeed) || requestedHorizSpeed < 0f) ? 0f : requestedHorizSpeed;
             // Stronger stabilization when standing still/aiming (eliminating idle wind-sway), lighter while sprinting
             float idleFactor = 1f - Clamp01(safeSpeed / 3.8f);
             float supportFactor = Clamp01((supportStrength - 0.55f) / 0.45f);
-            float weight = (0.45f + 0.55f * idleFactor) * supportFactor;
+            float errRollOff = balanceError <= 0.38f ? 1f : (1f - Clamp01((balanceError - 0.38f) / 0.24f));
+            float weight = (0.48f + 0.52f * idleFactor) * supportFactor * (0.35f + 0.65f * errRollOff);
 
             return new LivingAntiSwayOutput
             {
                 Active = weight > 0.05f,
-                ChestAngularDampFactor = 0.14f * weight,
-                TorsoHorizDampFactor = 0.12f * weight,
-                PelvisTiltDampFactor = 0.10f * weight
+                ChestAngularDampFactor = 0.22f * weight,
+                TorsoHorizDampFactor = 0.18f * weight,
+                PelvisTiltDampFactor = 0.16f * weight
             };
         }
 

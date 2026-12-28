@@ -94,6 +94,8 @@ namespace DummyWarMod.Simulation
         public bool CannotShoutClearWords; // Trachea / Carotid / Jaw -> wheezing/gurgling/muffled only!
         public bool CannotShoutLoudly;     // Punctured lung / wind knocked out -> short quiet gasps only!
         public bool DropWeapon;
+        public bool IsCriticalCardiovascular;
+        public float HeartFailDelaySec;
         public float ExtraInternalBleedMlPerSec;
         public float ExtraHypoxiaRate;
         public float ShockBurst;
@@ -137,18 +139,93 @@ namespace DummyWarMod.Simulation
     /// Supports 20 distinct organs + 17 explicit bone/joint structures (knees, femurs, tibias, humerus/forearms,
     /// clavicles, ribs/sternum, mandible/jaw, pelvis, vertebrae) with realistic vocal & motor deficits.
     /// </summary>
+    public struct AnatomicalDeathDecision
+    {
+        public bool SuppressVanillaBrainDeath;
+        public bool SuppressVanillaTraumaDeath;
+        public bool ClampLimbTrauma;
+    }
+
+    public static class XRaySelectionModel
+    {
+        public const float DefaultRangeM = 25f;
+        public const float ReleaseRangeM = 27f;
+        public const int DefaultMaxTargets = 8;
+
+        public static float ComputeCandidateScore(float distanceM, float forwardDot, bool isDead, bool isInjured, float maxRangeM)
+        {
+            float d = SimMath.Sanitize(distanceM, 999f);
+            float maxR = maxRangeM > 0f ? maxRangeM : DefaultRangeM;
+            if (d < 0f || d > maxR) return -1f;
+            float fwd = SimMath.Clamp(SimMath.Sanitize(forwardDot, 0f), -1f, 1f);
+            float distScore = (1f - d / maxR) * 100f;
+            float viewScore = SimMath.Max(0f, fwd) * 20f;
+            float injuredBonus = isInjured ? 12f : 0f;
+            float deadPenalty = isDead ? -2f : 0f;
+            return distScore + viewScore + injuredBonus + deadPenalty;
+        }
+    }
+
     public sealed class AnatomyModel
     {
+        public const int MaxStoredPaths = 4;
+        private readonly AnatomyPath[] recentPaths = new AnatomyPath[MaxStoredPaths];
+        private int recentHead;
+
         public AnatomyPath LastPath { get; private set; }
         public int PathCount { get; private set; }
+        public int RecentPathCount { get; private set; }
         private float gripShock;
         private float strideShock;
+
+        public AnatomyPath GetRecentPath(int indexFromNewest)
+        {
+            if (indexFromNewest < 0 || indexFromNewest >= RecentPathCount) return default;
+            int slot = (recentHead - 1 - indexFromNewest + MaxStoredPaths * 4) % MaxStoredPaths;
+            return recentPaths[slot];
+        }
+
+        public static AnatomicalDeathDecision EvaluateAnatomicalDeathRules(
+            AnatomicalRegion region,
+            AnatomicalOrgan hitOrgans,
+            BoneFractureFlags hitBones,
+            float energy)
+        {
+            float e = SimMath.Sanitize(energy);
+            bool isLimb = region == AnatomicalRegion.Thigh
+                || region == AnatomicalRegion.Shin
+                || region == AnatomicalRegion.Foot
+                || region == AnatomicalRegion.UpperArm
+                || region == AnatomicalRegion.Forearm
+                || region == AnatomicalRegion.Hand;
+
+            bool hasBrainOrHighSpine = (hitOrgans & (AnatomicalOrgan.Brain | AnatomicalOrgan.CervicalSpine)) != 0
+                || (hitBones & BoneFractureFlags.CervicalVertebrae) != 0;
+            bool hasLethalInternal = (hitOrgans & (AnatomicalOrgan.Brain
+                | AnatomicalOrgan.Heart
+                | AnatomicalOrgan.Aorta
+                | AnatomicalOrgan.VenaCava
+                | AnatomicalOrgan.CervicalSpine
+                | AnatomicalOrgan.LeftLung
+                | AnatomicalOrgan.RightLung
+                | AnatomicalOrgan.Liver)) != 0;
+
+            return new AnatomicalDeathDecision
+            {
+                SuppressVanillaBrainDeath = region == AnatomicalRegion.Head && !hasBrainOrHighSpine,
+                SuppressVanillaTraumaDeath = isLimb || (!hasLethalInternal && e < 4.8f),
+                ClampLimbTrauma = isLimb
+            };
+        }
 
         public OrganHitOutcome ApplyPath(in AnatomyPath path, float energy)
         {
             energy = SimMath.Sanitize(energy);
             if (energy <= 0f || SimMath.Sanitize((path.End - path.Entry).SqrMagnitude) <= 0f) return default;
             LastPath = path;
+            recentPaths[recentHead] = path;
+            recentHead = (recentHead + 1) % MaxStoredPaths;
+            if (RecentPathCount < MaxStoredPaths) RecentPathCount++;
             PathCount++;
             float shock = SimMath.Clamp01(energy * 0.48f);
             if (path.Region == AnatomicalRegion.Forearm || path.Region == AnatomicalRegion.Hand || path.Region == AnatomicalRegion.UpperArm)
@@ -188,6 +265,9 @@ namespace DummyWarMod.Simulation
         public void Reset()
         {
             LastPath = default;
+            recentHead = 0;
+            RecentPathCount = 0;
+            for (int i = 0; i < MaxStoredPaths; i++) recentPaths[i] = default;
             PathCount = 0;
             gripShock = strideShock = 0f;
             Injuries = AnatomicalOrgan.None;
@@ -326,16 +406,19 @@ namespace DummyWarMod.Simulation
         /// Traces a bullet ray segment (in HitZone local coordinates) through all anatomical organs inside that body part.
         /// sideIndex: 0 = left limb, 1 = right limb.
         /// </summary>
-        public static AnatomicalOrgan TraceOrgans(AnatomicalRegion region, SimVec3 localA, SimVec3 localB, int sideIndex = 0)
+        public static AnatomicalOrgan TraceOrgans(AnatomicalRegion region, SimVec3 localA, SimVec3 localB, int sideIndex = 0, float extraRadius = 0f)
         {
             AnatomicalOrgan hit = AnatomicalOrgan.None;
+            float cav = SimMath.Clamp(SimMath.Sanitize(extraRadius), 0f, 0.06f);
+            SimVec3 cavV = new SimVec3(cav, cav, cav);
 
             switch (region)
             {
                 case AnatomicalRegion.Head:
-                    if (Ellipsoid(localA, localB, new SimVec3(0f, 0.052f, -0.012f), new SimVec3(0.082f, 0.072f, 0.092f)))
+                    // Refined cranial vault + brainstem so cheek, nose, jaw & outer ear misses never falsely strike Brain.
+                    if (Ellipsoid(localA, localB, new SimVec3(0f, 0.056f, -0.014f), new SimVec3(0.076f, 0.066f, 0.086f) + cavV))
                         hit |= AnatomicalOrgan.Brain;
-                    if (Capsule(localA, localB, new SimVec3(0f, -0.052f, -0.036f), new SimVec3(0f, 0.010f, -0.028f), 0.026f))
+                    if (Capsule(localA, localB, new SimVec3(0f, -0.052f, -0.036f), new SimVec3(0f, 0.008f, -0.028f), 0.024f + cav))
                         hit |= AnatomicalOrgan.Brain;
                     if (Ellipsoid(localA, localB, new SimVec3(0f, 0.018f, 0.082f), new SimVec3(0.068f, 0.028f, 0.035f)))
                         hit |= AnatomicalOrgan.Eyes;
@@ -344,71 +427,71 @@ namespace DummyWarMod.Simulation
                         hit |= AnatomicalOrgan.Jaw;
                     if (Capsule(localA, localB, new SimVec3(0f, -0.105f, 0.030f), new SimVec3(0f, -0.055f, 0.038f), 0.028f))
                         hit |= AnatomicalOrgan.Trachea;
-                    if (Capsule(localA, localB, new SimVec3(0f, -0.110f, -0.036f), new SimVec3(0f, -0.050f, -0.034f), 0.024f))
+                    if (Capsule(localA, localB, new SimVec3(0f, -0.110f, -0.036f), new SimVec3(0f, -0.050f, -0.034f), 0.024f + cav * 0.5f))
                         hit |= AnatomicalOrgan.CervicalSpine;
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        if (Capsule(localA, localB, new SimVec3(s * 0.036f, -0.110f, 0.016f), new SimVec3(s * 0.036f, -0.048f, 0.018f), 0.018f))
+                        if (Capsule(localA, localB, new SimVec3(s * 0.036f, -0.110f, 0.016f), new SimVec3(s * 0.036f, -0.048f, 0.018f), 0.018f + cav * 0.4f))
                             hit |= AnatomicalOrgan.CarotidArtery;
                     }
                     break;
 
                 case AnatomicalRegion.Chest:
-                    if (Capsule(localA, localB, new SimVec3(0f, 0.160f, -0.045f), new SimVec3(0f, 0.310f, -0.030f), 0.024f))
+                    if (Capsule(localA, localB, new SimVec3(0f, 0.160f, -0.045f), new SimVec3(0f, 0.310f, -0.030f), 0.024f + cav * 0.5f))
                         hit |= AnatomicalOrgan.CervicalSpine;
-                    if (Capsule(localA, localB, new SimVec3(0f, -0.190f, -0.100f), new SimVec3(0f, 0.160f, -0.095f), 0.028f))
+                    if (Capsule(localA, localB, new SimVec3(0f, -0.190f, -0.100f), new SimVec3(0f, 0.160f, -0.095f), 0.028f + cav * 0.5f))
                         hit |= AnatomicalOrgan.ThoracicSpine;
                     if (Capsule(localA, localB, new SimVec3(0f, 0.125f, 0.028f), new SimVec3(0f, 0.300f, 0.024f), 0.024f))
                         hit |= AnatomicalOrgan.Trachea;
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        if (Capsule(localA, localB, new SimVec3(s * 0.036f, 0.165f, 0.020f), new SimVec3(s * 0.036f, 0.300f, 0.015f), 0.018f))
+                        if (Capsule(localA, localB, new SimVec3(s * 0.036f, 0.165f, 0.020f), new SimVec3(s * 0.036f, 0.300f, 0.015f), 0.018f + cav * 0.4f))
                             hit |= AnatomicalOrgan.CarotidArtery;
                     }
-                    if (Ellipsoid(localA, localB, new SimVec3(-0.035f, -0.005f, 0.045f), new SimVec3(0.058f, 0.066f, 0.056f)))
+                    if (Ellipsoid(localA, localB, new SimVec3(-0.035f, -0.005f, 0.045f), new SimVec3(0.058f, 0.066f, 0.056f) + cavV))
                         hit |= AnatomicalOrgan.Heart;
-                    if (Capsule(localA, localB, new SimVec3(-0.012f, -0.180f, -0.055f), new SimVec3(-0.012f, 0.065f, -0.050f), 0.018f))
+                    if (Capsule(localA, localB, new SimVec3(-0.012f, -0.180f, -0.055f), new SimVec3(-0.012f, 0.065f, -0.050f), 0.018f + cav * 0.6f))
                         hit |= AnatomicalOrgan.Aorta;
-                    if (Capsule(localA, localB, new SimVec3(0.024f, -0.175f, -0.042f), new SimVec3(0.024f, 0.085f, -0.036f), 0.018f))
+                    if (Capsule(localA, localB, new SimVec3(0.024f, -0.175f, -0.042f), new SimVec3(0.024f, 0.085f, -0.036f), 0.018f + cav * 0.6f))
                         hit |= AnatomicalOrgan.VenaCava;
                     for (int s = -1; s <= 1; s += 2)
                     {
                         if (Capsule(localA, localB, new SimVec3(s * 0.025f, 0.130f, 0.022f), new SimVec3(s * 0.175f, 0.140f, 0.005f), 0.018f))
                             hit |= AnatomicalOrgan.SubclavianArtery;
                     }
-                    if (Ellipsoid(localA, localB, new SimVec3(-0.100f, 0.035f, -0.010f), new SimVec3(0.072f, 0.125f, 0.090f)))
+                    if (Ellipsoid(localA, localB, new SimVec3(-0.100f, 0.035f, -0.010f), new SimVec3(0.072f, 0.125f, 0.090f) + cavV))
                         hit |= AnatomicalOrgan.LeftLung;
-                    if (Ellipsoid(localA, localB, new SimVec3(0.100f, 0.035f, -0.010f), new SimVec3(0.075f, 0.130f, 0.090f)))
+                    if (Ellipsoid(localA, localB, new SimVec3(0.100f, 0.035f, -0.010f), new SimVec3(0.075f, 0.130f, 0.090f) + cavV))
                         hit |= AnatomicalOrgan.RightLung;
                     if (Ellipsoid(localA, localB, new SimVec3(0f, -0.105f, 0.005f), new SimVec3(0.155f, 0.025f, 0.090f)))
                         hit |= AnatomicalOrgan.Diaphragm;
-                    if (Ellipsoid(localA, localB, new SimVec3(0.075f, -0.155f, 0.022f), new SimVec3(0.092f, 0.052f, 0.080f)))
+                    if (Ellipsoid(localA, localB, new SimVec3(0.075f, -0.155f, 0.022f), new SimVec3(0.092f, 0.052f, 0.080f) + cavV))
                         hit |= AnatomicalOrgan.Liver;
-                    if (Ellipsoid(localA, localB, new SimVec3(-0.105f, -0.150f, -0.010f), new SimVec3(0.050f, 0.045f, 0.055f)))
+                    if (Ellipsoid(localA, localB, new SimVec3(-0.105f, -0.150f, -0.010f), new SimVec3(0.050f, 0.045f, 0.055f) + cavV))
                         hit |= AnatomicalOrgan.Spleen;
-                    if (Ellipsoid(localA, localB, new SimVec3(-0.035f, -0.165f, 0.035f), new SimVec3(0.065f, 0.048f, 0.060f)))
+                    if (Ellipsoid(localA, localB, new SimVec3(-0.035f, -0.165f, 0.035f), new SimVec3(0.065f, 0.048f, 0.060f) + cavV))
                         hit |= AnatomicalOrgan.StomachGut;
                     break;
 
                 case AnatomicalRegion.Pelvis:
-                    if (Capsule(localA, localB, new SimVec3(0f, -0.110f, -0.095f), new SimVec3(0f, 0.145f, -0.092f), 0.028f))
+                    if (Capsule(localA, localB, new SimVec3(0f, -0.110f, -0.095f), new SimVec3(0f, 0.145f, -0.092f), 0.028f + cav * 0.5f))
                         hit |= AnatomicalOrgan.LumbarSpine;
-                    if (Capsule(localA, localB, new SimVec3(0f, -0.055f, -0.055f), new SimVec3(0f, 0.135f, -0.060f), 0.018f))
+                    if (Capsule(localA, localB, new SimVec3(0f, -0.055f, -0.055f), new SimVec3(0f, 0.135f, -0.060f), 0.018f + cav * 0.6f))
                         hit |= AnatomicalOrgan.Aorta;
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        if (Ellipsoid(localA, localB, new SimVec3(s * 0.078f, 0.085f, -0.058f), new SimVec3(0.036f, 0.055f, 0.034f)))
+                        if (Ellipsoid(localA, localB, new SimVec3(s * 0.078f, 0.085f, -0.058f), new SimVec3(0.036f, 0.055f, 0.034f) + cavV))
                             hit |= AnatomicalOrgan.Kidneys;
                     }
-                    if (Ellipsoid(localA, localB, new SimVec3(0f, 0.020f, 0.040f), new SimVec3(0.135f, 0.095f, 0.082f)))
+                    if (Ellipsoid(localA, localB, new SimVec3(0f, 0.020f, 0.040f), new SimVec3(0.135f, 0.095f, 0.082f) + cavV))
                         hit |= AnatomicalOrgan.StomachGut;
                     if (Ellipsoid(localA, localB, new SimVec3(0f, -0.085f, 0f), new SimVec3(0.155f, 0.055f, 0.095f)))
                         hit |= AnatomicalOrgan.PelvisBone;
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        if (Capsule(localA, localB, new SimVec3(s * 0.030f, 0.045f, -0.020f), new SimVec3(s * 0.085f, -0.085f, 0.028f), 0.018f))
+                        if (Capsule(localA, localB, new SimVec3(s * 0.030f, 0.045f, -0.020f), new SimVec3(s * 0.085f, -0.085f, 0.028f), 0.018f + cav * 0.4f))
                             hit |= AnatomicalOrgan.IliacArtery;
-                        if (Capsule(localA, localB, new SimVec3(s * 0.062f, 0.005f, 0.040f), new SimVec3(s * 0.100f, -0.120f, 0.065f), 0.018f))
+                        if (Capsule(localA, localB, new SimVec3(s * 0.062f, 0.005f, 0.040f), new SimVec3(s * 0.100f, -0.120f, 0.065f), 0.018f + cav * 0.4f))
                             hit |= AnatomicalOrgan.FemoralArtery;
                     }
                     break;
@@ -541,6 +624,10 @@ namespace DummyWarMod.Simulation
 
             if ((hit & AnatomicalOrgan.Heart) != 0)
             {
+                res.ImmediateCollapse = true;
+                res.IsCriticalCardiovascular = true;
+                if (safeEnergy >= 4.8f) res.InstantFatal = true;
+                res.HeartFailDelaySec = safeEnergy >= 2.8f ? 1.5f : 2.8f;
                 res.ExtraInternalBleedMlPerSec += 85f * eScale;
                 res.ShockBurst = SimMath.Max(res.ShockBurst, 0.92f);
                 res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, 0.25f);
@@ -549,6 +636,11 @@ namespace DummyWarMod.Simulation
 
             if ((hit & AnatomicalOrgan.Aorta) != 0)
             {
+                res.ImmediateCollapse = true;
+                res.IsCriticalCardiovascular = true;
+                if (safeEnergy >= 5.2f) res.InstantFatal = true;
+                float delay = safeEnergy >= 2.8f ? 2.0f : 3.5f;
+                res.HeartFailDelaySec = res.HeartFailDelaySec > 0f ? SimMath.Min(res.HeartFailDelaySec, delay) : delay;
                 res.ExtraInternalBleedMlPerSec += 72f * eScale;
                 res.ShockBurst = SimMath.Max(res.ShockBurst, 0.85f);
                 res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, 0.30f);
@@ -557,6 +649,9 @@ namespace DummyWarMod.Simulation
 
             if ((hit & AnatomicalOrgan.VenaCava) != 0)
             {
+                res.ImmediateCollapse = true;
+                res.IsCriticalCardiovascular = true;
+                if (res.HeartFailDelaySec <= 0f) res.HeartFailDelaySec = 4.5f;
                 res.ExtraInternalBleedMlPerSec += 56f * eScale;
                 res.ShockBurst = SimMath.Max(res.ShockBurst, 0.80f);
                 res.MoveSpeedCap = SimMath.Min(res.MoveSpeedCap, 0.34f);

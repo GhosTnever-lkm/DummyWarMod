@@ -185,6 +185,8 @@ namespace DummyWarMod.Tactics
         public Vector3 ActiveDetourTarget;
         public float DetourUntil = -100f;
         public float NextPassAt = -100f;
+        public float AvoidCommitSide;
+        public float AvoidCommitUntil = -100f;
         // Test lab trace of the time spent on one spot
         public int DbgTurns, DbgGoals, DbgTicks;
         public float DbgPath, DbgStart;

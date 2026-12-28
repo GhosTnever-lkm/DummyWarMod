@@ -49,6 +49,7 @@ namespace DummyWarMod.Optimization
         private bool lastAppliedLodEnabled;
         private int lastAppliedLivingSolverCap = 0;
         private int lastPixelLightCount = -1;
+        private int lastAppliedShadowMode = -1;
 
         public float CurrentFps => 1f / Mathf.Max(0.0001f, smoothDt);
         public float FrameMs => smoothDt * 1000f;
@@ -98,6 +99,7 @@ namespace DummyWarMod.Optimization
             FrameTransformCache.Clear();
             lastAppliedSolverPreset = -1;
             lastAppliedLivingSolverCap = 0;
+            lastAppliedShadowMode = -1;
             nextCrowdTrimAt = 0f;
             nextSceneSweep = Time.unscaledTime + 1.0f;
             ApplyAllSettings();
@@ -152,16 +154,20 @@ namespace DummyWarMod.Optimization
                 }
             }
 
-            // 5. Fast corpse settings
+            // 5. Corpse static/intangible duration (single source of truth = ModConfig.CorpseTangibleDurationSec, default 60s)
+            float tangibleSec = ModConfig.CorpseTangibleDurationSec != null ? ModConfig.CorpseTangibleDurationSec.Value : 60f;
             if (ModConfig.FastCorpseCleanup.Value)
             {
                 GameSettings.CorpseOptimize = true;
-                if (GameSettings.CorpseStaticAfter > 10f || GameSettings.CorpseStaticAfter <= 0f)
-                    GameSettings.CorpseStaticAfter = 8f;
+                GameSettings.CorpseStaticAfter = Mathf.Min(15f, tangibleSec);
                 if (GameSettings.FreezeBodiesAfter > 20f || GameSettings.FreezeBodiesAfter <= 0f)
                     GameSettings.FreezeBodiesAfter = 15f;
                 if (GameSettings.CorpseLimit == 0 || GameSettings.CorpseLimit > 10)
                     GameSettings.CorpseLimit = 8;
+            }
+            else
+            {
+                GameSettings.CorpseStaticAfter = tangibleSec;
             }
 
             if (sceneScanned)
@@ -187,6 +193,12 @@ namespace DummyWarMod.Optimization
                 Light l = cachedDirectionalLights[i];
                 if (l == null) { cachedDirectionalLights.RemoveAt(i); continue; }
                 if (l.shadows != ls) l.shadows = ls;
+            }
+
+            if (lastAppliedShadowMode != sm)
+            {
+                lastAppliedShadowMode = sm;
+                MapOptimizer.Instance?.ApplyLightingMode();
             }
         }
 
@@ -231,7 +243,9 @@ namespace DummyWarMod.Optimization
             else if (ModConfig.UltraLookMode.Value != 0 && ModConfig.UltraLookMode.Value != 2)
             {
                 if (cachedUltraLook != null && !cachedUltraLook.enabled) cachedUltraLook.enabled = true;
-                if (main.depthTextureMode != DepthTextureMode.None) main.depthTextureMode = DepthTextureMode.None;
+                // Mode 4 (SSAO Lite) manages its own DepthTextureMode.Depth inside StepSsao before culling.
+                if (ModConfig.UltraLookMode.Value != 4 && main.depthTextureMode != DepthTextureMode.None)
+                    main.depthTextureMode = DepthTextureMode.None;
             }
         }
 
@@ -446,6 +460,8 @@ namespace DummyWarMod.Optimization
                 budget.MaxActiveRagdolls = ModConfig.MaxActiveRagdolls.Value;
             if (ModConfig.MaxActiveCorpses.Value > 0)
                 budget.MaxTotalCorpses = ModConfig.MaxActiveCorpses.Value;
+            if (ModConfig.CorpseTangibleDurationSec != null)
+                budget.CorpseStaticAfterSec = ModConfig.CorpseTangibleDurationSec.Value;
             CurrentBudget = budget;
 
             TacticalCombatManager tac = TacticalCombatManager.Instance;
@@ -537,8 +553,8 @@ namespace DummyWarMod.Optimization
                             }
                         }
 
-                        // Settled Frozen corpse far enough from camera can still upgrade to StaticCorpse
-                        if (alreadyFlat && lodEnabled && !t.Static && dist >= 16f)
+                        // Settled Frozen corpse upgrades to StaticCorpse after CorpseStaticAfterSec everywhere (including <16m / <8m).
+                        if (alreadyFlat && lodEnabled && !t.Static)
                         {
                             LodAssignment lod = PhysicsAiLodModel.EvaluateSoldier(
                                 dist, rank, aliveRanked.Count, false, true, t.DeadFor, true, false, solverPreset, aiThrottle, in budget);
@@ -758,33 +774,34 @@ namespace DummyWarMod.Optimization
             bool framePressure = gov != null && (gov.EmaFrameMs >= 26f || (gov.LastFrameMs >= 50f && gov.EmaFrameMs >= 20f));
 
             int cap = 0;
+            int velFloor = RagdollPhysicsModel.MinLivingSolverVelocityIterations;
             if (solverPreset == 0)
             {
                 // Preserve Vanilla unless governor signals real pressure or heavy CQB crowd.
                 if (tier == GovernorTier.EmergencyLow)
                     cap = RagdollPhysicsModel.MinLivingSolverIterations;
                 else if (tier == GovernorTier.Performance || framePressure)
-                    cap = (nearCqbAlive >= 6 || totalAlive >= 20) ? 16 : 24;
+                    cap = (nearCqbAlive >= 6 || totalAlive >= 20) ? RagdollPhysicsModel.MinLivingSolverIterations : 24;
                 else if (nearCqbAlive >= 8)
-                    cap = 18;
+                    cap = 24;
             }
             else
             {
                 if (tier == GovernorTier.EmergencyLow)
                     cap = RagdollPhysicsModel.MinLivingSolverIterations;
                 else if (tier == GovernorTier.Performance || framePressure)
-                    cap = (nearCqbAlive >= 4 || totalAlive >= 16) ? RagdollPhysicsModel.MinLivingSolverIterations : 16;
-                else if (nearCqbAlive >= 8 || totalAlive >= 28)
-                    cap = 16;
-                else if (nearCqbAlive >= 5)
-                    cap = 18;
+                    cap = (nearCqbAlive >= 4 || totalAlive >= 16) ? RagdollPhysicsModel.MinLivingSolverIterations : 22;
+                else if (totalAlive > 28)
+                    cap = RagdollPhysicsModel.MinLivingSolverIterations;
+                else if (nearCqbAlive >= 5 || totalAlive >= 10)
+                    cap = 24;
             }
 
             if (cap > 0)
             {
                 if (cap < RagdollPhysicsModel.MinLivingSolverIterations)
                     cap = RagdollPhysicsModel.MinLivingSolverIterations;
-                velocityCap = RagdollPhysicsModel.MinLivingSolverVelocityIterations;
+                velocityCap = cap >= 24 ? Math.Max(6, velFloor) : velFloor;
             }
             return cap;
         }

@@ -26,11 +26,13 @@ namespace DummyWarMod.Optimization
         private static readonly FieldInfo fiScopeImage = AccessTools.Field(typeof(ScopeSight), "image");
         private static readonly FieldInfo fiScopeView = AccessTools.Field(typeof(ScopeSight), "view");
         private static readonly FieldInfo fiScopeMat = AccessTools.Field(typeof(ScopeSight), "material");
+        private static readonly FieldInfo fiScopeEyepiece = AccessTools.Field(typeof(ScopeSight), "eyepiece");
         private static readonly FieldInfo fiUltraMat = AccessTools.Field(typeof(UltraLook), "m");
 
         private static readonly AccessTools.FieldRef<ShotEffects, Light> refFlashLight = TacticalReflectionCache.ShotFxFlashLightRef ?? TacticalReflectionCache.SafeFieldRef<ShotEffects, Light>("flashLight");
         private static readonly AccessTools.FieldRef<UltraLook, Material> refUltraMat = TacticalReflectionCache.UltraLookMatRef ?? TacticalReflectionCache.SafeFieldRef<UltraLook, Material>("m");
         private static readonly AccessTools.FieldRef<ScopeSight, Material> refScopeMat = TacticalReflectionCache.ScopeSightMatRef ?? TacticalReflectionCache.SafeFieldRef<ScopeSight, Material>("material");
+        private static readonly AccessTools.FieldRef<ScopeSight, MeshRenderer> refScopeEyepiece = TacticalReflectionCache.ScopeSightEyepieceRef ?? TacticalReflectionCache.SafeFieldRef<ScopeSight, MeshRenderer>("eyepiece");
         private static readonly AccessTools.FieldRef<NearLamp, Light> refNearLampLight = TacticalReflectionCache.NearLampLightRef ?? TacticalReflectionCache.SafeFieldRef<NearLamp, Light>("lamp");
         private static readonly AccessTools.FieldRef<RenderTexture> refScopeImage = TacticalReflectionCache.ScopeSightImageStaticRef ?? TacticalReflectionCache.SafeStaticFieldRef<RenderTexture>(typeof(ScopeSight), "image");
         private static readonly AccessTools.FieldRef<Camera> refScopeView = TacticalReflectionCache.ScopeSightViewStaticRef ?? TacticalReflectionCache.SafeStaticFieldRef<Camera>(typeof(ScopeSight), "view");
@@ -39,6 +41,22 @@ namespace DummyWarMod.Optimization
         private static readonly int PropAO = Shader.PropertyToID("_AO");
         private static readonly int PropScopeTex = Shader.PropertyToID("_ScopeTex");
         private static readonly List<Material> createdUltraMats = new List<Material>(4);
+        private static Texture2D cachedBlackTex;
+
+        private static Texture2D GetBlackTexture()
+        {
+            if (cachedBlackTex == null)
+            {
+                cachedBlackTex = new Texture2D(1, 1, TextureFormat.RGBA32, false)
+                {
+                    name = "DW_Black1x1",
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                cachedBlackTex.SetPixel(0, 0, Color.black);
+                cachedBlackTex.Apply(false, true);
+            }
+            return cachedBlackTex;
+        }
         private sealed class SsaoRuntime
         {
             public QuarterResSsaoState State = new QuarterResSsaoState { Active = true };
@@ -102,6 +120,11 @@ namespace DummyWarMod.Optimization
                 createdUltraMats[i] = null;
             }
             createdUltraMats.Clear();
+            if (cachedBlackTex != null)
+            {
+                UnityEngine.Object.Destroy(cachedBlackTex);
+                cachedBlackTex = null;
+            }
         }
         internal static void LogSsaoAuditFrame(string label)
         {
@@ -463,17 +486,21 @@ namespace DummyWarMod.Optimization
                 float effScale = (src != null && Screen.height > 0) ? Mathf.Clamp((float)src.height / Screen.height, 0.25f, 1.0f) : 1.0f;
                 int colorProf = ModConfig.ColorGradingProfile != null ? ModConfig.ColorGradingProfile.Value : 0;
                 int lightMode = ModConfig.LightingMode != null ? ModConfig.LightingMode.Value : 0;
+                bool shadowsOff = ModConfig.ShadowMode != null && ModConfig.ShadowMode.Value == 0;
                 WeatherMode weather = DynamicWeatherAndAcousticsSystem.Instance != null
                     ? DynamicWeatherAndAcousticsSystem.Instance.CurrentWeather
                     : WeatherMode.Clear;
+                HelmetCam hc = ulCam != null ? ulCam.GetComponent<HelmetCam>() : null;
+                bool bodyCamActive = hc != null && hc.enabled;
 
                 PostGradeSpec grade = GraphicsVfxModel.EvaluatePostGrade(
-                    (ColorGradingProfileId)colorProf, effScale, lightMode, weather);
+                    (ColorGradingProfileId)colorProf, effScale, lightMode, weather, shadowsOff);
 
                 m.SetVector("_AOParams", Vector4.zero);
                 m.SetTexture(PropAO, Texture2D.whiteTexture);
-                m.SetVector("_Grade", new Vector4(grade.GradeX_Contrast, grade.GradeY_Saturation, grade.GradeZ_GammaLift, grade.GradeW_Vignette));
+                m.SetVector("_Grade", new Vector4(grade.GradeX_Exposure, grade.GradeY_Contrast, grade.GradeZ_Saturation, grade.GradeW_Vignette));
                 m.SetVector("_WhiteBalance", new Vector4(grade.WbR, grade.WbG, grade.WbB, 1f));
+                m.SetFloat(PropBodyCam, bodyCamActive ? 1f : 0f);
 
                 RenderTexture aoRaw = null;
                 try
@@ -528,10 +555,10 @@ namespace DummyWarMod.Optimization
                             rtQ1 = RenderTexture.GetTemporary(qw, qh, 0, RenderTextureFormat.DefaultHDR);
                             Graphics.Blit(src, rtQ0, m, 2); // Pass 2: HDR threshold prefilter (1/4 res)
                             Graphics.Blit(rtQ0, rtE, m, 3);  // Pass 3: Downsample blur (1/8 res)
-                            m.SetTexture("_BloomLow", rtE);
-                            Graphics.Blit(rtQ0, rtQ1, m, 4); // Pass 4: Upsample combine (1/4 res)
+                            m.SetTexture("_BloomLow", rtQ0); // Match vanilla UltraLook Pass 4: higher-res (1/4) mip in _BloomLow
+                            Graphics.Blit(rtE, rtQ1, m, 4);  // Lower-res (1/8) mip as _MainTex
                             m.SetTexture("_Bloom", rtQ1);
-                            m.SetFloat(PropBodyCam, 0f);
+                            m.SetFloat(PropBodyCam, bodyCamActive ? 1f : 0f);
                             Graphics.Blit(src, dst, m, 5);   // Pass 5: Composite
                             return false;
                         }
@@ -544,15 +571,17 @@ namespace DummyWarMod.Optimization
                     }
                 }
 
-                // Fallback / Mode 1 (Fast) / EmergencyLow: single Pass 5 color grading + upscale crispness
+                // Fallback / Mode 1 (Fast) / EmergencyLow: single Pass 5 color grading + upscale crispness (NEVER flip _BodyCam!)
                 m.SetVector("_BloomParams", Vector4.zero);
-                m.SetFloat(PropBodyCam, 1f);
+                m.SetTexture("_Bloom", GetBlackTexture());
+                m.SetFloat(PropBodyCam, bodyCamActive ? 1f : 0f);
                 Graphics.Blit(src, dst, m, 5);
                 return false;
                 }
                 finally
                 {
                     m.SetTexture(PropAO, Texture2D.whiteTexture);
+                    m.SetTexture("_Bloom", GetBlackTexture());
                     if (aoRaw != null) RenderTexture.ReleaseTemporary(aoRaw);
                 }
             }
@@ -577,6 +606,21 @@ namespace DummyWarMod.Optimization
                 // Ensure forgiving, crystal-clear eyebox for all optics so slight head/cheek sway NEVER blacks out the lens!
                 // Note: Material.GetVector is stripped in Unity 2022.3.22 -> recompute _Eye directly from camera & LensRear!
                 Material scopeMat = refScopeMat != null ? refScopeMat(__instance) : (fiScopeMat?.GetValue(__instance) as Material);
+                MeshRenderer eyepiece = refScopeEyepiece != null ? refScopeEyepiece(__instance) : (fiScopeEyepiece?.GetValue(__instance) as MeshRenderer);
+                // Self-healing invariant: keep the live eyepiece renderer bound to ScopeSight's own material.
+                if (eyepiece != null && scopeMat != null && eyepiece.sharedMaterial != scopeMat)
+                {
+                    eyepiece.sharedMaterial = scopeMat;
+                }
+                if (__instance.Live)
+                {
+                    // Avoid redundant full-scene depth prepass copied from main camera onto the PiP scope camera.
+                    Camera liveScopeCam = refScopeView != null ? refScopeView() : (fiScopeView?.GetValue(null) as Camera);
+                    if (liveScopeCam != null && liveScopeCam.depthTextureMode != DepthTextureMode.None)
+                    {
+                        liveScopeCam.depthTextureMode = DepthTextureMode.None;
+                    }
+                }
                 if (scopeMat != null && __instance.Live && __instance.Rifle != null && __instance.Rifle.Kit != null && __instance.Rifle.Def != null)
                 {
                     Camera mainCam = BattleDirector.Instance != null && BattleDirector.Instance.View != null ? BattleDirector.Instance.View : ModCameraUtil.GetActiveCamera();
@@ -918,21 +962,13 @@ namespace DummyWarMod.Optimization
                 {
                     return false;
                 }
-                // Keep dead bodies tangible (with colliders intact) for CorpseTangibleDurationSec (default 180s = 3 minutes)!
-                // While waiting, Freeze() puts rigidbodies to kinematic sleep so CPU stays fast while corpses remain 100% solid.
-                float tangibleSec = ModConfig.CorpseTangibleDurationSec != null ? ModConfig.CorpseTangibleDurationSec.Value : 180f;
+                // Keep dead bodies tangible (with colliders intact) for CorpseTangibleDurationSec (default 60s = 1 minute) everywhere!
+                // While waiting, Freeze() puts rigidbodies to kinematic sleep so CPU stays fast while corpses remain solid.
+                float tangibleSec = ModConfig.CorpseTangibleDurationSec != null ? ModConfig.CorpseTangibleDurationSec.Value : 60f;
                 if (__instance.DeadFor < tangibleSec)
                 {
                     if (!__instance.Frozen && __instance.DeadFor >= 4.5f)
                         __instance.Freeze();
-                    return false;
-                }
-                // Even after 3 minutes, keep corpses right next to the player camera (<8m) tangible
-                Camera cam = BattleDirector.Instance != null && BattleDirector.Instance.View != null
-                    ? BattleDirector.Instance.View : ModCameraUtil.GetActiveCamera();
-                if (cam != null && Vector3.Distance(cam.transform.position, __instance.transform.position) < 8f)
-                {
-                    if (!__instance.Frozen) __instance.Freeze();
                     return false;
                 }
                 return true;

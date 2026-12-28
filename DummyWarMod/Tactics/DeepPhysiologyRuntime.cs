@@ -238,13 +238,17 @@ namespace DummyWarMod.Tactics
             sl.LastBleedRegion = region;
             sl.LastBleedRight = isRightSide;
 
-            // Immediate grip loss on severed right-hand tendon
-            if (severedHandTendon && !sl.WeaponDroppedForTendon && target.Brain != null && target.Armed && target.Rifle != null)
+            // Immediate grip loss on severed right-hand tendon.
+            // Symmetric player rule: players only drop weapon on severe right-hand/forearm shatter (energy >= 1.85 or open fracture),
+            // otherwise weapon stays in hand with strong tremor and slower reload.
+            bool isPlayer = target.Brain != null && target.Brain.PlayerControlled;
+            bool allowDrop = !isPlayer || (isRightSide && (region == AnatomicalRegion.Hand || region == AnatomicalRegion.Forearm) && (energy >= 1.85f || openFracture));
+            if (severedHandTendon && allowDrop && !sl.WeaponDroppedForTendon && target.Brain != null && target.Armed && target.Rifle != null)
             {
                 sl.WeaponDroppedForTendon = true;
                 Vector3 kick = (target.Body != null && target.Body.Chest != null ? target.Body.Chest.transform.right : Vector3.right) * 0.65f + Vector3.up * 0.25f;
                 WeaponDropPickupSystem.DropWeaponToWorld(target.Brain, target.Rifle, kick);
-                if (target.Brain.PlayerControlled)
+                if (isPlayer)
                 {
                     BattleDirector.Instance?.Notice?.Invoke("Сухожилия кисти перебиты — оружие выбито из рук!");
                 }

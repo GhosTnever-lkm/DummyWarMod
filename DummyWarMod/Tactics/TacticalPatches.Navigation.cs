@@ -398,7 +398,15 @@ namespace DummyWarMod.Tactics
                             float w = (space - d) / space * (lowBody ? 1.5f : 1f);
                             Vector3 away = diff / d;
                             Vector3 side = Vector3.Cross(Vector3.up, dir);
-                            if (Vector3.Dot(side, away) < 0f) side = -side;
+                            float desiredSign = Vector3.Dot(side, away) < 0f ? -1f : 1f;
+                            float commitRem = st.AvoidCommitUntil - Time.time;
+                            float chosenSign = BotLocomotionStabilityModel.EvaluateAvoidSideCommit(desiredSign, st.AvoidCommitSide, commitRem);
+                            if (commitRem <= 0f && Mathf.Abs(chosenSign) > 0.5f)
+                            {
+                                st.AvoidCommitSide = chosenSign;
+                                st.AvoidCommitUntil = Time.time + BotLocomotionStabilityModel.AvoidSideCommitDurationSec;
+                            }
+                            side *= chosenSign >= 0f ? 1f : -1f;
                             steer += (away * 0.45f + side * 0.9f) * w;
                         }
                         }

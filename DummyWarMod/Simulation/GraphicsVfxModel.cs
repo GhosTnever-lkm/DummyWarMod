@@ -53,10 +53,10 @@ namespace DummyWarMod.Simulation
 
     public struct PostGradeSpec
     {
-        public float GradeX_Contrast;
-        public float GradeY_Saturation;
-        public float GradeZ_GammaLift;
-        public float GradeW_Vignette;
+        public float GradeX_Exposure;   // DXBC cb0[5].x: exposure multiplier before ACES/filmic
+        public float GradeY_Contrast;   // DXBC cb0[5].y: contrast around 0.45 pivot; >= 1.042 avoids lifting pure black!
+        public float GradeZ_Saturation; // DXBC cb0[5].z: saturation lerp against luma
+        public float GradeW_Vignette;   // DXBC cb0[5].w: vignette strength
         public float WbR;
         public float WbG;
         public float WbB;
@@ -125,6 +125,12 @@ namespace DummyWarMod.Simulation
         public float R, G, B;
     }
 
+    public struct WeaponThermalState
+    {
+        public float BarrelTemp01;
+        public float SuppressorTemp01;
+    }
+
     public struct VisorDropletSpec
     {
         public float Wetness;
@@ -142,8 +148,39 @@ namespace DummyWarMod.Simulation
         public int MaxPerSecond;
     }
 
+    public struct ShadowOffLightingScale
+    {
+        public float SunIntensityScale;
+        public float AmbientIntensityScale;
+        public float ReflectionIntensityScale;
+    }
+
     public static class GraphicsVfxModel
     {
+        // Exact DXBC Pass 5 zero-black-lift threshold: saturate((t * 0.97 - 0.432) * _Grade.y + 0.45)
+        // Solving for t = 0 => _Grade.y >= 0.45 / 0.432 = 1.0416667 keeps pure black at 0.0 (no milky grey haze).
+        public const float ZeroBlackLiftContrast = 1.042f;
+
+        // Compensates for unoccluded direct sun + ambient + sky reflection when shadows are disabled,
+        // without double-darkening trenches once Pass 5 exposure/contrast are calibrated.
+        public static ShadowOffLightingScale EvaluateShadowOffLightingScale(bool shadowsDisabled)
+        {
+            if (!shadowsDisabled)
+            {
+                return new ShadowOffLightingScale
+                {
+                    SunIntensityScale = 1.0f,
+                    AmbientIntensityScale = 1.0f,
+                    ReflectionIntensityScale = 1.0f
+                };
+            }
+            return new ShadowOffLightingScale
+            {
+                SunIntensityScale = 0.92f,
+                AmbientIntensityScale = 0.86f,
+                ReflectionIntensityScale = 0.72f
+            };
+        }
         // UHD live profiles: geometry depth costs ~7 FPS at 20 alive, but stays within budget at 14.
         public const int SsaoDisableAlive = 18;
         public const int SsaoReturnBelowAlive = 16;
@@ -201,14 +238,61 @@ namespace DummyWarMod.Simulation
             };
         }
 
+        /// <summary>
+        /// Steps independent barrel and suppressor thermal accumulators with realistic heat capacity
+        /// and Newtonian cooling:
+        /// - 30 rifle rounds (1 mag, ~3s): suppressor ~0.24 (0 glow), barrel ~0.15 (0 glow).
+        /// - 60 consecutive rifle rounds (~6.5s): suppressor ~0.44 (subtle dark cherry), barrel ~0.28 (0 glow).
+        /// - 115 consecutive rounds (~12s): barrel ~0.50 (subtle dark cherry), suppressor ~0.72 (warm cherry).
+        /// </summary>
+        public static void StepWeaponThermal(
+            ref WeaponThermalState state,
+            int shotsFiredDelta,
+            MuzzleDeviceClass device,
+            bool isPistol,
+            bool isMachineGun,
+            float deltaSec)
+        {
+            float barrel = SimMath.Clamp01(SimMath.Sanitize(state.BarrelTemp01));
+            float supp = SimMath.Clamp01(SimMath.Sanitize(state.SuppressorTemp01));
+            float dt = SimMath.Clamp(SimMath.Sanitize(deltaSec), 0f, 1f);
+            int shots = shotsFiredDelta > 0 ? Math.Min(shotsFiredDelta, 60) : 0;
+
+            if (shots > 0)
+            {
+                float barrelGain = isPistol ? 0.0025f : (isMachineGun ? 0.0044f : 0.0052f);
+                barrel = SimMath.Clamp01(barrel + barrelGain * shots);
+                if (device == MuzzleDeviceClass.Suppressor)
+                {
+                    float suppGain = isPistol ? 0.0045f : (isMachineGun ? 0.0065f : 0.0085f);
+                    supp = SimMath.Clamp01(supp + suppGain * shots);
+                }
+            }
+
+            if (dt > 0f)
+            {
+                barrel = SimMath.Clamp01(barrel - (0.008f + 0.018f * barrel) * dt);
+                supp = SimMath.Clamp01(supp - (0.011f + 0.022f * supp) * dt);
+            }
+
+            state.BarrelTemp01 = barrel;
+            state.SuppressorTemp01 = supp;
+        }
+
         public static WeaponHeatGlowSpec EvaluateWeaponHeatGlow(MuzzleDeviceClass device, float heat01)
         {
             float heat = SimMath.Clamp01(SimMath.Sanitize(heat01));
-            float threshold = device == MuzzleDeviceClass.Suppressor ? 0.30f : 0.38f;
+            float threshold = device == MuzzleDeviceClass.Suppressor ? 0.42f : 0.48f;
             if (heat <= threshold) return new WeaponHeatGlowSpec();
             float t = SimMath.Clamp01((heat - threshold) / (1f - threshold));
-            return new WeaponHeatGlowSpec { Intensity = t * t * 2.8f,
-                R = 1f, G = SimMath.Lerp(0.025f, 0.34f, t), B = SimMath.Lerp(0.008f, 0.025f, t) };
+            float peak = device == MuzzleDeviceClass.Suppressor ? 1.55f : 1.35f;
+            return new WeaponHeatGlowSpec
+            {
+                Intensity = t * t * peak,
+                R = 1f,
+                G = SimMath.Lerp(0.018f, 0.24f, t),
+                B = SimMath.Lerp(0.004f, 0.018f, t)
+            };
         }
 
         public static VisorDropletSpec EvaluateVisorDroplets(float wetness, bool raining, bool underRoof,
@@ -327,10 +411,12 @@ namespace DummyWarMod.Simulation
             ColorGradingProfileId profile,
             float effectiveRenderScale01,
             int lightingMode,
-            WeatherMode weather)
+            WeatherMode weather,
+            bool shadowsDisabled = false)
         {
             float rScale = SimMath.Clamp(SimMath.Sanitize(effectiveRenderScale01, 1f), 0.30f, 1.0f);
             float crispBoost = SimMath.Clamp01((0.92f - rScale) / 0.55f) * 0.14f;
+            float crispContrast = crispBoost * 0.08f;
 
             int prof = (int)profile;
             if (prof < 0 || prof > 3) prof = 0;
@@ -344,41 +430,41 @@ namespace DummyWarMod.Simulation
                 case ColorGradingProfileId.CinematicContrast:
                     s = new PostGradeSpec
                     {
-                        GradeX_Contrast = 1.62f + crispBoost,
-                        GradeY_Saturation = 0.96f,
-                        GradeZ_GammaLift = 0.92f,
-                        GradeW_Vignette = 0.16f,
-                        WbR = 1.025f,
+                        GradeX_Exposure = 1.20f,
+                        GradeY_Contrast = 1.052f + crispContrast,
+                        GradeZ_Saturation = 1.04f,
+                        GradeW_Vignette = 0.14f,
+                        WbR = 1.02f,
                         WbG = 0.995f,
-                        WbB = 0.965f,
-                        BloomThreshold = 1.06f,
-                        BloomSoftKnee = 0.52f,
-                        BloomIntensity = 0.072f,
+                        WbB = 0.97f,
+                        BloomThreshold = 1.32f,
+                        BloomSoftKnee = 0.30f,
+                        BloomIntensity = 0.052f,
                         UpscaleCrispBoost = crispBoost
                     };
                     break;
                 case ColorGradingProfileId.ColdBodycam:
                     s = new PostGradeSpec
                     {
-                        GradeX_Contrast = 1.56f + crispBoost,
-                        GradeY_Saturation = 0.82f,
-                        GradeZ_GammaLift = 0.95f,
-                        GradeW_Vignette = 0.18f,
+                        GradeX_Exposure = 1.12f,
+                        GradeY_Contrast = 1.046f + crispContrast,
+                        GradeZ_Saturation = 0.84f,
+                        GradeW_Vignette = 0.15f,
                         WbR = 0.965f,
                         WbG = 1.00f,
                         WbB = 1.035f,
-                        BloomThreshold = 1.10f,
-                        BloomSoftKnee = 0.48f,
-                        BloomIntensity = 0.052f,
+                        BloomThreshold = 1.36f,
+                        BloomSoftKnee = 0.26f,
+                        BloomIntensity = 0.038f,
                         UpscaleCrispBoost = crispBoost
                     };
                     break;
                 case ColorGradingProfileId.Vanilla:
                     s = new PostGradeSpec
                     {
-                        GradeX_Contrast = 1.50f,
-                        GradeY_Saturation = 0.96f,
-                        GradeZ_GammaLift = 0.94f,
+                        GradeX_Exposure = 1.50f,
+                        GradeY_Contrast = 0.96f,
+                        GradeZ_Saturation = 0.94f,
                         GradeW_Vignette = 0.12f,
                         WbR = 1.02f,
                         WbG = 1.00f,
@@ -388,45 +474,61 @@ namespace DummyWarMod.Simulation
                         BloomIntensity = 0.070f,
                         UpscaleCrispBoost = 0f
                     };
+                    if (!shadowsDisabled) return s;
+                    s.GradeX_Exposure = SimMath.Clamp(s.GradeX_Exposure * 0.94f, 0.70f, 1.50f);
+                    s.GradeY_Contrast = SimMath.Clamp(SimMath.Max(s.GradeY_Contrast, ZeroBlackLiftContrast) + 0.004f, ZeroBlackLiftContrast, 1.064f);
+                    s.BloomThreshold += 0.22f;
+                    s.BloomSoftKnee = SimMath.Min(s.BloomSoftKnee, 0.20f);
+                    s.BloomIntensity *= 0.55f;
                     return s;
                 default: // TacticalRealism
                     s = new PostGradeSpec
                     {
-                        GradeX_Contrast = 1.52f + crispBoost,
-                        GradeY_Saturation = 0.91f,
-                        GradeZ_GammaLift = 0.94f,
-                        GradeW_Vignette = 0.13f,
+                        GradeX_Exposure = 1.16f,
+                        GradeY_Contrast = 1.042f + crispContrast,
+                        GradeZ_Saturation = 0.98f,
+                        GradeW_Vignette = 0.11f,
                         WbR = 1.005f,
                         WbG = 1.00f,
                         WbB = 0.985f,
-                        BloomThreshold = 1.12f,
-                        BloomSoftKnee = 0.50f,
-                        BloomIntensity = 0.058f,
+                        BloomThreshold = 1.38f,
+                        BloomSoftKnee = 0.28f,
+                        BloomIntensity = 0.042f,
                         UpscaleCrispBoost = crispBoost
                     };
                     break;
             }
 
-            // Slight environmental mood adaptation (keep shadows readable in Dusk/Night!)
+            if (shadowsDisabled)
+            {
+                s.GradeX_Exposure = SimMath.Clamp(s.GradeX_Exposure * 0.95f, 0.70f, 1.50f);
+                s.GradeY_Contrast = SimMath.Clamp(SimMath.Max(s.GradeY_Contrast, ZeroBlackLiftContrast) + 0.004f, ZeroBlackLiftContrast, 1.064f);
+                s.BloomThreshold += 0.22f;
+                s.BloomSoftKnee = SimMath.Min(s.BloomSoftKnee, 0.20f);
+                s.BloomIntensity *= 0.55f;
+            }
+
+            // Environmental mood adaptation on TRUE DXBC Pass 5 channels (never drop GradeY_Contrast below ZeroBlackLiftContrast!)
             if (lm == 2) // Night
             {
-                s.GradeZ_GammaLift = SimMath.Clamp(s.GradeZ_GammaLift + 0.035f, 0.85f, 1.10f);
-                s.BloomIntensity = SimMath.Clamp(s.BloomIntensity * 1.18f, 0.02f, 0.12f);
+                s.GradeX_Exposure = SimMath.Clamp(s.GradeX_Exposure * 1.06f, 0.70f, 1.30f);
+                s.GradeY_Contrast = SimMath.Clamp(s.GradeY_Contrast - 0.004f, ZeroBlackLiftContrast, 1.065f);
+                s.BloomIntensity = SimMath.Clamp(s.BloomIntensity * 1.15f, 0.02f, 0.12f);
             }
             else if (lm == 1) // Dusk
             {
-                s.GradeZ_GammaLift = SimMath.Clamp(s.GradeZ_GammaLift + 0.015f, 0.85f, 1.10f);
+                s.GradeX_Exposure = SimMath.Clamp(s.GradeX_Exposure * 1.02f, 0.70f, 1.30f);
                 s.WbR = SimMath.Clamp(s.WbR + 0.015f, 0.90f, 1.10f);
             }
 
             if (weather == WeatherMode.Rain)
             {
-                s.GradeY_Saturation = SimMath.Clamp(s.GradeY_Saturation * 0.94f, 0.70f, 1.20f);
+                s.GradeZ_Saturation = SimMath.Clamp(s.GradeZ_Saturation * 0.94f, 0.65f, 1.20f);
                 s.WbB = SimMath.Clamp(s.WbB + 0.018f, 0.90f, 1.10f);
             }
             else if (weather == WeatherMode.HeavyFog)
             {
-                s.GradeY_Saturation = SimMath.Clamp(s.GradeY_Saturation * 0.88f, 0.70f, 1.20f);
+                s.GradeZ_Saturation = SimMath.Clamp(s.GradeZ_Saturation * 0.88f, 0.65f, 1.20f);
             }
 
             return s;
@@ -577,6 +679,34 @@ namespace DummyWarMod.Simulation
                 FlashIntensity = SimMath.Clamp(2.8f + norm * 2.4f, 1.5f, 9.0f),
                 FlashRangeM = SimMath.Clamp(9f + norm * 6.5f, 6f, 28f)
             };
+        }
+
+        public static bool IsPolishableWeaponShader(string shaderName)
+        {
+            if (string.IsNullOrEmpty(shaderName)) return false;
+            return shaderName == "Standard"
+                || shaderName == "CombatSandbox/Rifle finish"
+                || shaderName == "Diffuse";
+        }
+
+        public static bool ShouldSkipWeaponPolishRenderer(string rendererName, bool hasScopeSight)
+        {
+            if (hasScopeSight || string.IsNullOrEmpty(rendererName)) return true;
+            if (rendererName.StartsWith("DW_", StringComparison.Ordinal)) return true;
+            string low = rendererName.ToLowerInvariant();
+            if (low == "optic" || low.StartsWith("(old)", StringComparison.Ordinal)) return true;
+            return low.Contains("lens")
+                || low.Contains("glass")
+                || low.Contains("dot")
+                || low.Contains("reticle")
+                || low.Contains("chevron")
+                || low.Contains("tritium")
+                || low.Contains("fiber")
+                || low.Contains("led")
+                || low.Contains("laser")
+                || low.Contains("glow")
+                || low.Contains("eyepiece")
+                || low.Contains("scope_view");
         }
     }
 }
